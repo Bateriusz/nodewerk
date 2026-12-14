@@ -1,8 +1,9 @@
-"""Independent exact #200 R2 oracle for the bounded Bunt captures.
+"""Independent exact RGB-filter oracle, preserving the frozen #200 R2 sequence.
 
 This standard-library port keeps the frozen oracle's unreduced 4*extent
 coordinates and integer rational stores. It imports no product filter helper
-or shader arithmetic. Its outputs are bound to the approved R2 vectors/hashes.
+or shader arithmetic. Version 1 retains its approved vectors/hashes; version 2
+adds the explicitly selected pre-gain addition and its separate wrong-rule controls.
 """
 from dataclasses import dataclass
 import hashlib
@@ -14,6 +15,8 @@ LATTICE_TOLERANCE = 2**-20
 MUTANTS = ("normalized-taps", "omit-pair-store", "reverse-passes", "luminance",
            "nearest", "wrap", "corner-centers", "omit-grade",
            "omit-combine-quantization", "omit-combine-clipping", "late-first", "stale-zero-branch")
+PREFILTER_MUTANTS = ("omit-add", "swap-channels", "move-add-after-blur", "omit-pre-gain-clamp",
+                     "add-before-sample", "add-after-gain", "premature-sample-store")
 
 
 @dataclass(frozen=True)
@@ -70,10 +73,31 @@ def render(base, recipe, *, mutant=None, late=(255, 255, 255)):
     source = Image(base.width, base.height, tuple(tuple(rgb[c] * late[c] for c in range(3))
                    for rgb in base.pixels)) if mutant == "late-first" else base
     source_denominator = 255 if mutant == "late-first" else 1
+    addition = recipe["input_add_rgb8"] if recipe["version"] == 2 else (0, 0, 0)
+    if mutant == "swap-channels":
+        addition = addition[::-1]
+    if mutant in ("omit-add", "move-add-after-blur"):
+        addition = (0, 0, 0)
+    sampled_source = source
+    if mutant == "add-before-sample":
+        sampled_source = Image(source.width, source.height, tuple(tuple(
+            min(rgb[c] + addition[c] * source_denominator, 255 * source_denominator)
+            for c in range(3)) for rgb in source.pixels))
     pw, ph = recipe["pool_extent"]
-    numerator, denominator = sample(source, pw, ph, mutant=mutant)
-    pool = Image(pw, ph, tuple(tuple(q8(n * recipe["input_gain_code"], denominator * 255 * source_denominator)
-                                    for n in rgb) for rgb in numerator.pixels))
+    numerator, denominator = sample(sampled_source, pw, ph, mutant=mutant)
+    divisor = denominator * source_denominator
+    def seed(value, channel):
+        add = 0 if mutant == "add-before-sample" else addition[channel]
+        if mutant == "premature-sample-store":
+            value = q8(value, divisor) * divisor
+        if mutant == "add-after-gain":
+            return q8(value * recipe["input_gain_code"] + add * divisor * 255, divisor * 255)
+        value += add * divisor
+        if mutant != "omit-pre-gain-clamp":
+            value = min(value, 255 * divisor)
+        return q8(value * recipe["input_gain_code"], divisor * 255)
+    pool = Image(pw, ph, tuple(tuple(seed(value, channel) for channel, value in enumerate(rgb))
+                             for rgb in numerator.pixels))
     trace = {"seed": pool, "first_pairs": [], "passes": []}
     rows = recipe["passes"][::-1] if mutant == "reverse-passes" else recipe["passes"]
     for row in rows:
@@ -93,6 +117,9 @@ def render(base, recipe, *, mutant=None, late=(255, 255, 255)):
             first_pixels.append(tuple(first)); next_pixels.append(tuple(second))
         trace["first_pairs"].append(Image(pw, ph, tuple(first_pixels)))
         pool = Image(pw, ph, tuple(next_pixels)); trace["passes"].append(pool)
+    if mutant == "move-add-after-blur":
+        pool = Image(pw, ph, tuple(tuple(min(rgb[c] + recipe["input_add_rgb8"][c], 255)
+                                        for c in range(3)) for rgb in pool.pixels))
     grade = []
     for rgb in pool.pixels:
         if mutant == "omit-grade":
@@ -164,7 +191,7 @@ def mutants(base, recipe, late):
     correct, trace = render(base, recipe)
     expected = values(correct, late)
     results = {}
-    for mutation in MUTANTS:
+    for mutation in MUTANTS + (PREFILTER_MUTANTS if recipe["version"] == 2 else ()):
         if mutation == "omit-combine-quantization":
             denominator = trace["combine_denominator"]
             output = Image(base.width, base.height, tuple(tuple(min(value / denominator, 255) * factor / 65025

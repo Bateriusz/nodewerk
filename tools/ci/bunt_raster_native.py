@@ -223,7 +223,7 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
                     on_frame=None, warp_only=False, linear_rgb=False, record_stdout=False,
-                    physical_snapshot=None):
+                    physical_snapshot=None, retained_composition_proof=False):
     """Do not enqueue another frame until the current result/capture is valid."""
     need(type(record_stdout) is bool, "invalid stdout transcript selection")
     need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
@@ -237,6 +237,12 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
     need(reload_expected_init_counts is None or reload_after_first is not None,
          "invalid expected INIT counts without an edited reload")
     physical = physical_snapshot is not None
+    if retained_composition_proof:
+        need(warp_only and validation and not physical and not source and not linear_rgb
+             and not reload_after_first and not observe_native_failure and offline_frame_wait_ms is None
+             and tuple(extent) == (1920, 1080) and frame_budget == 6 and record_stdout
+             and tuple(ticks) in {(0, 800), (800,), (800, 2400, 4000)},
+             "invalid fixed retained composition proof session")
     options = {}
     if physical:
         from film_local_device import reader_identity
@@ -275,6 +281,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         argv.append("--software-adapter-only")
     if observe_native_failure:
         argv.append("--observe-native-failure")
+    if retained_composition_proof:
+        argv.append("--observe-retained-geometry")
     if offline_frame_wait_ms is not None:
         argv.extend(("--offline-frame-wait-ms", str(offline_frame_wait_ms)))
     events, pending = [], queue.Queue()
@@ -367,6 +375,13 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             previous = receipt.setdefault("adapter", adapter)
             need(previous == adapter, "adapter changed between diagnostic/source sessions: "
                  f"expected {previous!r}, observed {adapter!r}")
+            if retained_composition_proof:
+                time_left()
+                send("retained-init")
+                init = event()
+                need(init.get("event") == "retained-init" and init.get("ok") is True,
+                     "retained composition INIT readback failed")
+                body["composition_init"] = init
             for index, tick in enumerate(ticks):
                 if index == 1 and reload_after_first is not None:
                     send("load " + str(edited_path.resolve()))
@@ -384,9 +399,12 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 time_left()
                 if journal is not None:
                     journal.submit(tick, os.fstat(errors.fileno()).st_size)
+                frame_started = time.monotonic() if retained_composition_proof else None
                 send(f"render {tick}")
                 receipt["frames_submitted"] += 1
                 check_rendered(event(), tick)
+                if frame_started is not None:
+                    body.setdefault("frame_readback_seconds", []).append(time.monotonic() - frame_started)
                 if journal is not None:
                     journal.acknowledge(tick)
                 capture_path = folder / f"tick_{tick}.rgba32f"
