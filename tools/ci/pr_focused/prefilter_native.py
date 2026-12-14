@@ -1,5 +1,6 @@
 """Disposable four-frame grouped pre-filter proof; remove before final qualification."""
 from argparse import ArgumentParser
+from collections import Counter
 from copy import deepcopy
 from functools import partial
 from hashlib import sha256
@@ -41,12 +42,16 @@ ARMS = ("off", "a", "b")
 EXTENT = (64, 48)
 RECT = (8, 0, 48, 48)
 LATE = (173, 211, 239)
+# The off-atlas zero-radius layers leave every texel at RGB 248. The two
+# emissive factors map that flat sample to integer RTV codes, away from ties.
+CAGE_RGB8 = (186, 31, 124)
+BOX_RGB8 = (31, 155, 62)
 VERSION = "1.8.2407.7"
 REPLAY_SECONDS, RETIRE_SECONDS = 510, 90
 SOURCE_HASHES = {
-    "off": "8e8ceb1e1cb753e9818f0d9eff6eca66637704c0e911f5138771e0746996583f",
-    "a": "354375371b78992f0567dae5bbef32ba1204fae1864aad7104ffbf731702b326",
-    "b": "a73c580438bdad52821b519d33836ad20d36b48a25c0f3d699a66dca657847ab",
+    "off": "8be8836670905d735d449a69cbdee124e7d30df27d9362527a0e5ec1d57f639e",
+    "a": "fe99264d17384bc34d407bd94051e2495cceb390c1cffb39c378be19f7303ed5",
+    "b": "bfb5bc3a77031691e191542061a8a19681417050e02002e77a3f2a988dc63f35",
 }
 
 
@@ -98,9 +103,13 @@ def reload_contract(a, b):
 
 def recovered_base(path, recipe):
     base = spatial.input_codes(path, RECT, LATE)
-    counts = {rgb: base.pixels.count(rgb) for rgb in set(base.pixels)}
-    need(counts.get((191, 32, 128), 0) > 0 and counts.get((32, 159, 64), 0) > 0 and len(counts) > 1,
+    counts = Counter(base.pixels)
+    need(counts[CAGE_RGB8] > 0 and counts[BOX_RGB8] > 0,
          "Off lacks the two distinct neutral geometry groups")
+    middle = base.width // 2
+    need(all(x % base.width < middle for x, rgb in enumerate(base.pixels) if rgb == CAGE_RGB8)
+         and all(x % base.width >= middle for x, rgb in enumerate(base.pixels) if rgb == BOX_RGB8),
+         "Off neutral groups cross their expected content halves")
     expected, _ = reference.render(base, recipe)
     expected = reference.values(expected, LATE)
     controls = {}
@@ -111,7 +120,7 @@ def recovered_base(path, recipe):
              "fixed Off cannot reject " + name + "; stop for design amendment")
         controls[name] = result
     return base, {"rgb8_sha256": reference.code_hash(base),
-                  "cage_pixels": counts[(191, 32, 128)], "box_pixels": counts[(32, 159, 64)],
+                  "cage_pixels": counts[CAGE_RGB8], "box_pixels": counts[BOX_RGB8],
                   "counterfactuals": controls}
 
 

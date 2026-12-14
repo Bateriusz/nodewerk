@@ -45,7 +45,7 @@ node light_b nw.light.point@2.0.0 frequency=frame residency=cpu
   param range 8
   param specular 0.0625 0.125 0.25
 node noise nw.texture.layered@2.0.0 frequency=initialization residency=logical
-  param recipe "{\"version\":2,\"width\":2,\"height\":2,\"base\":{\"type\":\"flat\",\"rgba8\":[255,255,255,255]},\"layers\":[{\"type\":\"glow_rect\",\"center\":[0,0],\"radius\":[0,0],\"half_size\":[0,0],\"rgba8\":[255,255,255,255],\"alpha\":0,\"power\":0}]}"
+  param recipe "{\"version\":2,\"width\":2,\"height\":2,\"base\":{\"type\":\"flat\",\"rgba8\":[248,248,248,255]},\"layers\":[{\"type\":\"glow_rect\",\"center\":[2,2],\"radius\":[0,0],\"half_size\":[0,0],\"rgba8\":[255,255,255,255],\"alpha\":0,\"power\":0}]}"
 node noise_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
   input texture noise.out
 node noise_mat nw.material.raster_pass@2.0.0 frequency=frame residency=cpu
@@ -81,7 +81,7 @@ node panel_subdivide nw.mesh.subdivide@1.0.0 frequency=initialization residency=
 node present nw.render.present@1.0.0 frequency=frame residency=gpu
   input image render.image
 node purple nw.texture.layered@1.0.0 frequency=initialization residency=logical
-  param recipe "{\"version\":1,\"width\":2,\"height\":2,\"base_rgba8\":[255,255,255,255],\"layers\":[{\"type\":\"glow_rect\",\"center\":[0,0],\"radius\":[0,0],\"half_size\":[0,0],\"rgba8\":[255,255,255,255],\"alpha\":0,\"power\":0}]}"
+  param recipe "{\"version\":1,\"width\":2,\"height\":2,\"base_rgba8\":[248,248,248,255],\"layers\":[{\"type\":\"glow_rect\",\"center\":[2,2],\"radius\":[0,0],\"half_size\":[0,0],\"rgba8\":[255,255,255,255],\"alpha\":0,\"power\":0}]}"
 node purple_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
   input texture purple.out
 node purple_mat nw.material.raster_pass@1.0.0 frequency=frame residency=cpu
