@@ -478,12 +478,49 @@ exclusion. Each remains visible to primary rays. The six lights and the
 previous 200 object definitions remain as authored.
 
 The roof and es06 drawable bounds miss the fourteen previously exposed
-below-slab rays. The four supports take eight of those rays. Six still
-reach the background. In the 385-ray full-room FHD CPU comparison, 58
-rays have a new, closer support as their first owner and 327 retain their
-prior owner and depth. At tick 540000, the center ray now reaches a support
-at 5.875 world-distance units instead of the north slab at 11.330. All
-941 eligible point-light checks at the former receiver positions retained
-their original first shadow owner. These observations describe the
-authored geometry and caster policy. The complete historical fixture,
-remaining reveals and appearance acceptance are still open.
+below-slab rays. In the four-support increment, eight of those rays
+reached the supports and six reached the background. In its full-room
+FHD CPU comparison, the supports became the first owner on 58 of 385
+rays. All 941 eligible point-light checks retained their prior shadow
+owner at the former receiver positions.
+
+### Complete terminal timber assembly
+
+The complete 36-piece drawable family follows
+`17006 → 17003 → 16997 → 16991 → {16980,16981}` and the rotated pair
+at 17098. It retains the four earlier supports and adds the 32 remaining
+members in source order. The three closed source boxes derive from Cubes
+15889, 15901 and 16952. The 15889 box carries the 15935 mode-2 shear
+`y′ = y + 1 − 0.5x` before the assembly placements. The stock graph
+factors the centered planar map into two Z rotations and a positive
+scale. Its containing intersection constrains the stock bounds. The
+constraint has no independent drawable instance. Deep companions use
+the source Z scale, and the mirrored placements retain the half-turn.
+[Scoped source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7699082981)
+
+The source assigns `mat.wood.00` to 20 members and `mat.wood.drrty01b0`
+to 16. The project uses the existing analytic `timber` material for
+all 36. They remain primary-visible and join the existing point-shadow
+exclusion under the source shadow policy. The 204 prior object rows,
+nine materials, six lights, camera and clock windows, other children,
+master cuts and score stay as authored. Ordinary and portable admission
+both report 377,502 work units and 51,180 scene-table bytes. The shared
+cap faces remain at Z ±9 after portable packing.
+
+The 385-ray FHD CPU comparison against the four-support increment
+retains 314 first owners and depths, adds six timber hits to former
+background rays and replaces 65 previous hits. Of those replacements,
+63 have a nominal nearer timber surface, one lies in a stock field
+epsilon around a timber edge, and one changes depth order within that
+epsilon. Four of the eight previous support witnesses retain their
+first owner. Nearer companion timber covers the other four. All 1,008
+eligible point-light checks from the preceding room and all 941 from
+the earlier slab room retain their shadow owner or miss at the sampled
+receivers. A caster-enabled counterfactual confirms the new geometry
+can block the tested light rays when included.
+
+The ordinary FHD master export includes all 13 cues and the same
+2,976,000-tick score. The three linked gallery windows share the
+qualified gallery program. The tapered 60-piece timber sibling, terminal
+luminaires and vault, adjacent es06 work, original UV and texture response,
+whole-scene appearance and native playback remain open.
