@@ -30,7 +30,7 @@ bool PackagePlayer::PrepareGroupedObservation() {
     if (!config_.headless || !config_.enable_validation ||
         !config_.allow_software_adapter || !config_.diagnostic_software_adapter_only ||
         config_.diagnostic_dispatch_cutoff != UINT32_MAX || config_.observe_retained_geometry ||
-        config_.width != 1920u || config_.height != 1080u || config_.grouped_package != package_sha256_) return false;
+        config_.width != 1920u || config_.height != 1080u || !grouped_authenticated_file_) return false;
     const bool linked = package_.audio_song.has_value();
     if (package_.flags != (1u | (linked ? package::kAudioExtensionFlag : 0u))) return false;
     const auto cues = std::count_if(package_.frame.begin(), package_.frame.end(),
@@ -157,6 +157,7 @@ def generate(repo: Path, directory: Path):
                    PUBLIC + "    const package::Package& package() const noexcept")
     text = replace(text, "    bool PrepareRetainedObservation();\n", """    bool PrepareRetainedObservation();
     bool PrepareGroupedObservation();
+    bool grouped_authenticated_file_ = false;
     std::vector<GroupedObservation> grouped_observations_;
 """)
     header.write_text(text, encoding="utf-8", newline="\n")
@@ -172,6 +173,24 @@ def generate(repo: Path, directory: Path):
 """)
     text = replace(text, "ExitCode PackagePlayer::readbackPresentedOutput(",
                    METHODS + "\nExitCode PackagePlayer::readbackPresentedOutput(")
+    # The stock model initializer clears its published digest, and the file
+    # initializer installs it only after successful model initialization.
+    # Bind the digest of the ordinary validated file load before either step.
+    file_anchor = "ExitCode PackagePlayer::initializeFromFile(const char* package_path) {"
+    if text.count(file_anchor) != 1:
+        raise ValueError("grouped INIT file initializer anchor changed")
+    prefix, _, file_initializer = text.partition(file_anchor)
+    file_initializer = replace(file_initializer, "    const ExitCode code = initialize(loaded.package);\n", r"""    if (!config_.grouped_package.empty()) {
+        if (loaded.package_sha256 != config_.grouped_package)
+            return Fail(ExitCode::PackageValidationFailed, "authoring", "grouped_observation_file_digest",
+                        "exact release NWP", "reviewed package digest", "different loaded file", "initialize",
+                        "grouped INIT package digest differs from the validated file");
+        grouped_authenticated_file_ = true;
+    }
+    const ExitCode code = initialize(loaded.package);
+    grouped_authenticated_file_ = false;
+""")
+    text = prefix + file_anchor + file_initializer
     cpp.write_text(text, encoding="utf-8", newline="\n")
 
     name = "nw_studio_preview_host.cpp"

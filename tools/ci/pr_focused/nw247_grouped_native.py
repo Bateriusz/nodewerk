@@ -201,7 +201,12 @@ def capture_session(reader, package, name, directory, observed, work, cleanup):
             proc.stdin.flush()
 
         try:
-            adapter = guard.adapter_identity(event(), sha, "ready")
+            ready = event()
+            if ready.get("event") == "init-failed":
+                code = ready.get("exit_code")
+                need(type(code) is int and code != 0, "malformed reader initialization failure")
+                raise ValueError(f"native reader initialization failed before WARP ready (exit={code})")
+            adapter = guard.adapter_identity(ready, sha, "ready")
             need(observed["adapter"] in (None, adapter), "WARP identity changed between sessions")
             observed["adapter"] = adapter
             send("grouped-init")
