@@ -541,8 +541,8 @@ Six members use source `mat.wood.00` and 30 use `mat.wood.drrty01b0`.
 All use the gallery's analytic `timber` surrogate and stay visible to
 primary rays. The source disables volume shadows for the whole lower body.
 Its 36 instance IDs join the existing point-shadow exclusion. Exact source
-UV and texture response, the 12 upper 16999 members and the 12 tapered
-16998 members remain open.
+UV and texture response remain open. The next section maps upper branch
+16999 and tapered branch 16998.
 
 The original gameplay viewport takes the eye from the player-driven
 GameCam. The new choreography adjusts the authored eye and target by the
@@ -561,3 +561,34 @@ incoming lenses differ and keep their original clipping distances. The
 eye-path clearance concerns the new lower body. Near-plane coverage uses
 finite camera samples. Continuous frustum clearance, gameplay collision
 and historical rendering require separate evidence.
+
+## Upper and tapered terminal timber
+
+The upper `16999 → 16993` and tapered `16998 → 16992 → 16982` branches
+are the two remaining siblings of the lower body under 17002. Each
+contributes six members to each placement at 17098. Their combined
+nominal bounds in gallery space are X [−31, −15], Y [11.75, 25.21875]
+and Z [−4.21875, 4.21875]. Each branch contributes four source
+`mat.wood.00` and eight `mat.wood.drrty01b0` members. All use the gallery's
+analytic timber material. [Approved source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7705548834)
+
+The upper branch reuses the three stock lower profiles. The bypassed
+16999 shadow operation leaves the upper 12 members eligible as point
+casters. The active 16998 operation disables volume shadows, represented
+by the existing point-shadow exclusion for all 12 tapered instances.
+Both families stay visible to primary rays. [Source shadow operation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L5015-L5024)
+
+The mode-2 operation 16982 scales Z by `1 − 0.875t` across pre-taper
+Y [−0.5, 6.8125]. The six resulting source faces of each member are
+planar, including the subdivided shear faces. The 16967 Z repeat comes
+before tapering and gives the two sides distinct profiles. Six editable
+stock recipes use a containing box and rotated finite box constraints
+whose side and back caps sit beyond that box. The second 17098 placement
+uses the original half-turn. The authored gallery maximum Y is 25.3125,
+including space for the stock packed bounds. [Source taper operation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4175-L4244)
+
+The current gallery and rebased wood-side eye paths and near rectangles
+stay below the new members. The original lights, inherited masks and
+visibility logic still require historical comparison. Remaining source
+work includes the terminal luminaires and vault, adjacent es06 geometry,
+original timber appearance and full playback.
