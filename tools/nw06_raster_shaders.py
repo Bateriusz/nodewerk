@@ -264,6 +264,10 @@ def vertex(scene, *, tracked_pass=False):
         toward = tuple(-x for x in scene.directional['direction'])
         directional_source = (f"    precise float3 directionalToward={v(toward)};\n"
                               "    float directionalLambert=max(0.0,dot(normal,directionalToward));\n")
+    for i, light in enumerate(scene.directional_pair):
+        toward = tuple(-x for x in light["direction"])
+        directional_source += (f"    precise float3 directionalToward{i}={v(toward)};\n"
+                               f"    precise float directionalLambert{i}=max(0.0,dot(normal,directionalToward{i}));\n")
     for i,pas in enumerate(scene.passes):
         coord="cameraNormal" if pas["coordinates"]=="camera_normal" else "view"
         shift = v(pas["uv_translation"])
@@ -279,6 +283,9 @@ def vertex(scene, *, tracked_pass=False):
         if scene.directional is not None:
             sun = scene.directional
             terms.append(f"{f(sun['amplitude'])}*({v(pas['ambient'])}*{v(sun['ambient'])}+directionalLambert*{v(pas['diffuse'])}*{v(sun['color'])})")
+        for slot, sun in enumerate(scene.directional_pair):
+            terms.append(f"{f(sun['amplitude'])}*({v(pas['ambient'])}*{v(sun['ambient'])}"
+                         f"+directionalLambert{slot}*{v(pas['diffuse'])}*{v(sun['color'])})")
         materials.append(f"outv.color{i}=saturate({'+'.join(terms)});")
     return _HEADER+"cbuffer RasterTime:register(b0){uint Tick;};\nBuffer<uint> Instance:register(t2);\n"+_INTERPOLANTS+clock_shader+"""struct RasterVertex{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;uint instance_id:SV_InstanceID;};
 float4 InstanceRow(uint row){uint i=row*4u;return asfloat(uint4(Instance[i],Instance[i+1u],Instance[i+2u],Instance[i+3u]));}

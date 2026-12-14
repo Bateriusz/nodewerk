@@ -44,6 +44,12 @@ Use [two-points.nwgraph](../fixtures/nw06/indexed-cage/two-points.nwgraph) to au
 
 The compiler specializes both vertex shaders and keeps the v5 RPT4 table, shared depth and draw schedule. Existing v5 scenes retain their original point and directional-light binding rules.
 
+## Two directional lights in grouped raster v8
+
+`nw.render.raster_passes@8.0.0` binds two distinct `nw.light.directional@3.0.0` sources in `light`, then `light_aux` order. Both are required. The authored direction points from the light toward the scene. The primary cage and auxiliary room use independent diffuse colors, ambient colors and gains for both lamps. Primary materials with camera-local specular also use each lamp's specular color. An opposite-facing normal suppresses that light's diffuse and specular contribution while its ambient contribution remains. Set a lamp's amplitude to zero to disable all of its terms.
+
+V8 retains the v6 indexed cage, generated room and optional recipe-v1 RGB filter. V7 keeps its two point lights and recipe-v2 filter. The ordinary compiler specializes the two vertex paths with the admitted directional values. The RPT4 tables, graphics roles, resources and commands retain their existing contract, and source replay binds the generated programs to those values.
+
 ## Neutral qualification
 
 The [portable tests](../tests/test_nw06_indexed_cage.py) exercise finite arithmetic, winding, separate fans and crease channels, ordinary source editing, the two readers, and program rejection controls. The dedicated [Windows focused selector](../tests/focused_windows_indexed_cage.py) uses the stock WARP reader for both direct scenes and linked re-entry. Its [recorded run](https://github.com/Bateriusz/nodewerk/actions/runs/49136365700/attempts/1) observed five Full HD frames, exact paired direct/linked images, a 131,072-byte upload ring and 29,680 changed cage pixels between shared and creased normals. The independent receiver authenticates the selected attempt and rebuilds the exact source payloads and shader programs. This scope covers the neutral Common renderer and package contract.

@@ -494,6 +494,96 @@ def two_point_document():
     return compiler.load_graph(ROOT / "fixtures/nw06/indexed-cage/two-points.nwgraph")
 
 
+def two_directional_document():
+    document = two_point_document()
+    document.nodes["render"].version = "8.0.0"
+    for node_id, direction in (("light", ["0", "0", "1"]), ("light_b", ["3", "0", "4"])):
+        point = document.nodes[node_id]
+        document.nodes[node_id] = replace(
+            point, operator_id="nw.light.directional", version="3.0.0",
+            params={"direction": direction, "color": point.params["diffuse"],
+                    **{name: point.params[name] for name in ("ambient", "specular", "amplitude")}},
+        )
+    return document
+
+
+def test_grouped_v8_two_directionals_keep_existing_program_shape(native_helper, tmp_path):
+    document = two_directional_document()
+    path = tmp_path / "directionals.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert compiler.validate_graph_document(document) == []
+    scene = raster.read(document)
+    first, second = scene.directional_pair
+    assert scene.light is scene.light_aux is scene.directional is None
+    assert first["direction"] == (0, 0, 1)
+    assert second["direction"] == pytest.approx((.6, 0, .8))
+    current = raster.lower_program(document)
+    legacy = raster.lower_program(two_point_document())
+    for field in ("resources", "parameters", "roots", "initialization", "frame_body"):
+        assert getattr(current, field) == getattr(legacy, field)
+    changed = [a.generated for a, b in zip(current.shaders, legacy.shaders, strict=True)
+               if a.generated.hlsl != b.generated.hlsl]
+    primary, room = (source.hlsl for source in changed if source.entry_point == "RasterVS")
+    assert len(changed) == 2
+    for hlsl in (primary, room):
+        assert hlsl.index(shaders.v(tuple(-v for v in first["direction"]))) < hlsl.index(
+            shaders.v(tuple(-v for v in second["direction"])))
+        assert "inRange" not in hlsl
+    assert primary.count("highlights+=") == 2 and primary.count("saturate(highlights)") == 1
+    assert room.count("outv.color0=saturate(") == 1
+    assert "directionalLambert0" in room and "directionalLambert1" in room
+
+    swapped = deepcopy(document)
+    ports = swapped.nodes["render"].inputs
+    ports["light"], ports["light_aux"] = ports["light_aux"], ports["light"]
+    assert raster.read(swapped).directional_pair == (second, first)
+
+    session = editor.GraphEditorSession.open(path)
+    original = session.semantic_digest
+    assert session.set_parameter("light_b", "amplitude", ["0"]).valid
+    reopened = editor.GraphEditorSession.open(session.save(tmp_path / "zero-b.nwgraph"))
+    assert reopened.semantic_digest != original
+    assert raster.read(reopened.document).directional_pair[1]["amplitude"] == 0
+    assert reopened.set_parameter("light_b", "amplitude", [".5"]).valid
+    assert reopened.semantic_digest == original
+
+
+def test_grouped_v8_rejects_misbound_lights_in_native_and_python(native_helper, tmp_path):
+    path = tmp_path / "invalid.nwgraph"
+    for mutation, reason in (
+        ("missing", "missing a connection"),
+        ("shared", "distinct directional producers"),
+        ("point", "requires a directional@3.0.0 producer"),
+        ("old-directional", "requires a directional@3.0.0 producer"),
+        ("third", "unowned light producer"),
+        ("old-renderer", "complementary point and directional classes"),
+    ):
+        document = two_directional_document()
+        render = document.nodes["render"]
+        if mutation == "missing":
+            del render.inputs["light_aux"]
+        elif mutation == "shared":
+            render.inputs["light_aux"] = render.inputs["light"]
+            del document.nodes["light_b"]
+        elif mutation == "point":
+            document.nodes["light_b"] = two_point_document().nodes["light_b"]
+        elif mutation == "old-directional":
+            document.nodes["light_b"].version = "2.0.0"
+            del document.nodes["light_b"].params["specular"]
+        elif mutation == "third":
+            document.nodes["light_c"] = replace(document.nodes["light_b"], node_id="light_c")
+        else:
+            render.version = "5.0.0"
+        with pytest.raises(ValueError):
+            raster.read(document)
+        path.write_text(compiler.emit_semantic_graph_text(document))
+        result = native(native_helper, "validate", path)
+        assert result.returncode == 1 and reason in result.stdout + result.stderr, (
+            mutation, result.stdout, result.stderr)
+
+
 def test_grouped_v6_binds_two_points_in_both_vertex_paths(native_helper, tmp_path):
     document = two_point_document()
     assert compiler.validate_graph_document(document) == []
