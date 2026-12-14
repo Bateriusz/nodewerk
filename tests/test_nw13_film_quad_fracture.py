@@ -354,7 +354,7 @@ def test_version_two_shadow_light_and_rank_ownership_are_independent():
     assert selected[:3]==pytest.approx([(a+c)*.5 for a,c in zip(all_shadow[:3],no_shadow[:3],strict=True)])
 
 
-def test_camera_optics_preserves_roll_black_aperture_and_role_ownership():
+def test_camera_optics_preserves_roll_black_aperture_and_role_ownership(tmp_path):
     from nw13_scene import camera_state
 
     doc=finite_document()
@@ -374,6 +374,45 @@ def test_camera_optics_preserves_roll_black_aperture_and_role_ownership():
     assert film.film_camera_optics.PRIMARY_MARKER in primary and film.film_camera_optics.PREPARE_MARKER not in primary
     assert film.film_camera_optics.PREPARE_MARKER in prepare and film.film_camera_optics.PRIMARY_MARKER not in prepare
     assert film.specialize_common_role(source,scene,"FilmRefit",dispatch.extent)==source
+    editable=tmp_path/"camera-optics.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(finite_document(fracture=False)),encoding="utf-8")
+    session=editor.GraphEditorSession.open(editable)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior=session.semantic_digest
+    initial=session.parameter("film","scene")[0]
+    for field in ("up","far","aspect"):
+        malformed=json.loads(initial)
+        shot=malformed["cameras"][0]["shots"][0]
+        if field=="up":
+            shot["up"]=[0,1e100,0]
+        else:
+            shot["projection"][field]=1e100
+        raw=json.dumps(malformed)
+        with pytest.raises(editor.EditorError,match="camera_optics: base camera controls exceed the finite binary32 domain"):
+            application.set_parameter("film","scene",[raw])
+        assert session.parameter("film","scene")[0]==initial
+        assert session.semantic_digest==prior and not session.undo_available
+        candidate=finite_document(fracture=False)
+        candidate.nodes["film"].params["scene"]=[raw]
+        with pytest.raises(ValueError,match="camera_optics: base camera controls exceed the finite binary32 domain"):
+            admit(candidate)
+    initial_production=session.parameter("film","production")[0]
+    def reject_edit(change,reason):
+        production=json.loads(initial_production)
+        change(production)
+        with pytest.raises(editor.EditorError,match=reason):
+            application.set_parameter("film","production",[json.dumps(production)])
+        assert session.parameter("film","production")[0]==initial_production
+        assert session.semantic_digest==prior and not session.undo_available
+    reject_edit(lambda p:p["camera_optics"].update(phase=[0,.9,2399]),"exact binary32 tick domain")
+    reject_edit(lambda p:p["point_shadow_casters"].update(lights=["absent"]),"lights ID does not exist")
+    reject_edit(lambda p:p["finite_receivers"]["objects"][0].update(uv_max=[3,0]),"collapsed binary32 UV0 interval")
+    valid=json.loads(initial_production)
+    valid["camera_optics"]["amplitude"]=[0,0,.0625]
+    result=application.set_parameter("film","production",[json.dumps(valid)])
+    assert result.valid and session.semantic_digest!=prior
+    assert editor.GraphEditorSession.open(session.save(tmp_path/"camera-edited.nwgraph")).semantic_digest==session.semantic_digest
+    assert session.undo().valid and session.semantic_digest==prior
     edit(doc,lambda p:p["camera_optics"].update(phase=[0,.9,2399]))
     with pytest.raises(ValueError,match="exact binary32 tick domain"):
         admit(doc)

@@ -1,6 +1,7 @@
 """Finite source-local camera optics on the ordinary prepared Common camera."""
 from dataclasses import dataclass, replace
 import math
+import struct
 
 from film_wire_numeric import fp32
 
@@ -79,35 +80,40 @@ def admit(settings, scene, dispatch, feedback, emitter, graph_settings):
         _fail("one fixed base shot must own the complete interval")
     shot = scene.shots[0]
     if (shot.start_tick != 0 or shot.end_tick != duration or shot.position_track is not None or
-            shot.target_track is not None or shot.transition != "cut" or shot.transition_ticks or
-            fp32(shot.aspect) != fp32(aspect[0]/aspect[1])):
-        _fail("base shot must be fixed, unblended and agree with the content aspect and phase interval")
+            shot.target_track is not None or shot.transition != "cut" or shot.transition_ticks):
+        _fail("base shot must be fixed, unblended and agree with the phase interval")
     optics = Optics(tuple(aspect),offset,span,duration,_triple(raw["amplitude"],-.125,.125),
                     _triple(raw["frequency"],0,160))
     optics.rectangle(*dispatch.extent)
-    _camera_domain(shot, settings["rendering"]["max_distance"])
+    _camera_domain(shot,settings["rendering"]["max_distance"],aspect[0]/aspect[1])
     return optics
 
 
-def _camera_domain(shot, reach):
+def _camera_domain(shot, reach, content_aspect):
     # The shake rotates both basis rows by one orthogonal matrix. It cannot
     # collapse their angle. Ensure the packed base basis and the reconstructed
     # eye+forward subtraction have enough range for that invariant in FP32.
     from nw13_scene import _cross
 
-    eye,target,up = (tuple(map(fp32,v)) for v in (shot.position,shot.target,shot.up))
-    forward = tuple(fp32(b-a) for a,b in zip(eye,target,strict=True))
+    try:
+        eye,target,up = (tuple(map(fp32,v)) for v in (shot.position,shot.target,shot.up))
+        forward = tuple(fp32(b-a) for a,b in zip(eye,target,strict=True))
+        fov,aspect,near,far,reach = map(fp32,(shot.fov_degrees,shot.aspect,shot.near,shot.far,reach))
+    except (OverflowError,struct.error):
+        _fail("base camera controls exceed the finite binary32 domain")
+    if aspect != fp32(content_aspect):
+        _fail("base shot aspect differs from the content aspect")
     length = math.hypot(*forward)
     packed_up = math.hypot(*up)
     quantization = max(1.0, *map(abs,eye), *map(abs,target)) * 2**-20
     if (not math.isfinite(length) or not math.isfinite(packed_up) or length <= 1024*quantization or
             packed_up < 2**-10 or math.hypot(*_cross(forward,up)) <= .5*length*packed_up):
         _fail("base basis cannot retain its transversality in binary32")
-    if not 0 < fp32(shot.near) < fp32(shot.far) <= fp32(reach) <= MAX_REACH:
+    if not 0 < near < far <= reach <= MAX_REACH:
         _fail("near and far must fit the certified finite primary segment")
-    tangent = math.tan(math.radians(fp32(shot.fov_degrees))*.5)
-    corner_length = math.hypot(1.,tangent,tangent*fp32(shot.aspect))
-    if not 0 < corner_length < 2**16 or fp32(shot.near)*corner_length*(1+2**-16) >= fp32(reach):
+    tangent = math.tan(math.radians(fov)*.5)
+    corner_length = math.hypot(1.,tangent,tangent*aspect)
+    if not 0 < corner_length < 2**16 or near*corner_length*(1+2**-16) >= reach:
         _fail("aperture corner rays cannot retain finite positive primary intervals")
 
 
