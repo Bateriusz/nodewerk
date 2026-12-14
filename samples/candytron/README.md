@@ -73,6 +73,12 @@ source map records the cage attribution and the half-scale world-coordinate
 conversion used to fit the established raster domain.
 [Start01 source mapping](SOURCE-MAP.md#start01-room-key-4-actor-and-three-cues)
 
+Clip 06 replaces the `start` corridor study with the animated look-at room
+and two independently moving carriers. The carriers share one editable
+72-placement bank, procedural mesh and material. Three ordered lights, the
+projected room pass, the RGB pre-add and the late multiply run through the
+existing raster and linked-film entry points. [Clip 06 source mapping](SOURCE-MAP.md#start-clip-06-room-and-repeated-carriers)
+
 The three neutral 96×96 software-rendered controls in
 [focused attempt 49289785392/1](https://github.com/Bateriusz/nodewerk/actions/runs/49289785392/attempts/1)
 completed and showed both directional lights on the actor and room mesh

@@ -182,7 +182,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -3218,7 +3218,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES}:
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -4025,7 +4025,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return

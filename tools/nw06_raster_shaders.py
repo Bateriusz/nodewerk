@@ -36,13 +36,13 @@ def seed(scene):
 """
 
 
-def subdivide(scene,level):
+def subdivide(scene,level, *, slots=(0, 1, 2)):
     stencils=scene.levels[level].stencils
     offsets=[0];terms=[]
     for row in stencils:
         terms.extend(row);offsets.append(len(terms))
-    return _HEADER+f"""RWBuffer<uint> Previous : register(u{level-1});
-RWBuffer<uint> Position : register(u{level});
+    return _HEADER+f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
+RWBuffer<uint> Position : register(u{slots[level]});
 """+array("uint","Offsets",(f"{n}u" for n in offsets))+array("uint2","Terms",(f"uint2({i}u,0x{bits(weight):08x}u)" for i,weight in terms))+_THREAD+f"""void RasterSubdivideCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={len(stencils)}u)return;
     precise float3 p=0;
@@ -56,22 +56,25 @@ RWBuffer<uint> Position : register(u{level});
 """
 
 
-def final_mesh(scene):
+def final_mesh(scene, *, position_slot=None, mapped_vertices=(), mapped_indices=(), zero_normals=False):
     level=scene.levels[-1];offsets=[0];pairs=[];indices=[]
     for row in level.normal_pairs():pairs.extend(row);offsets.append(len(pairs))
     for a,b,c,d in level.faces:indices.extend((a,b,c,a,c,d))
-    return _HEADER+f"""RWBuffer<uint> Position : register(u{scene.iterations});
-RWByteAddressBuffer Vertices : register(u3);
-RWBuffer<uint> Indices : register(u4);
-"""+array("uint","Offsets",(f"{x}u" for x in offsets))+array("uint2","Pairs",(u(p) for p in pairs))+array("uint","Fan",(f"{x}u" for x in indices))+f"""
-float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
-"""+_THREAD+f"""void RasterMeshCS(uint3 id:SV_DispatchThreadID){{
-    uint i=id.x;
-    if(i<{len(indices)}u)Indices[i]=Fan[i];
-    if(i>={len(level.positions)}u)return;
-    precise float3 p=LoadPosition(i),accum=0;
+    slot = scene.iterations if position_slot is None else position_slot
+    attributes = ""
+    corner = "i"
+    uv = "uint2(0,0)"
+    vertex_count = len(level.positions)
+    if mapped_vertices:
+        indices = mapped_indices
+        attributes = array("uint3", "Corner", (f"uint3({i}u,0x{bits(x):08x}u,0x{bits(y):08x}u)"
+                                             for i, x, y in mapped_vertices))
+        corner, uv = "Corner[i].x", "Corner[i].yz"
+        vertex_count = len(mapped_vertices)
+    normal_tables = array("uint","Offsets",(f"{x}u" for x in offsets))+array("uint2","Pairs",(u(p) for p in pairs))
+    normal_source = f"""    precise float3 p=LoadPosition({corner}),accum=0;
     bool valid=all(isfinite(p));
-    for(uint q=Offsets[i];q<Offsets[i+1u];++q){{
+    for(uint q=Offsets[{corner}];q<Offsets[{corner}+1u];++q){{
         uint2 pair=Pairs[q];precise float3 a=LoadPosition(pair.x)-p,b=LoadPosition(pair.y)-p;
         precise float aa=dot(a,a),bb=dot(b,b);
         if(all(isfinite(a))&&all(isfinite(b))&&isfinite(aa)&&isfinite(bb)&&aa>={f(2**-28)}&&bb>={f(2**-28)}){{
@@ -81,8 +84,21 @@ float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1
     }}
     precise float nn=dot(accum,accum);float3 normal=0;
     if(valid&&all(isfinite(accum))&&isfinite(nn)&&nn>={f(2**-16)})normal=accum*rsqrt(nn);
-    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
-    Vertices.Store2(i*32u+24u,uint2(0,0));
+"""
+    if zero_normals:
+        normal_tables = ""
+        normal_source = f"    precise float3 p=LoadPosition({corner});\n    float3 normal=0;\n"
+    return _HEADER+f"""RWBuffer<uint> Position : register(u{slot});
+RWByteAddressBuffer Vertices : register(u3);
+RWBuffer<uint> Indices : register(u4);
+"""+normal_tables+array("uint","Fan",(f"{x}u" for x in indices))+attributes+f"""
+float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
+"""+_THREAD+f"""void RasterMeshCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;
+    if(i<{len(indices)}u)Indices[i]=Fan[i];
+    if(i>={vertex_count}u)return;
+{normal_source}    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
+    Vertices.Store2(i*32u+24u,{uv});
 }}
 """
 

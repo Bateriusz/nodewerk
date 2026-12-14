@@ -13,7 +13,8 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `start003.nwgraph`, clips 03/09 | Source-selected room, fixed 4:3 camera, editable key-3 actor cage, Label 43/Spline 6 motion, two source point lamps, Spline 8 projected X and Spline 7 late color | Editable grouped raster v6 through the ordinary compiler. Original-driver image fidelity remains open |
 | `start01.nwgraph`, clips 04/07/10 | Source-selected room, fixed 4:3 view, editable key-4 actor cage, Label 44/Spline 3 rotation, two directional lamps, Spline 5 projected X and Spline 4 late color | Editable grouped raster v8 with three independent cue origins. Original-driver image fidelity remains open |
 | `start02.nwgraph`, clips 05/12 | Source-selected room, fixed 4:3 view, editable key-5 actor cage, Label 45/Spline 0 translation, two source point lamps, Spline 2 projected X, Spline 1 late color and the initial FXColor addition | Editable grouped raster v7 through the ordinary compiler. Original-driver image fidelity remains open |
-| Other nine clips and nine children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
+| `start.nwgraph`, clip 06 | Editable room and two independently translated copies of the shared 72-placement carrier bank, three ordered lights, look-at camera, RGB pre-add and the Spline 17 late layer | Grouped raster v9 uses the ordinary package and link path. Original-driver appearance remains open |
+| Other eight clips and eight children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
 | `neutral-clock.song.json` | Independently authored marker score, endpoint 4,712,621 | Transport aid, not the original soundtrack |
 
 The complete original demo is not implemented. Existing timing coverage is not
@@ -388,3 +389,36 @@ tested-source scope, including the owner's prior visual rejection. Current
 native/export qualification, full image, physical playback and audiovisual
 acceptance retain their separate obligations. Full-production acceptance
 and #113 remain open.
+
+## Start clip 06 room and repeated carriers
+
+`start.nwgraph` serves master `[1570874,1843596)`, local `[0,272722)` and
+source beats `[72,84.5)`. The camera tracks a fixed target against world +Y
+while Spline 16 moves the eye. Spline 15 moves the room. Splines 18 and 19
+move the two `daten` branches independently. They share the procedural
+carrier mesh, GlowRect texture and immutable 72-placement bank. The five
+nested source repeat counts are 3, 2, 2, 3 and 2. Each owner keeps a separate
+outer SRT, position track and indirect argument buffer. [Initializer and
+ordered effects](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3056-L3113) · [Callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4216-L4226)
+
+The carrier uses its original 10-quad cube and unlit smooth blend. Its mesh
+starts with zero normals and neither the zero-count subdivision nor the
+transform creates normals. The material's camera-normal texture transform
+maps that value to the center of the GlowRect. The room starts with 16 quads
+and subdivides three times to 1,024 quads. It preserves signed pre-scale,
+winding, separated cube-face UV charts and whole-fan sine-weighted normals.
+The room draws its lit glow base and additive camera-position-projected
+`030` pass in order. The glyph uses the established editable contours. [Carrier](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1378-L1408) · [Room](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1877-L1892) · [Room materials](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1454-L1488)
+
+Positions, point ranges and lens planes use a uniform quarter-unit scale.
+The camera-position UV scale compensates for that change. The two point
+rows and one directional row preserve authored order and independent RGB
+channels. Four packed binary32 cubics round their offsets to nearest-even
+Q18 in quarter units before adding callback bases. The phase derives from
+the absolute sample clock and the half-open cue. The same clock evaluates
+Spline 17 into 393 editable RGB8 step keys after the spatial chain. The
+RGB8 chain adds `(11,0,0)` first, applies five ordered four-tap passes,
+subtracts `(200,101,159)`, and adds the gained result to centered 4:3 content
+before the late multiply. The four callback curves and late-color conversion
+model original fixed-point operation order. Historical x87 rounding, Arial
+glyph shape, legacy rendering and original playback remain separate comparisons.
