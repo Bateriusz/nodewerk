@@ -30,8 +30,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[3]
 SELF = Path(__file__).resolve()
 REFERENCE = SELF.with_name("theta_stageb_native_reference.json")
-REFERENCE_SHA = "ca97033bea3daf8ca745e55e44e9c22c28111ee7513ebb2cbf81b99e00be1572"
-ENGINE = "d58bcd9b9afda29d863fc2ae2c264c5e480ac63d"
+REFERENCE_SHA = "920753387fb047187518932abc813a0591164ecf463fedbf4e96ea1a900da482"
+ENGINE = "32005fd0a2733af8229838a09abfb29aeab0b1dd"
 SELECTOR = "tests/pr_focused/focused_theta_stageb_shell.py::test_ordered_shell_native"
 PATHS = (SELECTOR.split("::")[0], SELF.relative_to(ROOT).as_posix(), REFERENCE.relative_to(ROOT).as_posix())
 ROLE = "theta-stageb-shell-native-r1"
