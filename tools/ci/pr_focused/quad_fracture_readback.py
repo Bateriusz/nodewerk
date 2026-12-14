@@ -18,6 +18,7 @@ RAY = 2**-18
 PROJECTED_INTERVAL = 2**-15
 PAD = 2**-7
 MAP_PAD = (884, 896)
+PREPARED_PIXEL_BEGIN = 2624
 PRIMARY_PIXEL = (21, 18)
 SHADOW_PIXELS = {0: (30, 38), 2399: (34, 38)}
 COLOR_PIXELS = (PRIMARY_PIXEL, (20, 38), (30, 38), (34, 38))
@@ -132,7 +133,7 @@ def halves_to_bytes(values, begin, end):
 
 
 def packet(values):
-    prepared = halves_to_bytes(values, 2624, 3032)
+    prepared = halves_to_bytes(values, PREPARED_PIXEL_BEGIN, 3032)
     raw = halves_to_bytes(values, 3032, 3072)
     words = unpack("<60I", raw)
     floats = unpack("<60f", raw)
@@ -279,9 +280,12 @@ def ordinary_pixels(path, reference):
 def compare_frame(original_path, tap_path, scene_bytes, reference, tick, fallback):
     original,ova = ordinary_pixels(original_path,reference)
     tapped,tva = pixels(tap_path)
+    color_indices = {x+EXTENT[0]*y for x,y in COLOR_PIXELS}
+    need(all(value == (0,0,0,1) for i,value in enumerate(tva[:PREPARED_PIXEL_BEGIN]) if i not in color_indices),
+         "unobserved tap pixels must be opaque black")
     for x,y in COLOR_PIXELS:
         i = x+EXTENT[0]*y
-        close(tva[i][:3],ova[i][:3],COLOR,"untapped output RGB")
+        close(tva[i][:3],ova[i][:3],COLOR,"observed ordinary RGB")
     prepared,words,floats = packet(tva)
     ranks,errors = check_prepared(prepared,scene_bytes,reference,tick)
     facts = check_packet(words,floats,ranks,reference,tick,fallback)

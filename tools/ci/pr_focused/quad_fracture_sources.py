@@ -41,6 +41,13 @@ PIN = "1.8.2407.7"
 ENTRIES = ("CSMain", "FilmPrepare", "FilmRefit")
 NFS = b"NFS1"
 TAP_MARK = "    int2 local=int2(pixel.xy)-corner;"
+TILE_SAMPLE = """        if (all(pixelCoord>=0) && pixelCoord.x<FRAME_WIDTH && pixelCoord.y<FRAME_HEIGHT)
+            value=scenePixel(pixelCoord,cam,t,stateBase,FILM_OBJECT_ARG depth);
+"""
+SPARSE_DEFINES = {
+    "FRAME_WIDTH": "64", "FRAME_HEIGHT": "48", "FILM_CAPTURE_DEPTH": "0", "BLOOM_RADIUS": "0",
+    "BLOOM_GAIN": "0.0", "TONEMAP_ENABLED": "0", "RAY_SAMPLES": "1", "REFLECTIONS": "0", "LIGHT_COUNT": "1u",
+}
 PRIMARY_MARK = """    float3 forward=normalize(cam.target-cam.eye), right=normalize(cross(forward,cam.up));
     float3 up=normalize(cross(right,forward));
     float2 q=(uv*2-1)*tan(radians(cam.lens.x)*0.5)*float2(cam.lens.y,-1);
@@ -148,11 +155,18 @@ def direct_lower(path):
 
 def tap_source(sample):
     source = sample.hlsl
-    for landmark in (TAP_MARK, PRIMARY_MARK, SHADOW_MARK, "float2 uv=(float2(pixel)+jitter)/float2(FRAME_WIDTH,FRAME_HEIGHT);",
-                     "RAY_SAMPLES==1 ? float2(.5,.5)"):
+    for landmark in (TAP_MARK, TILE_SAMPLE, PRIMARY_MARK, SHADOW_MARK,
+                     "float2 uv=(float2(pixel)+jitter)/float2(FRAME_WIDTH,FRAME_HEIGHT);",
+                     "RAY_SAMPLES==1 ? float2(.5,.5)",
+                     "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}"):
         need(source.count(landmark) == 1, "observer source landmark differs: " + landmark)
+    lines = source.splitlines()
+    need(all(lines.count(f"#define {name} {value}") == 1 for name, value in SPARSE_DEFINES.items()),
+         "sparse observer requires the frozen extent, single sample and light, and disabled image effects")
     need("cam.lens.z/projection,cam.lens.w/projection,0xffffffffu,stateBase,false,hit)" in source,
          "observer near and far convention differs")
+    # Retain tile initialization and every group barrier. The tap shades only the four observed RGB sites.
+    source = source.replace(TILE_SAMPLE, "")
     return replace(sample, hlsl=source.replace(TAP_MARK, TAP.read_text(encoding="utf-8") + TAP_MARK))
 
 
