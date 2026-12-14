@@ -170,7 +170,7 @@ def _fracture_wire_cases(tmp_path):
     import film_quad_fracture as quad
     import film_scene_table as table
     import nw08_editor as editor
-    from test_film_quad_fracture import FIXTURE, admit, collapse_fracture_leaf
+    from test_nw13_film_quad_fracture import FIXTURE, admit, collapse_fracture_leaf
 
     child=compiler.load_graph(FIXTURE)
     film=child.nodes["film"]
