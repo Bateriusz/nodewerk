@@ -21,7 +21,7 @@ There are no imported visual or audio assets.
 | 1632000–1840000 | Turn back and cross 17138 from sc.es05 into sc.es06 | end-gallery.nwgraph |
 | 1840000–2048000 | The last bowed stair flight in sc.es06 | end-gallery.nwgraph |
 | 2048000–2256000 | Cross translated 17133 and reveal the wider sc.es07 roof | end-gallery.nwgraph |
-| 2256000–2484000 | Orient toward source side threshold 14790, lift and enter | wood-side.nwgraph |
+| 2256000–2484000 | Pass beneath the shared timber, then rise through the side opening | wood-side.nwgraph |
 | 2484000–2708000 | Pass the fixed frame of the separate sc.en03i placement | wood-side.nwgraph |
 | 2708000–2976000 | Circle the Endlight chamber's basin and stationary grate | wood-side.nwgraph |
 
@@ -37,10 +37,13 @@ unchanged; the final coda score starts at 2256000 and ends at 2976000.
 The last three windows begin by transforming the end-gallery terminal
 eye, target and forward vector into the assembled sibling frame. The
 gallery-to-side cut remains at 2256000. The incoming point sits below the
-source 14790 visibility bounds and the camera rises before the stock
-opening. The original viewport follows the player's GameCam. The preview
-controls, hard cut and editorial pose match belong to this film. Original
-collision, continuous visibility and interactive motion remain open.
+source 14790 visibility bounds. The side child carries the gallery's terminal
+timber and two masonry slabs through the same coordinate chart. Its first
+camera travels beneath that structure, rises near the opening and rejoins the
+existing exit pose. Four nearby authored step and edge positions follow the
+revised path. The original viewport follows the player's GameCam. The camera
+rail, hard cut and pose match belong to this film. Original collision,
+continuous source visibility and interactive motion remain open.
 
 The score is compiled from editable procedural note/instrument controls,
 not a reconstruction of the original music or use of source recordings.

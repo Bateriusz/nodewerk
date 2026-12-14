@@ -57,10 +57,10 @@ The original product Hermite camera, content aspect 2:1, two lights and grade
 remain unchanged. The twelve cubemap shadow faces draw the combined fragment
 range; the four camera phases each draw both owned receiver ranges.
 
-The retained child occupies the unchanged terminal interval
+The retained child keeps its existing interval
 **[5,170,713, 5,875,810)** and lasts **705,097 ticks**. All sixteen earlier child
 files, cue times and the silent score's bytes and endpoint remain unchanged by
-the clothing addition. The material edit changes only the terminal child. The master stays byte-identical.
+the clothing addition. That material edit changed only the retained child and preserved the master bytes.
 The source-selected `retained_level0` output view remains restricted to 512×512;
 selecting image 0 or 1 still executes the same producer and receiver package.
 See the [editable retained operator contract](../../docs/nw06-retained-images.md).
@@ -1071,7 +1071,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout with base lens, intact translating wordmark and 1,280 tapered pieces with seeded motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, all four ordered radial wall/stair assemblies and 640 tapered ground fragments. Other branches, original materials, post effects and matched captures remain open. |
-| [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the terminal child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
+| [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the retained child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1216) | Bridge-under slab, four street charts, ordered deck breakup and optical shake. The remaining bridge geometry, original materials, train and effects are open. |
 | [1216,1248) | Tumble, Hund return and the other active source groups. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
