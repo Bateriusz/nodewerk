@@ -561,7 +561,7 @@ def specialize(source, scene):
     if not scene.film_solid_surfaces:
         return source
     rounded = _rounded_layers(scene)
-    selected = relief.bindings(scene)
+    selected = relief.layout_groups(scene)
     if rounded:
         # Reserve the entire staged HLSL before expanding either rounded
         # array. The two expansions share the scene's static layout.
@@ -570,7 +570,7 @@ def specialize(source, scene):
         small = _specialize_source(source, scene, _postlight_shader(scene, expand_arrays=False),
                                    relief.shader_source(selected, expand_arrays=False))
         needed = (len(small.encode("ascii")) + sum(rounded_rect_source_bytes(r) for r in rounded) +
-                  sum(relief.array_bytes(course) for _, course, _ in selected))
+                  sum(map(relief.array_bytes, selected)))
         require("solid-surface complete shader source bytes", needed, MAX_BLOB_BYTES,
                 "reuse material recipes or split the film scene")
         result = _specialize_source(source, scene, _postlight_shader(scene),
@@ -632,12 +632,12 @@ def admit_work(scene, rendering, report, policy):
     if rounded:
         cost += shape_work*rendering["samples"]
         code_bytes += sum(rounded_rect_source_bytes(r) for r in rounded)
-    selected = relief.bindings(scene)
+    selected = relief.layout_groups(scene)
     if selected:
-        relief_work = max(384 + 256*r.rows*r.columns + 16*r.rows for _,r,_ in selected) + 8*len(scene.lights)
+        relief_work = max(map(relief.group_work, selected)) + 8*len(scene.lights)
         cost += relief_work * rendering["samples"]
         code_bytes += len(relief.shader_source(selected,expand_arrays=False).encode("ascii")) + 1
-        code_bytes += sum(relief.array_bytes(r) for _,r,_ in selected)
+        code_bytes += sum(map(relief.array_bytes, selected))
     from film_resources import require
     from nwp_package import MAX_BLOB_BYTES
     require("solid-surface generated shader source bytes",code_bytes,MAX_BLOB_BYTES,

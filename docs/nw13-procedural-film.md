@@ -687,11 +687,26 @@ diffuse and specular shading. The geometric hit, depth and shadow query
 continue to use the original ray and geometric normal. This follows the
 same stateless, world-static Common scope as postlight v3.
 
-One live branch reserves `384+256*rows*columns+16*rows` work units plus
-eight per point light and shaded sample. The compiler bounds the complete
-shader and the footprint and normal arithmetic before export. The reported
-same-input normal bound is independent of hit agreement between CPU and
-Common. The opt-in change adds no player package sections or resources.
+Live materials with identical rows, columns and canonical row and column
+steps share one relief routine. Each slot retains its own axis and phase
+rows and profile bits. The selected object supplies its own inverse.
+Each group reserves `384+256*rows*columns+16*rows` work units. For a group
+of `k>1` live slots, add `64+4*k` within that group's charge. This covers
+the second slot lookup, selected constants, argument copies and a linear
+selector. Charge the largest group plus eight per point light per shaded
+sample. The compiler bounds the entire shader before expanding the arrays.
+The opt-in change adds no player package sections or resources.
+
+Each `solid_surface_relief_bounds` row labels `normal_chord_upper` with
+`normal_chord_scope` of `same-input-resolved-pixel-bases-positive-depth`.
+It compares unit shading directions for the same consumed hit, geometric
+normal, ray, eye, forward vector, resolved one-pixel vectors, inverse and
+canonical recipe when both eye-depth decisions are positive. Exact-copy
+paths preserve the geometric normal bits separately. This bound does not
+establish CPU and Common hit agreement. For a comparison starting from lens
+inputs, include the error in resolving the pixel vectors. For a positive
+depth witness, establish positive separation of the ordered eye-depth dot
+including rounding, or enclose both copy and live outcomes if uncertain.
 
 ## Point-light shadow participation
 

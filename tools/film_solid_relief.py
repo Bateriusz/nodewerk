@@ -127,24 +127,57 @@ _CELL = """        {
 _ROW = "    { const float2 rowOffset=%s;\n"
 
 
-def array_bytes(course):
+def layout_groups(scene):
+    """Canonical steps determine all offsets. Group before enumerating any."""
+    groups = {}
+    for slot, material in enumerate(scene.materials):
+        recipe = scene.film_solid_surfaces.get(material)
+        if recipe is None or recipe.relief is None or not recipe.relief.height:
+            continue
+        course = recipe.postlight.course
+        key = course.rows, course.columns, course.row_step, course.column_step
+        groups.setdefault(key, []).append((slot, course, recipe.relief))
+    return tuple(tuple(group) for group in groups.values())
+
+
+def group_work(group):
+    _, course, _ = group[0]
+    # One additional immutable slot lookup (8), 15 literal copies (30),
+    # two axis rows (8), four pairs of pairs (16), exits (2), and a
+    # worst-case linear selector (two operands, comparison and transfer).
+    selector = 64 + 4*len(group) if len(group) > 1 else 0
+    return 384 + 256*course.rows*course.columns + 16*course.rows + selector
+
+
+def _cell_args(group):
     from film_solid_surface import _literal
+    if len(group) > 1:
+        return "flatHalf", "inverseEdge"
+    _, _, profile = group[0]
+    return _literal(profile.flat_half), _literal(profile.inverse_edge)
+
+
+def array_bytes(group):
+    from film_solid_surface import _literal
+    _, course, _ = group[0]
     pair = _literal((0., 0.))
     return course.rows * (len(_ROW % pair) + len("    }\n") +
-                          course.columns * len(_CELL % (pair, pair, pair)))
+                          course.columns * len(_CELL % (pair, *_cell_args(group))))
 
 
-def _gradient_shader(index, course, profile, expand_arrays):
+def _gradient_shader(group, expand_arrays):
     from film_solid_surface import _literal
-    source = [f"float2 solidReliefGradient{index}(float2 p) {{\n",
+    index, course, _ = group[0]
+    extra = ",float2 flatHalf,float2 inverseEdge" if len(group) > 1 else ""
+    source = [f"float2 solidReliefGradient{index}(float2 p{extra}) {{\n",
               "    precise float2 wrapped=solidReliefWrap(p);\n",
               "    precise float2 gradient=0;\n"]
     if expand_arrays:
+        args = _cell_args(group)
         for row in course.row_offsets:
             source.append(_ROW % _literal(row))
             for column in course.column_offsets:
-                source.append(_CELL % (_literal(column), _literal(profile.flat_half),
-                                       _literal(profile.inverse_edge)))
+                source.append(_CELL % (_literal(column), *args))
             source.append("    }\n")
     source.append("    return gradient;\n}\n")
     return "".join(source)
@@ -158,17 +191,44 @@ _PARAMS = ("px", "py", "pz", "gx", "gy", "gz", "rx", "ry", "rz",
 _ARGV = ("hit.position", "hit.normal", "ray", "cam.eye", "forward", "right", "up")
 
 
-def _shader(index, course, profile):
+def _selector(group):
+    from film_solid_surface import _literal
+    lines = ["    float4 rowU,rowV;",
+             "    float2 flatHalf,inverseEdge,phaseOffset;",
+             "    float reliefHeight;",
+             "    switch(word(sceneObject(objectId)+8u)){"]
+    for slot, course, profile in group:
+        u, v = (_literal((*axis, phase)) for axis, phase in zip(course.axes, course.phase, strict=True))
+        lines.extend((f"    case {slot}u:",
+                      f"        rowU={u};rowV={v};",
+                      f"        flatHalf={_literal(profile.flat_half)};inverseEdge={_literal(profile.inverse_edge)};",
+                      f"        phaseOffset={_literal(profile.phase_offset)};reliefHeight={_literal(profile.height)};",
+                      "        break;"))
+    return "\n".join((*lines, "    default:return;", "    }", ""))
+
+
+def _shader(group):
     from film_solid_surface import Field, _coords, _literal
+    index, course, profile = group[0]
     params = ",".join("uint " + name for name in _PARAMS)
-    u, v = map(_literal, course.axes)
+    if len(group) > 1:
+        selector = _selector(group)
+        u, v = "rowU.xyz", "rowV.xyz"
+        coords = "float2(solidAffine(rowU,local),solidAffine(rowV,local))"
+        edge, offset, height = "inverseEdge", "phaseOffset", "reliefHeight"
+        extra = ",flatHalf,inverseEdge"
+    else:
+        selector = extra = ""
+        u, v = map(_literal, course.axes)
+        coords = _coords(Field(course.axes, course.phase), "local")
+        edge, offset, height = map(_literal, (profile.inverse_edge, profile.phase_offset, profile.height))
     gradient = f"solidReliefGradient{index}"
     return f"""
 [noinline] void solidReliefNormal{index}(uint stateBase,uint objectId,{params},
                                         out float nx,out float ny,out float nz) {{
     float3 geometric=asfloat(uint3(gx,gy,gz));
     nx=geometric.x;ny=geometric.y;nz=geometric.z;
-    float size=max(abs(geometric.x),max(abs(geometric.y),abs(geometric.z)));
+{selector}    float size=max(abs(geometric.x),max(abs(geometric.y),abs(geometric.z)));
     if(!all(isfinite(geometric)) || size<.25 || size>1.25)return;
     float3 p=asfloat(uint3(px,py,pz));
     float3 eye=asfloat(uint3(ex,ey,ez));
@@ -201,21 +261,21 @@ def _shader(index, course, profile):
     precise float2 jy=solidReliefDifferential(by,ray,n,signedIncidence,depth,u,v);
     if(!all(isfinite(jx)) || !all(isfinite(jy)))return;
     precise float2 span=abs(jx)+abs(jy);
-    precise float2 widths=span*{_literal(profile.inverse_edge)};
+    precise float2 widths=span*{edge};
     precise float risk=max(widths.x,widths.y);
     if(!isfinite(risk) || risk>=1)return;
     precise float grazing=saturate(256*incidence-1);
     precise float window=saturate(2-2*risk);
     precise float fade=grazing*window;
     precise float3 local=float3(solidAffine(inverse[0],p),solidAffine(inverse[1],p),solidAffine(inverse[2],p));
-    precise float2 uv={_coords(Field(course.axes,course.phase),'local')};
-    precise float2 phase=solidReliefWrap(uv)+{_literal(profile.phase_offset)};
+    precise float2 uv={coords};
+    precise float2 phase=solidReliefWrap(uv)+{offset};
     precise float2 dx=jx*0.25;
     precise float2 dy=jy*0.25;
-    precise float2 tap0={gradient}(phase+(-dx-dy));
-    precise float2 tap1={gradient}(phase+(-dx+dy));
-    precise float2 tap2={gradient}(phase+(dx-dy));
-    precise float2 tap3={gradient}(phase+(dx+dy));
+    precise float2 tap0={gradient}(phase+(-dx-dy){extra});
+    precise float2 tap1={gradient}(phase+(-dx+dy){extra});
+    precise float2 tap2={gradient}(phase+(dx-dy){extra});
+    precise float2 tap3={gradient}(phase+(dx+dy){extra});
     precise float2 both=tap0+tap1;
     precise float2 three=both+tap2;
     precise float2 four=three+tap3;
@@ -225,7 +285,7 @@ def _shader(index, course, profile):
     precise float3 gu=filtered.x*u;
     precise float3 gv=filtered.y*v;
     precise float3 sum=gu+gv;
-    precise float3 g=sum*{_literal(profile.height)};
+    precise float3 g=sum*{height};
     precise float along=solidBumpDot(n,g);
     precise float3 parallel=n*along;
     precise float3 tangent=g-parallel;
@@ -236,26 +296,22 @@ def _shader(index, course, profile):
 """
 
 
-def bindings(scene):
-    return [(slot, recipe.postlight.course, recipe.relief)
-            for slot, material in enumerate(scene.materials)
-            if (recipe := scene.film_solid_surfaces.get(material)) is not None
-            and recipe.relief is not None and recipe.relief.height]
-
-
-def shader_source(selected, *, expand_arrays):
-    if not selected:
+def shader_source(groups, *, expand_arrays):
+    if not groups:
         return ""
     snippets = [_HLSL]
-    for slot, course, profile in selected:
-        snippets.extend((_gradient_shader(slot, course, profile, expand_arrays), _shader(slot, course, profile)))
     args = ",".join([*(f"asuint({name}.{axis})" for name in _ARGV for axis in "xyz"),
                      "asuint(cam.lens.x)", "asuint(cam.lens.y)"])
-    cases = "\n".join(f"    case {slot}u:solidReliefNormal{slot}(stateBase,hit.objectId,{args},"
-                      "normal.x,normal.y,normal.z);return true;" for slot, _, _ in selected)
+    cases = []
+    for group in groups:
+        snippets.extend((_gradient_shader(group, expand_arrays), _shader(group)))
+        index = group[0][0]
+        labels = "\n".join(f"    case {slot}u:" for slot, _, _ in group)
+        cases.append(f"{labels}solidReliefNormal{index}(stateBase,hit.objectId,{args},"
+                     "normal.x,normal.y,normal.z);return true;")
     snippets.append("bool solidRelief(Hit hit,float3 ray,uint stateBase,Camera cam,float3 forward,"
                     "float3 right,float3 up,inout float3 normal){\n"
-                    "    switch(word(sceneObject(hit.objectId)+8u)){\n" + cases + "\n"
+                    "    switch(word(sceneObject(hit.objectId)+8u)){\n" + "\n".join(cases) + "\n"
                     "    default:return false;\n    }\n}")
     return "\n".join(snippets)
 

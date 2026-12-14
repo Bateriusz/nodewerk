@@ -4,6 +4,7 @@ from fractions import Fraction as Q
 import copy
 import math
 from pathlib import Path
+import re
 import struct
 
 import pytest
@@ -119,6 +120,8 @@ def test_relief_actual_graph_role_and_ordinary_renderer_keep_legacy_and_peers(tm
     assert baseline==disabled and active[1]==baseline[1] and active[0]!=baseline[0]
     report = film.admit_film(after,after.nodes["film"])[2]
     assert report["solid_surface_relief_work_per_hit"]==672
+    assert {row["normal_chord_scope"] for row in report["solid_surface_relief_bounds"]} == {
+        "same-input-resolved-pixel-bases-positive-depth"}
     assert all(row["normalized_length_upper"]<257/256 for row in report["solid_surface_relief_bounds"])
     shader = film.emit(after,after.nodes["film"],entry_point="CSMain")
     assert relief.MARKER in shader and "if (reliefSelected && cosine<=0)" in shader
@@ -145,6 +148,100 @@ def test_relief_actual_graph_role_and_ordinary_renderer_keep_legacy_and_peers(tm
     shaders[slot]=replace(shaders[slot],hlsl=shaders[slot].hlsl.replace(relief.MARKER,surface.ROUNDED_RECT_MARKER))
     with pytest.raises(ValueError,match="wrong feature markers"):
         resolve(lower[3],shaders,cues,known_markers=known_material_markers())
+
+
+def _shared_layout(tmp_path):
+    template, scene, _, settings, _ = _documents(tmp_path)
+    rows = settings["solid_surface"]["materials"]
+    for i, name in enumerate(("zero", "reverse", "vertical", "horizontal"), start=3):
+        scene["materials"].append(dict(scene["materials"][-1], id=name))
+        scene["objects"].append(dict(id=name, geometry="panel", material=name,
+                                     transform=dict(position=[i, 1, 0])))
+        rows[name] = copy.deepcopy(rows["layered"])
+    rows["zero"]["rounded_relief"]["height"] = 0
+    rows["reverse"]["rounded_relief"].update(
+        height=-.375, flat_half=[.0625,.03125], inverse_edge=[7,8], phase_offset=[.125,-.125])
+    rows["reverse"]["postlight"]["course"].update(
+        axes=[[.5,.25,0],[-.125,1,0]], phase=[-.375,.625])
+    rows["vertical"]["postlight"]["course"]["row_step"] = [0,.5]
+    rows["horizontal"]["postlight"]["course"]["column_step"] = [.25,0]
+    scene["objects"].append(dict(id="second", geometry="panel", material="reverse",
+                                 transform=dict(position=[1, 1, 0], scale=[2,1,1])))
+    return template, scene, settings
+
+
+def test_shared_layout_exact_slot_bits_and_independent_object_inverse(tmp_path):
+    template, scene, settings = _shared_layout(tmp_path)
+    doc = child(tmp_path, "shared", template, scene, settings)
+    root = doc.nodes["film"]
+    (_,_,_,model,_,_),_,report = film.admit_film(doc, root)
+    assert model.film_portable_transforms["second"] != model.film_portable_transforms["reverse"]
+    assert report["solid_surface_relief_work_per_hit"] == 672 + 72
+    hlsl = film.emit(doc, root, entry_point="CSMain")
+    assert re.findall(r"\[noinline\] void solidReliefNormal(\d+)\(", hlsl) == ["2","5","6"]
+    dispatch = hlsl.split("bool solidRelief(Hit ",1)[1].split("default:return false;",1)[0]
+    assert re.findall(r"case (\d+)u:",dispatch) == ["2","4","5","6"]
+    assert "case 2u:\n    case 4u:solidReliefNormal2(" in dispatch
+    assert dispatch.count("normal.x,normal.y,normal.z);return true;") == 3
+    body = hlsl.split("[noinline] void solidReliefNormal2(",1)[1].split("\n}\n",1)[0]
+    assert body.split(") {",1)[0].count("uint ") == 25
+    assert "readPreparedFrame(stateBase,objectId).inverse" in body
+    assert body.index("nx=geometric.x;ny=geometric.y;nz=geometric.z;") < body.index("switch(")
+    labels = re.findall(r"case (\d+)u:(.*?)break;",body,re.S)
+    assert [slot for slot,_ in labels] == ["2","4"]
+    for slot, block in labels:
+        row = settings["solid_surface"]["materials"][scene["materials"][int(slot)]["id"]]
+        course, profile = row["postlight"]["course"], row["rounded_relief"]
+        values = [*course["axes"][0],course["phase"][0],*course["axes"][1],course["phase"][1],
+                  *profile["flat_half"],*profile["inverse_edge"],*profile["phase_offset"],profile["height"]]
+        assert [int(bits,16) for bits in re.findall(r"0x([0-9a-f]{8})u",block)] == [
+            struct.unpack("<I",struct.pack("<f",x))[0] for x in values]
+    assert re.findall(r"tap(\d)=solidReliefGradient2\(phase\+\((.*?)\),flatHalf,inverseEdge\);", body) == [
+        ("0","-dx-dy"),("1","-dx+dy"),("2","dx-dy"),("3","dx+dy")]
+    assert "float2(solidAffine(rowU,local),solidAffine(rowV,local))" in body
+    assert "solidBumpNormalOut(asuint(hit.normal.x)" in hlsl
+
+
+def test_shared_layout_admission_counts_each_expansion_and_maximum_reachable_cost(tmp_path,monkeypatch):
+    import film_solid_postlight
+    import nwp_package
+    template, scene, settings = _shared_layout(tmp_path)
+    rows = settings["solid_surface"]["materials"]
+    rows["vertical"]["postlight"]["course"].update(rows=3,columns=2)
+    settings["rendering"].update(samples=2)
+    scene["lights"] = scene["lights"][:1]
+    doc = child(tmp_path,"mixed-cost",template,scene,settings)
+    root = doc.nodes["film"]
+    (_,_,_,model,_,_),_,report = film.admit_film(doc,root)
+    # The larger layout is a singleton. The repeated group's selector
+    # cannot execute together with the larger layout on the same hit.
+    assert report["solid_surface_relief_work_per_hit"] == 1976
+    assert report["solid_surface_relief_dispatch_work"] == (
+        1976*2*report["scene_samples_per_pass"]*report["max_scene_passes"])
+    groups = relief.layout_groups(model)
+    assert all("row_offsets" not in course.__dict__ for group in groups for _,course,_ in group)
+    material = surface._shader_source(model) + surface._postlight_shader(model) + "\n"
+    assert report["solid_surface_code_bytes"] == len(
+        material + relief.shader_source(groups,expand_arrays=True))
+    settings["rendering"]["resource_budget"] = {"max_pixel_iterations":report["work_units"]}
+    exact = child(tmp_path,"exact",template,scene,settings)
+    full = film.emit(exact,exact.nodes["film"],entry_point="CSMain")
+    with monkeypatch.context() as cap:
+        cap.setattr(nwp_package,"MAX_BLOB_BYTES",len(full))
+        assert film.emit(exact,exact.nodes["film"],entry_point="CSMain") == full
+        cap.setattr(film_solid_postlight,"canonical_offset",lambda *a: pytest.fail("unadmitted expansion"))
+        cap.setattr(nwp_package,"MAX_BLOB_BYTES",len(full)-1)
+        with pytest.raises(ValueError,match="complete shader source bytes"):
+            film.emit(exact,exact.nodes["film"],entry_point="CSMain")
+        settings["rendering"]["resource_budget"]["max_pixel_iterations"] -= 1
+        low = child(tmp_path,"short",template,scene,settings)
+        with pytest.raises(ValueError,match="worst pixel iterations"):
+            film.admit_film(low,low.nodes["film"])
+        for name in ("layered","reverse"):
+            rows[name]["postlight"]["course"].update(rows=10**30,columns=10**30)
+        huge = child(tmp_path,"huge",template,scene,settings)
+        with pytest.raises(ValueError,match="generated shader source bytes"):
+            film.admit_film(huge,huge.nodes["film"])
 
 
 def test_relief_rejects_ambiguous_inputs_and_reserves_work_before_expanding(tmp_path):

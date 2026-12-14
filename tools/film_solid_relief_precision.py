@@ -159,13 +159,16 @@ def _certify_instance(course, profile, inverse, phase, steps, eye, world):
             _abs(v)*e + (_abs(w)+e)*a[j][1]
             for v,w,e,a in zip(uv,weights,weight_errors,axes,strict=True)))
     projection_error, unit_error = _normalization(tuple(gradient), n_error)
-    # For a live computed path use the unit comparison (chord <=2). At a
-    # guard crossing the continuously weighted exact gradient tends to zero.
-    # Exact-copy paths preserve the admitted stock normal bits.
+    # Compare unit directions on common resolved pixel bases and a shared
+    # positive depth decision. Incidence and risk fade continuously. Depth
+    # does not: a witness crossing zero needs both copy and live outcomes.
+    # Exact-copy paths preserve Ng bits independently of this direction bound.
     chord = min(2+unit_error, projection_error + 2*error)
     return dict(depth_upper=_ceil_float(_abs(depth)), risk_prefix_upper=_ceil_float(max(risk_prefixes)),
                 tap_phase_error=list(map(_ceil_float,tap)), footprint_fade_error=_ceil_float(fade_error),
-                normal_chord_upper=_ceil_float(chord), normalized_length_upper=_ceil_float(1+unit_error))
+                normal_chord_upper=_ceil_float(chord),
+                normal_chord_scope="same-input-resolved-pixel-bases-positive-depth",
+                normalized_length_upper=_ceil_float(1+unit_error))
 
 
 def certify(scene, rendering, dispatch, packed, *, native_limit, native_epsilon):
