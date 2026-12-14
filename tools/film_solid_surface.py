@@ -508,16 +508,58 @@ def _shader_source(scene):
         "uint index=word(sceneObject(hit.objectId)+8u);",branch(0,len(rows)),"}"))
 
 
-def _postlight_shader(scene, *, expand_arrays=True):
+def _constant_postlight_groups(scene):
+    """Group admitted v4 slots by array layout and exact constant RGB words."""
+    groups = {}
+    for i, name in enumerate(scene.materials):
+        surface = scene.film_solid_surfaces.get(name)
+        if surface is None or surface.relief is None:
+            continue
+        recipe = surface.postlight
+        course, wash = recipe.course, recipe.wash
+        colors = recipe.ground, course.low, wash.low
+        if any(not FLOAT32_NORMAL_MIN <= v <= 1 for rgb in colors for v in rgb):
+            continue
+        if any(struct.pack("<3f", *layer.low) != struct.pack("<3f", *layer.high)
+               for layer in (course, wash)):
+            continue
+        # Every intermediate must be exactly representable and normal.
+        # Admission already supplies binary32 endpoints in [0,1].
+        if any(not _exact_postlight_products(*channel) for channel in zip(*colors, strict=True)):
+            continue
+        packed = struct.pack("<9f", *recipe.ground, *course.low, *wash.low)
+        groups.setdefault((course.layout_key, packed), []).append((i, surface))
+    return tuple(tuple(group) for group in groups.values()
+                 if sum(bool(surface.relief.height) for _, surface in group) >= 2)
+
+
+def _exact_postlight_products(ground, course, wash):
+    product = Fraction(4)
+    for value in (ground, course, wash):
+        product *= Fraction(value)
+        if product < FLOAT32_NORMAL_MIN or fp32(float(product)) != product:
+            return False
+    return True
+
+
+def _elided_array_bytes(groups):
+    return sum(rounded_rect_source_bytes(surface.postlight.course)
+               for group in groups for _, surface in group)
+
+
+def _postlight_shader(scene, *, expand_arrays=True, constant_groups=()):
     slots = [(idx,scene.film_solid_surfaces[name].postlight) for idx,name in enumerate(scene.materials)
              if name in scene.film_solid_surfaces and scene.film_solid_surfaces[name].postlight is not None]
     if not slots:
         return ""
+    constant = {i: group for group in constant_groups for i, _ in group}
     # DXIL noinline boundaries use only scalar inputs/outputs. Preserve
     # the stock hit arithmetic instead of letting precise field math mark
     # the producer (ray/march/depth) precise through a shared float vector.
     def functions():
         for i, recipe in slots:
+            if i in constant:
+                continue
             lines = [f"[noinline] void postlight{i}(uint bx,uint by,uint bz,uint stateBase,uint objectId,out float fx,out float fy,out float fz){{",
                      "    float4x4 inv=readPreparedFrame(stateBase,objectId).inverse;",
                      "    float3 world=float3(asfloat(bx),asfloat(by),asfloat(bz));",
@@ -537,6 +579,19 @@ def _postlight_shader(scene, *, expand_arrays=True):
             lines.extend((f"    precise float3 product=(4.0*{_literal(recipe.ground)}*course)*wash;",
                           "    float3 f=2.0*saturate(product);fx=f.x;fy=f.y;fz=f.z;","}"))
             yield "\n".join(lines)
+
+    def cases():
+        for i, recipe in slots:
+            group = constant.get(i)
+            if group is None:
+                yield f"case {i}u:postlight{i}(bits.x,bits.y,bits.z,stateBase,objectId,f.x,f.y,f.z);break;"
+            elif i == group[0][0]:
+                labels = "\n".join(f"case {slot}u:" for slot, _ in group)
+                ground, course, wash = map(_literal, (recipe.ground, recipe.course.low, recipe.wash.low))
+                yield (labels + " {\n"
+                       f"    precise float3 product=(4.0*{ground}*{course})*{wash};\n"
+                       "    f=2.0*saturate(product);break;\n}")
+
     return "\n".join(("float postlightPulse(float t){",
                       "    precise float f=frac(t), s=1-f;",
                       "    precise float p=((16*f)*f)*s*s;return p;","}",
@@ -549,7 +604,7 @@ def _postlight_shader(scene, *, expand_arrays=True):
                       *functions(),
                       "bool hasPostlight(uint slot){return "+"||".join(f"slot=={i}u" for i,_ in slots)+";}",
                       "float3 postlightFactor(uint slot,uint3 bits,uint stateBase,uint objectId){float3 f=1;switch(slot){",
-                      *(f"case {i}u:postlight{i}(bits.x,bits.y,bits.z,stateBase,objectId,f.x,f.y,f.z);break;" for i,_ in slots),
+                      *cases(),
                       "default:break;}return f;}"))
 
 
@@ -567,15 +622,22 @@ def specialize(source, scene):
         # array. The two expansions share the scene's static layout.
         from film_resources import require
         from nwp_package import MAX_BLOB_BYTES
-        small = _specialize_source(source, scene, _postlight_shader(scene, expand_arrays=False),
-                                   relief.shader_source(selected, expand_arrays=False))
-        needed = (len(small.encode("ascii")) + sum(rounded_rect_source_bytes(r) for r in rounded) +
+        stock = _postlight_shader(scene, expand_arrays=False)
+        small = _specialize_source(source, scene, stock, relief.shader_source(selected, expand_arrays=False))
+        arrays = sum(map(rounded_rect_source_bytes, rounded))
+        needed = (len(small.encode("ascii")) + arrays +
                   sum(map(relief.array_bytes, selected)))
         require("solid-surface complete shader source bytes", needed, MAX_BLOB_BYTES,
                 "reuse material recipes or split the film scene")
-        result = _specialize_source(source, scene, _postlight_shader(scene),
+        groups = _constant_postlight_groups(scene)
+        post = _postlight_shader(scene, constant_groups=groups)
+        emitted = (_postlight_shader(scene, expand_arrays=False, constant_groups=groups)
+                   if groups else stock)
+        post_bytes = len(emitted.encode("ascii")) + arrays - _elided_array_bytes(groups)
+        assert len(post.encode("ascii")) == post_bytes
+        result = _specialize_source(source, scene, post,
                                     relief.shader_source(selected, expand_arrays=True))
-        assert len(result.encode("ascii")) == needed
+        assert len(result.encode("ascii")) == needed - len(stock.encode("ascii")) - arrays + post_bytes
         return result
     return _specialize_source(source, scene, _postlight_shader(scene))
 
@@ -645,6 +707,9 @@ def admit_work(scene, rendering, report, policy):
     total=report["work_units"]+cost
     require("worst pixel iterations with solid-surface shading",total,policy["max_pixel_iterations"],
             "reuse materials or adjust the measured film work budget")
+    if groups := _constant_postlight_groups(scene):
+        emitted = _postlight_shader(scene, expand_arrays=False, constant_groups=groups)
+        code_bytes += len(emitted.encode("ascii")) - len(post.encode("ascii")) - _elided_array_bytes(groups)
     result=dict(report,work_units=total,solid_surface_shading_work=cost,solid_surface_code_bytes=code_bytes)
     if selected:
         result.update(solid_surface_relief_work_per_hit=relief_work,

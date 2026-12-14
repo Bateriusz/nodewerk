@@ -135,8 +135,7 @@ def layout_groups(scene):
         if recipe is None or recipe.relief is None or not recipe.relief.height:
             continue
         course = recipe.postlight.course
-        key = course.rows, course.columns, course.row_step, course.column_step
-        groups.setdefault(key, []).append((slot, course, recipe.relief))
+        groups.setdefault(course.layout_key, []).append((slot, course, recipe.relief))
     return tuple(tuple(group) for group in groups.values())
 
 
