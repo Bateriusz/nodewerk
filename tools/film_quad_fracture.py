@@ -11,6 +11,7 @@ from nw06_retained_geometry_wire import GRADIENTS, Random, permutation
 from nw06_retained_mesh import grid
 
 KEY = "quad_fracture"
+MARKER = "// Ordered quad-fracture NQF1 / prepared layout 1."
 SCENE_VERSION = 5
 NONE = 0xffffffff
 MAGIC = 0x3146514e  # NQF1
@@ -28,8 +29,12 @@ LEAF_PAD = 2**-7
 HIT_PAD = 2**-10
 DOMAIN = 512
 MAX_REACH = 256
-# Candidate charges are revised against generated Common sample disassembly.
+# Integrated DXIL charges include scalar/control/address instructions and
+# four read words per buffer load. The widest audited candidate/slab paths
+# occupy 2838/172 units across the cache variants at O2/O3. Keep explicit
+# headroom for caller joins and UV interpolation in the authored policy.
 CANDIDATE_WORK = 4096
+SLAB_WORK = 256
 SELECTOR_WORK = 64
 IDENTITY = (1, 1, 1, 0, 0, 0, 0, 0, 0)
 
@@ -174,7 +179,7 @@ def _placement_controls(row, repetition):
     reflect = uint(row.get("reflect_x",0),1)
     outer = vector(row.get("outer",IDENTITY),9)
     scale = outer[0]
-    if not scale > 0 or outer[:3] != (scale,)*3:
+    if not 2**-20<=scale<=512 or outer[:3] != (scale,)*3:
         fail("outer pose requires a positive uniform scale")
     normal = affine((1,1,1,*outer[3:6],0,0,0))
     if reflect:
@@ -201,6 +206,9 @@ def _swept_box(tess, kind, before, after, amplitude, frequency, outer, motion, a
     span = tuple(sum(abs(after[j][k])*span[k] for k in range(3))+2**-9 for j in range(3))
     start, time_span, extrusion = motion[:3]
     duration = 1.001*(start+time_span*(action_end/ticks))+2**-10
+    # DXIL sine/cosine guarantees their error in [-100*pi,+100*pi].
+    if max(map(abs,motion[11:14]))*duration*1.001>50:
+        fail("kinetic Euler arguments exceed the finite native sin/cos domain")
     if duration>8 or max(map(abs,(*low,*high)))>64 or sum(span)>32:
         fail("motion or local quad span exceeds the finite initializer domain")
     # Three rounded sine/cosine rotations preserve the Euclidean radius
@@ -230,6 +238,21 @@ class Recipe:
     @property
     def size(self):
         return HEADER.size+GROUP.size*len(self.groups)+PLACEMENT.size*len(self.placements)+RANK.size*len(self.ranks)+TABLE_BYTES
+
+    def frame_counts(self):
+        points = noisy_points = aliases = jumps = 0
+        for rank,row in enumerate(self.ranks):
+            neighbors = sum(a!=NONE and a!=rank for a in row[8:])
+            evaluations = 4+3*neighbors
+            points += evaluations
+            aliases += neighbors+4
+            jumps += (14*row[1]).bit_length()
+            if any(self.placements[row[0]][45:48]):
+                noisy_points += evaluations
+        return dict(quad_fracture_input_points=points,quad_fracture_alias_reads=aliases,
+                    quad_fracture_gradient_corners=8*noisy_points,quad_fracture_rng_jump_bits=jumps,
+                    quad_fracture_rng_draws=7*len(self.ranks),
+                    quad_fracture_prepared_vertices=VERTICES*len(self.ranks))
 
     def wire(self):
         return b"".join((HEADER.pack(MAGIC,VERSION,PREPARED_VERSION,self.first_object,
@@ -383,6 +406,24 @@ def admit(scene, settings, feedback, emitter, compiler_settings):
         fail("certified swept fracture bounds exceed the authored scene bounds")
 
 
+
+def accepted_hit_slab_reserve():
+    """Lower bound on the world-axis margin of an accepted triangle hit."""
+    from fractions import Fraction
+
+    u = Fraction(1,2**24)
+    ftz = Fraction(1,2**120)
+    travel = 2*MAX_REACH
+    endpoint = DOMAIN+travel+1
+    def error(magnitude):
+        return 4*u*magnitude+ftz
+    expansion = Fraction(LEAF_PAD)-Fraction(HIT_PAD)
+    # Bound hit multiplication/addition, both outward-bias roundings,
+    # slab subtraction, division converted to world units, and FTZ loss.
+    loss = (error(travel)+error(endpoint)+2*error(DOMAIN+1)+error(endpoint)
+            +32*u*(endpoint+1)+2*ftz+2*DOMAIN*ftz)
+    return expansion-loss
+
 def proof(recipe, prepared, rendering, convex):
     from film_resources import policy, require
     import nwp_package
@@ -393,7 +434,10 @@ def proof(recipe, prepared, rendering, convex):
     require("quad fracture composite geometry work",work,prepared.budget.max_evaluation_steps,"reduce ordered quad topology")
     require("quad fracture composite proof visits",visits,limit//20,"reduce retained rank and alias records")
     require("quad fracture composite proof bytes",memory,min(limit,prepared.budget.max_memory_bytes),"reduce retained topology")
-    return dict(work=work,visits=visits,peak_bytes=memory)
+    reserve=accepted_hit_slab_reserve()
+    if reserve <= 0:
+        fail("prepared and candidate biases do not cover the ordered slab arithmetic")
+    return dict(work=work,visits=visits,peak_bytes=memory,accepted_hit_slab_reserve=float(reserve))
 
 
 def specialize(source, recipe, shaders):
@@ -410,6 +454,8 @@ def specialize(source, recipe, shaders):
     source = change(source,"return preparedParticleBinOffset()+512u*((word(68)+63u)/64u);",
                            "return preparedParticleOffset()+768u*FRACTURE_COUNT+16u;")
     initialize = (shaders/"film_quad_fracture.hlsl").read_text(encoding="utf-8")
+    if initialize.splitlines()[0]!=MARKER:
+        fail("initializer marker differs from its declared Common role")
     intersect = (shaders/"film_quad_trace.hlsl").read_text(encoding="utf-8")
     marker = "[numthreads(GROUP_X,GROUP_Y,1)]\nvoid FilmPrepare"
     source = change(source,marker,initialize+"\n"+marker)
@@ -449,6 +495,42 @@ def span(data, start, objects):
     return groups,placements,ranks
 
 
+
+def _valid_quad_lattice(corners, tess, kind, side):
+    points=tuple((c&1023,(c>>10)&1023,c>>20) for c in corners)
+    axis=side//2 if kind else 1
+    fixed=tess[axis] if kind and side&1 else 0
+    if not all(p[axis]==fixed for p in points):
+        return False
+    for j in range(3):
+        if j==axis:
+            continue
+        coords=[p[j] for p in points]
+        if max(coords)>tess[j] or max(coords)-min(coords)!=1:
+            return False
+    return all(sum(abs(x-y) for x,y in zip(p,q,strict=True))==1
+               for p,q in zip(points,points[1:]+points[:1],strict=True))
+
+
+def _valid_wire_motion(motion):
+    limits=((0,8),(0,8),(0,4),(0,1),*((-512,512),)*3,(0,64),(0,2),(0,64),(0,64),
+            *((-8,8),)*3,*((0,16),)*3,(-16,16),(-32,32))
+    return all(low<=value<=high for value,(low,high) in zip(motion,limits,strict=True))
+
+
+def _valid_wire_chart(controls, reflected):
+    scale=controls[120]
+    if not 2**-20<=scale<=512:
+        return False
+    axes=tuple(tuple(v/scale for v in controls[i:i+3]) for i in (108,112,116))
+    for j in range(3):
+        for i in range(j+1):
+            dot=sum(a*b for a,b in zip(axes[i],axes[j],strict=True))
+            if abs(dot-(i==j))>2**-10:
+                return False
+    determinant=sum(a*b for a,b in zip(axes[0],cross(axes[1],axes[2]),strict=True))
+    return (determinant<0)==reflected
+
 def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras):
     try:
         gcount,pcount,rcount = span(data,start,objects)
@@ -470,14 +552,15 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
                     or sides>(63 if bits&1 else 3) or (not bits&1 and (y!=1 or flags))
                     or flags&~14 or material>=materials or unused0 or unused1
                     or not all(math.isfinite(f) and abs(f)<=65536 for f in controls)
-                    or not controls[120]>0 or controls[-2:]!=[0,0]
+                    or not _valid_wire_chart(controls,bool(bits&8))
+                    or struct.unpack_from("<2I",data,placements+pi*PLACEMENT.size+544)!=(0,0)
                     or count!=_expected_count(bits&1,(x,y,z),sides)):
                 return False
             if pi == group_rows[gi][0]:
                 if gi!=next_group:
                     return False
                 gfirst,gspan,seed,ticks,*motion,zero = group_rows[gi]
-                if not gspan or gfirst+gspan>pcount or not ticks or zero or not all(math.isfinite(f) and abs(f)<=512 for f in motion):
+                if not gspan or gfirst+gspan>pcount or not ticks or zero or not _valid_wire_motion(motion):
                     return False
                 next_group+=1
                 group_first_rank=rank
@@ -492,10 +575,9 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
                         or len(set(corners))!=4 or (side,tuple(sorted(corners))) in unique):
                     return False
                 unique.add((side,tuple(sorted(corners))))
+                if not _valid_quad_lattice(corners,(x,y,z),bits&1,side):
+                    return False
                 for corner in corners:
-                    coord = (corner&1023,(corner>>10)&1023,corner>>20)
-                    if any(c>u for c,u in zip(coord,(x,y,z),strict=True)):
-                        return False
                     actual[side,corner].append(r)
                 obj = object_start+140*(first+r)
                 parent,field,use = struct.unpack_from("<3I",data,obj)

@@ -132,3 +132,50 @@ def test_studio_budget_preflight_and_old_route(tmp_path):
     assert change.valid and change.semantic_digest!=before
     reopened=compiler.load_graph(session.save(tmp_path/"roundtrip.nwgraph"))
     assert unpack(reopened)[1]==unpack(doc)[1]
+
+
+def test_studio_recipe_edit_invalidates_prepared_source_and_rejects_bad_rank_domain(tmp_path):
+    doc=compiler.load_graph(FIXTURE)
+    session=editor.GraphEditorSession(doc)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    raw=json.loads(doc.nodes["film"].params["production"][0])
+    before=unpack(doc)[1]
+    raw[quad.KEY]["groups"][0]["motion"]["seed"]+=1
+    change=application.set_parameter("film","production",[json.dumps(raw)])
+    assert change.valid and set(change.recomputed_nodes)=={"film","corridor_render","hotel_screen"}
+    reopened=compiler.load_graph(session.save(tmp_path/"edited.nwgraph"))
+    edited=unpack(reopened)[1]
+    assert edited!=before and edited==unpack(session.document)[1]
+    digest=session.semantic_digest
+    raw[quad.KEY]["groups"][0]["placements"][0]["tessellation"][0]=0
+    with pytest.raises(editor.EditorError,match="expected integer"):
+        application.set_parameter("film","production",[json.dumps(raw)])
+    assert session.semantic_digest==digest and unpack(session.document)[1]==edited
+
+
+def test_ordered_box_caps_hard_seams_and_strip_visibility():
+    doc=compiler.load_graph(FIXTURE)
+    def use_box(settings):
+        group=settings[quad.KEY]["groups"][0]
+        group["placements"]=[dict(kind="box",tessellation=[1,1,1],sides=32,material="solid",
+                                  before=[[1,1,1,0,0,0,0,0,1.3]],
+                                  uv=[dict(mask=32,srt=[1,1,1,0,0,0,0,.5,0])])]
+    edit(doc,use_box)
+    scene,_,_=unpack(doc)
+    rank,=runtime.prepare(scene.film_quad_fracture,0)
+    # Determine probe rays from each facet's independent first triangle plane.
+    # An offset smaller than the extrusion keeps the exit on the chosen side.
+    for ordinal,ids in enumerate(runtime.TRIANGLES):
+        p,q,r=(rank.vertices[i].position for i in ids)
+        direction=runtime.face(p,q,r)
+        centroid=tuple((a+b+c)/3 for a,b,c in zip(p,q,r,strict=True))
+        origin=tuple(p+.005*d for p,d in zip(centroid,direction,strict=True))
+        hit=runtime.intersect(rank,origin,tuple(-v for v in direction),0.,.01)
+        assert hit is not None and hit.ordinal==ordinal
+        assert hit.distance==pytest.approx(.005,abs=2e-6)
+    for side in range(4):
+        strip=rank.vertices[8+4*side:12+4*side]
+        assert len({vertex.normal for vertex in strip})==1
+    diagonal=tuple((a+b)*.5 for a,b in zip(rank.vertices[0].position,rank.vertices[2].position,strict=True))
+    hit=runtime.intersect(rank,(diagonal[0],diagonal[1],diagonal[2]+.125),(0.,-0.,-1.),0.,.25)
+    assert hit is not None and hit.ordinal==0 and hit.distance==.125

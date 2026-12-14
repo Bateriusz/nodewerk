@@ -87,6 +87,34 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
         for (;p<end;p+=4u) if (!(std::abs(std::bit_cast<float>(u(p)))<=bound)) return false;
         return true;
     };
+    auto motion=[&](std::uint64_t group) {
+        constexpr float limits[][2]={{0,8},{0,8},{0,4},{0,1},{-512,512},{-512,512},{-512,512},
+            {0,64},{0,2},{0,64},{0,64},{-8,8},{-8,8},{-8,8},{0,16},{0,16},{0,16},{-16,16},{-32,32}};
+        for (unsigned i=0;i<19u;++i) {
+            const auto v=std::bit_cast<float>(u(group+16u+4u*i));
+            if (!(limits[i][0]<=v && v<=limits[i][1])) return false;
+        }
+        return true;
+    };
+    auto chart=[&](std::uint64_t place,bool reflected) {
+        const double scale=std::bit_cast<float>(u(place+528u));
+        if (!(0x1p-20<=scale && scale<=512.0)) return false;
+        double axes[3][3]{};
+        for (unsigned i=0;i<3u;++i)
+            for (unsigned j=0;j<3u;++j)
+                axes[i][j]=double(std::bit_cast<float>(u(place+480u+16u*i+4u*j)))/scale;
+        for (unsigned i=0;i<3u;++i) for (unsigned j=0;j<=i;++j) {
+            double dot=0;
+            for (unsigned axis=0;axis<3u;++axis) dot+=axes[i][axis]*axes[j][axis];
+            if (std::abs(dot-double(i==j))>0x1p-10) return false;
+        }
+        double determinant=0;
+        for (unsigned i=0;i<3u;++i) {
+            const auto j=(i+1u)%3u,k=(i+2u)%3u;
+            determinant+=axes[0][i]*(axes[1][j]*axes[2][k]-axes[1][k]*axes[2][j]);
+        }
+        return (determinant<0)==reflected;
+    };
     if (s(60u) || s(68u) || s(108u) || s(116u) || !ValidFractureTables(tail.last(kFractureTableBytes)))
         return false;
     const auto first=s(8u)-layout.ranks;
@@ -97,7 +125,7 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
         const auto group=groups+g*kFractureGroupBytes;
         const auto gp=u(group), count=u(group+4u), groupRank=nextRank;
         if (gp!=nextPlacement || !count || count>layout.placements-gp || !u(group+12u) ||
-            u(group+92u) || !finite(group+16u,group+92u,512.0f)) return false;
+            u(group+92u) || !motion(group)) return false;
         for (std::uint32_t p=gp;p<gp+count;++p) {
             const auto place=placements+p*kFracturePlacementBytes;
             const auto rank=u(place+4u), size=u(place+8u), bits=u(place+12u);
@@ -108,7 +136,7 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
                 ((bits&1u)? sides>63u : (sides>3u || y!=1u || flags)) ||
                 (flags&~14u) || material>=s(16u) || u(place+40u) || u(place+44u) ||
                 !finite(place+48u,place+552u,65536.0f) ||
-                !(std::bit_cast<float>(u(place+528u))>0.0f) || u(place+544u) || u(place+548u)) return false;
+                !chart(place,(bits&8u)!=0) || u(place+544u) || u(place+548u)) return false;
             const auto expected=(bits&1u) ? y*z*std::popcount(sides&3u)+x*z*std::popcount((sides>>2u)&3u)+
                                          x*y*std::popcount((sides>>4u)&3u) : x*z*std::popcount(sides);
             if (size!=expected) return false;
@@ -128,6 +156,26 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
                     if ((c&1023u)>x || ((c>>10u)&1023u)>y || (c>>20u)>z) return false;
                     corners.push_back({c,r,side,i});
                     face[i]=c;
+                }
+                const auto axis=(bits&1u)?side/2u:1u;
+                const std::uint32_t dims[]={x,y,z};
+                const auto fixed=(bits&1u) && (side&1u) ? dims[axis] : 0u;
+                std::uint32_t points[4][3]{};
+                for (unsigned i=0;i<4u;++i) {
+                    const auto c=face[i];
+                    points[i][0]=c&1023u;points[i][1]=(c>>10u)&1023u;points[i][2]=c>>20u;
+                    if (points[i][axis]!=fixed) return false;
+                }
+                for (unsigned j=0;j<3u;++j) {
+                    if (j==axis) continue;
+                    const auto range=std::minmax({points[0][j],points[1][j],points[2][j],points[3][j]});
+                    if (range.second-range.first!=1u) return false;
+                }
+                for (unsigned i=0;i<4u;++i) {
+                    unsigned edges=0;
+                    for (unsigned j=0;j<3u;++j)
+                        edges+=static_cast<unsigned>(std::abs(int(points[i][j])-int(points[(i+1u)&3u][j])));
+                    if (edges!=1u) return false;
                 }
                 std::sort(face.begin(),face.begin()+4);
                 if (std::adjacent_find(face.begin(),face.begin()+4)!=face.begin()+4) return false;

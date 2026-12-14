@@ -45,3 +45,24 @@ storage, topology, proof visits and geometry work have separate checks.
 The neutral test uses the same authored limit for exact and one-short
 admission. Probe DXIL measurements and full-scene timing remain separate
 from the engine's work-policy units.
+
+The accepted-hit rule compares the rounded recovered position with the
+triangle's stored extrema and a guard of 2⁻¹⁰. Each prepared leaf uses
+the larger 2⁻⁷ outward pad. For the admitted finite ray intervals and
+coordinates, the ordered subtraction and division in the Common slab
+test leave more than 0.004 world units after the position reconstruction,
+margin rounding, division and FTZ allowances. A zero direction tests
+containment. A quotient overflow on a nearly parallel nonzero direction
+at an accepted interior position enlarges the slab interval. The
+calculation covers accepted hit traversal. The renderer defines triangle
+ownership in binary32, with closed edges and a determinant floor of 2⁻¹⁰⁰.
+
+The integrated O2 and O3 Common emissions were inspected with frame and
+branch caches both enabled, with frame caching alone, and with both disabled.
+The audited candidate path reached 2,838 charged scalar, control, address
+and read units. The audited node path reached 172. The policy charges
+4,096 per fracture candidate, 64 per logical object for selection and
+dispatch, and 256 per visited node. The extra allowance covers caller joins
+and UV interpolation. Frame counters report the actual bounded alias
+reads, possible gradient corners, RNG draw and jump counts, and vertex
+writes independently of pixel work.

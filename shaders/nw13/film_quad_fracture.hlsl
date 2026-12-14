@@ -34,7 +34,7 @@ float3 fractureNoise(float3 p){
         uint y=word(table+4u*(x+cell.y+offset.y));
         uint z=word(table+4u*(y+cell.z+offset.z));
         int3 g=asint(word4(table+2048u+16u*(z&15u)).xyz);
-        precise float3 selected=lerp(1.0-w,w,float3(offset));
+        precise float3 selected=float3(offset.x?w.x:1.0-w.x,offset.y?w.y:1.0-w.y,offset.z?w.z:1.0-w.z);
         precise float weight=selected.x*selected.y*selected.z;
         value+=weight*float3(g);
     }

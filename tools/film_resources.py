@@ -220,14 +220,13 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     require("particle projections",projections,policy_["max_particle_projections"],"stagger cue lanes, split emitters, or select a measured projection budget")
     require("particle coverage candidates",coverage,policy_["max_particle_coverage_tests"],"reduce active sprite overlap, tile halo, or select a measured coverage budget")
     rays=(1+rendering["reflection_bounces"])*(1+(active_lights if rendering["shadows"] else 0))
-    nodes=tested_nodes(scene.film_tree,reach)
+    nodes=2*len(objects)-1 if fracture else tested_nodes(scene.film_tree,reach)
     light_nodes=tested_nodes(scene.film_light_tree,0)
     # Keep the former candidate/normal reconstruction envelope conservative;
     # the production renderer now reads prepared records instead.
     cost=frame_work(scene)
     frame_cohort=cohort(boxes,(cost[o.id] for o in objects),reach)
     if fracture:
-        nodes=2*len(objects)-1
         frame_cohort=sum(cost.values())
     frame_limit=max(cost.values())
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
@@ -270,7 +269,10 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         for i,c in enumerate(shot_cost))
     history_work=(2*camera_work+len(scene.film_resets).bit_length()+1) if history and history.weight>0 else 0
 
-    steps=rendering["samples"]*(rays*(field_work+nodes+frame_cohort+frame_limit)
+    if fracture:
+        from film_quad_fracture import SLAB_WORK
+    node_work=nodes*(SLAB_WORK if fracture else 1)
+    steps=rendering["samples"]*(rays*(field_work+node_work+frame_cohort+frame_limit)
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
@@ -350,6 +352,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
                 dispatch_shading_samples=samples,**cache,**media_work,
+                **(dict(fracture.frame_counts(),quad_fracture_slab_work=node_work,
+                        quad_fracture_ray_candidates=len(objects)) if fracture else {}),
                 **({"convex_field_candidate_work":field_work,
                     "convex_field_planes":{root:len(field.planes) for root,field in convex.items()}}
                    if convex else {}))
