@@ -22,6 +22,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zipfile
@@ -90,11 +91,33 @@ def remaining(end, stage):
     return left
 
 
-def first_cause(out, stage, error):
+def publish_first_cause(out, value):
+    """Publish one complete receipt atomically; concurrent losers never replace it."""
     path = Path(out) / "first-cause.json"
-    if not path.exists():
-        save(path, {"stage": stage, "type": type(error).__name__, "message": str(error),
-                    "notes": getattr(error, "__notes__", []), "monotonic": time.monotonic()})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    raw = (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
+    need(len(raw) <= 16*MIB, "first cause size")
+    descriptor, temporary = tempfile.mkstemp(prefix=".first-cause-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            # Same-directory hard-link publication is atomic and refuses an
+            # existing target on Windows NTFS and Linux. A final-path O_EXCL
+            # write would expose an incomplete JSON document to other workers.
+            os.link(temporary, path)
+        except FileExistsError:
+            return False
+        return True
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def first_cause(out, stage, error):
+    publish_first_cause(out, {"stage": stage, "type": type(error).__name__, "message": str(error),
+                             "notes": getattr(error, "__notes__", []), "monotonic": time.monotonic()})
     print(f"FAIL theta {stage}: {error}", flush=True)
 
 
@@ -540,6 +563,41 @@ def check_equal(actual, expected, label):
     need(actual == expected, label)
 
 
+def allocation_accounting(spec, session, frames):
+    initial = session["initialized_allocation_calls"]
+    descriptors = session["initialized_descriptor_allocation_calls"]
+    need(type(initial) is int and initial >= 0 and type(descriptors) is int and descriptors >= 0,
+         "allocation baseline")
+    expected, frame_counts = [], []
+    for index, (tick, stats) in enumerate(zip(spec["ticks"], frames, strict=True)):
+        before = len(expected)
+        need(stats["readbacks_before_render"] == before and
+             stats["before_render_allocation_calls"] == initial+before and
+             stats["after_render_allocation_calls"] == initial+before and
+             stats["allocation_calls"] == initial+before+1 and
+             stats["before_render_descriptor_allocation_calls"] == descriptors and
+             stats["after_render_descriptor_allocation_calls"] == descriptors and
+             stats["descriptor_allocation_calls"] == descriptors,
+             "zero render allocations and exact output readback allocation")
+        frame_counts.append({"tick": tick, "before_render": before,
+                             "after_render": before, "after_output": before+1})
+        names = ["output"] + (spec["raw_views_after_first_frame"] if index == 0 else [])
+        for name in names:
+            previous = len(expected)
+            expected.append({"name": name, "tick": tick,
+                "before_allocation_calls": initial+previous, "after_allocation_calls": initial+previous+1,
+                "before_descriptor_allocation_calls": descriptors, "after_descriptor_allocation_calls": descriptors,
+                "post_allocation_violation": False})
+    need(len(expected) == spec["readback_calls"] and session["readback_allocations"] == expected,
+         "exact scheduled per-readback allocation accounting")
+    need(session["final_allocation_calls"] == initial+len(expected) and
+         session["final_descriptor_allocation_calls"] == descriptors and
+         session["final_post_allocation_violation"] is False,
+         "final allocation accounting includes all raw views")
+    return {"initial": initial, "descriptors": descriptors, "frame_deltas": frame_counts,
+            "final_delta": len(expected)}
+
+
 def raw_receive(out, destination, end):
     out, destination = Path(out),Path(destination)
     r = reference()
@@ -564,10 +622,12 @@ def raw_receive(out, destination, end):
              session["readbacks"] == spec["readback_calls"],"exact successful session lifetime")
         need(session["work_end"] < session["cleanup_end"] and session["cleanup_end"] == session["work_end"]+20 and
              session["finished"] < session["cleanup_end"],"distinct session retirement deadline")
+        frame_stats = [obj(work/(str(tick)+".json")) for tick in spec["ticks"]]
+        allocations = allocation_accounting(spec, session, frame_stats)
         rows = []
         for index,tick in enumerate(spec["ticks"]):
             raw = read(work/(str(tick)+".rgba32f"),128*72*16)
-            stats = obj(work/(str(tick)+".json"))
+            stats = frame_stats[index]
             need(stats["name"] == name and stats["package_sha256"] == package["package"]["sha256"] and
                  stats["tick"] == tick and stats["last_tick"] == tick and stats["rendered"] == index+1 and
                  stats["frame_order"] == package["frame_order"] and stats["output_sha256"] == sha(raw),
@@ -580,9 +640,7 @@ def raw_receive(out, destination, end):
             actual_luids = re.findall(rb"NODEWERK_SELECTED_ADAPTER_LUID=([0-9A-F]{8}:[0-9A-F]{8})",
                                      read(out/"logs"/(name+"-capture.log"),MIB))
             need(actual_luids == [expected_luid.encode()],"actual selected WARP LUID differs from enumerated identity")
-            need(not stats["post_allocation_violation"] and stats["engine_resource_bytes"] <= 64*MIB and
-                 stats["allocation_calls"] == session["initialized_allocation_calls"] and
-                 stats["descriptor_allocation_calls"] == session["initialized_descriptor_allocation_calls"],
+            need(not stats["post_allocation_violation"] and stats["engine_resource_bytes"] <= 64*MIB,
                  "post-INIT engine allocation invariant")
             values = frame_pixels(raw)
             pixels[name,tick] = values
@@ -604,7 +662,8 @@ def raw_receive(out, destination, end):
             else:
                 check_equal(raw,expected[map_names[key]],"raw literal words: " + key)
             total_bytes += len(raw);calls += 1
-        stats_rows[name] = {"pixels":rows,"session":session,"readbacks":spec["readback_calls"]}
+        stats_rows[name] = {"pixels":rows,"session":session,"readbacks":spec["readback_calls"],
+                           "allocation_accounting":allocations}
     need(calls == 26 and total_bytes == 7230988,"exact raw matrix count/bytes")
     controls = []
     actual = read(out/"capture/near/shell_vertices.bin")
@@ -667,6 +726,7 @@ CAPTURE_CPP = r'''
 #endif
 using nw::player::ExitCode;
 using nw::player::PackagePlayer;
+using nw::player::PlayerAllocationStats;
 static double now() {
 #ifdef _WIN32
     LARGE_INTEGER q{},f{}; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
@@ -738,8 +798,20 @@ static std::vector<std::uint64_t> ticks_for(const std::string& name) {
     if(name=="bad-depth"||name=="outward"||name=="authored-operands")return {0};
     return {};
 }
+static std::string readback_allocation(const PackagePlayer& p,const char* name,std::uint64_t tick,
+                                      const PlayerAllocationStats& before) {
+    const auto& after=p.allocation_stats();std::ostringstream s;s<<std::boolalpha;
+    s<<"{\"name\":"<<quoted(name)<<",\"tick\":"<<tick
+     <<",\"before_allocation_calls\":"<<before.allocation_calls<<",\"after_allocation_calls\":"<<after.allocation_calls
+     <<",\"before_descriptor_allocation_calls\":"<<before.descriptor_allocation_calls
+     <<",\"after_descriptor_allocation_calls\":"<<after.descriptor_allocation_calls
+     <<",\"post_allocation_violation\":"<<after.post_initialization_allocation_violation<<'}';
+    return s.str();
+}
 static std::string stats(const PackagePlayer& p,const Warp& w,const std::string& name,
-                         const std::string& hash,std::uint64_t tick,const std::string& output) {
+                         const std::string& hash,std::uint64_t tick,const std::string& output,
+                         const PlayerAllocationStats& before,const PlayerAllocationStats& after,
+                         std::uint64_t readbacks_before) {
     const auto& a=p.allocation_stats();const auto& c=p.queried_capabilities();
     std::ostringstream s;s << std::boolalpha << std::setprecision(17);
     s << "{\"name\":" << quoted(name) << ",\"package_sha256\":" << quoted(hash)
@@ -759,6 +831,11 @@ static std::string stats(const PackagePlayer& p,const Warp& w,const std::string&
       << ",\"engine_upload_bytes\":" << a.engine_upload_bytes << ",\"descriptor_count\":" << a.engine_descriptor_count
       << ",\"heap_count\":" << a.engine_heap_count << ",\"package_plan_bytes\":" << a.package_plan_bytes
       << ",\"allocation_calls\":" << a.allocation_calls << ",\"descriptor_allocation_calls\":" << a.descriptor_allocation_calls
+      << ",\"before_render_allocation_calls\":" << before.allocation_calls
+      << ",\"after_render_allocation_calls\":" << after.allocation_calls
+      << ",\"before_render_descriptor_allocation_calls\":" << before.descriptor_allocation_calls
+      << ",\"after_render_descriptor_allocation_calls\":" << after.descriptor_allocation_calls
+      << ",\"readbacks_before_render\":" << readbacks_before
       << ",\"upload_reuse_waits\":" << a.upload_reuse_waits << ",\"frame_order\":[";
     bool comma=false;for(const auto& op:p.last_frame_instruction_order()){if(comma)s<<',';comma=true;s<<quoted(op);}s<<"],\"placements\":[";
     comma=false;for(const auto& v:p.resource_plan().placements){if(comma)s<<',';comma=true;
@@ -795,12 +872,19 @@ int main(int argc,char** argv) {
     config.diagnostic_dispatch_cutoff=cutoff;config.wait_for_gpu_each_frame=true;config.memory_budget_bytes=64*1024*1024;
     PackagePlayer player(config);int first=0;std::string cause;double first_observed=0;
     std::uint64_t total=0,calls=0,init_allocations=0,init_descriptors=0;
+    std::vector<std::string> readback_allocations;
     auto failure=[&](int code,const std::string& why){if(first==0){first=code?code:70;cause=why;first_observed=now();
         std::ostringstream fault;fault<<std::setprecision(17)<<"{\"name\":"<<quoted(name)
           <<",\"package_sha256\":"<<quoted(hash)<<",\"stage\":"<<quoted(why)<<",\"exit\":"<<first
           <<",\"observed\":"<<first_observed<<",\"diagnostics\":"<<player.diagnostics_json()<<'}';
         write(out+"/first-cause.json",fault.str());journal("FAIL "+why);}};
     auto boundary=[&](const std::string& stage){journal(stage);if(now()>=work_end){failure(70,"work deadline "+stage);return false;}return first==0;};
+    auto allocation_boundary=[&](std::uint64_t readbacks,const std::string& stage){
+        const auto& a=player.allocation_stats();
+        if(a.allocation_calls!=init_allocations+readbacks||a.descriptor_allocation_calls!=init_descriptors||
+           a.post_initialization_allocation_violation){failure(75,"unexpected allocation "+stage);return false;}
+        return true;
+    };
     if(boundary("initialize begin")) {
         const auto code=player.initialize(bytes.data(),bytes.size());journal("initialize end");
         if(code!=ExitCode::Success)failure(static_cast<int>(code),"initialize");
@@ -811,41 +895,56 @@ int main(int argc,char** argv) {
        player.queried_capabilities().device_id!=warp.device))failure(71,"forced WARP identity");
     for(const auto tick:ticks) {
         if(!boundary("render begin "+std::to_string(tick)))break;
+        const auto before_render=player.allocation_stats();const auto calls_before=calls;
+        if(!allocation_boundary(calls,"before render"))break;
         const auto code=player.renderAtTick(tick);journal("render end "+std::to_string(tick));
+        const auto after_render=player.allocation_stats();
         if(code!=ExitCode::Success){failure(static_cast<int>(code),"render "+std::to_string(tick));break;}
+        if(!allocation_boundary(calls,"after render"))break;
         if(!boundary("output readback begin"))break;
+        const auto before_output=player.allocation_stats();
         std::vector<std::uint8_t> raw;const auto readcode=player.readbackPresentedOutput(&raw);journal("output readback end");
         if(readcode!=ExitCode::Success){failure(static_cast<int>(readcode),"output readback");break;}
+        readback_allocations.push_back(readback_allocation(player,"output",tick,before_output));++calls;
+        if(!allocation_boundary(calls,"output readback"))break;
         if(!boundary("output observed"))break;
         if(raw.size()!=128*72*16||!write(out+"/"+std::to_string(tick)+".rgba32f",raw)){failure(72,"output write/length");break;}
-        total+=raw.size();++calls;
-        if(!write(out+"/"+std::to_string(tick)+".json",stats(player,warp,name,hash,tick,nw::package::Sha256Hex(raw)))){failure(72,"frame receipt");break;}
+        total+=raw.size();
+        if(!write(out+"/"+std::to_string(tick)+".json",stats(player,warp,name,hash,tick,nw::package::Sha256Hex(raw),
+                  before_render,after_render,calls_before))){failure(72,"frame receipt");break;}
         if(tick==ticks.front())for(const auto selected_index:selected(name)) {
             const auto v=views[selected_index];bool owned=false;
             for(const auto& p:player.resource_plan().placements)if(p.descriptor.resource_id==v.id&&p.frame_slot_instance==0&&
                 !p.aliased&&v.offset<=p.descriptor.size_bytes&&v.length<=p.descriptor.size_bytes-v.offset)owned=true;
             if(!owned){failure(73,"raw resource range/alias");break;}
             if(!boundary(std::string("buffer readback begin ")+v.name))break;
+            const auto before_buffer=player.allocation_stats();
             raw.clear();const auto c=player.readbackDiagnosticBuffer(v.id,v.offset,v.length,&raw);journal(std::string("buffer readback end ")+v.name);
             if(c!=ExitCode::Success){failure(static_cast<int>(c),std::string("buffer readback ")+v.name);break;}
+            readback_allocations.push_back(readback_allocation(player,v.name,tick,before_buffer));++calls;
+            if(!allocation_boundary(calls,std::string("buffer readback ")+v.name))break;
             if(!boundary("buffer observed"))break;
             if(raw.size()!=v.length||!write(out+"/"+v.name+".bin",raw)){failure(72,"buffer write/length");break;}
-            total+=raw.size();++calls;
+            total+=raw.size();
         }
         if(first!=0)break;
     }
-    const auto rendered=player.frames_rendered();journal("shutdown begin");
+    const auto rendered=player.frames_rendered();const auto final_allocations=player.allocation_stats();journal("shutdown begin");
     const auto shutdown=player.shutdown();const auto finished=now();journal("shutdown end");
     if(shutdown!=ExitCode::Success)failure(static_cast<int>(shutdown),"shutdown");
     const auto effective_cleanup=first_observed>0?std::min(cleanup_end,first_observed+20):cleanup_end;
     if(finished>=effective_cleanup)failure(74,"cleanup deadline");
-    std::ostringstream s;s<<std::setprecision(17)<<"{\"name\":"<<quoted(name)<<",\"package_sha256\":"<<quoted(hash)
+    std::ostringstream s;s<<std::boolalpha<<std::setprecision(17)<<"{\"name\":"<<quoted(name)<<",\"package_sha256\":"<<quoted(hash)
       <<",\"first_exit\":"<<first<<",\"first_cause\":"<<quoted(cause)<<",\"shutdown_exit\":"<<static_cast<int>(shutdown)
       <<",\"initializations\":"<<player.initialization_count()<<",\"shutdowns\":"<<player.shutdown_count()
       <<",\"initialized_allocation_calls\":"<<init_allocations<<",\"initialized_descriptor_allocation_calls\":"<<init_descriptors
+      <<",\"final_allocation_calls\":"<<final_allocations.allocation_calls
+      <<",\"final_descriptor_allocation_calls\":"<<final_allocations.descriptor_allocation_calls
+      <<",\"final_post_allocation_violation\":"<<final_allocations.post_initialization_allocation_violation
       <<",\"rendered\":"<<rendered<<",\"cutoff\":"<<cutoff<<",\"bytes\":"<<total<<",\"readbacks\":"<<calls
       <<",\"process_cpu_seconds\":"<<cpu_seconds()<<",\"peak_working_set_bytes\":"<<peak_rss()
-      <<",\"work_end\":"<<work_end<<",\"cleanup_end\":"<<cleanup_end<<",\"finished\":"<<finished<<",\"ticks\":[";
+      <<",\"work_end\":"<<work_end<<",\"cleanup_end\":"<<cleanup_end<<",\"finished\":"<<finished<<",\"readback_allocations\":[";
+    for(std::size_t i=0;i<readback_allocations.size();++i){if(i)s<<',';s<<readback_allocations[i];}s<<"],\"ticks\":[";
     for(std::size_t i=0;i<ticks.size();++i){if(i)s<<',';s<<ticks[i];}s<<"]}";
     if(!write(out+"/session.json",s.str())&&first==0)first=72;
     return first;
@@ -1050,9 +1149,8 @@ def observe_native_fault(out, name, family, label, expected_hash, started, *, cl
     # Its eight-second forced-retirement reserve is inside the R1 maxima; the
     # original late successful-session deadline does not delay cancellation.
     need(now+8 <= windows["forced_retirement_end"],"native fault retirement reserve")
-    if not (out/"first-cause.json").exists():
-        save(out/"first-cause.json",{"stage":"native capture","native":fault,
-             "observed_by_parent":now,"fault_relative_maxima":windows,"stock_job_retirement_end":now+8})
+    publish_first_cause(out,{"stage":"native capture","native":fault,
+        "observed_by_parent":now,"fault_relative_maxima":windows,"stock_job_retirement_end":now+8})
     family.fail(label,"native-first-cause",fault["stage"]+"; actual exit="+str(fault["exit"]))
 
 
