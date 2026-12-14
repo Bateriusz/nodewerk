@@ -4,7 +4,7 @@ from functools import partial
 from hashlib import file_digest
 import json
 from math import atan2, degrees, hypot, isfinite
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import shutil
 import struct
 import sys
@@ -448,6 +448,47 @@ def verify_session(out, arm, ticks, session, model, owners, oracle, scratch, dea
     return adapter
 
 
+def verify_focused_selection(receipt):
+    passed = {'setup': 'passed', 'call': 'passed', 'teardown': 'passed'}
+    need(receipt.get('requested') == receipt.get('collected') == [SELECTOR]
+         and receipt.get('results') == {SELECTOR: passed} and receipt.get('collection_skips') == [],
+         'expected the single completed fixed composition selector')
+
+
+def recorded_windows_output(setup_dir):
+    # The reader is configured with -S <checkout>/src/studio. The sealed cache
+    # binds that Windows checkout independently of the session's claimed paths.
+    prefix = 'CMAKE_HOME_DIRECTORY:INTERNAL='
+    cache = bounded_file(setup_dir/'reader-CMakeCache.txt', 4*1024**2).decode('utf-8')
+    homes = [line.removeprefix(prefix) for line in cache.splitlines() if line.startswith(prefix)]
+    need(len(homes) == 1, 'expected one recorded Windows Studio configure directory')
+    studio = PureWindowsPath(homes[0])
+    need(studio.is_absolute() and '..' not in studio.parts and studio.parts[-2:] == ('src', 'studio'),
+         'recorded configure directory is outside the Windows Studio source tree')
+    return studio.parent.parent/'build'/'pr-focused'/'evidence'/'retained-composition-r3'
+
+
+def verify_recorded_session(session, arm, ticks, reader, windows_output):
+    folder = windows_output/'frames'/arm
+    expected = [reader, '--package', windows_output/'packages'/f'{arm}.nwp', '--session',
+                '--allow-software-adapter', '--width', str(WIDTH), '--height', str(HEIGHT),
+                '--stats-json', folder/'stats.json', '--capture-dir', folder,
+                '--validation', '--software-adapter-only', '--observe-retained-geometry']
+    command = session.get('command')
+    need(session.get('arm') == arm and isinstance(command, list) and len(command) == len(expected)
+         and all(isinstance(actual, str) and
+                 (PureWindowsPath(actual) == want if isinstance(want, PureWindowsPath) else actual == want)
+                 for actual, want in zip(command, expected, strict=True)),
+         'recorded Windows command differs from the fixed reader and source arm')
+    captures = session.get('captures')
+    need(isinstance(captures, list) and len(captures) == len(ticks)
+         and all(isinstance(row, dict) and type(row.get('tick')) is int and row['tick'] == tick
+                 and isinstance(row.get('file'), str)
+                 and PureWindowsPath(row['file']) == folder/f'tick_{tick}.rgba32f'
+                 for tick, row in zip(ticks, captures, strict=True)),
+         'recorded Windows capture path or tick differs from the fixed source arm')
+
+
 def receive_worker(out, original_receipt, archive, head, base, run, attempt):
     from raster_shader_verify import RasterShaderReplay
     import rebind_package
@@ -455,6 +496,7 @@ def receive_worker(out, original_receipt, archive, head, base, run, attempt):
 
     started = time.monotonic()
     deadline = guard.Deadline(started+580,'fixed independent RDL8 receiver')
+    verify_focused_selection(focused.read(original_receipt))
     context = focused.receive(out,original_receipt,ROLE,SELECTOR,
         {'source_sha':head,'base_sha':base,'run_id':run,'run_attempt':attempt,'pr_number':257})
     bound,_ = focused.verify_setup(out/'reader',context,extra_inputs=INPUTS,setup_seconds=SETUP+RETIRE)
@@ -469,6 +511,11 @@ def receive_worker(out, original_receipt, archive, head, base, run, attempt):
     need(receipt['status']=='passed' and receipt['identity']==context and receipt['role']==ROLE and
          receipt['frames_submitted']==receipt['frames_captured']==FRAME_COUNT and len(receipt['sessions'])==len(ARMS),
          'missing passed producer source/results/frames')
+    windows_output = recorded_windows_output(out/'reader')
+    reader = PureWindowsPath(bound['tools']['reader']['path'])
+    need(reader.is_absolute() and '..' not in reader.parts, 'missing absolute bound Windows reader')
+    for (arm, ticks), session in zip(ARMS.items(), receipt['sessions'], strict=True):
+        verify_recorded_session(session, arm, ticks, reader, windows_output)
     with tempfile.TemporaryDirectory(prefix='fixed-rdl8-receive-') as name:
         scratch = Path(name)
         source.stage(scratch/'source')
