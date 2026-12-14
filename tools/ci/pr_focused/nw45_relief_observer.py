@@ -3,6 +3,7 @@ from dataclasses import replace
 from hashlib import sha256
 import json
 import re
+import struct
 from pathlib import Path
 
 import film_role_demand as demands
@@ -131,6 +132,50 @@ def writes(fields, values):
     return "\n".join(f"    if(nwField=={f}u)nwWord={v};" for f,v in zip(fields,values,strict=True))
 
 
+def check_neutral_layout(raw, source):
+    """Derive ownership and all selector literals from the fixed authored graph."""
+    need(digest(raw)==SOURCE_SHA[0],"unexpected neutral source")
+    _,_,scene,settings=legacy.parsed(raw)
+    rows=settings["solid_surface"]["materials"]
+    expected={}
+    for i,material in enumerate(scene["materials"]):
+        row=rows[material["id"]]
+        course=row["postlight"]["course"]
+        profile=row["rounded_relief"]
+        need(course["rows"]==course["columns"]==1 and
+             course["row_step"]==course["column_step"]==[0,0],"unexpected neutral layout")
+        if profile["height"]:
+            expected[i]=[(*axis,phase) for axis,phase in zip(course["axes"],course["phase"],strict=True)]
+            expected[i].extend((profile["flat_half"],profile["inverse_edge"],
+                                profile["phase_offset"],(profile["height"],)))
+    need(list(expected)==[i for i in range(16) if i!=4],"wrong live slot set")
+    need(re.findall(r"solidReliefNormal(\d+)\(",source)==["0","0"] and
+         source.count("[noinline] void solidReliefNormal0(")==1 and
+         source.count("float2 solidReliefGradient0(")==1,"wrong helper inventory")
+    labels="\n".join(f"    case {i}u:" for i in expected)
+    need(source.count("switch(word(sceneObject(hit.objectId)+8u)){\n"+labels+
+                      "solidReliefNormal0(stateBase,hit.objectId,")==1,"wrong outer dispatch")
+    _,found,inner=source.partition("switch(word(sceneObject(objectId)+8u)){\n")
+    inner,closed,_=inner.partition("    default:return;\n    }")
+    need(found and closed,"missing immutable slot selector")
+    cases=re.findall(r"    case (\d+)u:\n(.*?)        break;\n",inner,re.S)
+    need([int(i) for i,_ in cases]==list(expected),"wrong inner slot inventory")
+    for i,block in cases:
+        fields=re.findall(r"(\w+)=([^;]+);",block)
+        need([name for name,_ in fields]==["rowU","rowV","flatHalf","inverseEdge","phaseOffset","reliefHeight"],
+             "wrong selected fields")
+        for (_,value),numbers in zip(fields,expected[int(i)],strict=True):
+            bits=[int(x,16) for x in re.findall(r"asfloat\(0x([0-9a-f]{8})u\)",value)]
+            need(bits==[struct.unpack("<I",struct.pack("<f",x))[0] for x in numbers],
+                 "wrong neutral material bits")
+    taps=re.findall(r"tap(\d)=solidReliefGradient0\(phase\+\((.*?)\),flatHalf,inverseEdge\);",source)
+    need(taps==[("0","-dx-dy"),("1","-dx+dy"),("2","dx-dy"),("3","dx+dy")],"wrong tap order")
+    # Bind the complete ordinary program too, including arithmetic between
+    # anchors, the stock scanner and the one-cell row and column literals.
+    need(digest(source.encode("ascii"))=="be7f07d32b3324a3f4b7ea1376536369be70e844abd656bbfd60f0d758f03d75",
+         "neutral ordinary shader source changed")
+
+
 def instrument(source):
     """Expose actual v4 producer values and replace only the CSMain entry tail."""
     names=FIELDS
@@ -147,33 +192,27 @@ def instrument(source):
          tail.count("GroupMemoryBarrierWithGroupSync();")==2 and tail.count("outputImage.Store4(")==2,
          "ordinary SDF setup/tail has changed")
     strip_params=",uint nwField,inout uint nwWord"
-    slots=re.findall(r"\[noinline\] void solidReliefNormal(\d+)\(",body)
-    need(slots==[str(i) for i in range(16) if NEUTRAL_RECIPE[i][3]!=0],
-         "diagnostic did not find the fifteen live program bodies")
-    for slot in slots:
-        start=body.index(f"[noinline] void solidReliefNormal{slot}(")
-        end=body.index("\n}\n",start)+3
-        scope=body[start:end]
-        scoped=once(scope,"out float nx,out float ny,out float nz) {",
-                    f"out float nx,out float ny,out float nz{strip_params}) {{")
-        scoped=once(scoped,"    precise float2 span=abs(jx)+abs(jy);",
-            floats(("Jx_u","Jx_v","Jy_u","Jy_v","incidence"),
-                   ("jx.x","jx.y","jy.x","jy.y","incidence"))+"\n"
-            "    precise float2 span=abs(jx)+abs(jy);")
-        scoped=once(scoped,"    if(!isfinite(risk) || risk>=1)return;",
-                    "    "+fstat("m","asuint(risk)")+"\n"
-                    "    if(!isfinite(risk) || risk>=1){"+fstat("status","3u")+"return;}")
-        scoped=once(scoped,"    precise float2 phase=solidReliefWrap(uv)",
-                    floats(("u","v","fade"),("uv.x","uv.y","fade"))+"\n"
-                    "    precise float2 phase=solidReliefWrap(uv)")
-        scoped=once(scoped,"    if(!any(filtered))return;",
-                    "    if(!any(filtered)){"+fstat("status","4u")+"return;}\n"
-                    "    "+fstat("status","1u"))
-        body=body[:start]+scoped+body[end:]
+    start=body.index("[noinline] void solidReliefNormal0(")
+    end=body.index("\n}\n",start)+3
+    scoped=once(body[start:end],"out float nx,out float ny,out float nz) {",
+                f"out float nx,out float ny,out float nz{strip_params}) {{")
+    scoped=once(scoped,"    precise float2 span=abs(jx)+abs(jy);",
+        floats(("Jx_u","Jx_v","Jy_u","Jy_v","incidence"),
+               ("jx.x","jx.y","jy.x","jy.y","incidence"))+"\n"
+        "    precise float2 span=abs(jx)+abs(jy);")
+    scoped=once(scoped,"    if(!isfinite(risk) || risk>=1)return;",
+                "    "+fstat("m","asuint(risk)")+"\n"
+                "    if(!isfinite(risk) || risk>=1){"+fstat("status","3u")+"return;}")
+    scoped=once(scoped,"    precise float2 phase=solidReliefWrap(uv)",
+                floats(("u","v","fade"),("uv.x","uv.y","fade"))+"\n"
+                "    precise float2 phase=solidReliefWrap(uv)")
+    scoped=once(scoped,"    if(!any(filtered))return;",
+                "    if(!any(filtered)){"+fstat("status","4u")+"return;}\n"
+                "    "+fstat("status","1u"))
+    body=body[:start]+scoped+body[end:]
 
     body=once(body,"float3 up,inout float3 normal){",f"float3 up,inout float3 normal{strip_params}){{")
-    need(body.count("normal.x,normal.y,normal.z);return true;")==len(slots),"diagnostic call inventory changed")
-    body=body.replace("normal.x,normal.y,normal.z);return true;","normal.x,normal.y,normal.z,nwField,nwWord);return true;")
+    body=once(body,"normal.x,normal.y,normal.z);return true;","normal.x,normal.y,normal.z,nwField,nwWord);return true;")
     direct="float3 direct(FILM_OBJECT_PARAM Hit hit,float3 ray,uint t,uint stateBase,Camera cam,float3 forward,float3 right,float3 up"
     body=once(body,direct+") {",direct+strip_params+") {")
     call="solidRelief(hit,ray,stateBase,cam,forward,right,up,shadingNormal"
@@ -249,6 +288,8 @@ def build_lowerings(directory, arms=ENSEMBLE):
              [i.operands[0].value for i in frame if i.opcode=="frame.present"]==[whole.OUTPUT] and
              cue.start==cue.local_start==0 and cue.start<=tick<cue.end and atlas[4:8]==bytes(4),
              "native scope differs from ordinary single-cue SDF present")
+        if arm.startswith("neutral-"):
+            check_neutral_layout(raw,generated[0].hlsl)
         if arm=="neutral-strip":
             primary,*rest=generated
             shader=replace(primary,hlsl=instrument(primary.hlsl))
