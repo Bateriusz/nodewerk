@@ -33,6 +33,7 @@ from start004_focused import digest_environment
 ROOT, HERE = controls.ROOT, Path(__file__).resolve()
 SELECTOR = "tests/pr_focused/start003_actor_observation.py::test_start003_actor_windows"
 ROLE = "focused-start003-actor.v1"
+STOPPED_ROLE = "focused-start003-actor-stopped.v1"
 EXTRA_INPUTS = ("samples/candytron", SELECTOR.split("::")[0])
 PREFLIGHT_SECONDS = SETUP_SECONDS = 150
 PREP_RETIRE_SECONDS = focused.CLEANUP_SECONDS
@@ -117,8 +118,19 @@ def capture_packages(scratch, directory, cutoff, context, bound):
             focused.command_notice(f"FAIL capture {label} elapsed={time.monotonic() - started:.3f}s")
             raise
         focused.command_notice(f"END capture {label} elapsed={time.monotonic() - started:.3f}s")
-    receipt["comparison"] = compare_captures(directory, receipt)
-    native.save(directory / "capture.json", receipt)
+    capture = directory / "capture.json"
+    native.save(capture, receipt)
+    try:
+        receipt["comparison"] = compare_captures(directory, receipt)
+    except Exception as first:
+        try:
+            receipt["comparison_failure"] = {"type": type(first).__name__,
+                                             "reason": str(first)[:focused.COMMAND_TAIL_BYTES]}
+            focused.guard.save_failure(capture, receipt)
+        except Exception as secondary:
+            first.add_note("comparison failure receipt: " + str(secondary))
+        raise
+    native.save(capture, receipt)
 
 
 def compare_captures(directory, receipt, *, receiving=False):
@@ -137,6 +149,26 @@ def compare_captures(directory, receipt, *, receiving=False):
         need(tuple(record["tick"] for record in session["captures"]) == ticks, f"{name} captured wrong ticks")
         hashes[name] = [record["sha256"] for record in session["captures"]]
     return controls.check_frames(frames, hashes)
+
+
+def preserve_stopped_comparison(directory, output, evidence, first, deadline):
+    capture = directory / "capture.json"
+    if not (isinstance(first, runner_budget.BoundedCommandFailure) and first.result.safe_to_release
+            and capture.is_file()):
+        return
+    receipt = deadline.call("read stopped comparison", focused.read, capture)
+    failure = receipt.get("comparison_failure")
+    if failure is None:
+        return
+    need(receipt["identity"] == evidence["identity"]
+         and receipt["frames_submitted"] == receipt["frames_captured"] == controls.FRAME_COUNT
+         and len(receipt["sessions"]) == len(controls.TICKS), "incomplete stopped comparison")
+    first.add_note("native frame comparison: " + failure["reason"])
+    stopped = {**evidence, "phase": "native frame comparison", "reason": failure["reason"],
+               "worker_exit_code": first.result.returncode}
+    deadline.call("write stopped comparison receipt", focused.guard.save_failure, directory / "receipt.json", stopped)
+    focused.seal(directory, STOPPED_ROLE, evidence["identity"], deadline)
+    deadline.call("install sealed stopped comparison evidence", directory.replace, output)
 
 
 def worker(phase, scratch, cutoff):
@@ -236,12 +268,24 @@ def produce():
         focused.seal(output, ROLE, context, terminal)
     except BaseException as first:
         evidence.update(status="stopped", reason=str(first))
+        stopped_sealed = False
+        if evidence["phase"] == "serial WARP owner":
+            evidence["capture_seconds"] = time.monotonic() - began
+            terminal = focused.guard.Deadline(outer_end, "start003 stopped comparison evidence")
+            try:
+                preserve_stopped_comparison(directory, output, evidence, first, terminal)
+                if output.is_dir():
+                    terminal.call("remove retired stopped comparison scratch", shutil.rmtree, scratch)
+            except Exception as secondary:
+                first.add_note("stopped comparison evidence: " + str(secondary))
+            stopped_sealed = output.is_dir()
         try:
-            output.mkdir(parents=True, exist_ok=True)
-            focused.guard.save_failure(output / "receipt.json", evidence)
-            stopped = scratch / "stopped-capture.json"
-            if stopped.is_file():
-                shutil.copyfile(stopped, output / stopped.name)
+            if not stopped_sealed:
+                output.mkdir(parents=True, exist_ok=True)
+                focused.guard.save_failure(output / "receipt.json", evidence)
+                stopped = scratch / "stopped-capture.json"
+                if stopped.is_file():
+                    shutil.copyfile(stopped, output / stopped.name)
         except Exception as secondary:
             first.add_note("stopped evidence write failed: " + str(secondary))
         raise
