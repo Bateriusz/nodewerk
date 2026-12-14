@@ -41,6 +41,40 @@ class SlotDemand:
     slot: int
 
 
+class SharedCommonReplay:
+    """One exact-profile replay owner for overlapping source features."""
+
+    def __init__(self, tool):
+        self.tool = tool
+        self.ordinals = {}
+        self.matches = {}
+
+    def verify(self, slot, expected, actual, *, compositor=False):
+        key = (expected.hlsl_sha256,expected.entry_point,expected.target,expected.family,expected.thread_group)
+        digest = sha256(actual.blob).hexdigest()
+        if slot in self.matches:
+            prior_key,prior_digest,proof = self.matches[slot]
+            require((prior_key,prior_digest)==(key,digest),"shared Common role or compiled bytes changed")
+            return proof,0,1
+        before = self.tool.metrics()["distinct_compiles"]
+        new_key = key not in self.ordinals
+        ordinal = self.ordinals.setdefault(key,len(self.ordinals))
+        arguments = dict(hlsl=expected.hlsl,slot=ordinal,actual_dxil=actual.blob)
+        proof = (self.tool.verify_layered_compositor(**arguments) if compositor else
+                 self.tool.verify(**arguments,entry_point=expected.entry_point))
+        require(proof["windows_dxil_sha256"]==digest,"shared Common role tool receipt changed compiled bytes")
+        compiles = self.tool.metrics()["distinct_compiles"]-before
+        require(compiles==int(new_key),"shared Common role compile count differs")
+        self.matches[slot] = key,digest,proof
+        return proof,compiles,0
+
+    def metrics(self, distinct, matches, reused, expected_compiles):
+        result = dict(self.tool.metrics(),distinct_compiles=distinct,matched_slots=matches)
+        if reused or distinct != expected_compiles:
+            result.update(reused_slots=reused,reused_compile_keys=expected_compiles-distinct)
+        return result
+
+
 def _digest(value):
     return sha256(json.dumps(value,ensure_ascii=True,allow_nan=False,
                              sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
@@ -58,6 +92,8 @@ def authored_cues(film):
     import film_point_shadow_casters as casters
     import film_convex_fields as convex
     import film_quad_fracture as fracture
+    import film_camera_optics as optics
+    import film_finite_receivers as receiver
 
     cache={}
     for clip in film.clips:
@@ -108,11 +144,28 @@ def authored_cues(film):
                 screen.parse(binding,scene["duration_ticks"])
                 features.append(Feature(screen.KEY,binding["version"],_digest(binding),screen_hlsl.MARKER,("CSMain",)))
             if casters.KEY in options:
-                scene=json.loads(root.params["scene"][0])
-                policy=casters.parse(options[casters.KEY],tuple(obj["id"] for obj in scene["objects"]))
-                canonical=(policy.ids,tuple(sorted(policy.ordinals)),policy.ranges)
-                features.append(Feature(casters.KEY,1,_digest(canonical),casters.MARKER,
+                binding=options[casters.KEY]
+                if binding["version"]==1:
+                    scene=json.loads(root.params["scene"][0])
+                    policy=casters.parse(binding,tuple(obj["id"] for obj in scene["objects"]))
+                    canonical=(policy.ids,tuple(sorted(policy.ordinals)),policy.ranges)
+                    marker=casters.MARKER
+                else:
+                    # The verified independent lowering resolves generated rank
+                    # names together with the original authored object names.
+                    require(binding["version"]==2,"unsupported authored point-shadow policy version")
+                    canonical=binding
+                    marker=casters.MARKER_V2
+                features.append(Feature(casters.KEY,binding["version"],_digest(canonical),marker,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain",)))
+            if receiver.KEY in options:
+                binding=options[receiver.KEY]
+                features.append(Feature(receiver.KEY,1,_digest(binding),receiver.MARKER,
+                                        ("CSMain",),("CSMain",)))
+            if optics.KEY in options:
+                binding=options[optics.KEY]
+                features.append(Feature(optics.KEY,1,_digest(binding),optics.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
             if convex.KEY in options:
                 # Selection is derived from the authenticated graph, never a
                 # shader marker. The child digest also binds all stock node
@@ -138,10 +191,12 @@ def known_material_markers():
     from film_solid_surface import MARKER as SOLID, POSTLIGHT_MARKER as POSTLIGHT, ROUNDED_RECT_MARKER as ROUNDED
     from film_projected_surface_hlsl import MARKER as PROJECTED
     from film_screen_layers_hlsl import MARKER as SCREEN
-    from film_point_shadow_casters import MARKER as CASTERS
+    from film_point_shadow_casters import MARKER as CASTERS, MARKER_V2 as CASTERS_V2
     from film_convex_fields import MARKER as CONVEX
     from film_quad_fracture import MARKER as FRACTURE
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CONVEX,FRACTURE))
+    from film_finite_receivers import MARKER as RECEIVER
+    from film_camera_optics import MARKER as OPTICS
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,RECEIVER,OPTICS))
 
 
 def require(condition,reason):
@@ -186,7 +241,10 @@ def resolve_scene_block(i, cue, block, shaders, *, known_markers):
         sh=shaders[slot-1]
         role=sh.entry_point
         roles.append(role)
-        present={mark for mark in known_markers if mark in sh.hlsl.splitlines()}
+        lines=sh.hlsl.splitlines()
+        present={mark for mark in known_markers if mark in lines}
+        require(all(lines.count(mark)==1 for mark in present),
+                f"cue {i} role {role} has a repeated feature marker")
         if role=="FilmCompose":
             require(not present and (overlay is None or overlay==slot),
                     "unexpected compositor program")

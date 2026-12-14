@@ -17,6 +17,8 @@ import film_convex_hlsl
 import film_surfaces
 import film_solid_surface
 import film_point_shadow_casters
+import film_camera_optics
+import film_finite_receivers
 import film_projected_surface
 import film_projected_surface_hlsl
 import film_screen_layers
@@ -125,7 +127,12 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     pixels = dispatch.width * dispatch.height
     samples = samples_on_axis(dispatch.width, gx, tx) * samples_on_axis(dispatch.height, gy, ty)
     passes = 2 if feedback else 1
-    rays_per_sample = (1 + rendering["reflection_bounces"]) * (1 + (len(scene.lights) if rendering["shadows"] else 0))
+    shadow_lights = len(scene.lights) if rendering["shadows"] else 0
+    casters = scene.film_point_shadow_casters
+    if casters is not None and casters.lights is not None:
+        schedules = scene.film_lanes[2]
+        shadow_lights = film_effects.peak((1,schedules.get(key)) for key in casters.lights)
+    rays_per_sample = (1 + rendering["reflection_bounces"]) * (1 + shadow_lights)
     steps = rendering["max_steps"]
     fields_per_step = sum(field_costs[obj.geometry] for obj in scene.objects.values())
     # A hit may evaluate six additional field samples for its gradient.
@@ -205,11 +212,15 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
+COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY)
+STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
+
+
 def parse_production(raw):
     # Resolve declarations from the same raw source before any opt-in
     # can materialize it. Each feature still admits the actual ordinary clip.
     settings = film_projected_surface.strict_production(
-        raw, extra_keys=(film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY, film_quad_fracture.KEY))
+        raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
     if film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
     return settings
@@ -322,8 +333,12 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
     scene.film_point_shadow_casters = film_point_shadow_casters.admit(
         settings, scene, dispatch, feedback, emitter, document.settings)
-    if scene.film_point_shadow_casters is not None:
-        film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest)
+    for key in COMMON_SOURCE_KEYS:
+        if key in settings:
+            film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest, feature=key)
+    scene.film_finite_receivers = film_finite_receivers.admit(
+        settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
+    scene.film_camera_optics = film_camera_optics.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
@@ -367,7 +382,12 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         # its explicit legacy operand premise; it does not exclude stock
         # receivers geometrically or substitute their canonical transforms.
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
-                                                         material_instances=patterned)
+                        material_instances=patterned,receiver_instances=scene.film_finite_receivers)
+        if scene.film_finite_receivers or scene.film_camera_optics:
+            swept=tuple(_swept_candidate_bounds(scene,bounds,epsilon))
+            film_finite_receivers.certify(scene.film_finite_receivers,scene,packed,swept)
+            if scene.film_camera_optics:
+                film_camera_optics.certify(scene,swept,ray_length)
         if scene.film_convex_fields:
             import film_convex_numeric
             scene.film_convex_fields, certificate = film_convex_numeric.certify(
@@ -981,11 +1001,18 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         film_resources.require("screen-layer full generated shader source bytes",len(source.encode("utf-8")),
                                nwp.MAX_BLOB_BYTES,"reuse keys or split the film")
     if point_shadow_primary:
-        source=film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry_point)
+        source=specialize_common_role(source,scene,entry_point,dispatch.extent)
     if scene.film_convex_fields:
         film_resources.require("convex_fields full generated shader source bytes",len(source.encode("utf-8")),
                                nwp.MAX_BLOB_BYTES,"reuse geometry roots or split the film")
     return source
+
+
+def specialize_common_role(source, scene, entry, extent):
+    if entry == "CSMain":
+        source = film_finite_receivers.specialize(source,scene.film_finite_receivers,TEMPLATE.parent)
+    source = film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry)
+    return film_camera_optics.specialize(source,scene.film_camera_optics,entry,extent,TEMPLATE.parent)
 
 
 def reconstruction_jitter_source():
@@ -1007,11 +1034,13 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     No always-on code or shader-identity changes in the independent Common
     path. The caller admits an actual internal-resolution production graph.
     """
-    if film_point_shadow_casters.KEY in parse_production(root.params["production"][0]):
-        raise ValueError("point_shadow_casters requires Common, not DLSS/DLAA reconstruction")
-    if film_screen_layers.KEY in parse_production(root.params["production"][0]):
+    product = parse_production(root.params["production"][0])
+    for feature in COMMON_SOURCE_KEYS:
+        if feature in product:
+            raise ValueError(f"{feature} requires Common, not DLSS/DLAA reconstruction")
+    if film_screen_layers.KEY in product:
         raise ValueError("screen_layers requires Common, not DLSS/DLAA reconstruction")
-    if film_convex_fields.KEY in parse_production(root.params["production"][0]):
+    if film_convex_fields.KEY in product:
         raise ValueError("convex_fields requires the ordinary Common or inline-ray renderer without reconstruction")
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define SURFACE_CENTER " in source:
@@ -1239,7 +1268,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY, film_quad_fracture.KEY)
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, *STRICT_SOURCE_KEYS)
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:
@@ -1282,8 +1311,9 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
         raise ValueError("inline ray lowering requires one reachable film root")
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
-    if scene.film_point_shadow_casters is not None:
-        raise ValueError("point_shadow_casters requires Common, not inline DXR")
+    for feature in COMMON_SOURCE_KEYS:
+        if feature in settings:
+            raise ValueError(f"{feature} requires Common, not inline DXR")
     if scene.film_projected_surfaces:
         raise ValueError("projected_surface fields require Common, not inline DXR")
     if scene.film_solid_surfaces:

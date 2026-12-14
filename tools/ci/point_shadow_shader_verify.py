@@ -1,4 +1,4 @@
-"""Independently replay every delivered source-selected point-shadow program.
+"""Replay point-shadow and finite-optics source-selected Common programs.
 
 This consumes independently lowered source, never producer-supplied HLSL.
 Each extent owns a fresh pinned replay cache. Repeated actual shader records
@@ -7,7 +7,12 @@ are checked separately even when their expected program is identical.
 from types import SimpleNamespace
 
 import film_point_shadow_casters as casters
-from film_role_demand import authored_cues, known_material_markers, require, resolve_scene_block
+import film_camera_optics as optics
+import film_finite_receivers as receiver
+from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block
+
+
+SELECTED_MARKERS = (casters.MARKER,casters.MARKER_V2,receiver.MARKER,optics.MARKER)
 
 
 def source_demands(film, frame, shaders):
@@ -25,7 +30,7 @@ def source_demands(film, frame, shaders):
         if len(roots) != 1 or roots[0].operator_id != nw13_film.OPERATOR:
             continue
         settings = nw13_film.parse_production(roots[0].params["production"][0])
-        if casters.KEY in settings:
+        if any(feature in settings for feature in nw13_film.COMMON_SOURCE_KEYS):
             cue, = authored_cues(SimpleNamespace(clips=[clip]))
             selected[ordinal] = cue
     demands = []
@@ -47,14 +52,16 @@ def source_demands(film, frame, shaders):
             used.update(slots)
             demands.extend(rows)
             compositor = overlay
-    primary = {row.slot for row in demands if row.entry == "CSMain"}
-    marked = {i for i, shader in enumerate(shaders, 1) if casters.MARKER in shader.hlsl.splitlines()}
-    require(marked == primary and all(shaders[i - 1].hlsl.count(casters.MARKER) == 1 for i in marked),
-            "caster markers differ from the independently authored primary slots")
+    for marker in SELECTED_MARKERS:
+        expected = {row.slot for row in demands for feature in row.authored.features
+                    if feature.marker==marker and row.entry in feature.marker_entries}
+        marked = {i for i, shader in enumerate(shaders,1) if marker in shader.hlsl.splitlines()}
+        require(marked == expected and all(shaders[i-1].hlsl.count(marker)==1 for i in marked),
+                "Common source markers differ from the independently authored slots")
     return demands, compositor
 
 
-def verify_programs(film, frame, shaders, model, extent, *, archive=None, expires=None):
+def verify_programs(film, frame, shaders, model, extent, *, archive=None, expires=None, shared=None):
     """Check selected primaries and their unchanged preparation/composition roles."""
     from solid_surface_shader_verify import SolidSurfaceReplay
 
@@ -65,40 +72,44 @@ def verify_programs(film, frame, shaders, model, extent, *, archive=None, expire
             and model.capability.toolchain_identity == "dxc:1.8.2407.7",
             "caster replay requires the pinned actual Windows DXC")
     require(len(model.shaders) == len(shaders), "caster shader inventory differs from source")
-    records = []
-    cache = {}
-    primary_compiles = 0
-    # Do not accept a replay/cache from another extent or invocation.
+    if shared is not None:
+        return _verify(film,shaders,model,extent,demands,compositor,shared)
     timing = {} if expires is None else {"expires": expires}
     with SolidSurfaceReplay(archive=archive, **timing) as replay:
-        for demand in [*demands, None]:
-            slot = compositor if demand is None else demand.slot
-            expected, actual = shaders[slot - 1], model.shaders[slot - 1]
-            entry = "FilmCompose" if demand is None else demand.entry
-            require((actual.shader_id, actual.entry_point, actual.target, actual.family,
-                     actual.thread_group_x, actual.thread_group_y, actual.thread_group_z) ==
-                    (slot, entry, "cs_6_0", expected.family, *expected.thread_group)
-                    and expected.entry_point == entry and expected.target == "cs_6_0"
-                    and expected.thread_group == (8, 8, 1), "caster shader descriptor differs from source")
-            key = (expected.hlsl_sha256, entry, expected.target, expected.family, expected.thread_group)
-            ordinal = cache.setdefault(key, len(cache))
-            before = replay.metrics()["distinct_compiles"]
-            arguments = dict(hlsl=expected.hlsl, slot=ordinal, actual_dxil=actual.blob)
-            matched = (replay.verify_layered_compositor(**arguments) if demand is None else
-                       replay.verify(**arguments, entry_point=entry))
-            if entry == "CSMain":
-                primary_compiles += replay.metrics()["distinct_compiles"] - before
-            binding = None if demand is None else dict(
-                cue=demand.cue, begin=demand.authored.begin, end=demand.authored.end,
-                local_start=demand.authored.local_start, scene_resource=16 + demand.cue,
-                child_digest=demand.authored.child_digest, root=demand.authored.root,
-                policy_digest=next(feature.binding_digest for feature in demand.authored.features
-                                   if feature.name == casters.KEY))
-            records.append(dict(slot=slot, entry=entry, binding=binding,
-                                hlsl_sha256=expected.hlsl_sha256, expected_program=ordinal, **matched))
-        metrics = replay.metrics()
-    require(metrics["distinct_compiles"] == len(cache) and metrics["matched_slots"] == len(records),
-            "caster independent compile/comparison accounting differs")
+        return _verify(film,shaders,model,extent,demands,compositor,SharedCommonReplay(replay))
+
+
+def _verify(film,shaders,model,extent,demands,compositor,replay):
+    records,cache = [],{}
+    distinct,reused,primary_compiles = 0,0,0
+    for demand in [*demands,None]:
+        slot = compositor if demand is None else demand.slot
+        expected,actual = shaders[slot-1],model.shaders[slot-1]
+        entry = "FilmCompose" if demand is None else demand.entry
+        require((actual.shader_id,actual.entry_point,actual.target,actual.family,
+                 actual.thread_group_x,actual.thread_group_y,actual.thread_group_z)==
+                (slot,entry,"cs_6_0",expected.family,*expected.thread_group)
+                and expected.entry_point==entry and expected.target=="cs_6_0"
+                and expected.thread_group==(8,8,1),"caster shader descriptor differs from source")
+        key = (expected.hlsl_sha256,entry,expected.target,expected.family,expected.thread_group)
+        ordinal = cache.setdefault(key,len(cache))
+        matched,compiles,reused_slot = replay.verify(slot,expected,actual,compositor=demand is None)
+        distinct += compiles
+        reused += reused_slot
+        if entry=="CSMain":
+            primary_compiles += compiles
+        binding = None
+        if demand is not None:
+            authored = demand.authored
+            features = [f for f in authored.features if f.marker in SELECTED_MARKERS]
+            binding = dict(cue=demand.cue,begin=authored.begin,end=authored.end,local_start=authored.local_start,
+                scene_resource=16+demand.cue,child_digest=authored.child_digest,root=authored.root,
+                policy_digest=next((f.binding_digest for f in features if f.name==casters.KEY),None))
+            if any(f.marker!=casters.MARKER for f in features):
+                binding["features"] = [[f.name,f.version,f.binding_digest] for f in features]
+        records.append(dict(slot=slot,entry=entry,binding=binding,
+                            hlsl_sha256=expected.hlsl_sha256,expected_program=ordinal,**matched))
+    metrics = replay.metrics(distinct,len(records),reused,len(cache))
     return dict(format="nodewerk.point-shadow-program-replay", version=1, extent=list(extent),
                 source_digest=film.digest, programs=records, metrics=metrics,
                 primary_compiles=primary_compiles,

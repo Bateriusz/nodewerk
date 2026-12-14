@@ -276,9 +276,7 @@ class StudioApplication:
         # for an unrelated budget edit; the rewritten token is too late.
         try:
             settings = (nw13_film.parse_production(raw)
-                        if any(key in settings for key in (nw13_film.film_point_shadow_casters.KEY,
-                                                          nw13_film.film_convex_fields.KEY,
-                                                          nw13_film.film_quad_fracture.KEY)) else
+                        if any(key in settings for key in nw13_film.STRICT_SOURCE_KEYS) else
                         nw13_film.film_projected_surface.authored_production(raw, settings))
         except ValueError as exc:
             raise EditorError(str(exc)) from exc

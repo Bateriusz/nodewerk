@@ -152,12 +152,15 @@ def test_linked_delivery_keeps_both_program_receipts_and_archive(tmp_path, monke
     fracture_receipt = {"records": ["fracture slot"], "seconds": 1.0}
     sampled_receipt = {"records": ["retained slot"], "seconds": 2.0}
     calls = []
+    shared_owners = []
 
-    def point(expected_film, frame, shaders, actual, size, *, archive, **options):
+    def point(expected_film, frame, shaders, actual, size, *, archive, shared, **options):
+        shared_owners.append(shared)
         calls.append(("point", expected_film, frame, shaders, actual, size, archive, options))
         return point_result
 
-    def fracture(expected_film, frame, shaders, actual, size, *, archive, expires):
+    def fracture(expected_film, frame, shaders, actual, size, *, archive, expires, shared):
+        assert shared_owners.pop() is shared
         calls.append(("fracture", expected_film, frame, shaders, actual, size, archive, expires))
         return fracture_result
 
@@ -201,6 +204,47 @@ def test_linked_delivery_keeps_both_program_receipts_and_archive(tmp_path, monke
                                         sampled_remaining=800, expires=1000)
     assert calls == [("point", film, data[3], data[5], model, extent, archive, {"expires": 1000}),
                      ("fracture", film, data[3], data[5], model, extent, archive, 1000)]
+
+
+def test_combined_common_roles_replay_each_actual_slot_once_and_reject_same_entry_donors(tmp_path, monkeypatch):
+    from test_nw13_film_quad_fracture import finite_document, edit
+
+    graph, reference = film_control(tmp_path,selected=False)
+    extent = (1920,1080)
+    def candidate(change):
+        child = finite_document()
+        edit(child,lambda p:p["rendering"].update(width=1920,height=1080))
+        edit(child,change)
+        child.settings.update(nw05_output_width="1920",nw05_output_height="1080")
+        text=compiler.emit_semantic_graph_text(child)
+        cue=replace(reference.clips[0],graph=text,target="neutral-common.nwgraph",end=2400,
+                    sources={"graph":sha256(text.encode()).hexdigest()})
+        return replace(reference,clips=(cue,))
+    film=candidate(lambda p:None)
+    program=lowered(graph,film,extent)
+    model=codec_model(program[5])
+    CodecReplay.instances=[]
+    monkeypatch.setattr(replay_module,"SolidSurfaceReplay",CodecReplay)
+    result=shipping.verify_linked_programs(graph,film,model,program,extent,archive=None,sampled_remaining=800)
+    common=result[shipping.POINT_SHADOW_PROGRAMS]
+    fracture=result[shipping.QUAD_FRACTURE_PROGRAMS]
+    assert len(CodecReplay.instances)==1
+    assert common["metrics"]=={"distinct_compiles":4,"matched_slots":4}
+    assert fracture["metrics"]=={"distinct_compiles":0,"matched_slots":3,"reused_slots":3,"reused_compile_keys":3}
+    binding=next(row["binding"] for row in common["programs"] if row["entry"]=="CSMain")
+    assert [feature[:2] for feature in binding["features"]]==[
+        ["point_shadow_casters",2],["finite_receivers",1],["camera_optics",1]]
+
+    mutations=(("CSMain",lambda p:p["point_shadow_casters"].update(lights=["fill"])),
+               ("CSMain",lambda p:p.pop("finite_receivers")),
+               ("FilmPrepare",lambda p:p["camera_optics"].update(phase=[0,.8,2400])))
+    for entry,change in mutations:
+        donor=next(row for row in lowered(graph,candidate(change),extent)[5] if row.entry_point==entry)
+        substituted=[replace(shader,blob=codec_blob(donor.hlsl,entry)) if shader.entry_point==entry else shader
+                     for shader in model.shaders]
+        with pytest.raises(ValueError,match="actual program differs from expected source"):
+            shipping.verify_linked_programs(graph,film,SimpleNamespace(capability=model.capability,shaders=substituted),
+                program,extent,archive=None,sampled_remaining=800)
 
 
 @pytest.mark.parametrize("slot", [1, 7, 13, 2, 3, 16])
