@@ -192,7 +192,8 @@ def vertex_shader(scene, material):
     lights = []
     specular = material["specular_mode"] == "camera_local"
     for name, light in (("point", scene.light), ("point", scene.light_aux),
-                        ("directional", scene.directional)):
+                        ("directional", scene.directional),
+                        *(("directional", row) for row in scene.directional_pair)):
         if light is None:
             continue
         if name == "point":
