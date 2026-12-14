@@ -34,6 +34,7 @@ ROLE = "production-three-resolution.v1"
 NATIVE_ROLE = "native-projected-shipping.v1"
 FILM_ROLE = "whole-film-shipping.v1"
 POINT_SHADOW_PROGRAMS = "point_shadow_programs"
+QUAD_FRACTURE_PROGRAMS = "quad_fracture_programs"
 RETAINED_SAMPLING_PROGRAMS = "retained_sampling_programs"
 PROFILES = [
     {"name": "FHD", "render_profile": "1080p", "extent": [1920, 1080]},
@@ -965,15 +966,21 @@ def _verified_retained_fingerprint(parameters, initialization, roots):
 
 def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None):
     from point_shadow_shader_verify import verify_programs as verify_point_shadows
+    from quad_fracture_shader_verify import verify_programs as verify_quad_fracture
     from retained_sampling_shader_verify import verify_programs as verify_retained_sampling
 
     point_options = {} if expires is None else {"expires": expires}
     point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive, **point_options)
+    fracture = verify_quad_fracture(film, lowered[3], lowered[5], model, extent, archive=archive, expires=expires)
     if expires is not None:
         sampled_remaining = min(sampled_remaining, expires - time.monotonic())
         need(sampled_remaining > 0, "film replay exceeded its verification deadline")
     sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
                                        remaining=sampled_remaining)
+    if fracture is not None:
+        return {QUAD_FRACTURE_PROGRAMS: fracture,
+                **({POINT_SHADOW_PROGRAMS: point} if point is not None else {}),
+                **({RETAINED_SAMPLING_PROGRAMS: sampled} if sampled is not None else {})}
     if point is not None and sampled is not None:
         return {POINT_SHADOW_PROGRAMS: point, RETAINED_SAMPLING_PROGRAMS: sampled}
     return point if point is not None else sampled
@@ -1205,7 +1212,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
                  "verification child result identity differs")
             proof = result["proof"]
             sampled = None if proof is None else (
-                proof.get(RETAINED_SAMPLING_PROGRAMS) if POINT_SHADOW_PROGRAMS in proof else
+                proof.get(RETAINED_SAMPLING_PROGRAMS) if (POINT_SHADOW_PROGRAMS in proof or QUAD_FRACTURE_PROGRAMS in proof) else
                 None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
             clock = local / "sampled-clock.json"
             if sampled is None:
@@ -1227,7 +1234,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
 def _collect_profile_replay(program_replays, profile, replay, remaining):
     if replay is None:
         return remaining
-    if POINT_SHADOW_PROGRAMS in replay:
+    if POINT_SHADOW_PROGRAMS in replay or QUAD_FRACTURE_PROGRAMS in replay:
         by_role = replay
     elif replay.get("format") == "nodewerk.point-shadow-program-replay":
         by_role = {POINT_SHADOW_PROGRAMS: replay}
@@ -1308,6 +1315,9 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     if RETAINED_SAMPLING_PROGRAMS in program_replays:
         need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in PROFILES},
              "incomplete sampled film profile inventory")
+    if QUAD_FRACTURE_PROGRAMS in program_replays:
+        need(set(program_replays[QUAD_FRACTURE_PROGRAMS]) == {p["name"] for p in PROFILES},
+             "incomplete quad fracture profile inventory")
     result.update(program_replays)
     return result
 
