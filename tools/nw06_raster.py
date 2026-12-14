@@ -166,14 +166,15 @@ def _lights(render, nodes, values):
     required = contract.operator_spec(render)[2]
     optional = contract.optional_inputs(render)
     object_exact(render.inputs, tuple(k for k in required if k not in optional), render.node_id, optional)
-    if render.version == contract.TWO_POINT_VERSION:
+    if render.version in contract.TWO_POINT_VERSIONS:
+        label = "raster v7" if render.version == contract.PREFILTER_VERSION else "raster v6"
         lights = []
         for port in ("light", "light_aux"):
             node_id, output = render.inputs[port]
             if output != "out" or nodes[node_id].operator_key != "nw.light.point@2.0.0":
-                fail(port, "raster v6 requires a point@2.0.0 producer")
+                fail(port, label + " requires a point@2.0.0 producer")
             if port == "light_aux" and node_id == render.inputs["light"][0]:
-                fail(port, "raster v6 requires distinct point producers")
+                fail(port, label + " requires distinct point producers")
             lights.append(_point_light(values[node_id], port))
         return lights[0], None, lights[1]
 
@@ -508,7 +509,8 @@ def read(document):
             fail(n.node_id,"unsupported raster closure node")
         if n.operator_id.startswith("nw.residency.") and (n.frequency!="initialization" or n.params):
             fail(n.node_id,"requires parameter-free initialization residency")
-    rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter")) if "rgb_filter" in rv else None
+    rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter"),
+                                     version=2 if render.version == contract.PREFILTER_VERSION else 1) if "rgb_filter" in rv else None
     scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)

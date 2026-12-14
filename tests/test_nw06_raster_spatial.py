@@ -1,6 +1,8 @@
 """Raster v3 source and real shader controls for the approved exact domain."""
 from pathlib import Path
 from types import SimpleNamespace
+from fractions import Fraction
+import itertools
 import json
 import subprocess
 import sys
@@ -99,12 +101,15 @@ def test_strict_text_and_record_controls(mutation):
         spatial.read_recipe(raster.strict_json(text, "rgb_filter"))
 
 
-@pytest.mark.parametrize("entry", ["RasterSpatialSeedCS", "RasterSpatialTapCS", "RasterOutputCS"])
+@pytest.mark.parametrize("entry", ["RasterSpatialSeedCS", "RasterSpatialTapCS", "RasterOutputCS", "RasterSpatialSeedCS-v2"])
 def test_real_spatial_shader_stays_on_common_cs60(tmp_path, entry):
     dxc = compiler.resolve_dxc()
     if dxc is None:
         pytest.skip("real spatial shader compilation requires DXC")
-    scene = SimpleNamespace(rgb_filter=spatial.read_recipe(recipe()), width=64, height=48,
+    pre_add = entry.endswith("-v2")
+    entry = entry.removesuffix("-v2")
+    raw = dict(recipe(), version=2, input_add_rgb8=[128, 17, 61], input_gain_code=127) if pre_add else recipe()
+    scene = SimpleNamespace(rgb_filter=spatial.read_recipe(raw, version=2 if pre_add else 1), width=64, height=48,
                             viewport=(8, 0, 48, 48), layers=(), duration=48000)
     source = spatial.seed(scene) if entry == "RasterSpatialSeedCS" else (
         spatial.tap(scene, 1) if entry == "RasterSpatialTapCS" else spatial.output(scene))
@@ -139,7 +144,7 @@ def native_spatial_arithmetic(tmp_path_factory):
 #include <iostream>
 using uint = std::uint32_t;
 struct uint2 { uint x,y; uint2(uint a,uint b):x(a),y(b){} };
-''' + actual + wrong + r'''
+''' + actual + spatial.PRE_ADD_HLSL + wrong + r'''
 static uint2 limbs(std::uint64_t value) {
     return uint2(static_cast<uint>(value),static_cast<uint>(value>>32u));
 }
@@ -148,7 +153,12 @@ int main() {
     while(std::cin>>mode>>a>>b) {
         if(mode=='q')std::cout<<SpatialQ8(limbs(a),limbs(b))<<'\n';
         else if(mode=='w')std::cout<<WrongQ8(limbs(a),limbs(b))<<'\n';
-        else if(mode=='m') {
+        else if(mode=='a'||mode=='u') {
+            uint addition,gain; if(!(std::cin>>addition>>gain))return 2;
+            const auto code=mode=='a'?SpatialPreAdd(limbs(a),static_cast<uint>(b),addition):
+                SpatialAdd(limbs(a),SpatialMul32x16(static_cast<uint>(b),addition));
+            std::cout<<SpatialQ8(SpatialMulWide16(code,gain),SpatialMul32x16(static_cast<uint>(b),255u))<<'\n';
+        } else if(mode=='m') {
             const auto result=SpatialMulWide16(limbs(a),static_cast<uint>(b));
             std::cout<<((std::uint64_t(result.y)<<32u)|result.x)<<'\n';
         } else return 2;
@@ -196,3 +206,32 @@ def test_generated_uint32_multiply_preserves_split_carries(native_spatial_arithm
     pairs = [(value, factor) for value in (0, 1, 65535, 65536, 0x7fffffff,
               0xffffffff, 0x100000000, 68451041280) for factor in (0, 1, 255, 509, 65535)]
     assert arithmetic_results(native_spatial_arithmetic, "m", pairs) == [a*b for a, b in pairs]
+
+
+def test_generated_pre_add_clamps_before_gain_over_the_finite_domain(native_spatial_arithmetic):
+    vectors = [(code, 1, addition, gain) for code, addition, gain in
+               itertools.product(range(256), range(256), (127, 256))]
+    for denominator, addition, gain in itertools.product(
+            (1, 4, 16, 44, 4*8192*8192, 4*4096*4096, (1 << 28)-4),
+            (0, 1, 11, 127, 254, 255), (0, 1, 127, 128, 254, 255, 256, 472, 65535)):
+        vectors.extend((value, denominator, addition, gain) for value in sorted({
+            0, 1, denominator//2, denominator, 127*denominator+denominator//2,
+            254*denominator, 255*denominator-1, 255*denominator}))
+    expected = []
+    for numerator, denominator, addition, gain in vectors:
+        value = min(Fraction(numerator, denominator)+addition, 255)*Fraction(gain, 255)
+        expected.append(min(255, (2*value.numerator+value.denominator)//(2*value.denominator)))
+    result = subprocess.run([str(native_spatial_arithmetic)],
+                            input="".join(f"a {n} {d} {a} {g}\n" for n, d, a, g in vectors),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert list(map(int, result.stdout.splitlines())) == expected
+    # This executes the same generated multiply/quantizer with pre-clamp
+    # deliberately omitted. Gain below unity exposes that wrong ordering.
+    controls = [(255*4, 4, 255, 127), (200*44, 44, 128, 127)]
+    result = subprocess.run([str(native_spatial_arithmetic)],
+                            input="".join(f"{mode} {n} {d} {a} {g}\n" for mode in ("a", "u") for n, d, a, g in controls),
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    values = list(map(int, result.stdout.splitlines()))
+    assert values[:2] == [127, 127] and all(a != b for a, b in zip(values[:2], values[2:], strict=True))
