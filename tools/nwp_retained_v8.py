@@ -1,4 +1,4 @@
-"""Finite RDL8 directories and complete owned initialization/frame schedule.
+"""Finite composition directories and complete owned initialization/frame schedule.
 
 This reader has no graph, source compiler or production-template dependency.
 Every table reference is typed; directory ordinals are never resource IDs.
@@ -8,23 +8,28 @@ import struct
 
 import nw06_retained_layout as abi
 import nw06_retained_composition_layout as layout
+from nw06_retained_aperture import Aperture
 import nwp_retained_geometry_recipe as geometry
 from nwp_raster import require
 
 
-def read_header(payload):
+def read_header(payload, version=8):
     """Return immutable actual u32 directories after bounded validation."""
     require(128 <= len(payload) <= 4*layout.MAX_WORDS and len(payload) % 4 == 0,
             "RDL8 table byte capacity")
     words = struct.unpack('<'+'I'*(len(payload)//4), payload)
     h = words[:32]
-    magic, version, total, owner, draws, g, images, materials, models, batches, instances, lights, shadow, caster = h[:14]
-    require((magic,version) == (abi.V8_DRAW_MAGIC,8) and owner and total == len(words)
+    magic, actual_version, total, owner, draws, g, images, materials, models, batches, instances, lights, shadow, caster = h[:14]
+    require(version in (8,9) and (magic,actual_version) == (abi.V9_DRAW_MAGIC if version == 9 else abi.V8_DRAW_MAGIC, version)
+            and owner and total == len(words)
             and 1 <= draws <= abi.MAX_DRAWS and 1 <= g <= 4 and 1 <= images <= 4 and 1 <= materials <= 4
             and 1 <= models <= 8 and 1 <= batches <= 12 and batches <= instances <= 32*batches
             and 1 <= lights <= 8 and shadow < 1 << lights and shadow.bit_count() <= 4 and caster < 1 << batches
             and 1 <= h[14] <= 16384 and 1 <= h[15] <= 2048 and 1 <= h[16] <= 131072
-            and 1 <= h[17] <= 262144 and not any(h[24:]), "RDL8 header inventory or capacity")
+            and 1 <= h[17] <= 262144 and not any(h[30 if version == 9 else 24:]),
+            f"RDL{version} header inventory or capacity")
+    if version == 9:
+        Aperture(h[24:26], h[26:28], h[28:30])
     offsets = (32,32+12*g,32+12*g+8*images,32+12*g+8*images+16*materials,
                32+12*g+8*images+16*materials+8*batches,
                32+12*g+8*images+16*materials+8*batches+instances)
@@ -87,11 +92,12 @@ def _canonical(shape):
     materials = tuple(layout.Material(*row[:5],tuple(map(geometry._float,row[5:8])),
                                       tuple(map(geometry._float,row[8:11]))) for row in shape.materials)
     batches = tuple(layout.Batch(row[1],row[2],shape.instances[row[3]:row[3]+row[4]],bool(row[5])) for row in shape.batches)
-    return layout.plan(geos,dimensions,materials,batches,h[8],h[11],h[12])
+    plan = layout.plan(geos,dimensions,materials,batches,h[8],h[11],h[12])
+    return plan.with_aperture(shape.aperture) if shape.version == 9 else plan
 
 
-def relocate(payload, resource_ids, root_ids, shader_ids):
-    shape = read_header(payload)
+def relocate(payload, resource_ids, root_ids, shader_ids, version=8):
+    shape = read_header(payload, version)
     words = list(struct.unpack('<'+'I'*(len(payload)//4),payload))
     h = shape.header
     words[3] = resource_ids[h[3]]
@@ -112,12 +118,14 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
 
 
 def descriptor_shape(r):
-    if r.pass_family == abi.V8_INIT and r.binding_slot == geometry.wire.SLOT:
-        return geometry.descriptor_shape(r,owner_version=8)
+    v9 = r.pass_family in abi.V9_FAMILIES
+    init, surface = (abi.V9_INIT, abi.V9_SURFACE) if v9 else (abi.V8_INIT, abi.V8_SURFACE)
+    if r.pass_family == init and r.binding_slot == geometry.wire.SLOT:
+        return geometry.descriptor_shape(r,owner_version=9 if v9 else 8)
     if r.binding_space or r.flags or r.array_size != 1 or r.mip_levels != 1 or r.depth:
         return False
     slot = r.binding_slot
-    if r.pass_family == abi.V8_INIT:
+    if r.pass_family == init:
         if r.kind != 'buffer' or r.width or r.height: return False
         if slot == 8:
             return ((r.name,r.usage,r.format) == abi.V3_BUFFER_ROLES[0]
@@ -126,9 +134,12 @@ def descriptor_shape(r):
         low,high,unit = ((0,0,1),(131072,131072,131072),(96,96*16384,96),(12,12*16384,12),
                          (20,5592404,4),(32,8388608,8),(32,8388608,8),(20,20,20))[slot]
         return low <= r.size_bytes <= high and r.size_bytes % unit == 0
-    return (r.pass_family == abi.V8_SURFACE and r.kind == 'texture2d' and 0 <= slot < 4
+    camera = (2 <= r.width <= 1024 and 2 <= r.height <= 1024 and not r.width & (r.width-1)
+              and not r.height & (r.height-1) and r.width*r.height <= 524288) if v9 else (
+                  2 <= r.width <= 8192 and 2 <= r.height <= 8192)
+    return (r.pass_family == surface and r.kind == 'texture2d' and 0 <= slot < 4
             and (r.name,r.usage,r.format) == abi.V3_TARGET_ROLES[slot] and r.size_bytes == 4*r.width*r.height
-            and ((2 <= r.width <= 8192 and 2 <= r.height <= 8192) if slot < 2 else (r.width,r.height) == (512,512)))
+            and (camera if slot < 2 else (r.width,r.height) == (512,512)))
 
 
 def check_root(record, role):
@@ -157,14 +168,15 @@ def check_root(record, role):
 
 def _computes(shape, extent):
     rows = shape.draws
-    result = [abi.ComputeRole(500+i,50,'RetainedV8ArgsCS','init',(1,1,1),(1,1,1),
+    prefix = f'RetainedV{shape.version}'
+    result = [abi.ComputeRole(500+i,50,prefix+'ArgsCS','init',(1,1,1),(1,1,1),
                               (abi.TABLE,row[abi.ARGUMENT]),'arguments',i) for i,row in enumerate(rows)]
     result.append(abi.ComputeRole(600,52,'RetainedAttenuationCS','init',(64,1,1),(512,1,1),(abi.ATTENUATION,),'attenuation'))
     for i,row in enumerate(shape.geometries):
-        result.append(abi.ComputeRole(601+i,51,'RetainedV8StaticGroupCS' if row[2] == 1 else 'RetainedV8DeformedGroupCS',
+        result.append(abi.ComputeRole(601+i,51,prefix+('StaticGroupCS' if row[2] == 1 else 'DeformedGroupCS'),
             'init',(64,1,1),((row[4]+63)//64,1,1),(abi.VERTICES,abi.INDICES,abi.TABLE,150+i),'group',i))
     w,h = extent
-    result.append(abi.ComputeRole(900,99,'RetainedV8OutputCS','frame',(8,8,1),((w+7)//8,(h+7)//8,1),
+    result.append(abi.ComputeRole(900,99,prefix+'OutputCS','frame',(8,8,1),((w+7)//8,(h+7)//8,1),
                                   (abi.CLOCK,abi.COLOR,abi.PRESENTED),'output'))
     return tuple(result)
 
@@ -176,7 +188,7 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
     require(h[3] == table and recipes and set(recipes) == {(3,i) for i in range(h[5])}, "RDL8 exact geometry owner set")
     plan = _canonical(shape)
     rows = plan.draws
-    p = Program(resources,roots,shaders,8)
+    p = Program(resources,roots,shaders,plan.version)
     p.bind('resource_ref',abi.TABLE,table)
     for i,row in enumerate(shape.geometries):
         recipe = recipes[3,i]
@@ -193,8 +205,17 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
             p.bind(kind,requested,supplied)
     p.rootspec = {role.id:role for role in layout.roots(plan)}
     color = resources[p.ids['resource_ref'][abi.COLOR]]
-    extent = color.width,color.height
-    require(min(extent) >= 2 and resources[abi.PRESENTED].size_bytes == 16*extent[0]*extent[1], 'RDL8 output extent')
+    aperture = plan.aperture
+    storage = aperture.storage if aperture is not None else (color.width,color.height)
+    extent = aperture.present if aperture is not None else storage
+    require(min(extent) >= 2 and resources[abi.PRESENTED].size_bytes == 16*extent[0]*extent[1],
+            f'RDL{plan.version} output extent')
+    if aperture is not None:
+        for axis, value in zip(('width', 'height'), extent, strict=True):
+            records = [row for row in package.parameters if row.name == f'nw05.present.{axis}']
+            require(len(records) == 1 and (records[0].type, records[0].phase, records[0].component_count,
+                    records[0].value) == ('uint', 'initialization', 1, struct.pack('<I', value)),
+                    'RDL9 present extent differs from the declared canvas')
     computes = _computes(plan,extent)
     init = package.initialization
     reference = ('u32',0),('string','cbv_srv_uav'),_reference('resource',table)
@@ -205,7 +226,7 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
     begin = anchors[0]
     cursor = p.cursor(init,begin,len(init))
     for role in computes[:-1]: cursor.dispatch(role)
-    for i,row in enumerate(shape.images): _image_chain(cursor,init,shaders,8,i,*row[4:7])
+    for i,row in enumerate(shape.images): _image_chain(cursor,init,shaders,plan.version,i,*row[4:7])
     init_span = set(range(begin,cursor.pos)) | {uploads[table]}
     for recipe in recipes.values():
         rid = recipe.resource
@@ -226,7 +247,7 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
             cursor.set_root('frame',row[abi.ROOT],graphics=True); cursor.draw('frame',row)
         at += casters
     for depth in depths: cursor.barrier(8,depth)
-    cursor.targets('frame',rows[at])
+    cursor.targets('frame',rows[at],aperture.viewport if aperture is not None else None)
     sampled = set()
     for row in rows[at:]:
         image = row[abi.IMAGE]
@@ -235,29 +256,30 @@ def validate_bank(package, table, actual_rows, resources, roots, shaders, create
         cursor.set_root('frame',row[abi.ROOT],graphics=True); cursor.draw('frame',row)
     cursor.dispatch(computes[-1],barrier=(4,abi.PRESENTED))
     require(cursor.pos == len(body), 'RDL8 extra command after output')
-    specs = {abi.TABLE:(abi.V8_INIT,8,4*h[2]),abi.ATTENUATION:(abi.V8_INIT,1,131072),
-        abi.VERTICES:(abi.V8_INIT,2,96*h[14]),abi.INDICES:(abi.V8_INIT,3,12*h[14]),
-        abi.COLOR:(abi.V8_SURFACE,0,4*extent[0]*extent[1]),abi.DEPTH:(abi.V8_SURFACE,1,4*extent[0]*extent[1])}
+    init_family, surface_family, _ = plan.families
+    specs = {abi.TABLE:(init_family,8,4*h[2]),abi.ATTENUATION:(init_family,1,131072),
+        abi.VERTICES:(init_family,2,96*h[14]),abi.INDICES:(init_family,3,12*h[14]),
+        abi.COLOR:(surface_family,0,4*storage[0]*storage[1]),abi.DEPTH:(surface_family,1,4*storage[0]*storage[1])}
     for i,row in enumerate(shape.images):
         width,height,branches = row[4:7]; image = 100+3*i
-        specs[image] = (abi.V8_INIT,4,4*sum(w*t for _,w,t in abi.static_mip_layout(width,height)))
-        specs[image+1] = (abi.V8_INIT,5,8*width*height*branches)
-        specs[image+2] = (abi.V8_INIT,6,8*width*height*branches)
-    specs.update((150+i,(abi.V8_INIT,geometry.wire.SLOT,recipes[3,i].size)) for i in range(h[5]))
-    specs.update((row[abi.ARGUMENT],(abi.V8_INIT,7,20)) for row in rows)
+        specs[image] = (init_family,4,4*sum(w*t for _,w,t in abi.static_mip_layout(width,height)))
+        specs[image+1] = (init_family,5,8*width*height*branches)
+        specs[image+2] = (init_family,6,8*width*height*branches)
+    specs.update((150+i,(init_family,geometry.wire.SLOT,recipes[3,i].size)) for i in range(h[5]))
+    specs.update((row[abi.ARGUMENT],(init_family,7,20)) for row in rows)
     if depths:
-        specs[abi.SHADOW_COLOR] = (abi.V8_SURFACE,2,4*512**2)
-        specs.update((depth,(abi.V8_SURFACE,3,4*512**2)) for depth in depths)
+        specs[abi.SHADOW_COLOR] = (surface_family,2,4*512**2)
+        specs.update((depth,(surface_family,3,4*512**2)) for depth in depths)
     require(set(p.ids['resource_ref']) == {1,2,*specs}, 'RDL8 incomplete owned storage')
     for local,(family,slot,size) in specs.items():
         r = resources[p.ids['resource_ref'][local]]
         require(descriptor_shape(r) and (r.pass_family,r.binding_slot,r.size_bytes) == (family,slot,size),
                 'RDL8 descriptor role or allocation size')
-        if family == abi.V8_SURFACE and slot < 2:
-            require((r.width,r.height) == extent, 'RDL8 camera attachment extent differs')
+        if family == surface_family and slot < 2:
+            require((r.width,r.height) == storage, f'RDL{plan.version} camera attachment extent differs')
     _check_creation(p,package,created,rows,begin)
     used = {kind:frozenset(mapping.values()) for kind,mapping in p.ids.items()}
     used['resource_ref'] -= {1,2}
     for kind,ids in used.items(): init_span.update(created[kind][ident] for ident in ids)
-    return (RetainedBank(table,actual_rows,used['resource_ref'],used['root_signature_ref'],used['shader_ref'],body,*extent,8),
+    return (RetainedBank(table,actual_rows,used['resource_ref'],used['root_signature_ref'],used['shader_ref'],body,*extent,plan.version),
             init_span,p.bindings)

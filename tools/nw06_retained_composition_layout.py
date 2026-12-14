@@ -1,18 +1,20 @@
-"""Finite source-free RDL8 directories, draw schedule and binding roles.
+"""Finite source-free composition directories, draw schedule and binding roles.
 
-Only the source12 consumer selects this layout. Legacy retained banks keep
+Source12 and source13 select explicit versions. Legacy retained banks keep
 their existing encodings and ownership rules. Local IDs are relocated by NFS1;
 the readers must authenticate complete ownership, not recognize IDs alone.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 import struct
 
 import nw06_retained_layout as abi
+from nw06_retained_aperture import Aperture
 
 VERSION, MAGIC, TABLE_TYPE = 8, 0x384c4452, 'retained_draws_v8'
 INIT, SURFACE, OUTPUT = (name + '.v8' for name in (abi.INIT, abi.SURFACE, abi.OUTPUT))
 FAMILIES = frozenset((INIT, SURFACE, OUTPUT))
+TABLE_TYPES = frozenset((TABLE_TYPE, abi.V9_TABLE_TYPE))
 HEADER_WORDS = 32
 TABLE_SLOT, RECIPE_SLOT = 8, 14
 GEOMETRY, BATCH, MATERIAL_ORDINAL = 27, 29, 30
@@ -62,6 +64,21 @@ class TablePlan:
     batches: tuple
     instances: tuple
     draws: tuple
+
+    @property
+    def version(self):
+        return self.header[1]
+
+    @property
+    def families(self):
+        return (abi.V9_INIT, abi.V9_SURFACE, abi.V9_OUTPUT) if self.version == 9 else (INIT, SURFACE, OUTPUT)
+
+    @property
+    def aperture(self):
+        return Aperture(self.header[24:26], self.header[26:28], self.header[28:30]) if self.version == 9 else None
+
+    def with_aperture(self, aperture):
+        return replace(self, header=(abi.V9_DRAW_MAGIC, 9, *self.header[2:24], *aperture.header_words()))
 
     def encode(self):
         words = (*self.header, *(v for rows in (self.geometries, self.images, self.materials,
@@ -236,16 +253,17 @@ def plan(geometries, dimensions, materials, batches, model_count, light_count, s
 
 def roots(table):
     lights, shadow, casters = table.header[11:14]
+    init, surface, output = table.families
     result = [
-        abi.RootRole(50, INIT, (('draw_table','srv',8,abi.TABLE), ('arguments','uav',0,0))),
-        abi.RootRole(51, INIT, (('vertices','uav',0,abi.VERTICES), ('indices','uav',1,abi.INDICES),
+        abi.RootRole(50, init, (('draw_table','srv',8,abi.TABLE), ('arguments','uav',0,0))),
+        abi.RootRole(51, init, (('vertices','uav',0,abi.VERTICES), ('indices','uav',1,abi.INDICES),
             ('draw_table','srv',8,abi.TABLE), ('geometry_recipe','srv',0,0))),
-        abi.RootRole(52, INIT, (('attenuation','uav',0,abi.ATTENUATION),)),
+        abi.RootRole(52, init, (('attenuation','uav',0,abi.ATTENUATION),)),
     ]
     tick_table = (('time','cbv',0,abi.CLOCK), ('draw_table','srv',8,abi.TABLE))
-    result.append(abi.RootRole(80, SURFACE, tick_table, True))
+    result.append(abi.RootRole(80, surface, tick_table, True))
     if shadow and casters:
-        result.append(abi.RootRole(81, SURFACE, tick_table, True))
+        result.append(abi.RootRole(81, surface, tick_table, True))
     for light in range(lights):
         ident = light_root(light, shadow)
         if any(row.id == ident for row in result):
@@ -254,13 +272,13 @@ def roots(table):
         if shadow & (1 << light):
             start = 40+6*(shadow & ((1 << light)-1)).bit_count()
             bindings += tuple((f'shadow{face}','srv',2+face,start+face) for face in range(6))
-        result.append(abi.RootRole(ident, SURFACE, bindings, True))
+        result.append(abi.RootRole(ident, surface, bindings, True))
     for i, row in enumerate(table.images):
         image = row[1]
-        result.extend((abi.RootRole(60+i, INIT, (('image_work_a','uav',6,image+1),
+        result.extend((abi.RootRole(60+i, init, (('image_work_a','uav',6,image+1),
                 ('image_work_b','uav',7,image+2), ('image','uav',8,image))),
-            abi.RootRole(90+i, SURFACE, (*tick_table, ('image','srv',1,image)), True)))
-    result.append(abi.RootRole(99, OUTPUT, (('time','cbv',0,abi.CLOCK),
+            abi.RootRole(90+i, surface, (*tick_table, ('image','srv',1,image)), True)))
+    result.append(abi.RootRole(99, output, (('time','cbv',0,abi.CLOCK),
                   ('color','srv',0,abi.COLOR), ('output','uav',0,abi.PRESENTED))))
     return tuple(result)
 
@@ -268,12 +286,13 @@ def roots(table):
 def computes(table, chains, extent):
     if len(chains) != len(table.images):
         raise ValueError('RDL8 live image chain count')
-    result = [abi.ComputeRole(500+r[abi.DRAW_ID], 50, 'RetainedV8ArgsCS', 'init', (1,1,1),
+    prefix = f'RetainedV{table.version}'
+    result = [abi.ComputeRole(500+r[abi.DRAW_ID], 50, prefix+'ArgsCS', 'init', (1,1,1),
         (1,1,1), (abi.TABLE,r[abi.ARGUMENT]), 'arguments', r[abi.DRAW_ID]) for r in table.draws]
     result.append(abi.ComputeRole(600,52,'RetainedAttenuationCS','init',(64,1,1),(512,1,1),
                                   (abi.ATTENUATION,), 'attenuation'))
     for i, row in enumerate(table.geometries):
-        entry = 'RetainedV8StaticGroupCS' if row[2] == 1 else 'RetainedV8DeformedGroupCS'
+        entry = prefix+('StaticGroupCS' if row[2] == 1 else 'DeformedGroupCS')
         result.append(abi.ComputeRole(601+i,51,entry,'init',(64,1,1),((row[4]+63)//64,1,1),
             (abi.VERTICES,abi.INDICES,abi.TABLE,row[1]), 'group', i))
     for i, stages in enumerate(chains):
@@ -284,6 +303,6 @@ def computes(table, chains, extent):
             result.append(abi.ComputeRole(700+32*i+j,60+i,stage.entry,'init',(64,1,1),
                 ((stage.threads+63)//64,1,1), (image+1,image+2,image), 'chain', i, j))
     w, h = extent
-    result.append(abi.ComputeRole(900,99,'RetainedV8OutputCS','frame',(8,8,1),
+    result.append(abi.ComputeRole(900,99,prefix+'OutputCS','frame',(8,8,1),
         ((w+7)//8,(h+7)//8,1), (abi.CLOCK,abi.COLOR,abi.PRESENTED), 'output'))
     return tuple(result)

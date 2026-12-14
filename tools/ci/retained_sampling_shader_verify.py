@@ -1,4 +1,4 @@
-"""Source-selected raw RDL4 and composition RDL8 programs in delivered films.
+"""Source-selected raw RDL4 and retained composition programs in delivered films.
 
 Both exact consumer versions use one existing retained replay owner/cache and
 the same aggregate allowance. Every actual slot is checked on cache hits.
@@ -92,18 +92,18 @@ def demands(document, film, model, lowered, extent):
     selected = {}
     for cue, child in whole.raster_inputs(film).items():
         consumers = [n for n in child.nodes.values() if n.operator_id == "nw.render.retained_passes"
-                     and n.version in ("9.0.0", "12.0.0")]
+                     and n.version in ("9.0.0", "12.0.0", "13.0.0")]
         if consumers:
             require(len(consumers) == 1, "multiple retained replay consumers")
             source = film.clips[cue].graph
-            version = 4 if consumers[0].version == "9.0.0" else 8
+            version = {"9.0.0": 4, "12.0.0": 8, "13.0.0": 9}[consumers[0].version]
             selected.setdefault(source, (child, [], version))[1].append(cue)
     if not selected:
         return []
     rows = raster_program_rows(document, film, model, lowered)
     owners = {struct.unpack_from("<I", p.value, 16)[0] for p in model.parameters
               if p.type in nwp_retained.RECIPE_TYPES}
-    banks = {b.table:b for b in nwp_retained.parse_ownership(model).banks if b.version in (4,8) and b.table in owners}
+    banks = {b.table:b for b in nwp_retained.parse_ownership(model).banks if b.version in (4,8,9) and b.table in owners}
     require(len(banks) == len(selected), "source-selected retained bank count differs from the source")
     result = []
     for source, (doc, cues, version) in selected.items():

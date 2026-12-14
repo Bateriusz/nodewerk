@@ -4884,7 +4884,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 color_descriptor->pass_family == package::kRetainedSurfaceV7 &&
                 raster_state == static_cast<std::uint32_t>(package::RetainedState::Additive);
             const bool composition_retained = explicit_state && color_descriptor != nullptr &&
-                color_descriptor->pass_family == package::kRetainedSurfaceV8 &&
+                (color_descriptor->pass_family == package::kRetainedSurfaceV8 || color_descriptor->pass_family == package::kRetainedSurfaceV9) &&
                 package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family);
             if (composition_retained) {
                 using State = package::RetainedState;
@@ -5494,7 +5494,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if (raster_table) return package::IsRasterPartsType(p.type);
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV8
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV9
+                            ? package::kRetainedDrawsTypeV9 : upload_target.pass_family == package::kRetainedInitV8
                             ? package::kRetainedDrawsTypeV8 : upload_target.pass_family == package::kRetainedInitV7
                             ? package::kRetainedDrawsTypeV7 : upload_target.pass_family == package::kRetainedInitV6
                             ? package::kRetainedDrawsTypeV6 : upload_target.pass_family == package::kRetainedInitV5
@@ -8649,7 +8650,8 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
         if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
                         [](const auto& p) { return p.type == package::kRasterCagePartsType ||
                             p.type == package::kRasterGeneratedPartsType ||
-                            p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8; })) {
+                            p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8 ||
+                            p.type == package::kRetainedDrawsTypeV9; })) {
             // Charge the actual aligned ring in every frame slot. A linked
             // peer or a history reset may be larger than either IA upload.
             upload_ring = MaximumInitialUploadBytes(package_);

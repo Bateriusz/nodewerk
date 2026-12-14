@@ -14,6 +14,7 @@ import struct
 import nw06_retained as retained
 import nw06_retained_layout as abi
 import nw06_retained_mesh as mesh
+import nw06_retained_scalar_curve as scalar_curve
 import nw06_static_retained as static
 from nw06_raster import f32, integer, object_exact, strict_json, vector
 from nw06_raster_shaders import array, f, v
@@ -76,11 +77,11 @@ def _add_interval(current, interval, gain):
     return tuple(result)
 
 
-def recipe(raw, duration, at='affine motion'):
+def recipe(raw, duration, at='affine motion', *, version=2):
     object_exact(raw, ('version', 'clock', 'stages'), at)
-    integer(raw['version'], 2, 2, at+'.version')
+    integer(raw['version'], version, version, at+'.version')
     checked_clock = clock(raw['clock'], duration, at+'.clock')
-    stages, term_count, key_count = [], 0, 0
+    stages, term_count, key_count, cubic_count = [], 0, 0, 0
     for i, stage in enumerate(retained._list(raw['stages'], 1, 3, at+'.stages')):
         label = f'{at}.stages[{i}]'
         object_exact(stage, ('scale', 'rotation_turns', 'translation', 'terms'), label)
@@ -92,35 +93,52 @@ def recipe(raw, duration, at='affine motion'):
         terms = []
         for j, term in enumerate(retained._list(stage['terms'], 0, 4, label+'.terms')):
             where = f'{label}.terms[{j}]'
-            object_exact(term, ('channel', 'interpolation', 'phase', 'gain', 'keys'), where)
+            cubic = version == 4 and type(term) is dict and term.get('interpolation') == 'cubic'
+            members = ('channel', 'interpolation', 'phase', 'gain', 'keys')
+            object_exact(term, (*members, 'axis') if cubic else members, where)
             channel = term['channel']
-            if channel not in ('transform.rotation', 'transform.position') or term['interpolation'] != 'linear':
+            if channel not in ('transform.rotation', 'transform.position') or (not cubic and term['interpolation'] != 'linear'):
                 retained.fail(where, 'expected a finite linear position or rotation term')
             phase = object_exact(term['phase'], ('multiply', 'add', 'repeat'), where+'.phase')
             if type(phase['repeat']) is not bool:
                 retained.fail(where, 'repeat must be boolean')
-            phase = dict(multiply=f32(phase['multiply'], 0, 16, where+'.multiply'),
-                         add=f32(phase['add'], -16, 16, where+'.add'), repeat=phase['repeat'])
-            gain = f32(term['gain'], -4, 4, where+'.gain')
-            keys = []
-            for k, key in enumerate(retained._list(term['keys'], 2, 32, where+'.keys')):
-                retained._list(key, 2, 2, where+'.key')
-                keys.append((f32(key[0], 0, 1, where+'.time'),
-                             vector(key[1], 3, -64, 64, where+'.value')))
-            if any(b[0]-a[0] < 2**-16 for a, b in zip(keys, keys[1:])):
-                retained.fail(where, 'key times must increase by at least 2^-16')
-            intervals[channel] = _add_interval(intervals[channel], _curve_interval(keys), gain)
+            control = scalar_curve.control if cubic else f32
+            phase = dict(multiply=control(phase['multiply'], 0, 16, where+'.multiply'),
+                         add=control(phase['add'], -16, 16, where+'.add'), repeat=phase['repeat'])
+            gain = control(term['gain'], -4, 4, where+'.gain')
             limit = 16 if channel == 'transform.rotation' else 64
+            if cubic:
+                axis = term['axis']
+                if axis not in ('x', 'y', 'z'):
+                    retained.fail(where, 'cubic term requires one scalar axis')
+                curve = scalar_curve.read(term['keys'], -limit, limit, where)
+                index = 'xyz'.index(axis)
+                bounds = list(intervals[channel])
+                bounds[index], = _add_interval((bounds[index],), (curve.bounds,), gain)
+                intervals[channel] = tuple(bounds)
+                terms.append(dict(channel=channel, interpolation='cubic', phase=phase, gain=gain, axis=axis, curve=curve))
+                cubic_count += 1
+            else:
+                keys = []
+                for key in retained._list(term['keys'], 2, 32, where+'.keys'):
+                    retained._list(key, 2, 2, where+'.key')
+                    keys.append((f32(key[0], 0, 1, where+'.time'),
+                                 vector(key[1], 3, -64, 64, where+'.value')))
+                if any(b[0]-a[0] < 2**-16 for a, b in zip(keys, keys[1:])):
+                    retained.fail(where, 'key times must increase by at least 2^-16')
+                intervals[channel] = _add_interval(intervals[channel], _curve_interval(keys), gain)
+                terms.append(dict(channel=channel, interpolation='linear', phase=phase, gain=gain, keys=tuple(keys)))
+                key_count += len(keys)
             if any(lo < -limit or hi > limit for lo, hi in intervals[channel]):
                 retained.fail(where, 'ordered channel sum exceeds its finite bound')
-            terms.append(dict(channel=channel, interpolation='linear', phase=phase, gain=gain, keys=tuple(keys)))
             term_count += 1
-            key_count += len(keys)
         stages.append(dict(scale=scale, rotation_turns=rotation, translation=translation, terms=tuple(terms),
                            translation_interval=intervals['transform.position']))
     if term_count > 4 or key_count > 32:
         retained.fail(at, 'recipe exceeds four terms or 32 key rows')
-    return dict(version=2, clock=checked_clock, stages=tuple(stages))
+    if version == 4 and not cubic_count:
+        retained.fail(at, 'affine v4 requires an owned cubic term')
+    return dict(version=version, clock=checked_clock, stages=tuple(stages))
 
 
 def _translation_only(recipe, at):
@@ -261,6 +279,12 @@ def evaluate(recipe, tick, duration):
         for term in stage['terms']:
             phase = _round(_round(u*term['phase']['multiply'])+term['phase']['add'])
             phase = _round(phase-math.floor(phase)) if term['phase']['repeat'] else min(1., max(0., phase))
+            target = rotation if term['channel'] == 'transform.rotation' else position
+            if term['interpolation'] == 'cubic':
+                axis = 'xyz'.index(term['axis'])
+                value = scalar_curve.evaluate(term['curve'], phase)
+                target[axis] = _round(target[axis]+_round(value*term['gain']))
+                continue
             keys = term['keys']
             if phase <= keys[0][0]:
                 value = keys[0][1]
@@ -271,7 +295,6 @@ def evaluate(recipe, tick, duration):
                 a, b = keys[k], keys[k+1]
                 t = _round(_round(phase-a[0])/_round(b[0]-a[0]))
                 value = tuple(_round(x+_round(t*_round(y-x))) for x, y in zip(a[1], b[1]))
-            target = rotation if term['channel'] == 'transform.rotation' else position
             target[:] = [_round(x+_round(y*term['gain'])) for x, y in zip(target, value)]
         result.append((stage['scale'], tuple(rotation), tuple(position)))
     return q, u, tuple(result)
@@ -288,6 +311,19 @@ def _clock_hlsl(scene):
 
 
 def _track_hlsl(term, name):
+    if term['interpolation'] == 'cubic':
+        phase = term['phase']
+        # A normal shifted value in [0,1) survives subtraction from floor
+        # zero. For all other shifted values a nonzero fraction is normal.
+        select = 'shifted-floor(shifted)' if phase['repeat'] else 'saturate(shifted)'
+        return scalar_curve.shader(term['curve'], name+'Curve')+f'''float {name}(float u){{
+    precise float multiplied=RetainedScalarFTZ(u*{f(phase['multiply'])});
+    precise float shifted=RetainedScalarFTZ(multiplied+{f(phase['add'])});
+    precise float phase={select};
+    precise float value={name}Curve(phase);
+    return RetainedScalarFTZ(value*{f(term['gain'])});
+}}
+'''
     keys = term['keys']
     source = array('float', name+'Time', (f(t) for t, _ in keys))
     source += array('float3', name+'Value', (v(value) for _, value in keys))
@@ -324,7 +360,11 @@ def _recipe_hlsl(recipe, prefix, *, common=False):
             source += f'precise float3 turns={v(stage["rotation_turns"])};\n'
         for j, term in enumerate(stage['terms']):
             target = 'turns' if term['channel'] == 'transform.rotation' else 'translation'
-            source += f'{target}={target}+{prefix}Track{i}_{j}(u);\n'
+            if term['interpolation'] == 'cubic':
+                lane = f'{target}.{term["axis"]}'
+                source += f'{lane}=RetainedScalarFTZ({lane}+{prefix}Track{i}_{j}(u));\n'
+            else:
+                source += f'{target}={target}+{prefix}Track{i}_{j}(u);\n'
         if common:
             source += 'result=result+translation;}\n'
         else:
@@ -348,8 +388,73 @@ def _camera_hlsl(scene):
     return source[:start]+re.sub(r'\bfloat([34]?)\s+', r'precise float\1 ', source[start:])
 
 
+def scalar_json(text, at):
+    def number(token):
+        value = float(token)
+        if not math.isfinite(value) or (value == 0 and any(digit in '123456789' for digit in token.lower().split('e')[0])):
+            retained.fail(at, 'scalar source number outside finite binary32')
+        return value
+
+    return strict_json(text, at, parse_float=number, parse_int=lambda token: -0.0 if token == '-0' else int(token))
+
+
+def scalar_camera(raw):
+    at = 'camera'
+    object_exact(raw, ('version', 'time_scale', 'position', 'rotation_turns', 'projection'), at)
+    integer(raw['version'], 2, 2, at+'.version')
+    camera = {'time_scale': scalar_curve.control(raw['time_scale'], 0, 1, at+'.time_scale')}
+    for channel, control_limit, hull_limit in (('position', 128, 127), ('rotation_turns', 16, 16)):
+        axes = object_exact(raw[channel], ('x', 'y', 'z'), at+'.'+channel)
+        curves = tuple(scalar_curve.read(axes[axis], -control_limit, control_limit, at+'.'+channel+'.'+axis)
+                       for axis in 'xyz')
+        if any(lo < -hull_limit or hi > hull_limit for lo, hi in (curve.bounds for curve in curves)):
+            retained.fail(at, channel+' scalar hull exceeds its finite bound')
+        camera[channel] = curves
+    projection = object_exact(raw['projection'], ('kind', 'zoom', 'center', 'near', 'storage_extent'), at+'.projection')
+    if projection['kind'] != 'infinite_source_window':
+        retained.fail(at, 'expected the source storage projection')
+    camera.update(zoom=vector(projection['zoom'], 2, .125, 16, at+'.zoom'),
+                  center=vector(projection['center'], 2, -1, 1, at+'.center'),
+                  near=f32(projection['near'], .0625, 16, at+'.near'),
+                  storage=vector(projection['storage_extent'], 2, 2, 1024, at+'.storage_extent', True))
+    return camera
+
+
+def _source_camera_vertex(scene):
+    import nw06_retained_shaders as shaders
+
+    width, height = scene.viewport[2:]
+    zx, zy = scene.camera['zoom']
+    cx, cy = scene.camera['center']
+    source = shaders.HEADER+shaders.TIME+shaders.VERTEX+shaders.VARYING+shaders.UNIT+shaders.EULER
+    source += scalar_curve.FTZ_HLSL+_clock_hlsl(scene)+_recipe_hlsl(scene.model_transform, 'Model')
+    source += _recipe_hlsl(scene.scene_translation, 'Common', common=True)
+    for name in ('position', 'rotation_turns'):
+        for axis, curve in zip('XYZ', scene.camera[name], strict=True):
+            source += scalar_curve.shader(curve, name+axis)
+    return source+f'''RetainedVarying RetainedCameraVS(RetainedVertex input){{
+    RetainedVarying o=(RetainedVarying)0;precise float u=MotionPhase();precise float3 world,normal;
+    Model(u,input.position,input.normal,world,normal);
+    precise float time=RetainedScalarFTZ(u*{f(scene.camera['time_scale'])});
+    precise float3 eye=float3(positionX(time),positionY(time),positionZ(time));
+    precise float3 turns=float3(rotation_turnsX(time),rotation_turnsY(time),rotation_turnsZ(time));
+    precise float3 common=CommonTranslation(u);eye=eye-common;precise float3 relative=world-eye;
+    precise float3 view=mul(relative,transpose(Euler(turns)));
+    precise float2 scaled=view.xy*{v((zx, zy))};precise float2 centered=view.z*{v((cx, cy))};
+    precise float2 shifted=scaled+centered;
+    precise float2 sourceClip=shifted+{v((-1/width, 1/height))};
+    precise float2 pixelCenter=float2(view.z/float({width}u),-view.z/float({height}u));
+    precise float2 adjusted=sourceClip+pixelCenter;
+    precise float4 projected=float4(adjusted,view.z-{f(scene.camera['near'])},view.z);
+    o.position=projected;o.model=world;o.world=world;o.normal=normal;o.uv=input.uv;return o;
+}}
+'''
+
+
 def camera_vertex(scene):
     import nw06_retained_shaders as shaders
+    if scene.version == 9:
+        return _source_camera_vertex(scene)
     near, far = scene.camera['near'], scene.camera['far']
     source = shaders.HEADER+shaders.TIME+shaders.VERTEX+shaders.VARYING+shaders.UNIT+shaders.EULER
     source += _clock_hlsl(scene)+_recipe_hlsl(scene.model_transform, 'Model')
@@ -373,6 +478,8 @@ def shadow_vertex(scene, light, face):
     forward, up = shaders.FACES[face]
     right = mesh.cross(up, forward)
     source = shaders.HEADER+shaders.TIME+shaders.VERTEX+shaders.UNIT+shaders.EULER
+    if scene.version == 9:
+        source += scalar_curve.FTZ_HLSL
     source += _clock_hlsl(scene)+_recipe_hlsl(scene.model_transform, 'Model')
     return source+f'''float4 RetainedShadowVS(RetainedVertex input):SV_Position{{
     precise float u=MotionPhase();precise float3 world,normal;Model(u,input.position,input.normal,world,normal);

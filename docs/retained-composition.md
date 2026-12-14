@@ -120,7 +120,45 @@ descriptor slot14 and authenticated INIT-only p3/t0 mapping. No generic
 plain-SRV or combined-resource binding exception is broadened. The largest
 new root costs9 DWORDs within the actual16-DWORD package limit.
 
-Full original Grid geometry/sky/images, independent camera and cubic motion,
-projection, source material and shadow equivalence, and postprocessing remain
-separate parent-task work. This reusable operator does not replace a shipping
-scene or close original-demo fidelity.
+## Independent motion and source storage
+
+Renderer `nw.render.retained_passes@13.0.0` retains the dense producer
+directories. Its `model_*` ports also accept `nw.scene.affine@4.0.0`. In
+`transforms` version 4, a `cubic` term adds a scalar to its declared position
+or rotation `axis` (`x`, `y`, or `z`), using `keys` of `[time, value]`. Each
+term owns its existing phase multiplier, addend, repeat flag and gain. An
+affine 4 recipe has at least one cubic term. `scene_translation` still
+uses the existing translation-only affine 2 contract.
+
+The renderer's `camera` version 2 takes independent `x`, `y`, and `z` cubic
+lanes in both `position` and `rotation_turns`, and `time_scale` in [0,1]. Its
+`projection` has `kind: infinite_source_window`, two independent `zoom`
+and `center` values, `near`, and `storage_extent`. Original clip-space
+offsets and integer-to-half-center compensation are applied in that order
+before perspective division. The authored `content_aspect` fits a centered
+destination inside the presentation canvas. The top-left active rectangle
+of source storage is clipped to the smaller fitted dimensions. Output uses
+exact texel loads at matching sizes and clamped bilinear sampling otherwise.
+The existing Grade and Subtract follow the source sample. Pixels outside
+the fitted destination are opaque black.
+
+Each cubic lane admits 2–32 keys spanning 0–1 with at least 2^-16 between
+stored keys. The compiler builds binary32 Hermite coefficients and admits
+their outward interval, including rounding and signed subnormal flush,
+before emitting source. The 16-lane and 128-key bank limits include all
+six camera lanes. The extra charge is 128 work units per evaluated lane on
+every relevant submitted vertex occurrence, with a 2^27 limit. The current
+geometry, model radius, image, draw and output caps apply.
+
+The versioned `retained_draws_v9` record has magic `0x394c4452`. The last
+eight words of its 32-word header are source width and height, present
+width and height, reduced aspect numerator and denominator, and two zero
+words. The source targets own identical power-of-two extents from 2–1024
+per axis and up to 524,288 pixels. Validators bind the exact source
+viewport and both source attachments, the common present canvas and the
+version 9 shader/root families. The existing RDL8 header and centered
+camera viewport retain their original admission rules.
+
+This capability covers Grid's source-sized foreground motion and view.
+The original sky, source image passes and full Grid cue adoption are
+subsequent work in [#112](https://github.com/Bateriusz/nodewerk/issues/112).

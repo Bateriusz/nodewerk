@@ -102,17 +102,21 @@ def role_contract(entry, target, group, family):
             expected = ("cs_6_0", (64,1,1), retained.V7_INIT)
         elif entry in {"RetainedOpaquePS", "RetainedAdditivePS"}:
             expected = ("ps_6_0", (1,1,1), retained.V7_SURFACE)
-    if family in retained.V8_FAMILIES:
+    if family in retained.V8_FAMILIES | retained.V9_FAMILIES:
+        if family in retained.V9_FAMILIES:
+            prefix, init, surface, output = "RetainedV9", retained.V9_INIT, retained.V9_SURFACE, retained.V9_OUTPUT
+        else:
+            prefix, init, surface, output = "RetainedV8", retained.V8_INIT, retained.V8_SURFACE, retained.V8_OUTPUT
         expected = {
-            "RetainedV8ArgsCS": ("cs_6_0", (1,1,1), retained.V8_INIT),
-            "RetainedV8OutputCS": ("cs_6_0", (8,8,1), retained.V8_OUTPUT),
-            **{name: ("cs_6_0", (64,1,1), retained.V8_INIT) for name in
+            prefix+"ArgsCS": ("cs_6_0", (1,1,1), init),
+            prefix+"OutputCS": ("cs_6_0", (8,8,1), output),
+            **{name: ("cs_6_0", (64,1,1), init) for name in
                (image_entries - {"RetainedStaticCS"}) | {
-                   "RetainedAttenuationCS", "RetainedV8StaticGroupCS", "RetainedV8DeformedGroupCS"}},
-            **{name: ("vs_6_0", (1,1,1), retained.V8_SURFACE) for name in
-               ("RetainedV8CameraVS", "RetainedV8ShadowVS")},
-            **{name: ("ps_6_0", (1,1,1), retained.V8_SURFACE) for name in
-               ("RetainedV8BasePS", "RetainedV8LightPS", "RetainedV8PostPS", "RetainedShadowPS")},
+                   "RetainedAttenuationCS", prefix+"StaticGroupCS", prefix+"DeformedGroupCS"}},
+            **{name: ("vs_6_0", (1,1,1), surface) for name in
+               (prefix+"CameraVS", prefix+"ShadowVS")},
+            **{name: ("ps_6_0", (1,1,1), surface) for name in
+               (prefix+"BasePS", prefix+"LightPS", prefix+"PostPS", "RetainedShadowPS")},
         }.get(entry)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")

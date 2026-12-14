@@ -74,7 +74,7 @@ def test_source12_rejects_outside_the_closed_contract(case):
     elif case in ("assembly4", "assembly6", "image3", "model3", "old-renderer", "future-renderer"):
         name, version = {"assembly4": ("geometry0", "4.0.0"), "assembly6": ("geometry0", "6.0.0"),
             "image3": ("image0", "3.0.0"), "model3": ("model0", "3.0.0"),
-            "old-renderer": ("render", "11.0.0"), "future-renderer": ("render", "13.0.0")}[case]
+            "old-renderer": ("render", "11.0.0"), "future-renderer": ("render", "14.0.0")}[case]
         document.nodes[name].version = version
     elif case == "unused-model": raw["batches"][1]["models"] = [1,2,3,4]
     elif case == "unused-image": raw["materials"][2]["image"] = 1
