@@ -62,6 +62,8 @@ TOOL_FILES = (
     "nwp_raster_cage.py", "nw06_indexed_cage.py",
     "nw06_retained_layout.py", "nwp_retained.py", "nwp_retained_v3.py", "nwp_retained_v4.py",
     "nw06_retained_geometry_wire.py", "nwp_retained_geometry_recipe.py",
+    "nw06_retained_surface_layout.py", "nw06_retained_prototype.py", "nwp_retained_v7.py",
+    "nw06_raster_mesh.py",
     "offline_shader_pack.py",
 )
 SUPPORT_FILES = (

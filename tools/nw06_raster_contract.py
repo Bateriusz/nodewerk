@@ -58,7 +58,7 @@ OPERATOR_VERSIONS = {
     "nw.material.raster_pass": frozenset({"1.0.0", "2.0.0"}),
     "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.directional": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
-    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0"}),
+    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0"}),
 }
 # Directional v1 is a generic instanced-renderer value. Do not put its ID in
 # RASTER_OPERATORS: doing so would select this closed route for legacy graphs.
@@ -86,8 +86,11 @@ _out, _residency, _inputs, _params = VERSIONED_OPERATORS["nw.render.raster_passe
 VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"] = (
     _out, _residency, {**_inputs, **{name + "_aux": _inputs[name] for name in ("mesh", "scene", "material")}}, _params)
 
-GROUPED_VERSIONS = ("4.0.0", "5.0.0")
-VERSIONED_OPERATORS["nw.render.raster_passes", "5.0.0"] = VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"]
+TWO_POINT_VERSION = "6.0.0"
+INDEXED_VERSIONS = ("5.0.0", TWO_POINT_VERSION)
+GROUPED_VERSIONS = ("4.0.0", *INDEXED_VERSIONS)
+for _version in INDEXED_VERSIONS:
+    VERSIONED_OPERATORS["nw.render.raster_passes", _version] = VERSIONED_OPERATORS["nw.render.raster_passes", "4.0.0"]
 
 
 def optional_parameters(node):
@@ -105,7 +108,7 @@ def is_raster_value(node):
 
 
 def optional_inputs(node):
-    if node.operator_id == "nw.render.raster_passes" and node.version in ("2.0.0", "3.0.0", *GROUPED_VERSIONS):
+    if node.operator_id == "nw.render.raster_passes" and node.version in ("2.0.0", "3.0.0", "4.0.0", "5.0.0"):
         return frozenset({"light_aux"})
     return OPTIONAL_INPUTS.get(node.operator_id, ())
 

@@ -147,11 +147,36 @@ def _directional(values):
                 amplitude=f32(values["amplitude"], 0, 4, "light.amplitude"))
 
 
+def _point_light(values, label):
+    point = values.copy()
+    point["position"] = vector(point["position"], 3, -128, 128, label+".position")
+    point["range"] = f32(point["range"], .0625, 256, label+".range")
+    point["amplitude"] = f32(point["amplitude"], 0, 4, label+".amplitude")
+    point["diffuse"] = _rgb(point["diffuse"], label+".diffuse")
+    point["ambient"] = _rgb(point["ambient"], label+".ambient")
+    if "specular" in point:
+        point["specular"] = _rgb(point["specular"], label+".specular")
+    if tuple(point["attenuation"]) != (1, 0, 0):
+        fail(label+".attenuation", "only constant (1,0,0) is supported")
+    return point
+
+
 def _lights(render, nodes, values):
-    """One point and/or one directional; class, not port order, owns semantics."""
+    """Bind the ordered point pair in v6 and preserve legacy class ownership."""
     required = contract.operator_spec(render)[2]
     optional = contract.optional_inputs(render)
     object_exact(render.inputs, tuple(k for k in required if k not in optional), render.node_id, optional)
+    if render.version == contract.TWO_POINT_VERSION:
+        lights = []
+        for port in ("light", "light_aux"):
+            node_id, output = render.inputs[port]
+            if output != "out" or nodes[node_id].operator_key != "nw.light.point@2.0.0":
+                fail(port, "raster v6 requires a point@2.0.0 producer")
+            if port == "light_aux" and node_id == render.inputs["light"][0]:
+                fail(port, "raster v6 requires distinct point producers")
+            lights.append(_point_light(values[node_id], port))
+        return lights[0], None, lights[1]
+
     point = directional = None
     grouped = render.version in contract.GROUPED_VERSIONS
     for port in ("light", "light_aux"):
@@ -161,16 +186,7 @@ def _lights(render, nodes, values):
         if output != "out": fail(port, "expected light output")
         if node.operator_id == "nw.light.point" and (node.version == "1.0.0" or (grouped and node.version == "2.0.0")):
             if point is not None: fail(port, "duplicate point light")
-            point = values[node_id].copy()
-            point["position"] = vector(point["position"], 3, -128, 128, "light.position")
-            point["range"] = f32(point["range"], .0625, 256, "light.range")
-            point["amplitude"] = f32(point["amplitude"], 0, 4, "light.amplitude")
-            point["diffuse"] = _rgb(point["diffuse"], "light.diffuse")
-            point["ambient"] = _rgb(point["ambient"], "light.ambient")
-            if "specular" in point:
-                point["specular"] = _rgb(point["specular"], "light.specular")
-            if tuple(point["attenuation"]) != (1, 0, 0):
-                fail("light.attenuation", "only constant (1,0,0) is supported")
+            point = _point_light(values[node_id], "light")
         elif (render.version in ("2.0.0", "3.0.0", *contract.GROUPED_VERSIONS) and node.operator_id == "nw.light.directional"
               and (node.version == "2.0.0" or (grouped and node.version == "3.0.0"))):
             if directional is not None: fail(port, "duplicate directional light")
@@ -179,7 +195,7 @@ def _lights(render, nodes, values):
                 directional["specular"] = _rgb(values[node_id]["specular"], "light.specular")
         else:
             fail(render.node_id, "unexpected producer on " + port)
-    return point, directional
+    return point, directional, None
 
 
 def texture_recipe(raw, label, *, glow_alpha_max=1):
@@ -329,6 +345,7 @@ class RasterScene:
     directional: dict | None = None
     rgb_filter: spatial.Recipe | None = None
     primary: object | None = None
+    light_aux: dict | None = None
 
     @property
     def viewport(self):
@@ -370,12 +387,15 @@ def _admit_geometry(scene):
                         uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
                         if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
         ends.append(world)
-    for a,b in zip(*ends,strict=True) if scene.light is not None else ():
-        delta, direction = mesh.sub(a,scene.light["position"]), mesh.sub(b,a)
-        dd=mesh.dot(direction,direction)
-        t=min(1.,max(0.,-mesh.dot(delta,direction)/dd)) if dd else 0.
-        nearest=mesh.add(delta,mesh.mul(direction,t))
-        if mesh.dot(nearest,nearest) < .125**2: fail("light", "continuous vertex distance below 1/8")
+    for label, point in (("light", scene.light), ("light_aux", scene.light_aux)):
+        if point is None:
+            continue
+        for a,b in zip(*ends,strict=True):
+            delta, direction = mesh.sub(a,point["position"]), mesh.sub(b,a)
+            dd=mesh.dot(direction,direction)
+            t=min(1.,max(0.,-mesh.dot(delta,direction)/dd)) if dd else 0.
+            nearest=mesh.add(delta,mesh.mul(direction,t))
+            if mesh.dot(nearest,nearest) < .125**2: fail(label, "continuous vertex distance below 1/8")
 
 
 def effective_render_extent(document):
@@ -438,7 +458,7 @@ def read(document):
     render=source(presents[0],"image","nw.render.raster_passes")
     values={n.node_id:node_values(n) for n in nodes.values() if contract.is_raster_value(n)}
     if grouped and render.version not in contract.GROUPED_VERSIONS:
-        fail(render.node_id, "grouped nodes require the presented raster v4 or v5 owner")
+        fail(render.node_id, "grouped nodes require a presented grouped raster owner")
     rv=values[render.node_id]
     duration=integer(rv["duration_ticks"],1,0xfffffffe,render.node_id+".duration")
     aspect=vector(rv["content_aspect"],2,1,65535,"content_aspect",True)
@@ -465,7 +485,7 @@ def read(document):
     camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
     camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
     if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
-    light,directional = _lights(render,nodes,values)
+    light,directional,light_aux = _lights(render,nodes,values)
     textures, passes = _material_chain(render, "material_aux" if grouped else "material", source, values, duration, False)
     primary = None
     if grouped:
@@ -489,7 +509,7 @@ def read(document):
         if n.operator_id.startswith("nw.residency.") and (n.frequency!="initialization" or n.params):
             fail(n.node_id,"requires parameter-free initialization residency")
     rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter")) if "rgb_filter" in rv else None
-    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary)
+    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)
     return scene

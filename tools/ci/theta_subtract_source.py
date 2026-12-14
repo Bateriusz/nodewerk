@@ -1,4 +1,8 @@
-"""Exact current Theta source inputs and comparison programs for the fade proof."""
+"""Historical PR 237 Theta source inputs and fade-comparison programs.
+
+Run from that proof's recorded revision. The source-difference oracle binds
+the subtract-only adoption and cannot be applied to later geometry changes.
+"""
 
 from dataclasses import replace
 from hashlib import sha256

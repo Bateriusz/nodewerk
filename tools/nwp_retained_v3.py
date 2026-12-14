@@ -174,7 +174,11 @@ def _group_recipes(p, recipes, ranges):
 
 
 def _image_chain(cursor, init, shaders, version, bank, width, height, branches):
-    image = abi.V6_IMAGES[bank]
+    if version == 7:
+        import nw06_retained_surface_layout as surface
+        image, root = surface.IMAGES[bank], surface.IMAGE_ROOTS[bank]
+    else:
+        image, root = abi.V6_IMAGES[bank], abi.V6_IMAGE_ROOTS[bank]
     ordinal = 0
 
     def next_entry():
@@ -194,7 +198,7 @@ def _image_chain(cursor, init, shaders, version, bank, width, height, branches):
     def stage(entry, count):
         nonlocal ordinal
         require(ordinal < 29, f"RDL{version} image stage capacity")
-        role = abi.ComputeRole(100+40*bank+ordinal, abi.V6_IMAGE_ROOTS[bank], entry, "init", (64,1,1),
+        role = abi.ComputeRole(100+40*bank+ordinal, root, entry, "init", (64,1,1),
                                ((count+63)//64,1,1), (image+1,image+2,image), "image", ordinal)
         cursor.dispatch(role)
         ordinal += 1

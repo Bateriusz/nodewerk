@@ -194,6 +194,26 @@ def test_raster_lighting_fixtures_keep_existing_core_owner_without_shipping_enro
     with pytest.raises(ValueError, match="unregistered authored input"):
         legacy_plan([folder + "unreviewed.nwgraph"])
 
+    ordered_surfaces = "fixtures/graphs/channels15/neutral-ordered-surfaces.nwgraph"
+    assert ordered_surfaces in registry["reference_sources"]
+    current = plan([ordered_surfaces])
+    assert current["groups"]["core"]
+    assert current["jobs"][pp.NATIVE_RASTER_BASE] and current["jobs"]["portable-contracts"]
+    assert current["routing_error"] is None
+    assert not current["targets"] and current["cube_target"] is None and not current["release_samples"]
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan(["fixtures/graphs/channels15/unreviewed-ordered-surfaces.nwgraph"])
+
+    two_points = "fixtures/nw06/indexed-cage/two-points.nwgraph"
+    assert two_points in registry["reference_sources"]
+    current = plan([two_points])
+    assert current["groups"]["core"] and current["reasons"]["core"] == f"direct:{two_points}"
+    assert current["jobs"][pp.NATIVE_RASTER_BASE] and current["jobs"]["portable-contracts"]
+    assert current["routing_error"] is None
+    assert not current["targets"] and current["cube_target"] is None and not current["release_samples"]
+    with pytest.raises(ValueError, match="unregistered authored input"):
+        plan(["fixtures/nw06/indexed-cage/unreviewed-two-points.nwgraph"])
+
 def test_raster_spatial_inputs_keep_the_bounded_core_owner_and_nonshipping_authority():
     folder = "fixtures/nw06/raster-spatial/"
     graphs = [folder + name + ".nwgraph" for name in (

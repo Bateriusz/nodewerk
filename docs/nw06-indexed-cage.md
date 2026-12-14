@@ -38,6 +38,12 @@ The v5 RPT4 table gives the cage and the room separate zero-based indexed ranges
 
 The output pair allows up to 65,536 vertices and 98,304 indices, or 2,490,368 bytes. Linked re-entry shares the complete identical cage bank and emits the full frame command sequence for each cue. The linked compiler checks the completed resource, parameter, initialization, frame, root and shader record counts before DXC. Distinct banks count towards an aggregate 8 MiB immutable cage limit inside the existing NWP limits. Memory admission includes the largest initial upload rounded to 65,536 bytes in each frame slot. A source at the vertex limit can set a 4 MiB ring with two frame slots when the vertex payload is the largest initial upload. The v4 section surface uses its existing RPT3 wire version and shared range layout.
 
+## Two point lights in grouped raster v6
+
+Use [two-points.nwgraph](../fixtures/nw06/indexed-cage/two-points.nwgraph) to author two independently editable point lights on an indexed cage and a generated auxiliary mesh. `nw.render.raster_passes@6.0.0` requires distinct `nw.light.point@2.0.0` producers on `light` and `light_aux`. Set a light's amplitude to zero to disable its contribution while keeping both inputs connected. Both groups evaluate each light with its own position, range, color and gain. Primary materials retain their existing camera-local specular setting. The auxiliary geometry admission checks its continuous vertex distance from each point.
+
+The compiler specializes both vertex shaders and keeps the v5 RPT4 table, shared depth and draw schedule. Existing v5 scenes retain their original point and directional-light binding rules.
+
 ## Neutral qualification
 
 The [portable tests](../tests/test_nw06_indexed_cage.py) exercise finite arithmetic, winding, separate fans and crease channels, ordinary source editing, the two readers, and program rejection controls. The dedicated [Windows focused selector](../tests/focused_windows_indexed_cage.py) uses the stock WARP reader for both direct scenes and linked re-entry. Its [recorded run](https://github.com/Bateriusz/nodewerk/actions/runs/49136365700/attempts/1) observed five Full HD frames, exact paired direct/linked images, a 131,072-byte upload ring and 29,680 changed cage pixels between shared and creased normals. The independent receiver authenticates the selected attempt and rebuilds the exact source payloads and shader programs. This scope covers the neutral Common renderer and package contract.
