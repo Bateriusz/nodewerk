@@ -1965,6 +1965,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             schema.version = SemanticVersion{3, 0, 0};
             registry.Register(schema);
             schema.version = SemanticVersion{4, 0, 0};
+            registry.Register(schema);
+            schema.version = SemanticVersion{5, 0, 0};
             registry.Register(std::move(schema));
         }
     }
@@ -2053,6 +2055,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe,
                                             Residency::Logical, MeshDescriptor()));
         schema.inputs.push_back(Port("model_transform_aux", LogicalType::SceneTable, Residency::Cpu));
+        registry.Register(schema);
+        schema.version = SemanticVersion{11, 0, 0};
         registry.Register(schema);
         schema.version = SemanticVersion{10, 0, 0};
         for (const auto* port : {"body", "shell"})
@@ -5612,7 +5616,9 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             // Neither affine@2 nor assembly@3 may widen earlier graph contracts.
             const bool surfaces = node.operator_id == "nw.render.retained_passes" &&
                 node.operator_version == SemanticVersion{10, 0, 0};
-            const bool paired = surfaces || (node.operator_id == "nw.render.retained_passes" &&
+            const bool deformed = node.operator_id == "nw.render.retained_passes" &&
+                node.operator_version == SemanticVersion{11, 0, 0};
+            const bool paired = surfaces || deformed || (node.operator_id == "nw.render.retained_passes" &&
                 node.operator_version == SemanticVersion{7, 0, 0});
             const bool affine_renderer = paired || (node.operator_id == "nw.render.retained_passes" &&
                 (node.operator_version == SemanticVersion{5, 0, 0} ||
@@ -5624,7 +5630,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 const bool texture = input.port == "texture" || (paired && input.port == "texture_aux") ||
                     (surfaces && (input.port == "texture_add" || input.port == "texture_add_aux"));
                 const auto expected = texture ? "nw.texture.channels15" : mesh || prototype ? "nw.mesh.assembly" : "nw.scene.affine";
-                const auto version = prototype ? SemanticVersion{4, 0, 0} : paired && mesh ? SemanticVersion{3, 0, 0} : SemanticVersion{2, 0, 0};
+                const auto version = prototype ? SemanticVersion{4, 0, 0} : paired && mesh ?
+                    SemanticVersion{deformed ? 5u : 3u, 0, 0} : SemanticVersion{2, 0, 0};
                 motion_pair = source_node.operator_id == expected &&
                     source_node.operator_version == version && input.source_port == "out";
             }
@@ -5642,6 +5649,10 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             if (source_node.operator_id == "nw.mesh.assembly" &&
                 source_node.operator_version == SemanticVersion{4, 0, 0}) {
                 motion_pair = motion_pair && surfaces && (input.port == "body" || input.port == "shell");
+            }
+            if (source_node.operator_id == "nw.mesh.assembly" &&
+                source_node.operator_version == SemanticVersion{5, 0, 0}) {
+                motion_pair = motion_pair && deformed && (input.port == "mesh" || input.port == "mesh_aux");
             }
             if (!motion_pair) {
                 diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
@@ -5839,10 +5850,12 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 schema->version != SemanticVersion{7, 0, 0} && schema->version != SemanticVersion{10, 0, 0} &&
+                schema->version != SemanticVersion{11, 0, 0} &&
                 (port.id == "texture_aux" || port.id == "mesh_aux")) continue;
             if (schema->id == "nw.render.retained_passes" &&
                 (schema->version == SemanticVersion{5, 0, 0} || schema->version == SemanticVersion{6, 0, 0} ||
-                 schema->version == SemanticVersion{7, 0, 0} || schema->version == SemanticVersion{10, 0, 0}) &&
+                 schema->version == SemanticVersion{7, 0, 0} || schema->version == SemanticVersion{10, 0, 0} ||
+                 schema->version == SemanticVersion{11, 0, 0}) &&
                 port.id == "scene_translation") continue;
             if (schema->id == "nw.render.retained_passes" && schema->version == SemanticVersion{10, 0, 0} &&
                 port.id.size() == 7u && port.id.starts_with("model_") && port.id[6] >= '0' && port.id[6] <= '7') continue;
@@ -5985,7 +5998,18 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
             "assembly v4 requires a closed retained renderer v10 source graph", source));
     }
-    const bool has_motion_renderer = has_group_renderer || std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
+    const bool has_deformed_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
+        return node.operator_id == "nw.render.retained_passes" && node.operator_version == SemanticVersion{11, 0, 0};
+    });
+    if (!has_deformed_renderer) for (const auto& node : document.nodes) {
+        if (node.operator_id != "nw.mesh.assembly" || node.operator_version != SemanticVersion{5, 0, 0}) continue;
+        DiagnosticSource source;
+        source.node_id = node.id;
+        source.operator_id = node.operator_id;
+        diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+            "assembly v5 requires a closed retained renderer v11 source graph", source));
+    }
+    const bool has_motion_renderer = has_group_renderer || has_deformed_renderer || std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
         return node.operator_id == "nw.render.retained_passes" &&
             (node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0});
     });
@@ -6007,9 +6031,11 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             (render.operator_version != SemanticVersion{5, 0, 0} &&
              render.operator_version != SemanticVersion{6, 0, 0} &&
              render.operator_version != SemanticVersion{7, 0, 0} &&
-             render.operator_version != SemanticVersion{10, 0, 0})) continue;
+             render.operator_version != SemanticVersion{10, 0, 0} &&
+             render.operator_version != SemanticVersion{11, 0, 0})) continue;
         const bool surfaces = render.operator_version == SemanticVersion{10, 0, 0};
-        const bool paired = surfaces || render.operator_version == SemanticVersion{7, 0, 0};
+        const bool deformed = render.operator_version == SemanticVersion{11, 0, 0};
+        const bool paired = surfaces || deformed || render.operator_version == SemanticVersion{7, 0, 0};
         DiagnosticSource source;
         source.node_id = render.id;
         source.operator_id = render.operator_id;
@@ -6027,7 +6053,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                                 bool prototype = false) {
             if (!node || !owned.insert(node->id).second) { valid = false; return; }
             const auto version = prototype ? SemanticVersion{4, 0, 0} : paired && expected == "nw.mesh.assembly"
-                ? SemanticVersion{3, 0, 0} : SemanticVersion{2, 0, 0};
+                ? SemanticVersion{deformed ? 5u : 3u, 0, 0} : SemanticVersion{2, 0, 0};
             if (node->operator_id != expected || node->operator_version != version ||
                 node->frequency != Frequency::Initialization || node->residency != residency ||
                 !node->inputs.empty() || node->history) valid = false;

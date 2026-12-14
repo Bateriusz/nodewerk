@@ -15,6 +15,7 @@ INIT, SURFACE, OUTPUT, FAMILIES = abi.INIT, abi.SURFACE, abi.OUTPUT, abi.ALL_FAM
 TYPE = abi.TABLE_TYPE
 TYPES = abi.TABLE_TYPES
 RECIPE_TYPE = geometry.wire.TYPE
+RECIPE_TYPES = geometry.wire.TYPES
 PROTOTYPE_TYPE = "retained_prototype_v1"
 PREFIX = "nw.buffer.init."
 HEADER = struct.Struct("<4I")
@@ -126,7 +127,7 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
 
 
 def present(package):
-    return (any(p.type in TYPES or p.type in (RECIPE_TYPE, PROTOTYPE_TYPE) for p in package.parameters)
+    return (any(p.type in TYPES or p.type in (*RECIPE_TYPES, PROTOTYPE_TYPE) for p in package.parameters)
             or any(r.pass_family in FAMILIES for r in package.resources)
             or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders))
             or any(i.opcode in INIT_GRAPHICS for i in package.initialization))
@@ -660,11 +661,12 @@ def parse_ownership(package):
             bank[4, ordinal] = sidecar
             recipe_ids.add(sidecar.resource)
             continue
-        if param.type != RECIPE_TYPE:
+        if param.type not in RECIPE_TYPES:
             continue
         require(len(param.value) >= geometry.wire.HEADER.size, "truncated geometry recipe header")
         owner = geometry.wire.HEADER.unpack_from(param.value)[4]
         paired = versions.get(owner) in (6, 7)
+        require(param.type == RECIPE_TYPE or versions.get(owner) == 6, "deformed geometry requires an RDL6 owner")
         sidecar = geometry.decode(param, static_group=paired)
         require(versions.get(sidecar.owner) in (2, 4, 6, 7) and sidecar.resource in resources
                 and geometry.descriptor_shape(resources[sidecar.resource], owner_version=versions[sidecar.owner])

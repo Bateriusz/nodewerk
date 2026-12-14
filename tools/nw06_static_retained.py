@@ -293,19 +293,23 @@ def lower_program(document, scene, extent=None):
     w, h = scene.width, scene.height
     import nw06_retained_geometry_wire as wire
     paired = scene.version == 6
+    deformed = paired and scene.deformed
     banks = scene.image if paired else (scene.image,)
     dimensions = tuple((im["width"], im["height"], len(im["branches"])) for im in banks)
     chains = tuple(tuple(images.source15_stages(im)) for im in banks)
     recipes = {}
     if paired:
         from nw06_static_group import payload
-        from nw06_static_group_shader import kernel
+        if deformed:
+            from nw06_static_deform_shader import kernel
+        else:
+            from nw06_static_group_shader import kernel
         import nw06_retained_motion as motion
         init_family, surface, output, table_type = abi.V6_INIT, abi.V6_SURFACE, abi.V6_OUTPUT, abi.V6_TABLE_TYPE
         vertices = sum(span[0] for span in scene.ranges)
         rows = abi.group_rows(scene.ranges, scene.caster_mask)
         table = abi.group_blob(rows, dimensions, scene.caster_mask)
-        computes = abi.group_computes(rows, scene.ranges, chains, (w, h))
+        computes = abi.group_computes(rows, scene.ranges, chains, (w, h), deformed=deformed)
         rootspec = abi.group_roots(scene.caster_mask)
         recipes = {rid: payload(scene.assembly[i], i, abi.TABLE) for i, rid in enumerate(wire.PRODUCER_IDS)}
     else:
@@ -361,7 +365,8 @@ def lower_program(document, scene, extent=None):
     parameters.append(nwp.ParameterRecord(abi.TABLE, f"nw.buffer.init.{abi.TABLE}", table_type,
                                           "initialization", len(table)//4, table))
     if paired:
-        parameters.extend(nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}", wire.TYPE, "initialization",
+        recipe_type = wire.DEFORMED_TYPE if deformed else wire.TYPE
+        parameters.extend(nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}", recipe_type, "initialization",
                                               len(data)//4, data) for rid, data in recipes.items())
         nwp.check_geometry_recipe_parameter_budget(parameters)
     roots = tuple(_root_signature(r.id, r.family,

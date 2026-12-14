@@ -181,9 +181,10 @@ def read(document):
         reached.add(source.node_id)
         return source
 
-    render = upstream(present, 'image', 'nw.render.retained_passes', ('5.0.0', '6.0.0', '7.0.0'), 'image')
+    render = upstream(present, 'image', 'nw.render.retained_passes', ('5.0.0', '6.0.0', '7.0.0', '11.0.0'), 'image')
     required = {'texture', 'mesh', 'model_transform'}
-    paired = render.version == '7.0.0'
+    deformed = render.version == '11.0.0'
+    paired = render.version == '7.0.0' or deformed
     if paired:
         required |= {name + '_aux' for name in required}
     if (set(render.inputs) not in (required, required | {'scene_translation'}) or
@@ -194,7 +195,7 @@ def read(document):
     producers = {}
     for suffix in ('', '_aux') if paired else ('',):
         for port, operator in (('texture', 'nw.texture.channels15'), ('mesh', 'nw.mesh.assembly')):
-            version = '3.0.0' if paired and port == 'mesh' else '2.0.0'
+            version = ('5.0.0' if deformed else '3.0.0') if paired and port == 'mesh' else '2.0.0'
             node = upstream(render, port+suffix, operator, version, 'out')
             if node.inputs or node.frequency != 'initialization' or node.residency != 'logical':
                 retained.fail(node.node_id, 'recipe must be initialization/logical with no inputs')

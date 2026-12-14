@@ -7,7 +7,7 @@ linked films relocate those references. This module has no graph dependencies.
 from dataclasses import dataclass, replace
 import struct
 
-from nw06_retained_geometry_wire import PRODUCER_IDS, RECEIVER_ID, RESOURCE_NAME
+from nw06_retained_geometry_wire import DEFORMED_ENTRY, PRODUCER_IDS, RECEIVER_ID, RESOURCE_NAME
 
 INIT = "compute.nw06.retained_init"
 SURFACE = "graphics.nw06.retained_surface"
@@ -603,12 +603,13 @@ def group_roots(mask):
     return tuple(roots)
 
 
-def group_computes(rows, ranges, chains, extent):
+def group_computes(rows, ranges, chains, extent, *, deformed=False):
     # All argument kernels, attenuation and output match the static shapes.
     common = static_computes(rows, ranges[0][0], (), extent)
     roles = list(common[:-2])
     for i, ident in enumerate((601, 604)):
-        roles.append(ComputeRole(ident, RECEIVER_ROOT, "RetainedStaticGroupCS", "init", (64, 1, 1),
+        entry = DEFORMED_ENTRY if deformed else "RetainedStaticGroupCS"
+        roles.append(ComputeRole(ident, RECEIVER_ROOT, entry, "init", (64, 1, 1),
                                  ((ranges[i][0]+63)//64, 1, 1), (VERTICES, INDICES, TABLE, PRODUCER_IDS[i]),
                                  "group", i))
     for i, stages in enumerate(chains):

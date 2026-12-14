@@ -839,17 +839,19 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
     import nwp_retained_geometry_recipe as geometry
     import nwp_retained_v7
 
-    typed = [p for p in parameters if p.type in (geometry.wire.TYPE, prototype.TYPE)]
+    typed = [p for p in parameters if p.type in (*geometry.wire.TYPES, prototype.TYPE)]
     recipes = {p.parameter_id: p for p in typed}
     need(len(recipes) == len(typed), "duplicate retained geometry parameter")
     expected = {}
-    owners = set()
+    owners = {}
     for p in parameters:
         if p.type not in (abi.V6_TABLE_TYPE, abi.V7_TABLE_TYPE):
             continue
         owner, rows = nwp_retained.decode(p.value)
+        need(nwp_retained.table_version(p.value) == (6 if p.type == abi.V6_TABLE_TYPE else 7),
+             "grouped draw type/version differs")
         need(owner == p.parameter_id and owner not in owners, "foreign or duplicate grouped draw owner")
-        owners.add(owner)
+        owners[owner] = p.type
         if p.type == abi.V6_TABLE_TYPE:
             for ordinal, row in enumerate(rows[-8:-6]):
                 need(row.role == abi.AMBIENT_ROLE and row.reserved[0] == ordinal,
@@ -885,6 +887,7 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
     need(len(roots_by_id) == len(roots) and len(created_roots) == len(set(created_roots)) and
          len(pipelines) == len(pipeline_ops), "duplicate retained root or pipeline identity")
     groups, prototypes = [], []
+    group_versions = {}
     found = set()
     views = []
     current_root = current_recipe = None
@@ -911,7 +914,10 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
                 packet = nwp_retained_v7.read_prototype(p).packet
                 role, ordinal, owner = 4, packet.ordinal, packet.owner
             else:
+                need(len(p.value) >= geometry.wire.HEADER.size, "truncated geometry recipe header")
                 role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
+                need(p.type != geometry.wire.DEFORMED_TYPE or owners.get(owner) == abi.V6_TABLE_TYPE,
+                     "deformed geometry requires an RDL6 owner")
             if is_prototype or role == 3 or owner in owners or root.family in (abi.V6_INIT, abi.V7_INIT):
                 if is_prototype:
                     count = packet.triangles
@@ -919,6 +925,7 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
                     dispatch = [1, 1, 1]
                 else:
                     group = geometry.decode(p, static_group=True)
+                    need(group_versions.setdefault(owner, p.type) == p.type, "mixed static recipe versions")
                     count = len(group.tables["TriangleFace"])
                     label = "geometry_recipe"
                     dispatch = [(3*count+63)//64, 1, 1]

@@ -333,6 +333,7 @@
     "fixtures/graphs/channels15/neutral-two-point.nwgraph",
     "fixtures/graphs/channels15/neutral-two-point-edited.nwgraph",
     "fixtures/graphs/channels15/bwsquare-two-point-source.nwgraph",
+    "fixtures/graphs/channels15/neutral-group-deformation.nwgraph",
     "fixtures/graphs/channels15/neutral-two-group.nwgraph",
     "fixtures/graphs/channels15/neutral-two-group-edited.nwgraph",
     "fixtures/graphs/channels15/source-two-group.nwgraph",
