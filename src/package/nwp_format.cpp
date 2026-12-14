@@ -1557,7 +1557,7 @@ bool HasRetainedRecords(const Package& package) {
 }
 
 bool RetainedDescriptorShape(const ResourceDescriptor& r) {
-    if ((r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7) &&
+    if ((r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || r.pass_family == kRetainedInitV8) &&
         r.binding_slot == kRetainedGeometryRecipeSlot)
         return IsRetainedGeometryRecipeResource(r);
     if (r.pass_family == kRetainedInitV7 && r.binding_slot == kRetainedPrototypeRecipeSlot)
@@ -1580,14 +1580,18 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
     };
     const auto slot = r.binding_slot;
     auto matches = [&](const Role& role) { return std::tie(r.name, r.usage, r.format) == std::tie(role.name, role.usage, role.format); };
-    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7) {
+    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || r.pass_family == kRetainedInitV8) {
         constexpr Role static_buffers[]{
             {"draw_table", "srv", uint_format}, {"attenuation", "uav_srv", uint_format},
             {"receiver_vertices", "uav", float_format}, {"receiver_indices", "uav", uint_format},
             {"image", "uav_srv", uint_format}, {"image_work_a", "uav", uint_format},
             {"image_work_b", "uav", uint_format}, {"arguments", "uav", uint_format},
         };
-        if (r.kind != "buffer" || r.width || r.height || slot >= std::size(static_buffers) || !matches(static_buffers[slot])) return false;
+        if (r.pass_family == kRetainedInitV8 && slot == 8u)
+            return r.kind == "buffer" && !r.width && !r.height && matches(static_buffers[0]) &&
+                r.size_bytes >= 128u && r.size_bytes <= kMaxRetainedDrawBytesV8 && r.size_bytes % 4u == 0u;
+        if (r.kind != "buffer" || r.width || r.height || slot >= std::size(static_buffers) || !matches(static_buffers[slot]) ||
+            (r.pass_family == kRetainedInitV8 && !slot)) return false;
         const auto size = r.size_bytes;
         if (slot == 0u && r.pass_family == kRetainedInitV7)
             return size >= 256u && size <= kMaxRetainedDrawBytesV7 && (size - 128u) % 128u == 0u;
@@ -1603,7 +1607,7 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
         if (slot == 5u || slot == 6u) return size >= 32u && size <= 8u * 1048576u && size % 8u == 0u;
         return size == 20u;
     }
-    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7) {
+    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8) {
         constexpr Role static_targets[]{
             {"color", "rtv_srv", rgba}, {"depth", "dsv", d32},
             {"shadow_color", "rtv", rgba}, {"shadow_depth", "dsv_srv", d32},
@@ -2744,7 +2748,8 @@ bool ParseRootSignatureBlob(
     std::vector<SerializedRootParameter>& parameters,
     std::vector<SerializedDescriptorRange>& ranges,
     std::vector<Diagnostic>& diagnostics,
-    std::uint32_t* flags_out = nullptr) {
+    std::uint32_t* flags_out = nullptr,
+    std::uint32_t* version_out = nullptr) {
     auto malformed = [&](std::string message) {
         AddDiagnostic(diagnostics, "package_root_signature_malformed",
                       std::move(message),
@@ -2814,6 +2819,7 @@ bool ParseRootSignatureBlob(
                 "serialized root signature version/flags are unsupported");
         }
         if (flags_out != nullptr) *flags_out = flags;
+        if (version_out != nullptr) *version_out = version;
         (void)static_sampler_offset;
         if (parameter_count > kMaxRecordCount) {
             return malformed(
@@ -4436,7 +4442,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     if (raster) for (const auto& r : package.resources)
         if (raster->resources.count(r.resource_id) &&
             (r.pass_family == kRasterSurface ||
-             ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7) ? r.binding_slot < 2u :
+             ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8) ? r.binding_slot < 2u :
               (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u)))) &&
             (r.width != width || r.height != height)) return false;
     if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||
@@ -6270,6 +6276,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             std::uint32_t value_limit = IsRasterPartsType(parameter.type) ? 16u + 64u * 8u :
                 (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType) ? kMaxBlobBytes :
+                parameter.type == kRetainedDrawsTypeV8 ? kMaxRetainedDrawBytesV8 :
                 parameter.type == kRetainedDrawsTypeV7 ? kMaxRetainedDrawBytesV7 :
                 (parameter.type == kRetainedDrawsTypeV4 || parameter.type == kRetainedDrawsTypeV6) ? kMaxRetainedDrawBytesV4 :
                 IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
@@ -6315,10 +6322,14 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 RetainedRecipe recipe;
                 const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
                     [&](const auto& descriptor) { return descriptor.resource_id == parameter.parameter_id; });
-                if (resource == package.resources.end() ||
-                    (parameter.type == kRetainedDeformedRecipeType && resource->pass_family != kRetainedInitV6) ||
-                    !ReadRetainedRecipe(parameter, recipe, resource->pass_family == kRetainedInitV6 || resource->pass_family == kRetainedInitV7) ||
-                    !IsRetainedGeometryRecipeResource(*resource) || resource->size_bytes != parameter.value.size()) return false;
+                if (resource == package.resources.end() || !IsRetainedGeometryRecipeResource(*resource) ||
+                    resource->size_bytes != parameter.value.size()) return false;
+                // v8's ordinal domain is supplied by its authenticated owner
+                // directory after all typed parameters have been decoded.
+                if (resource->pass_family == kRetainedInitV8) {
+                    if (parameter.value.size() < 32u) return false;
+                } else if ((parameter.type == kRetainedDeformedRecipeType && resource->pass_family != kRetainedInitV6) ||
+                    !ReadRetainedRecipe(parameter, recipe, resource->pass_family == kRetainedInitV6 || resource->pass_family == kRetainedInitV7)) return false;
             }
 #endif
             package.parameters.push_back(std::move(parameter));
@@ -6338,7 +6349,17 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
                 [&](const auto& r) { return r.resource_id == raw.parameter_id; });
             if (table == package.parameters.end() || resource == package.resources.end()) return false;
-            if (table->type == kRetainedDrawsTypeV7) {
+            if (table->type == kRetainedDrawsTypeV8) {
+                RetainedCompositionShape shape;
+                RetainedRecipe recipe;
+                if (prototype || resource->pass_family != kRetainedInitV8 || !ReadRetainedCompositionHeader(*table, shape)) return false;
+                const RetainedRecipeOwnerContext context{owner, shape.geometry_count};
+                if (!ReadRetainedRecipe(raw, recipe, true, &context)) return false;
+                const auto& geometry = shape.geometries[recipe.ordinal];
+                if (geometry.recipe != recipe.resource || geometry.version != (recipe.deformed ? 2u : 1u) ||
+                    geometry.vertices != 3ull * recipe.Count(RecipeWork) || geometry.primitives != recipe.Count(RecipePrimitive) ||
+                    geometry.placements != recipe.Count(RecipePlacement)) return false;
+            } else if (table->type == kRetainedDrawsTypeV7) {
                 if (resource->pass_family != kRetainedInitV7 || table->parameter_id != owner ||
                     table->value.size() < 128u || ReadU32(table->value.data() + 16u) != 2u) return false;
             } else if (prototype) return false;

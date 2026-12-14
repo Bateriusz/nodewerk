@@ -64,3 +64,50 @@ def composition_document():
         dict(geometry=1, material=71, models=[1,2,3,4,5], casts_shadow=True),
         dict(geometry=2, material=70, models=[0], casts_shadow=False)]))
     return document
+
+
+def moving_composition_document():
+    document = composition_document()
+    for i in range(1, 6):
+        node = document.nodes[f"model{i}"]
+        recipe = json.loads(node.params["transforms"][0])
+        recipe["stages"][0]["terms"] = [dict(channel="transform.position", interpolation="linear",
+            phase=dict(multiply=16, add=0, repeat=False), gain=1,
+            keys=[[0, [0,0,0]], [1, [i*.125,(i%2)*.25,0]]])]
+        put(node, "transforms", recipe)
+    return document
+
+
+def linked_composition(folder):
+    """Ordinary FHD A/B/A with two source-selected banks and a neutral score."""
+    from hashlib import sha256
+    import nw13_audio
+    from test_nw06_retained_film import structural_program
+    folder.mkdir(parents=True, exist_ok=True)
+    first = moving_composition_document()
+    first.nodes["render"].params["duration_ticks"] = ["4000"]
+    sibling = deepcopy(first)
+    recipe = json.loads(sibling.nodes["model3"].params["transforms"][0])
+    recipe["stages"][0]["terms"][0]["gain"] = 1.125
+    put(sibling.nodes["model3"], "transforms", recipe)
+    for name, document in (("first.nwgraph", first), ("sibling.nwgraph", sibling)):
+        document.settings.update(nw06_output_width="1920", nw06_output_height="1080")
+        (folder/name).write_text(compiler.emit_semantic_graph_text(document), encoding="utf-8")
+    fixtures = ROOT/"fixtures/whole_film/projection-translation"
+    master = compiler.load_graph(fixtures/"neutral-film.nwgraph")
+    template = master.nodes.pop("plate")
+    previous = "clips"
+    for name, target in (("first", "first.nwgraph"), ("sibling", "sibling.nwgraph"), ("return", "first.nwgraph")):
+        clip = deepcopy(template); clip.node_id = name
+        clip.params = {"production": [target], "duration": ["1000"], "local_start": ["0"], "label": [name]}
+        clip.inputs = {"previous": (previous, "out")}
+        master.nodes[name] = clip; previous = name
+    master.nodes["sequence"].inputs["clips"] = (previous, "out")
+    song = json.loads((fixtures/"neutral-clock.song.json").read_bytes())
+    song["duration_ticks"] = 3000
+    score = nw13_audio.compile_to_nwas(song)
+    (folder/"neutral-clock.song.json").write_text(json.dumps(song), encoding="utf-8")
+    master.nodes["score"].params["sha256"] = [sha256(score).hexdigest()]
+    path = folder/"neutral-film.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(master), encoding="utf-8")
+    return structural_program(compiler.load_graph(path), (1920,1080))

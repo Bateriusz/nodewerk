@@ -438,7 +438,8 @@ def fixture_raster_shader_negatives(model,candidates,replay):
     """Valid same-stage donor bytes cannot inherit a source/bank approval."""
     from dataclasses import replace
     for entry in ("RasterSeedCS","RasterMipCS","RasterPS",
-                  "RetainedArgsCS","RetainedMipCS","RetainedProducerPS","RetainedLightPS","RetainedShadowVS"):
+                  "RetainedArgsCS","RetainedMipCS","RetainedProducerPS","RetainedLightPS","RetainedShadowVS",
+                  "RetainedV8ArgsCS","RetainedV8ShadowVS","RetainedV8CameraVS","RetainedV8LightPS","RetainedV8PostPS"):
         selected=[row for row in candidates if row["entry"]==entry]
         if len(selected)<2:continue
         target=selected[0]

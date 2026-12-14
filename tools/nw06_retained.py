@@ -768,6 +768,9 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     if any(p.type == nwp.nwp_retained.PROTOTYPE_TYPE for p in leaf.parameters):
         from nw06_retained_surface_program import fingerprint_entries
         fingerprint["retained_prototypes_v1"] = fingerprint_entries(leaf.parameters, leaf.roots, leaf.initialization)
+    if any(p.type == "retained_draws_v8" for p in leaf.parameters):
+        from nw06_retained_composition_program import fingerprint_entries, FINGERPRINT_KEY
+        fingerprint[FINGERPRINT_KEY] = fingerprint_entries(leaf.parameters)
     cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),
         required_init_instructions=tuple(sorted({op.opcode for op in leaf.initialization})),
         required_frame_instructions=tuple(sorted({op.opcode for op in frame})),toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
