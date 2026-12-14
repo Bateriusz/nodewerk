@@ -1875,6 +1875,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.outputs = {ResourcePort("out", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor())};
         schema.params = {RequiredParam(StringParam("recipe", ""))};
         schema.resource_descriptor = MeshDescriptor();
+        registry.Register(schema);
+        schema.version = SemanticVersion{2, 0, 0};
+        schema.summary = "Editable indexed cage with source-ordered subdivision fans";
         registry.Register(std::move(schema));
     }
     for (const SemanticVersion version : {SemanticVersion{1, 0, 0}, SemanticVersion{2, 0, 0},
@@ -6021,6 +6024,11 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         auto is = [](const NodeDefinition* value, std::string_view id) {
             return value && value->operator_id == id && value->operator_version == SemanticVersion{1, 0, 0};
         };
+        auto is_cage_recipe = [&](const NodeDefinition* value) {
+            return is(value, "nw.mesh.indexed_cage") ||
+                (value && value->operator_id == "nw.mesh.indexed_cage" &&
+                 value->operator_version == SemanticVersion{2, 0, 0});
+        };
         bool valid = true;
         if (generated) {
             const auto versioned = [](const NodeDefinition* value, std::string_view id, std::uint32_t version) {
@@ -6055,16 +6063,16 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             const auto room = mesh_input(&node, "mesh_aux");
             const auto smooth = mesh_input(room, "mesh");
             valid = is(primary, "nw.residency.generate_mesh") &&
-                is(mesh_input(primary, "mesh"), "nw.mesh.indexed_cage") &&
+                is_cage_recipe(mesh_input(primary, "mesh")) &&
                 is(room, "nw.residency.generate_mesh") && is(smooth, "nw.mesh.subdivide") &&
                 is(mesh_input(smooth, "mesh"), "nw.mesh.box");
         }
         for (const auto& input : node.inputs) {
             const auto upstream = mesh_input(&node, input.port);
-            if (is(upstream, "nw.mesh.indexed_cage")) {
+            if (is_cage_recipe(upstream)) {
                 valid &= is(&node, "nw.residency.generate_mesh") && input.port == "mesh";
             } else if (is(upstream, "nw.residency.generate_mesh") &&
-                       is(mesh_input(upstream, "mesh"), "nw.mesh.indexed_cage")) {
+                       is_cage_recipe(mesh_input(upstream, "mesh"))) {
                 valid &= indexed_raster && input.port == "mesh";
             }
         }

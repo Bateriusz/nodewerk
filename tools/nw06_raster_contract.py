@@ -55,6 +55,7 @@ OPERATOR_VERSIONS = {
     "nw.scene.affine": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0"}),
     "nw.scene.repeated_affine": frozenset({"1.0.0", "2.0.0"}),
     "nw.mesh.box": frozenset({"1.0.0", "2.0.0"}),
+    "nw.mesh.indexed_cage": frozenset({"1.0.0", "2.0.0"}),
     "nw.mesh.subdivide": frozenset({"1.0.0", "2.0.0"}),
     "nw.texture.layered": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.point": frozenset({"1.0.0", "2.0.0"}),

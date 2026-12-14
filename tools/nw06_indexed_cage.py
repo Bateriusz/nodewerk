@@ -134,11 +134,19 @@ class Topology:
 
 
 @dataclass(frozen=True)
+class SourceOrder:
+    halfedges: tuple
+    faces: tuple
+    anchors: tuple = ()
+
+
+@dataclass(frozen=True)
 class Cage:
     positions: tuple
     uv: tuple
     topology: Topology
     passes: int
+    source_order: SourceOrder | None = None
 
 
 @dataclass(frozen=True)
@@ -176,17 +184,21 @@ def _rows(value, maximum, width, bound):
     return tuple(rows)
 
 
-def read(text):
+def read(text, *, version=1):
     require(type(text) is str and len(text) <= MAX_RECIPE_BYTES and len(text.encode()) <= MAX_RECIPE_BYTES,
             "recipe exceeds its byte bound")
     try:
         raw = json.loads(text, parse_float=Decimal, parse_constant=_nonfinite, object_pairs_hook=_object)
     except (RecursionError, ArithmeticError, ValueError) as error:
         raise ValueError(f"indexed cage: invalid recipe: {error}") from error
-    require(type(raw) is dict and set(raw) == {"version", "subdivisions", "positions", "uv0", "faces", "twins", "creases"},
+    fields = {"version", "subdivisions", "positions", "uv0", "faces", "twins", "creases"}
+    if version == 2:
+        fields.add("source_halfedges")
+    require(type(raw) is dict and set(raw) == fields,
             "unexpected recipe fields")
-    integer(raw["version"], 1, 1)
-    passes = integer(raw["subdivisions"], 0, 2)
+    integer(version, 1, 2)
+    integer(raw["version"], version, version)
+    passes = integer(raw["subdivisions"], int(version == 2), 2)
     positions = _rows(raw["positions"], MAX_POSITIONS, 3, 64)
     uv = _rows(raw["uv0"], MAX_CORNERS, 2, 32)
     require(type(raw["faces"]) is list and 1 <= len(raw["faces"]) <= MAX_CORNERS // 3, "invalid face table size")
@@ -219,7 +231,16 @@ def read(text):
         # A ring with a single fan has one run and no transitions.
         runs = max(1, sum(fan != fans[i - 1] for i, fan in enumerate(fans)))
         require(runs == len(set(fans)), f"face {face_id} repeats a topological fan in disjoint cyclic runs")
-    return Cage(positions, uv, topology, passes)
+    source_order = None
+    if version == 2:
+        ranks = raw["source_halfedges"]
+        require(type(ranks) is list and len(ranks) == count, "source half-edge rank count differs from the cage")
+        halfedges = tuple(integer(value, 0, count - 1) for value in ranks)
+        require(len(set(halfedges)) == count, "source half-edge ranks must be a dense permutation")
+        require(all(halfedges[other] == (halfedges[h] ^ 1) for h, other in enumerate(twin)),
+                "source half-edge ranks disagree with the reciprocal cage twins")
+        source_order = SourceOrder(halfedges, tuple(range(len(faces))))
+    return Cage(positions, uv, topology, passes, source_order)
 
 
 def _refine_channel(topology, records, lane, bit):
@@ -264,6 +285,34 @@ def _refine_channel(topology, records, lane, bit):
     return tuple(refined), quads
 
 
+def _refine_source_order(topology, source):
+    """Follow source edge splitting, then source face order and spoke insertion."""
+    corner_count = len(topology.corners)
+    face_count = len(topology.faces)
+    halfedges = [0] * (4 * corner_count)
+    faces = [0] * corner_count
+    anchors = [0] * corner_count
+    next_face = face_count
+    next_spoke = 2 * corner_count
+    for face in sorted(range(face_count), key=source.faces.__getitem__):
+        corners = topology.faces[face]
+        ranks = tuple(source.halfedges[h] for h in corners)
+        cut = max(range(len(corners)), key=lambda i: ranks[i] // 2)
+        for i, h in enumerate(corners):
+            slot = (i - cut - 1) % len(corners)
+            outgoing, incoming = ranks[i], ranks[i - 1]
+            first = outgoing + corner_count * (outgoing & 1)
+            last = incoming + corner_count * (1 - (incoming & 1))
+            next_edge = next_spoke + (2 * (slot + 1) if slot < len(corners) - 1 else 1)
+            previous_edge = next_spoke + (2 * slot + 1 if slot else 0)
+            halfedges[4 * h:4 * h + 4] = first, next_edge, previous_edge, last
+            faces[h] = next_face + slot - 1 if slot else source.faces[face]
+            anchors[h] = 3 if slot == len(corners) - 1 else 2
+        next_face += len(corners) - 1
+        next_spoke += 2 * len(corners)
+    return SourceOrder(tuple(halfedges), tuple(faces), tuple(anchors))
+
+
 def _subdivide(cage):
     old = cage.topology
     require(4 * len(old.corners) <= MAX_VERTICES, "subdivision exceeds the corner bound")
@@ -274,7 +323,8 @@ def _subdivide(cage):
     for h, before in enumerate(old.previous):
         twins.extend((4 * old.next[old.twin[h]] + 3, 4 * old.next[h] + 2, 4 * before + 1, 4 * old.twin[before]))
         creases.extend((old.crease[h], 0, 0, old.crease[before]))
-    return Cage(pos, uv, Topology.from_faces(faces, twins, creases), cage.passes - 1)
+    order = _refine_source_order(old, cage.source_order) if cage.source_order else None
+    return Cage(pos, uv, Topology.from_faces(faces, twins, creases), cage.passes - 1, order)
 
 
 def _turn(point, after, before):
@@ -299,8 +349,8 @@ def _normal(terms):
 
 
 @lru_cache(maxsize=4)
-def bake(text):
-    cage = read(text)
+def bake(text, *, version=1):
+    cage = read(text, version=version)
     for _ in range(cage.passes):
         cage = _subdivide(cage)
     topology = cage.topology
@@ -312,6 +362,7 @@ def bake(text):
     normals = tuple(_normal([turns[h] for h in fan]) for fan, _ in fans)
     ring_indices, vertices, indices = {}, bytearray(), bytearray()
     radius = uv_radius = 0
+    rings = []
     for face in topology.faces:
         ring = []
         for h in face:
@@ -326,6 +377,13 @@ def bake(text):
                 radius = max(radius, length_upper(encoded[:3]))
                 uv_radius = max(uv_radius, length_upper(encoded[6:]))
             ring.append(index)
+        rings.append(ring)
+    order = cage.source_order
+    for face in sorted(range(len(rings)), key=order.faces.__getitem__) if order else range(len(rings)):
+        ring = rings[face]
+        if order:
+            start = order.anchors[face]
+            ring = ring[start:] + ring[:start]
         for i in range(1, len(ring) - 1):
             triangle = ring[0], ring[i], ring[i + 1]
             require(len(set(triangle)) == 3, "repeated topological corner in an emitted triangle")
