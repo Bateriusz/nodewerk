@@ -5,10 +5,12 @@ import struct
 
 from nwp_raster import FLOAT4, INIT, SURFACE, UINT, _exact, _root, _shader, require
 
+import nwp_raster_source as source
+
 TYPE = "raster_parts_v3"
 CAGE_TYPE = "raster_parts_v4"
 GENERATED_TYPE = "raster_parts_v5"
-TYPES = frozenset((TYPE, CAGE_TYPE, GENERATED_TYPE))
+TYPES = frozenset((TYPE, CAGE_TYPE, GENERATED_TYPE, source.TYPE))
 PREFIX = "nw.buffer.init."
 MAGIC = 0x33545052
 CAGE_MAGIC = 0x34545052
@@ -45,13 +47,15 @@ class Draw:
 def decode(payload, table_type=TYPE):
     require(len(payload) >= HEADER.size, "truncated RPT3 header")
     magic, version, count, table = HEADER.unpack_from(payload)
-    expected_magic = {TYPE: MAGIC, CAGE_TYPE: CAGE_MAGIC, GENERATED_TYPE: GENERATED_MAGIC}[table_type]
-    minimum, maximum = (3, 6) if table_type == GENERATED_TYPE else (2, 4)
+    expected_magic = {TYPE: MAGIC, CAGE_TYPE: CAGE_MAGIC, GENERATED_TYPE: GENERATED_MAGIC, source.TYPE: source.MAGIC}[table_type]
+    minimum, maximum = {GENERATED_TYPE: (3, 6), source.TYPE: (16, 16)}.get(table_type, (2, 4))
     require(magic == expected_magic and version == 1 and minimum <= count <= maximum and table
             and len(payload) == HEADER.size + ROW.size * count, "invalid RPT3 identity or extent")
     draws = tuple(Draw(*row) for row in ROW.iter_unpack(payload[HEADER.size:]))
     groups = tuple(row.group for row in draws)
-    if table_type == GENERATED_TYPE:
+    if table_type == source.TYPE:
+        require(groups == tuple(row[0] for row in source.DRAW_LAYOUT), "invalid ordered source raster draw order")
+    elif table_type == GENERATED_TYPE:
         require(groups == tuple(sorted(groups)) and set(groups) == {0, 1, 2}
                 and all(groups.count(g) <= 2 for g in range(3)), "invalid generated raster draw order")
     else:
@@ -106,10 +110,10 @@ def generated_shape(r):
     return storage_shape(r)
 
 
-def storage(resources, rid, slot=None, generated=False):
+def storage(resources, rid, slot=None, generated=False, ordered=False):
     r = resources.get(rid)
     require(r is not None and r.pass_family == INIT and r.kind == "buffer" and
-            (generated_shape(r) if generated else storage_shape(r))
+            ((generated_shape(r) if generated else storage_shape(r)) or ordered and source.descriptor_shape(r))
             and (slot is None or r.binding_slot == slot)
             and (r.width, r.height, r.depth, r.array_size, r.mip_levels, r.binding_space, r.flags) == (0, 0, 0, 1, 1, 0, 0),
             "foreign RPT3 resource")
@@ -127,7 +131,7 @@ def tables(parameters, resources):
                 and (parameter.timeline_start_frame, parameter.timeline_end_frame,
                      parameter.timeline_step, parameter.timeline_interpolation) == (0, 0, 0, "none")
                 and sum(p.name == parameter.name for p in parameters) == 1
-                and storage(resources, table, 8, parameter.type == GENERATED_TYPE).size_bytes == len(parameter.value) and table not in result,
+                and storage(resources, table, 8, parameter.type == GENERATED_TYPE, parameter.type == source.TYPE).size_bytes == len(parameter.value) and table not in result,
                 "RPT3 parameter does not own its exact storage")
         result[table] = draws
         for draw in draws:
@@ -228,8 +232,9 @@ def frame_prefix(body, draws, color, depth, vertex, index, resources, roots, pip
     return at, draw_shaders, primary, auxiliary
 
 
-def prove_initialization(table, upload, draws, init_blocks, resources, roots, shaders, bindings, *, cage_uploads=(), generated=False):
+def prove_initialization(table, upload, draws, init_blocks, resources, roots, shaders, bindings, *, cage_uploads=(), generated=False, ordered=False):
     primary, auxiliary = draws[0], next(row for row in draws if row.group == 1)
+    generated = generated or ordered
     vertex, index = (auxiliary.vertex, auxiliary.index) if cage_uploads else (primary.vertex, primary.index)
     used_resources, used_roots, used_shaders, used_blocks = set(), set(), set(), set()
     order = []
@@ -248,10 +253,10 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
                 "RPT3 initializer size or dispatch count differs")
         descriptors = []
         for parameter, (rid, slot) in enumerate(zip(bound, slots, strict=True)):
-            r = storage(resources, rid, slot, generated)
+            r = storage(resources, rid, slot, generated, ordered)
             descriptors.append((r.name, "srv" if slot == 8 else "uav", slot))
             bindings.add((root, parameter, rid))
-        _root(roots[root], INIT, descriptors, version=3)
+        _root(roots[root], INIT, descriptors, version=source.ROOT_VERSION if ordered else 3)
         _shader(shaders[shader], INIT, root, role, "cs_6_0", (64, 1, 1))
         require(shader not in used_shaders, "one RPT3 initializer owns multiple roles")
         used_resources.update(bound)
@@ -285,7 +290,20 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
             consume(block, "RasterSubdivideCS", bindings_for_level, count)
         consume(final, "RasterMeshCS", (slots[level], 3, 4), max(vertices, indices))
 
-    if generated:
+    if ordered:
+        owners = tuple(next(row for row in draws if row.group == i) for i in range(5))
+        for owner in (owners[2], owners[4]):
+            mesh_bank(owner.vertex, owner.index, owner.vertex_count, owner.index_count)
+        for i, owner in enumerate((owners[0], owners[2], owners[4])):
+            consume(single("RasterInstanceBankCS", lambda bound: bound == (owner.instance,)),
+                    "RasterInstanceBankCS", (source.BANK_SLOT+i,), source.BANK_COUNTS[i])
+        for i, first_row in enumerate(source.FIRST_ROWS):
+            arguments = draws[first_row].arguments
+            consume(single("RasterArgumentsCS", lambda bound: bound == (table, arguments)),
+                    "RasterArgumentsCS", (8, source.ARGUMENT_SLOT+i), 5)
+        images = tuple(next(draw.material for draw in draws if resources[draw.material].binding_slot == source.IMAGE_SLOT+i)
+                       for i in range(7))
+    elif generated:
         room = next(draw for draw in draws if draw.group == 2)
         for owner in (primary, room):
             mesh_bank(owner.vertex, owner.index, owner.vertex_count, owner.index_count)
@@ -306,11 +324,11 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
             consume(single("RasterInstanceCS", lambda bound: bound == private),
                     "RasterInstanceCS", (8, 9+owner.group, 17+owner.group), 20)
         images = tuple(draw.material for draw in draws)
-    for slot, image in enumerate(images, 25):
+    for slot, image in enumerate(images, source.IMAGE_SLOT if ordered else 25):
         blocks = [block for block in init_blocks if block[2] == (image,)]
         require(2 <= len(blocks) <= 9 and len({block[1] for block in blocks}) == 1,
                 "RPT3 material lacks one complete private mip chain")
-        counts = mip_counts(storage(resources, image, slot, generated).size_bytes, tuple(block[4] for block in blocks))
+        counts = mip_counts(storage(resources, image, slot, generated, ordered).size_bytes, tuple(block[4] for block in blocks))
         for level, (block, count) in enumerate(zip(blocks, counts, strict=True)):
             consume(block, "RasterImageCS" if level == 0 else "RasterMipCS", (slot,), count)
     uploads = (upload, *cage_uploads, order[0])

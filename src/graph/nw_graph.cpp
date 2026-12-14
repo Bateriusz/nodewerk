@@ -1665,6 +1665,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         registry.Register(schema);
         schema.version = SemanticVersion{3, 0, 0};
         schema.params.push_back(RequiredParam(VectorParam("specular", ParamType::Vec3)));
+        registry.Register(schema);
+        schema.version = SemanticVersion{4, 0, 0};
+        schema.params.push_back(RequiredParam(IntParam("mask", 0, true, 1.0, 16777215.0)));
         registry.Register(std::move(schema));
     }
     {
@@ -1772,6 +1775,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.resource_descriptor = TextureDescriptor();
         registry.Register(schema);
         schema.version = SemanticVersion{2, 0, 0};
+        registry.Register(schema);
+        schema.version = SemanticVersion{3, 0, 0};
+        schema.summary = "Bounded source sinusoidal gradient texture recipe";
         registry.Register(std::move(schema));
     }
     {
@@ -1792,6 +1798,9 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.version = SemanticVersion{5, 0, 0};
         schema.summary = "Ordered finite affine stages with tracked translation and an optional shared bank";
         schema.inputs = {Port("bank", LogicalType::SceneTable, Residency::Cpu)};
+        registry.Register(schema);
+        schema.version = SemanticVersion{6, 0, 0};
+        schema.summary = "Ordered source affine stages with independent packed translation or rotation";
         registry.Register(std::move(schema));
     }
     {
@@ -1855,6 +1864,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         schema.params.push_back(RequiredParam(VectorParam("specular", ParamType::Vec3)));
         schema.params.push_back(RequiredParam(FloatParam("specular_power", 0.0, true, 0.0, 128.0)));
         schema.params.push_back(RequiredParam(EnumParam("specular_mode", "", {"off", "camera_local"})));
+        registry.Register(schema);
+        schema.version = SemanticVersion{3, 0, 0};
+        schema.params.push_back(RequiredParam(EnumParam("normal_mode", "", {"unit", "source"})));
+        schema.params.push_back(RequiredParam(IntParam("light_mask", 0, true, 0.0, 16777215.0)));
         registry.Register(std::move(schema));
     }
     {
@@ -1884,7 +1897,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                                          SemanticVersion{3, 0, 0}, SemanticVersion{4, 0, 0},
                                          SemanticVersion{5, 0, 0}, SemanticVersion{6, 0, 0},
                                          SemanticVersion{7, 0, 0}, SemanticVersion{8, 0, 0},
-                                         SemanticVersion{9, 0, 0}}) {
+                                         SemanticVersion{9, 0, 0}, SemanticVersion{10, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -1901,16 +1914,27 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         }
         if (version == SemanticVersion{9, 0, 0}) {
             schema.inputs.push_back(Port("light_extra", LogicalType::Light, Residency::Cpu));
+        }
+        if (version == SemanticVersion{9, 0, 0} || version == SemanticVersion{10, 0, 0}) {
             schema.inputs.push_back(Port("scene_extra", LogicalType::SceneTable, Residency::Gpu));
         }
         const bool grouped = version == SemanticVersion{4, 0, 0} ||
             version == SemanticVersion{5, 0, 0} || version == SemanticVersion{6, 0, 0} ||
             version == SemanticVersion{7, 0, 0} || version == SemanticVersion{8, 0, 0} ||
-            version == SemanticVersion{9, 0, 0};
+            version == SemanticVersion{9, 0, 0} || version == SemanticVersion{10, 0, 0};
         if (grouped) {
             schema.inputs.push_back(ResourcePort("mesh_aux", LogicalType::MeshRecipe, Residency::Gpu, MeshDescriptor()));
             schema.inputs.push_back(Port("scene_aux", LogicalType::SceneTable, Residency::Gpu));
             schema.inputs.push_back(Port("material_aux", LogicalType::Material, Residency::Cpu));
+        }
+        if (version == SemanticVersion{10, 0, 0}) {
+            for (const auto* port : {"mesh_cage", "mesh_cage_aux"})
+                schema.inputs.push_back(ResourcePort(port, LogicalType::MeshRecipe, Residency::Gpu, MeshDescriptor()));
+            for (const auto* port : {"scene_cage", "scene_cage_aux"})
+                schema.inputs.push_back(Port(port, LogicalType::SceneTable, Residency::Gpu));
+            for (const auto* port : {"material_cage", "material_cage_aux"})
+                schema.inputs.push_back(Port(port, LogicalType::Material, Residency::Cpu));
+            schema.inputs.push_back(Port("rotor", LogicalType::SceneTable, Residency::Cpu));
         }
         schema.outputs = {ResourcePort("image", LogicalType::RenderImage,
                                        Residency::Gpu, RenderImageDescriptor())};
@@ -1918,7 +1942,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967295.0)),
             RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
             OptionalAuthoredParam(StringParam("screen_layers", ""))};
-        if (version == SemanticVersion{3, 0, 0} || version == SemanticVersion{7, 0, 0}) {
+        if (version == SemanticVersion{3, 0, 0} || version == SemanticVersion{7, 0, 0} ||
+            version == SemanticVersion{10, 0, 0}) {
             schema.params.push_back(RequiredParam(StringParam("rgb_filter", "")));
         } else if (grouped) {
             schema.params.push_back(OptionalAuthoredParam(StringParam("rgb_filter", "")));
@@ -1957,6 +1982,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             Port("out", LogicalType::Camera, Residency::Cpu), {}, true);
         register_recipe("nw.camera.tracked", "Source-clock tracked eye and fixed look-at target",
             Port("out", LogicalType::Camera, Residency::Cpu), {}, true, SemanticVersion{2, 0, 0});
+        register_recipe("nw.camera.tracked", "Independent source-clock eye and Euler curves",
+            Port("out", LogicalType::Camera, Residency::Cpu), {}, true, SemanticVersion{3, 0, 0});
         OperatorSchema schema = BaseOperator("nw.render.multipart", OperatorKind::GpuPass,
             "Unlit indexed parts and ordered masked output", RuntimeFrequencies(),
             Frequency::Frame, "nw.lower.hlsl.render");
@@ -4860,7 +4887,8 @@ void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
             continue;
         }
         if (schema.id == "nw.light.directional" &&
-            (schema.version == SemanticVersion{2, 0, 0} || schema.version == SemanticVersion{3, 0, 0})) {
+            spec.id != "mask" && (schema.version == SemanticVersion{2, 0, 0} ||
+             schema.version == SemanticVersion{3, 0, 0} || schema.version == SemanticVersion{4, 0, 0})) {
             const double finite_limit = static_cast<double>(std::numeric_limits<float>::max());
             // Values just above FLT_MAX still round to it. Reject the first
             // overflow midpoint, then bound the cast to its finite domain.
@@ -5575,6 +5603,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             node.operator_version == SemanticVersion{8, 0, 0};
         const bool ordered_light_raster = node.operator_id == "nw.render.raster_passes" &&
             node.operator_version == SemanticVersion{9, 0, 0};
+        const bool source_scene_raster = node.operator_id == "nw.render.raster_passes" &&
+            node.operator_version == SemanticVersion{10, 0, 0};
         const std::string two_point_raster_label = node.operator_version == SemanticVersion{7, 0, 0}
             ? "raster v7" : "raster v6";
         for (const auto& input : node.inputs) {
@@ -5626,10 +5656,11 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             const bool source_repeat = source_node.operator_id == "nw.scene.repeated_affine" &&
                 source_node.operator_version == SemanticVersion{2, 0, 0};
             const bool bank_port = node.operator_id == "nw.scene.affine" &&
-                node.operator_version == SemanticVersion{5, 0, 0} && input.port == "bank";
+                (node.operator_version == SemanticVersion{5, 0, 0} ||
+                 node.operator_version == SemanticVersion{6, 0, 0}) && input.port == "bank";
             if (source_repeat != bank_port) {
                 diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-                    "repeated affine v2 requires the generated draw's affine v5 bank port", source));
+                    "repeated affine v2 requires the generated draw's affine bank port", source));
                 continue;
             }
             if (source_node.operator_id == "nw.camera.tracked" && input.port == "camera" &&
@@ -5637,6 +5668,13 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                  (!ordered_light_raster && source_node.operator_version == SemanticVersion{2, 0, 0}))) {
                 diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
                     "tracked look-at camera v2 requires the grouped raster v9 camera port", source));
+                continue;
+            }
+            const bool source_camera = source_node.operator_id == "nw.camera.tracked" &&
+                source_node.operator_version == SemanticVersion{3, 0, 0};
+            if (source_camera != (source_scene_raster && input.port == "camera")) {
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                    "source Euler camera v3 requires the raster v10 camera port", source));
                 continue;
             }
             // The new sampled producer is owned only by the explicit RDL4
@@ -5807,6 +5845,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     source_node.operator_version == SemanticVersion{2, 0, 0};
                 const bool directional_v3 = source_node.operator_id == "nw.light.directional" &&
                     source_node.operator_version == SemanticVersion{3, 0, 0};
+                const bool directional_v4 = source_node.operator_id == "nw.light.directional" &&
+                    source_node.operator_version == SemanticVersion{4, 0, 0};
                 const bool grouped_raster = node.operator_id == "nw.render.raster_passes" &&
                     (node.operator_version == SemanticVersion{4, 0, 0} ||
                      node.operator_version == SemanticVersion{5, 0, 0});
@@ -5821,7 +5861,10 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                      (ordered_light_raster && input.port == "light_extra"));
                 std::string light_error;
                 if (raster_port) {
-                    if (ordered_light_raster) {
+                    if (source_scene_raster) {
+                        if (!directional_v4 || !raster_light_bindings.insert(source_node.id).second)
+                            light_error = "raster v10 requires distinct directional v4 producers";
+                    } else if (ordered_light_raster) {
                         if (!(point_v2 || directional_v3)) {
                             light_error = "raster v9 requires point@2.0.0 or directional@3.0.0";
                         } else if (!raster_light_bindings.insert(source_node.id).second) {
@@ -5847,6 +5890,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                     } else if (!raster_light_bindings.insert(source_node.operator_id).second) {
                         light_error = raster_label + " light ports require complementary point and directional classes";
                     }
+                } else if (directional_v4) {
+                    light_error = "directional v4 requires a raster v10 light port";
                 } else if (point_v2 || directional_v3) {
                     light_error = "specular raster light requires a raster_passes@4.0.0 light port";
                 } else if (directional_v2) {
@@ -5966,7 +6011,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         }
         for (const auto& port : schema->inputs) {
             if (ordered_light_raster && (port.id == "light_extra" || port.id == "scene_extra")) continue;
-            if (schema->id == "nw.scene.affine" && schema->version == SemanticVersion{5, 0, 0} &&
+            if (schema->id == "nw.scene.affine" && (schema->version == SemanticVersion{5, 0, 0} ||
+                schema->version == SemanticVersion{6, 0, 0}) &&
                 port.id == "bank") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 (schema->version == SemanticVersion{12, 0, 0} || schema->version == SemanticVersion{13, 0, 0}) &&
@@ -5978,6 +6024,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             if (schema->id == "nw.render.raster_passes" &&
                 schema->version != SemanticVersion{1, 0, 0} && schema->version != SemanticVersion{6, 0, 0} &&
                 schema->version != SemanticVersion{7, 0, 0} && schema->version != SemanticVersion{8, 0, 0} &&
+                schema->version != SemanticVersion{10, 0, 0} &&
                 port.id == "light_aux") continue;
             if (schema->id == "nw.render.retained_passes" &&
                 schema->version != SemanticVersion{7, 0, 0} && schema->version != SemanticVersion{10, 0, 0} &&
@@ -6017,6 +6064,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
     for (const auto& node : document.nodes) {
         const bool generated = node.operator_id == "nw.render.raster_passes" &&
             node.operator_version == SemanticVersion{9, 0, 0} && mesh_input(&node, "scene_extra");
+        const bool source_scene = node.operator_id == "nw.render.raster_passes" &&
+            node.operator_version == SemanticVersion{10, 0, 0};
         const bool indexed_raster = node.operator_id == "nw.render.raster_passes" &&
             (node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0} ||
              node.operator_version == SemanticVersion{7, 0, 0} || node.operator_version == SemanticVersion{8, 0, 0} ||
@@ -6073,7 +6122,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 valid &= is(&node, "nw.residency.generate_mesh") && input.port == "mesh";
             } else if (is(upstream, "nw.residency.generate_mesh") &&
                        is_cage_recipe(mesh_input(upstream, "mesh"))) {
-                valid &= indexed_raster && input.port == "mesh";
+                valid &= (indexed_raster && input.port == "mesh") ||
+                    (source_scene && (input.port == "mesh_cage" || input.port == "mesh_cage_aux"));
             }
         }
         if (!valid) {
@@ -7495,7 +7545,7 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
             light.numbers[i] = direction->components[i];
             light.numbers[3u + i] = color->components[i];
         }
-        if (node.operator_version == SemanticVersion{3, 0, 0}) {
+        if (node.operator_version == SemanticVersion{3, 0, 0} || node.operator_version == SemanticVersion{4, 0, 0}) {
             outputs["out"] = MakeText(LogicalType::Light, op + ":" + snapshot.StructuralHash(node.id));
             return true;
         }

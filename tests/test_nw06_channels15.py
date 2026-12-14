@@ -32,14 +32,14 @@ def test_operator_schema_admits_v2_only_for_channels15():
     other["operator_version"] = "2.0.0"
     with pytest.raises(SchemaValidationError, match="1.0.0"):
         validate_instance(changed, schema)
-    # Grouped raster uses directional v3 and raster passes v4 through v9.
+    # Generated and ordered source raster use distinct directional and render versions.
     for operator, versions, rejected in (
-        ("nw.light.directional", ["2.0.0", "3.0.0"], ("4.0.0", "5.0.0")),
-        ("nw.render.raster_passes", ["1.0.0", "2.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0", "9.0.0"],
-         ("3.0.0", "10.0.0")),
+        ("nw.light.directional", ["2.0.0", "3.0.0", "4.0.0"], ("5.0.0", "6.0.0")),
+        ("nw.render.raster_passes", ["1.0.0", "2.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0", "9.0.0", "10.0.0"],
+         ("3.0.0", "11.0.0")),
     ):
         declared = [row for row in contracts["operators"] if row["operator_id"] == operator]
-        assert sorted(row["operator_version"] for row in declared) == versions
+        assert sorted((row["operator_version"] for row in declared), key=lambda v: int(v.split(".")[0])) == versions
         if operator == "nw.render.raster_passes":
             v6 = next(row for row in declared if row["operator_version"] == "6.0.0")
             assert {row["port"]: row.get("optional", False) for row in v6["inputs"] if row["logical_type"] == "light"} == {
