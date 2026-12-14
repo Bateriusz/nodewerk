@@ -176,7 +176,7 @@ def _lights(render, nodes, values):
             if port == "light_aux" and node_id == render.inputs["light"][0]:
                 fail(port, label + " requires distinct point producers")
             lights.append(_point_light(values[node_id], port))
-        return lights[0], None, lights[1], ()
+        return lights[0], None, lights[1], (), ()
 
     if render.version == contract.TWO_DIRECTIONAL_VERSION:
         directional_pair = []
@@ -189,7 +189,29 @@ def _lights(render, nodes, values):
             light = _directional(values[node_id])
             light["specular"] = _rgb(values[node_id]["specular"], "light.specular")
             directional_pair.append(light)
-        return None, None, None, tuple(directional_pair)
+        return None, None, None, tuple(directional_pair), ()
+
+    if render.version == contract.ORDERED_LIGHT_VERSION:
+        occupied = tuple(port for port in contract.LIGHT_PORTS if port in render.inputs)
+        if occupied != contract.LIGHT_PORTS[:len(occupied)]:
+            fail(render.node_id, "ordered lights require contiguous inputs")
+        ordered = []
+        producers = set()
+        for port in occupied:
+            node_id, output = render.inputs[port]
+            node = nodes[node_id]
+            if output != "out" or node.operator_key not in ("nw.light.point@2.0.0", "nw.light.directional@3.0.0"):
+                fail(port, "raster v9 requires point@2.0.0 or directional@3.0.0")
+            if node_id in producers:
+                fail(port, "raster v9 requires distinct light producers")
+            producers.add(node_id)
+            if node.operator_id == "nw.light.point":
+                ordered.append(("point", _point_light(values[node_id], port)))
+            else:
+                light = _directional(values[node_id])
+                light["specular"] = _rgb(values[node_id]["specular"], port + ".specular")
+                ordered.append(("directional", light))
+        return None, None, None, (), tuple(ordered)
 
     point = directional = None
     grouped = render.version in contract.GROUPED_VERSIONS
@@ -209,7 +231,7 @@ def _lights(render, nodes, values):
                 directional["specular"] = _rgb(values[node_id]["specular"], "light.specular")
         else:
             fail(render.node_id, "unexpected producer on " + port)
-    return point, directional, None, ()
+    return point, directional, None, (), ()
 
 
 def texture_recipe(raw, label, *, glow_alpha_max=1):
@@ -361,6 +383,7 @@ class RasterScene:
     primary: object | None = None
     light_aux: dict | None = None
     directional_pair: tuple[dict, ...] = ()
+    ordered_lights: tuple[tuple[str, dict], ...] = ()
 
     @property
     def viewport(self):
@@ -402,7 +425,10 @@ def _admit_geometry(scene):
                         uv = transform_point(view, dict(scale=pas["uv_scale"], rotation_turns=pas["uv_rotation"], translation=shift), 0)
                         if max(map(abs,uv)) > 1024: fail("UV", "position projection exceeds 1024")
         ends.append(world)
-    for label, point in (("light", scene.light), ("light_aux", scene.light_aux)):
+    points = [("light", scene.light), ("light_aux", scene.light_aux)]
+    points.extend((port, light) for port, (kind, light) in zip(contract.LIGHT_PORTS, scene.ordered_lights)
+                  if kind == "point")
+    for label, point in points:
         if point is None:
             continue
         for a,b in zip(*ends,strict=True):
@@ -500,13 +526,13 @@ def read(document):
     camera["projection_scale"]=vector(camera["projection_scale"],2,.25,8,"camera.projection")
     camera["near"]=f32(camera["near"],.0625,1,"camera.near");camera["far"]=f32(camera["far"],2,1024,"camera.far")
     if camera["far"]<2*camera["near"]: fail("camera","far must be at least twice near")
-    light,directional,light_aux,directional_pair = _lights(render,nodes,values)
+    light,directional,light_aux,directional_pair,ordered_lights = _lights(render,nodes,values)
     textures, passes = _material_chain(render, "material_aux" if grouped else "material", source, values, duration, False)
     primary = None
     if grouped:
         from nw06_raster_grouped import read_primary
         primary = read_primary(render, source, values, duration, levels[-1], camera)
-        for name in ("light", "light_aux"):
+        for name in contract.LIGHT_PORTS:
             if name in render.inputs:
                 light_id, _ = render.inputs[name]
                 if light_id in seen:
@@ -524,8 +550,8 @@ def read(document):
         if n.operator_id.startswith("nw.residency.") and (n.frequency!="initialization" or n.params):
             fail(n.node_id,"requires parameter-free initialization residency")
     rgb_filter = spatial.read_recipe(strict_json(rv["rgb_filter"], "rgb_filter"),
-                                     version=2 if render.version == contract.PREFILTER_VERSION else 1) if "rgb_filter" in rv else None
-    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux,directional_pair)
+                                     version=2 if render.version in (contract.PREFILTER_VERSION, contract.ORDERED_LIGHT_VERSION) else 1) if "rgb_filter" in rv else None
+    scene=RasterScene(render.node_id,tuple(sorted(nodes)),width,height,duration,aspect,tess,scale,trans,iterations,alpha,grid,levels,tuple(textures),stages,clock,camera,light,tuple(passes),layers,directional,rgb_filter,primary,light_aux,directional_pair,ordered_lights)
     if min(scene.viewport[2:])<1: fail("viewport","aspect produces an empty viewport")
     _admit_geometry(scene)
     return scene
@@ -742,9 +768,14 @@ def lower_program(document, extent=None):
                 first_vertex, vertices = (vertex_count, primary.surface.vertices) if cage is None else (0, cage.vertices)
                 first_index, indices = (index_count, primary.surface.index_count) if cage is None else (0, cage.index_count)
             else:
-                local = replace(scene, passes=(pas,), textures=(draw_scene.textures[i],))
-                surface_vertex = shaders.vertex(local, tracked_pass=projection.FIELD in pas)
-                surface_pixel = shaders.pixel(local, 0)
+                if scene.ordered_lights:
+                    room = replace(primary, stages=scene.stages, motion=None, clock=scene.clock)
+                    surface_vertex = grouped.vertex_shader(scene, pas, group=room)
+                    surface_pixel = shaders.pixel(draw_scene, i, grouped=True)
+                else:
+                    local = replace(scene, passes=(pas,), textures=(draw_scene.textures[i],))
+                    surface_vertex = shaders.vertex(local, tracked_pass=projection.FIELD in pas)
+                    surface_pixel = shaders.pixel(local, 0)
                 first_vertex, vertices = 0, vertex_count
                 first_index, indices = 0, index_count
         else:

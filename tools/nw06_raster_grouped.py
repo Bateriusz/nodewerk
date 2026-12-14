@@ -174,10 +174,10 @@ float3x3 AffineRotation(float3 turns){
     return functions, "\n    ".join(moves)
 
 
-def vertex_shader(scene, material):
+def vertex_shader(scene, material, *, group=None):
     from nw06_raster_shaders import _GROUP_INTERPOLANTS, _HEADER, _matrix, f, projection, rotation, v
 
-    functions, moves = _position_shader(scene.primary)
+    functions, moves = _position_shader(scene.primary if group is None else group)
     camera = scene.camera
     view_rotation = _matrix(rotation(camera["euler_radians"], False))
     near, far = camera["near"], camera["far"]
@@ -190,10 +190,11 @@ def vertex_shader(scene, material):
         shift = f"float3(ProjectionTranslationX(Tick),{f(y)},{f(z)})"
     uv_rotation = _matrix(rotation(material["uv_rotation"]))
     lights = []
-    specular = material["specular_mode"] == "camera_local"
-    for name, light in (("point", scene.light), ("point", scene.light_aux),
-                        ("directional", scene.directional),
-                        *(("directional", row) for row in scene.directional_pair)):
+    specular = material.get("specular_mode") == "camera_local"
+    ordered = scene.ordered_lights or (("point", scene.light), ("point", scene.light_aux),
+                                      ("directional", scene.directional),
+                                      *(("directional", row) for row in scene.directional_pair))
+    for name, light in ordered:
         if light is None:
             continue
         if name == "point":

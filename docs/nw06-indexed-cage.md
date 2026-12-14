@@ -50,6 +50,17 @@ The compiler specializes both vertex shaders and keeps the v5 RPT4 table, shared
 
 V8 retains the v6 indexed cage, generated room and optional recipe-v1 RGB filter. V7 keeps its two point lights and recipe-v2 filter. The ordinary compiler specializes the two vertex paths with the admitted directional values. The RPT4 tables, graphics roles, resources and commands retain their existing contract, and source replay binds the generated programs to those values.
 
+## Ordered mixed lights in grouped raster v9
+
+The grouped v9 renderer evaluates distinct `nw.light.point@2.0.0` and
+`nw.light.directional@3.0.0` producers in `light`, `light_aux`,
+`light_extra` order. Connect the inputs consecutively starting at
+`light`. The two grouped vertex paths evaluate the same ordering and
+retain their own material controls. A point uses its authored range and
+constant attenuation. The optional RGB filter uses the existing recipe-v2
+pre-add and ordered frame-local passes. Existing grouped versions retain
+their original admission, shader sources and package layout.
+
 ## Neutral qualification
 
 The [portable tests](../tests/test_nw06_indexed_cage.py) exercise finite arithmetic, winding, separate fans and crease channels, ordinary source editing, the two readers, and program rejection controls. The dedicated [Windows focused selector](../tests/focused_windows_indexed_cage.py) uses the stock WARP reader for both direct scenes and linked re-entry. Its [recorded run](https://github.com/Bateriusz/nodewerk/actions/runs/49136365700/attempts/1) observed five Full HD frames, exact paired direct/linked images, a 131,072-byte upload ring and 29,680 changed cage pixels between shared and creased normals. The independent receiver authenticates the selected attempt and rebuilds the exact source payloads and shader programs. This scope covers the neutral Common renderer and package contract.

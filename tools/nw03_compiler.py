@@ -1111,6 +1111,7 @@ _NATIVE_PARAMETER_LEXERS = {
     ("nw.render.raster_passes", "6.0.0"): "raster v6 parameter",
     ("nw.render.raster_passes", "7.0.0"): "raster v7 parameter",
     ("nw.render.raster_passes", "8.0.0"): "raster v8 parameter",
+    ("nw.render.raster_passes", "9.0.0"): "raster v9 parameter",
     ("nw.scene.affine", "2.0.0"): "affine v2 parameter",
     ("nw.render.retained_passes", "5.0.0"): "retained v5 parameter",
     ("nw.render.retained_passes", "7.0.0"): "retained v7 parameter",
