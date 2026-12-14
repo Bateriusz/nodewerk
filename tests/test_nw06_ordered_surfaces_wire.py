@@ -221,6 +221,11 @@ def test_source10_rdl7_round_trip_preserves_sparse_and_empty_shadow_sets(direct_
         assert {row.depth for row in shadows if row.light == 4} == set(range(46, 52))
     raw = wire.encode_package(model)
     assert wire.encode_package(wire.decode_package(raw, allow_dev=True)) == raw
+    from production_distribution import _verified_retained_fingerprints
+
+    geometry, prototypes = _verified_retained_fingerprints(model.parameters, model.initialization, model.root_signatures)
+    assert [(entry["owner_table_id"], entry["ordinal"]) for entry in geometry] == [(bank.table, 0), (bank.table, 1)]
+    assert [(entry["owner_table_id"], entry["ordinal"]) for entry in prototypes] == [(bank.table, 2), (bank.table, 3)]
 
 
 @pytest.mark.parametrize("name", HOSTILE_NAMES)
@@ -354,6 +359,7 @@ def test_ordinary_linked_relocation_reentry_and_source_packet_donor(linked, monk
     raw = wire.encode_package(model)
     assert wire.encode_package(wire.decode_package(raw, allow_dev=True)) == raw
     delivery.check_raster_program(source, film, model, lowered)
+    check_publisher_geometry(model)
     # A canonical UV packet from the sibling remains valid after explicit
     # relocation; source comparison, rather than header shape, rejects it.
     target = next(p for p in parameters if decoded[p.parameter_id].owner == first.table and decoded[p.parameter_id].ordinal == 3)
@@ -374,6 +380,68 @@ def test_ordinary_linked_relocation_reentry_and_source_packet_donor(linked, monk
         nwp_retained.parse_ownership(malformed)
     valid, diagnostics = wire.validate_package_bytes(encode_invalid(malformed, monkeypatch))
     assert not valid and diagnostics
+
+
+def check_publisher_geometry(model):
+    from nw06_retained_geometry_recipe import fingerprint_entries
+    from nw06_retained_surface_program import fingerprint_entries as prototype_fingerprint
+    from production_distribution import _verified_retained_fingerprints
+
+    params, init, roots = model.parameters, model.initialization, model.root_signatures
+    ordinary = _verified_retained_fingerprints(params, init, roots)
+    assert ordinary == (fingerprint_entries(params, roots, init), prototype_fingerprint(params, roots, init))
+    assert all(len(entries) == 4 for entries in ordinary)
+
+    # The publisher runs after public packet admission. Directly challenge its
+    # independent reconstruction with same-shape mutations of the transcript.
+    for entries in ordinary:
+        entry = entries[0]
+        parameter = next(p for p in params if p.parameter_id == entry["resource_id"])
+        dispatch = next(i for i, inst in enumerate(init)
+                        if inst.opcode == "init.dispatch" and inst.operands[-1].value == entry["shader_id"])
+        with pytest.raises(ValueError, match="inventory"):
+            _verified_retained_fingerprints([p for p in params if p != parameter], init, roots)
+        with pytest.raises(ValueError, match="duplicate retained geometry parameter"):
+            _verified_retained_fingerprints([*params, parameter], init, roots)
+        with pytest.raises(ValueError, match="more than one dispatch"):
+            _verified_retained_fingerprints(params, [*init[:dispatch], init[dispatch], *init[dispatch:]], roots)
+        owner = 8 if "role" not in entry else 16
+        changed = bytearray(parameter.value)
+        struct.pack_into("<I", changed, owner, 0xFFFF)
+        with pytest.raises(ValueError, match="owner"):
+            _verified_retained_fingerprints(
+                [replace(p, value=bytes(changed)) if p == parameter else p for p in params], init, roots)
+        changed = bytearray(parameter.value)
+        struct.pack_into("<I", changed, 12, 0xFFFF)
+        with pytest.raises(ValueError, match="ordinal|geometry recipe"):
+            _verified_retained_fingerprints(
+                [replace(p, value=bytes(changed)) if p == parameter else p for p in params], init, roots)
+        invalid_pipeline = [
+            replace(inst, operands=(inst.operands[0], replace(inst.operands[1], value=0xFFFF)))
+            if inst.opcode == "init.create_pipeline" and inst.operands[0].value == entry["shader_id"] else inst
+            for inst in init
+        ]
+        with pytest.raises(ValueError, match="range, root or pipeline differs"):
+            _verified_retained_fingerprints(params, invalid_pipeline, roots)
+        bad_range = list(init)
+        args = list(bad_range[dispatch].operands)
+        args[0] = replace(args[0], value=args[0].value+1)
+        bad_range[dispatch] = replace(bad_range[dispatch], operands=tuple(args))
+        with pytest.raises(ValueError, match="range, root or pipeline differs"):
+            _verified_retained_fingerprints(params, bad_range, roots)
+        bad_binding = list(init)
+        args = list(bad_binding[dispatch-2].operands)
+        args[-1] = replace(args[-1], value=0xFFFF)
+        bad_binding[dispatch-2] = replace(bad_binding[dispatch-2], operands=tuple(args))
+        with pytest.raises(ValueError, match="range, root or pipeline differs"):
+            _verified_retained_fingerprints(params, bad_binding, roots)
+
+    for opcode in ("init.create_root_signature", "init.create_pipeline"):
+        duplicate = next(inst for inst in init if inst.opcode == opcode)
+        with pytest.raises(ValueError, match="duplicate retained root or pipeline identity"):
+            _verified_retained_fingerprints(params, [duplicate, *init], roots)
+    with pytest.raises(ValueError, match="duplicate retained root or pipeline identity"):
+        _verified_retained_fingerprints(params, init, [*roots, roots[0]])
 
 
 def test_public_cpp_reader_binds_relocated_prototypes_and_reentry(linked, retained_public_reader, tmp_path, monkeypatch):
