@@ -117,7 +117,7 @@
       "end": 80,
       "scene": "cp1, roataiont1",
       "start": 64,
-      "status": "The authored Grid Cascade uses the incoming [64,66) and outgoing [78,80) subtractive fades. Original UV grids and rot1/camera trajectories remain open."
+      "status": "The source-derived Grid Cascade foreground uses the retained renderer with displaced UV grids, the box and bent white strip, original camera/model scalar curves, common scene translation and three shadowed point lights. The incoming [64,66) and outgoing [78,80) subtractive fades are unchanged. Stage B star texture/shell and Stage C original Color/Blur/Merge remain absent; full-cue rendered fidelity, playback/audio and physical GPU acceptance remain open."
     },
     {
       "end": 112,
@@ -920,6 +920,78 @@
       2.0299999713897705,
       1.619999885559082,
       1.409999966621399
+    ]
+  },
+  "grid_cascade_source": {
+    "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "project": "werkkzeug3/data/theta/theta_final.k",
+    "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "event_index": 53,
+    "event_operator": 1530,
+    "event_range": [
+      244328,
+      244432
+    ],
+    "event_sha256": "2218d8d9ea852d5d924a9d77edc22b64e80ab6d847eea41880ac4654d24e6bb2",
+    "authored_graph": "grid_cascade.nwgraph",
+    "authored_graph_bytes": 29333,
+    "authored_graph_sha256": "4bc24c0844a827c1ed9bc302509bc58d64eb82b90aba0b9ab619ebe2e9580eca",
+    "canonical_source_identity": "sha256:v1:156def70a9631f53730338680afc5803c4b8d7fa0d14ef6af0f68ee1b21698d5",
+    "renderer": "nw.render.retained_passes@13.0.0",
+    "master_samples": [
+      1335653,
+      1669566
+    ],
+    "local_samples": [
+      0,
+      333913
+    ],
+    "source_clock": {
+      "numerator": 5888,
+      "denominator": 1875,
+      "remainder": 1114,
+      "offset": 2,
+      "span": 1048576
+    },
+    "source_storage": [
+      1024,
+      512
+    ],
+    "output_extent": [
+      1920,
+      1080
+    ],
+    "content_aspect": [
+      2,
+      1
+    ],
+    "geometry_owners": 3,
+    "weighted_placements": 25,
+    "model_owners": 6,
+    "images": 2,
+    "materials": 2,
+    "shadowed_point_lights": 3,
+    "stored_triangles": 4268,
+    "view_triangles": 6620,
+    "submitted_triangles": 152260,
+    "draws": 69,
+    "preserved_fades": [
+      [
+        64,
+        66
+      ],
+      [
+        78,
+        80
+      ]
+    ],
+    "qualification": "https://github.com/Bateriusz/nodewerk/pull/265",
+    "source_adoption": "https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002",
+    "scope": "Source/CPU/package reconstruction using the qualified Stage A engine. Original Windows Grid packages and shader roles were received; actual full Grid native pixels were not captured. Compact analytic/finite-camera observations retain their separate scope.",
+    "remaining": [
+      "Original seeded stars and subdivided inward shell (Stage B).",
+      "Original Color/Blur/Merge post effects (Stage C).",
+      "Complete-cue rendered fidelity, continuous playback, soundtrack/audio and physical GPU acceptance."
     ]
   }
 }

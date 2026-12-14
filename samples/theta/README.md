@@ -49,8 +49,8 @@ event ranges, raw record hashes and operator paths are in
 | 286–288 | 28 | highway_lattice | Rise to white |
 
 For film-production children, open `film` and edit `production.screen_layers`.
-Counterorbit's retained renderer exposes the same authored layer directly as
-`render.screen_layers`. Subtract
+Counterorbit and Grid Cascade expose the same authored layer directly as
+`render.screen_layers` on their retained renderer. Subtract
 the child's start sample from each master boundary `ceil(beat*480000/23)`.
 The opening uses one full-frame multiply. Its last key holds identity at
 the later Generation 11 return. For Screen, multiply the display color
@@ -158,6 +158,51 @@ qualification. The complete-source observation sources and receiver commands
 are retained at the exact qualification revisions linked from PR 242; future
 requalification uses the existing explicit focused route with reviewed
 current-source proofs.
+
+## Grid Cascade: source-derived foreground
+
+At beats `[64,80)`, `grid_cascade.nwgraph` now contains the source-derived
+foreground: displaced UV grids, the box, a bent white strip, the moving camera
+and model curves, common scene translation, and three shadowed point lights.
+The foreground uses 25 weighted placements and six model owners. Its ordinary
+retained renderer keeps the original 1024×512 source storage and fits the 2:1
+content into the saved FHD output.
+
+The star texture and inward sky shell are still absent; those are Stage B.
+The original Color/Blur/Merge post effects are Stage C. This foreground is a
+bounded reconstruction increment, with complete-cue rendered fidelity,
+continuous playback, soundtrack/audio and physical GPU acceptance still open.
+
+Open these nodes in Studio:
+
+| Editable content | Nodes or parameters |
+| --- | --- |
+| Displaced grids, box and bent white strip | `displaced_grid.recipe`, `box_1485.recipe`, `white_strip_bend.recipe` |
+| Foreground model curves | `rotated_0` through `rotated_2`, `pseudoramp_0`, `pseudoramp_1` |
+| Common scene translation | `source_scene_offset.transforms` |
+| Procedural material images | `grid_image.recipe`, `white_flat_equivalent.recipe` |
+| Camera curves, source window, lights and material roles | `render.camera`, `render.lights`, `render.surface_program` |
+| Incoming and outgoing subtractive fades | `render.screen_layers` |
+
+The existing master selects local samples `[0,333913)` at master samples
+`[1335653,1669566)`. At local tick `t`, the source clock is
+`q = 2 + floor((5888t + 1114)/1875)`. Camera and model scalar curves use that
+same clock. The incoming `[64,66)` and outgoing `[78,80)` subtractive fades
+are unchanged. The other children, all 11 master cue clocks, the two titles,
+marker score and 6,010,435-sample endpoint are unchanged.
+
+The adopted graph is 29,333 bytes with SHA-256
+`4bc24c0844a827c1ed9bc302509bc58d64eb82b90aba0b9ab619ebe2e9580eca`.
+It is the preserved Stage A input, with FHD output settings, rather than a new
+camera fit or resampled trajectory. `timeline.json` records its pinned original
+project and Event 53/1530 provenance under `grid_cascade_source`.
+[PR 265](https://github.com/Bateriusz/nodewerk/pull/265) contains the reusable
+engine qualification and original Windows package/shader reception. The actual
+Grid packages were checked without capturing Grid pixels; the compact analytic
+and finite-camera software observations retain their separate scope. The
+[source-adoption acceptance note](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002)
+defines this foreground increment. [Issue 112](https://github.com/Bateriusz/nodewerk/issues/112)
+remains open for the missing sky, post effects and complete reconstruction.
 
 ## Attribution and license for this sample and its packaged content
 
