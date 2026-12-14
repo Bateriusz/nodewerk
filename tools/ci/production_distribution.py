@@ -1008,13 +1008,23 @@ def _verified_composition_fingerprints(parameters):
 
 
 def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None):
+    from film_role_demand import SharedCommonReplay
     from point_shadow_shader_verify import verify_programs as verify_point_shadows
     from quad_fracture_shader_verify import verify_programs as verify_quad_fracture
     from retained_sampling_shader_verify import verify_programs as verify_retained_sampling
+    from solid_surface_shader_verify import SolidSurfaceReplay
 
     point_options = {} if expires is None else {"expires": expires}
-    point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive, **point_options)
-    fracture = verify_quad_fracture(film, lowered[3], lowered[5], model, extent, archive=archive, expires=expires)
+    # One lazily provisioned pinned Common replay per extent. A combined
+    # source can activate both feature receipts without validating its same
+    # scheduled native slot twice. Other profiles and retained families keep
+    # their existing independent owners.
+    with SolidSurfaceReplay(archive=archive, **point_options) as replay:
+        shared = SharedCommonReplay(replay)
+        point = verify_point_shadows(film, lowered[3], lowered[5], model, extent, archive=archive,
+                                    shared=shared, **point_options)
+        fracture = verify_quad_fracture(film, lowered[3], lowered[5], model, extent, archive=archive,
+                                        expires=expires,shared=shared)
     if expires is not None:
         sampled_remaining = min(sampled_remaining, expires - time.monotonic())
         need(sampled_remaining > 0, "film replay exceeded its verification deadline")

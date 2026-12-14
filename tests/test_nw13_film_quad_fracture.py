@@ -265,3 +265,154 @@ def test_uv_composition_boundary_and_studio_rollback(tmp_path):
         with pytest.raises(ValueError,match="composed placement coefficient"):
             admit(saved)
     assert session.semantic_digest==digest and unpack(session.document)[1]==wire
+
+
+def finite_document(*, fracture=True):
+    doc=compiler.load_graph(FIXTURE if fracture else STOCK)
+    root=doc.nodes["film"]
+    scene=json.loads(root.params["scene"][0])
+    scene["cameras"][0]["shots"][0]["projection"]["aspect"]=2
+    scene["lights"].append(dict(scene["lights"][0],id="fill"))
+    root.params["scene"]=[json.dumps(scene)]
+    def configure(production):
+        production.pop("convex_fields",None)
+        production["finite_receivers"]={"version":1,"objects":[
+            {"object":"wall","axis":"z","front":1,"uv_min":[3,0],"uv_max":[99,96]}]}
+        production["point_shadow_casters"]={"version":2,"exclude":["wall"],"lights":["lamp"]}
+        production["camera_optics"]={"version":1,"mode":"reverse_sine_squared","content_aspect":[2,1],
+            "phase":[0,.9,2400],"amplitude":[0,0,.125],"frequency":[0,0,5]}
+    edit(doc,configure)
+    return doc
+
+
+def test_finite_receiver_exclusive_segment_uv_and_stock_envelope_controls():
+    from film_finite_receivers import intersect
+
+    doc=finite_document()
+    root=doc.nodes["film"]
+    renderer=film.FrameOracle(doc,root).renderer
+    hit=renderer.trace((1.1,0,1),(0,0,-1),max_distance=1.01)
+    assert hit.object_id=="wall" and hit.material=="receiver" and hit.distance==1
+    assert hit.normal==(0,0,1) and hit.uv==pytest.approx((77.4,48))
+    assert renderer.trace((1.1,0,1),(0,0,-1),max_distance=1) is None
+    assert renderer.trace((1.1,0,-1),(0,0,1),max_distance=1.01) is None
+    assert renderer.trace((2.1,0,.1),(-1,0,0),max_distance=.2) is None
+    assert renderer.trace((2.01,0,1),(0,0,-1),max_distance=1.01) is None
+    assert renderer.trace((1.1,0,1),(0,0,-1),max_distance=1.01,point_occlusion=True) is None
+    row=renderer.scene.film_finite_receivers["wall"]
+    assert intersect(row,(.55,0,1),(0,0,-1),1.,1.01)[0]==1
+    assert intersect(row,(.55,0,1),(0,0,-1),1.001,1.01) is None
+
+    for portable in (False,True):
+        scene,blob,report=unpack(doc,portable=portable)
+        assert film.scene_table.validate(blob) and report["peak_shadow_lights"]==1
+        source=film.emit(doc,root,entry_point="CSMain",portable_scene=portable)
+        assert source.index("if(refitEligible){") < source.index("pointShadowCaster(leaf)") < source.index("if(leaf>=FRACTURE_FIRST)")
+        assert "else branch=readBranch(first+32*node);" in source
+        assert "if(hit.finiteReceiver!=0u)return true;" in source
+    edit(doc,lambda p:p["rendering"].update(resource_budget={"max_pixel_iterations":report["work_units"]}))
+    assert admit(doc)[2]["work_units"]==report["work_units"]
+    edit(doc,lambda p:p["rendering"]["resource_budget"].update(max_pixel_iterations=report["work_units"]-1))
+    with pytest.raises(ValueError,match="point-shadow caster selection"):
+        admit(doc)
+
+
+def test_version_two_shadow_light_and_rank_ownership_are_independent():
+    doc=finite_document()
+    root=doc.nodes["film"]
+    first=film.FrameOracle(doc,root).renderer
+    rank=runtime.prepare(first.scene.film_quad_fracture,0)[0]
+    a,b,c=(rank.vertices[i].position for i in runtime.TRIANGLES[0])
+    normal=runtime.face(a,b,c)
+    origin=tuple((a[i]+b[i]+c[i])/3+.05*normal[i] for i in range(3))
+    direction=tuple(-x for x in normal)
+    primary=first.trace(origin,direction,max_distance=.1)
+    assert primary.object_id=="cells:0"
+    assert first.trace(origin,direction,max_distance=.1,point_occlusion=True).object_id=="cells:0"
+    assert first.trace(origin,direction,ignore="cells:0",max_distance=.1,point_occlusion=True) is None
+    edit(doc,lambda p:p["point_shadow_casters"]["exclude"].append("cells:0"))
+    excluded=film.FrameOracle(doc,root).renderer
+    assert excluded.trace(origin,direction,max_distance=.1)==primary
+    assert excluded.trace(origin,direction,max_distance=.1,point_occlusion=True) is None
+    for key,value,reason in (("lights",["lamp","lamp"],"unique named"),
+                             ("lights",[0],"unique named"),
+                             ("lights",["receiver"],"does not exist"),
+                             ("exclude",[],"must be excluded")):
+        candidate=finite_document()
+        edit(candidate,lambda p:p["point_shadow_casters"].update({key:value}))
+        with pytest.raises(ValueError,match=reason):
+            admit(candidate)
+
+    neutral=finite_document(fracture=False)
+    root=neutral.nodes["film"]
+    def pixel(lamps):
+        edit(neutral,lambda p:(p.pop("camera_optics",None),p.pop("finite_receivers",None),
+                             p["point_shadow_casters"].update(lights=lamps)))
+        return film.FrameOracle(neutral,root).sample(0,(34,17,35,18))[0]
+    selected,all_shadow,no_shadow=pixel(["lamp"]),pixel(["lamp","fill"]),pixel([])
+    assert all(a<c for a,c in zip(all_shadow[:3],no_shadow[:3],strict=True))
+    assert selected[:3]==pytest.approx([(a+c)*.5 for a,c in zip(all_shadow[:3],no_shadow[:3],strict=True)])
+
+
+def test_camera_optics_preserves_roll_black_aperture_and_role_ownership(tmp_path):
+    from nw13_scene import camera_state
+
+    doc=finite_document()
+    root=doc.nodes["film"]
+    (_,_,_,scene,_,_),dispatch,report=admit(doc)
+    base,active=camera_state(scene,0),camera_state(scene,2300)
+    assert active.position==base.position and active.forward==pytest.approx(base.forward)
+    assert abs(active.up[0])>.001 and base.up==(0,1,0)
+    assert report["camera_content_rectangle"]==(0,8,64,32)
+    assert [scene.film_camera_optics.rectangle(*size) for size in ((1920,1080),(2560,1440),(3840,2160))]==[
+        (0,60,1920,960),(0,80,2560,1280),(0,120,3840,1920)]
+    image,depth,_=film.FrameOracle(doc,root).sample(2300,(0,0,2,2))
+    assert image==[0,0,0,1]*4 and all(value==float("inf") for value in depth)
+    source=film.emit(doc,root,entry_point="CSMain",point_shadow_primary=False)
+    primary=film.specialize_common_role(source,scene,"CSMain",dispatch.extent)
+    prepare=film.specialize_common_role(source,scene,"FilmPrepare",dispatch.extent)
+    assert film.film_camera_optics.PRIMARY_MARKER in primary and film.film_camera_optics.PREPARE_MARKER not in primary
+    assert film.film_camera_optics.PREPARE_MARKER in prepare and film.film_camera_optics.PRIMARY_MARKER not in prepare
+    assert film.specialize_common_role(source,scene,"FilmRefit",dispatch.extent)==source
+    editable=tmp_path/"camera-optics.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(finite_document(fracture=False)),encoding="utf-8")
+    session=editor.GraphEditorSession.open(editable)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior=session.semantic_digest
+    initial=session.parameter("film","scene")[0]
+    for field in ("up","far","aspect"):
+        malformed=json.loads(initial)
+        shot=malformed["cameras"][0]["shots"][0]
+        if field=="up":
+            shot["up"]=[0,1e100,0]
+        else:
+            shot["projection"][field]=1e100
+        raw=json.dumps(malformed)
+        with pytest.raises(editor.EditorError,match="camera_optics: base camera controls exceed the finite binary32 domain"):
+            application.set_parameter("film","scene",[raw])
+        assert session.parameter("film","scene")[0]==initial
+        assert session.semantic_digest==prior and not session.undo_available
+        candidate=finite_document(fracture=False)
+        candidate.nodes["film"].params["scene"]=[raw]
+        with pytest.raises(ValueError,match="camera_optics: base camera controls exceed the finite binary32 domain"):
+            admit(candidate)
+    initial_production=session.parameter("film","production")[0]
+    def reject_edit(change,reason):
+        production=json.loads(initial_production)
+        change(production)
+        with pytest.raises(editor.EditorError,match=reason):
+            application.set_parameter("film","production",[json.dumps(production)])
+        assert session.parameter("film","production")[0]==initial_production
+        assert session.semantic_digest==prior and not session.undo_available
+    reject_edit(lambda p:p["camera_optics"].update(phase=[0,.9,2399]),"exact binary32 tick domain")
+    reject_edit(lambda p:p["point_shadow_casters"].update(lights=["absent"]),"lights ID does not exist")
+    reject_edit(lambda p:p["finite_receivers"]["objects"][0].update(uv_max=[3,0]),"collapsed binary32 UV0 interval")
+    valid=json.loads(initial_production)
+    valid["camera_optics"]["amplitude"]=[0,0,.0625]
+    result=application.set_parameter("film","production",[json.dumps(valid)])
+    assert result.valid and session.semantic_digest!=prior
+    assert editor.GraphEditorSession.open(session.save(tmp_path/"camera-edited.nwgraph")).semantic_digest==session.semantic_digest
+    assert session.undo().valid and session.semantic_digest==prior
+    edit(doc,lambda p:p["camera_optics"].update(phase=[0,.9,2399]))
+    with pytest.raises(ValueError,match="exact binary32 tick domain"):
+        admit(doc)

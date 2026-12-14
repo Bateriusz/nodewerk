@@ -7,6 +7,12 @@ fields. The neutral editable graph is
 The route uses Common, untextured materials, one prepared state, and ordinary
 point lighting and shadows.
 
+The closed version 2 point-shadow policy can select both the finite point
+lights and named ordered fracture object IDs. For either Common BVH, the
+leaf policy runs before the fracture candidate, and the stock self-ignore
+still uses the same logical scene ID. Version 1 retains its original scope.
+See [point-light shadow participation](nw13-procedural-film.md#point-light-shadow-participation).
+
 A version 1 recipe has an ordered `groups` array. Each group owns a stable
 `id`, a `motion` object and an ordered `placements` array. Motion specifies
 `seed`, `clock` as offset, span and action-tick denominator, the radial

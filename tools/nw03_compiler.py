@@ -3058,10 +3058,12 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
             composition_extent=composition_extent, portable_scene=portable_scene,
             point_shadow_primary=point_shadow_primary,
         )
-        if nw13_film.film_point_shadow_casters.KEY in nw13_film.parse_production(root.params["production"][0]):
+        source_settings = nw13_film.parse_production(root.params["production"][0])
+        feature = next((key for key in nw13_film.COMMON_SOURCE_KEYS if key in source_settings),None)
+        if feature is not None:
             nw13_film.film_point_shadow_casters.compile_options(
-                optimization=document.settings.get("optimization", "O2"), target=target)
-        if nw13_film.film_convex_fields.KEY in nw13_film.parse_production(root.params["production"][0]):
+                optimization=document.settings.get("optimization", "O2"), target=target, feature=feature)
+        if nw13_film.film_convex_fields.KEY in source_settings:
             nw13_film.film_convex_fields.compile_options(
                 optimization=document.settings.get("optimization", "O2"), target=target)
         if target != SHADER_TARGET and nw13_film.film_projected_surface_hlsl.MARKER in hlsl:
@@ -3745,8 +3747,8 @@ def compile_generated_shader(
     allow_test_payloads: bool = False,
     qualified_shader_model: str | None = None,
 ) -> dict[str, Any]:
-    from film_point_shadow_casters import require_shader
-    require_shader(shader, optimization)
+    from film_point_shadow_casters import require_common_shader
+    require_common_shader(shader, optimization)
     from film_convex_fields import require_shader as require_convex_shader
     require_convex_shader(shader, optimization)
     if qualified_shader_model and (qualified_shader_model != shader.target or allow_test_payloads):
@@ -4393,8 +4395,9 @@ def _compile_package_work(
             film_options = dict(thread_group=shader_thread_group, dispatch_groups=dispatch_groups,
                                 width=image_width, height=image_height)
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
-            if film_data[3].film_point_shadow_casters is not None:
-                nw13_film.film_point_shadow_casters.compile_options(optimization=optimization)
+            feature = next((key for key in nw13_film.COMMON_SOURCE_KEYS if key in film_data[4]),None)
+            if feature is not None:
+                nw13_film.film_point_shadow_casters.compile_options(optimization=optimization,feature=feature)
             if film_data[3].film_convex_fields:
                 nw13_film.film_convex_fields.compile_options(optimization=optimization)
             if film_data[3].film_solid_surfaces:
@@ -4466,8 +4469,9 @@ def _compile_package_work(
             raise CompilerError("production film requires one raster shader before preparation lowering")
         has_particles=film_data[-1] is not None
         sample=replace(generated[0],execution_order=2+int(has_particles))
-        caster_policy=film_data[3].film_point_shadow_casters
-        if caster_policy is not None and generated_shaders_override is not None:
+        scene=film_data[3]
+        specialized=scene.film_point_shadow_casters is not None or scene.film_finite_receivers or scene.film_camera_optics
+        if specialized and generated_shaders_override is not None:
             # The supplied primary was already source-authenticated above.
             # Derive the original translation unit for the unchanged helpers.
             sample=replace(sample,hlsl=nw13_film.emit(
@@ -4480,9 +4484,9 @@ def _compile_package_work(
         if has_particles:
             generated.append(replace(sample,specialization_id=sample.specialization_id+".sprites",
                                      entry_point="FilmParticles",execution_order=2))
-        if caster_policy is not None:
-            generated=[replace(shader,hlsl=nw13_film.film_point_shadow_casters.specialize(
-                shader.hlsl,caster_policy,shader.entry_point)) for shader in generated]
+        if specialized:
+            generated=[replace(shader,hlsl=nw13_film.specialize_common_role(
+                shader.hlsl,scene,shader.entry_point,film_dispatch.extent)) for shader in generated]
         surface=film_data[3].film_surfaces
         if surface and surface["screen"] is not None:
             from film_surface_screen import ordered_entries

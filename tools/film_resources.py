@@ -169,7 +169,10 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     objects=list(scene.objects.values())
     boxes=list(box_generator(scene,bounds,rendering["epsilon"]))
     # A shadow ray can be longer than a primary ray. Charge its real finite light range.
-    reach=max([rendering["max_distance"],*([l.range for l in scene.lights.values()] if rendering["shadows"] else [])])
+    casters=scene.film_point_shadow_casters
+    shadow_lights=() if not rendering["shadows"] else (
+        tuple(scene.lights) if casters is None or casters.lights is None else casters.lights)
+    reach=max([rendering["max_distance"],*(scene.lights[key].range for key in shadow_lights)])
     field_weight=cohort(boxes,(fields[o.geometry] for o in objects),reach)
     convex=getattr(scene,"film_convex_fields",{})
     field_work=(cohort(boxes,(convex[o.geometry].candidate_work(fields[o.geometry])
@@ -177,16 +180,28 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                             for o in objects),reach)
                 if convex else field_weight*(rendering["max_steps"]+6))
     fracture=scene.film_quad_fracture
+    receivers=scene.film_finite_receivers
+    optics=scene.film_camera_optics
     if fracture:
         from film_quad_fracture import CANDIDATE_WORK, SELECTOR_WORK
         stock=objects[:fracture.first_object]
         field_work=sum(convex[o.geometry].candidate_work(fields[o.geometry]) if o.geometry in convex else
                        fields[o.geometry]*(rendering["max_steps"]+6) for o in stock)
         field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
+    if receivers:
+        from film_finite_receivers import CANDIDATE_WORK as RECEIVER_WORK, selector_work
+        stock=objects[:fracture.first_object] if fracture else objects
+        receiver_work=selector_work(receivers)
+        candidate_weights=tuple(receiver_work+(RECEIVER_WORK if o.id in receivers else
+                                fields[o.geometry]*(rendering["max_steps"]+6)) for o in stock)
+        field_work=sum(candidate_weights) if fracture else cohort(boxes,candidate_weights,reach)
+        if fracture:
+            field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
     active_lights=film_effects.peak((1,lights.get(key)) for key in scene.lights)
+    active_shadow_lights=film_effects.peak((1,lights.get(key)) for key in shadow_lights)
     active_particles=film_effects.peak((e.count,enabled[e.id]) for e in emitters)
     passes=report["max_scene_passes"]
     from film_scene_table import particle_groups,particle_bytes,PARTICLE_AXIS_BINS
@@ -219,7 +234,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 "partition particle working sets across dispatches")
     require("particle projections",projections,policy_["max_particle_projections"],"stagger cue lanes, split emitters, or select a measured projection budget")
     require("particle coverage candidates",coverage,policy_["max_particle_coverage_tests"],"reduce active sprite overlap, tile halo, or select a measured coverage budget")
-    rays=(1+rendering["reflection_bounces"])*(1+(active_lights if rendering["shadows"] else 0))
+    rays=(1+rendering["reflection_bounces"])*(1+active_shadow_lights)
     nodes=2*len(objects)-1 if fracture else tested_nodes(scene.film_tree,reach)
     light_nodes=tested_nodes(scene.film_light_tree,0)
     # Keep the former candidate/normal reconstruction envelope conservative;
@@ -274,6 +289,15 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     node_work=nodes*(SLAB_WORK if fracture else 1)
     steps=rendering["samples"]*(rays*(field_work+node_work+frame_cohort+frame_limit)
                                +(1+rendering["reflection_bounces"])*(light_nodes+light_work)+camera_work)
+    optics_work={}
+    optics_prepare=0
+    if optics:
+        from film_camera_optics import APERTURE_WORK, PREPARE_WORK
+        steps+=rendering["samples"]*APERTURE_WORK
+        optics_prepare=PREPARE_WORK
+        optics_work=dict(aperture_pixel_work=rendering["samples"]*APERTURE_WORK,
+                         camera_optics_prepare_work=optics_prepare,
+                         camera_content_rectangle=optics.rectangle(*dispatch.extent))
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
     media=scene.film_media
@@ -327,6 +351,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 units="conservative pixel loop/field evaluations, not time",live_field_weight=field_weight,ray_bvh_tests=nodes,light_bvh_tests=light_nodes,
                 candidate_frame_iterations=frame_cohort,max_hit_frame_iterations=frame_limit,camera_lookup_iterations=camera_work,history_lookup_iterations=history_work,light_lookup_iterations=light_work,
                 max_acceleration_bytes=policy_["max_acceleration_bytes"],peak_particles=active_particles,peak_lights=active_lights,
+                **({"peak_shadow_lights":active_shadow_lights} if casters is not None and casters.lights is not None else {}),
                 emitter_schedule_mode="indexed" if schedule else "direct",max_emitter_schedule_tests=emitter_tests,
                 max_particle_evaluations=projections,max_particle_coverage_tests=coverage,scene_table_bytes=size,
                 particle_projection_mode="global-axis-bins" if total_particles else "none",
@@ -347,7 +372,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_bvh_refit_branch_visits=passes*refit_visits,
                 max_bvh_refit_reduction_pairs=passes*(len(objects)-1)*63,
                 refit_group_shared_bytes=2*64*12,
-                max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work)+len(scene.film_resets).bit_length(),
+                max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work+optics_prepare)+len(scene.film_resets).bit_length(),
+                **optics_work,
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
