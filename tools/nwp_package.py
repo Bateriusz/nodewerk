@@ -3425,7 +3425,8 @@ def _validate_root_signatures(
     resource_names = {(item.pass_family, item.name) for item in resources}
     for record in root_signatures:
         proved_raster = raster_ownership is not None and record.root_signature_id in raster_ownership.root_ids
-        proved_versioned = proved_raster and record.convention in (f"{record.family}.v2", f"{record.family}.v3", f"{record.family}.v4")
+        proved_versioned = proved_raster and record.convention in (
+            f"{record.family}.v2", f"{record.family}.v3", f"{record.family}.v4", f"{record.family}.v5")
         proved_retained = proved_raster and record.family in nwp_retained.FAMILIES
         def error(code: str, message: str) -> None:
             diagnostics.append(

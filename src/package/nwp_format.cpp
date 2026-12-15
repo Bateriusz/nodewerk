@@ -3869,7 +3869,7 @@ bool ValidateRootSignatures(
         const bool proved_raster = raster && raster->roots.count(record.root_signature_id);
         const bool proved_multipart = proved_raster &&
             (record.convention == record.family + ".v2" || record.convention == record.family + ".v3" ||
-             record.convention == record.family + ".v4");
+             record.convention == record.family + ".v4" || record.convention == record.family + ".v5");
         const bool proved_retained = proved_raster && IsRetainedFamily(record.family);
         auto error = [&](std::string code, std::string message) {
             AddDiagnostic(diagnostics, std::move(code), std::move(message),

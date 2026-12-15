@@ -253,3 +253,11 @@ tools/ci/raster_shader_verify.py text eol=lf
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
 tools/ci/theta_film_native.py text eol=lf
+# Source hierarchy helpers participate in authenticated source/reader closure.
+tools/nw06_exact_float.py text eol=lf
+tools/nw06_source_tcb.py text eol=lf
+tools/nw06_raster_hierarchy*.py text eol=lf
+tools/nwp_raster_hierarchy.py text eol=lf
+src/package/nwp_raster_hierarchy.inl text eol=lf
+tests/test_nw06_source_tcb.py text eol=lf
+tests/test_nw06_raster_hierarchy*.py text eol=lf

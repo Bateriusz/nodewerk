@@ -33,6 +33,32 @@ draw, initialization and frame relationships. Typed linking relocates only
 declared resource/root/shader references. The Player recognizes the v5 surface
 and includes RPT7 in its ordinary actual-upload-ring budget predicate.
 
+The producer now reads dense Render11 mesh/material/group/light ports and
+typed affine7 parents. It applies the leaf's local stages, its private repeated
+bank, then each parent in order. Parent rows cannot own banks. Distinct groups
+retain separate immutable bank and mutable argument allocations, even when
+authored data is reused. Each placement's one argument initializer is shared
+only by that placement's one or two material passes. Image sharing requires
+the same explicit layered-texture producer. World D/P lamps retain authored
+order and masks; no parent rotation or instance replication is applied to them.
+
+Admission checks raw recipe/cage bytes, prospective geometry, node/stage/path
+and placement capacities, and a per-role HLSL charge before specialization.
+Point-distance admission encloses every curved vertex path on 64 subintervals
+per smooth knot interval. An interval derivative matrix bounds the remainder
+around a line; quantization and binary32 transformation reserves are separate.
+The distance to the entire line interval, minus that outward remainder, must
+clear the source-unit guard. A failed cover is rejected. This is a conservative
+analytic admission check, not a sampled-distance acceptance or a driver result.
+
+The post emitter uses unsigned 32-bit limbs for bounded wide products and
+half-up RGB8 stores. Quarter/radial samples store after each source pair.
+Presentation-domain Merge and each covered late layer perform their own
+logical RGB8 store; output writes the exact binary32 table entry for code/255.
+Both output specialization and wire readers derive their viewport and reduced
+denominator from the canonical aspect and pool/output extents. The scene
+remains 1024 square; no extra presentation plane is allocated.
+
 ## Validation and dependency ownership
 
 The neutral cage regressions use the existing portable pytest owner and no
@@ -51,19 +77,46 @@ helpers and their direct import closure are included in both existing bundle
 helper lists; the current source fingerprint includes the two new modules.
 The RPT7 wire controls exercise canonical and overflowing aspect domains,
 stale layouts, reserved words, foreign mesh/material bindings, placement order,
-aliasing and typed relocation. Portable C++ syntax and the retained source
-reader control are intermediate checks; a complete neutral new-source package
-roundtrip remains required after the Render11 producer is connected.
+aliasing and typed relocation. A complete neutral Render11 package now passes
+Python and native C++ roundtrip and resource planning, with 29 resources,
+14 draws, seven argument owners, six scene rows, five images and 63 roles.
+The same reader control rejects stale revision, noncanonical aspect, reserved
+words and foreign placement arguments. Shader blobs in this test are explicitly
+structural containers; it does not compile or execute HLSL.
+
+Reusable scene controls cover dense-prefix errors, cycles, wrong curve bases,
+light reuse, repeat limits, source/unit normals and parent/repeat order. A
+point inside the overall scene bound exercises the curved-path certificate;
+a coincident vertex lamp is rejected. The actual emitted scalar wide functions
+are executed through the existing C++ host-control pattern with uint32 limbs;
+uint64 is used only for transport. Exact Python integers supply an independent
+threshold/product oracle, including odd denominators, the largest permitted
+smooth numerator and negative floor coordinates. A deliberately truncating
+quantizer must disagree. No new workflow or scheduler is introduced.
+
+The linked neutral A/B/A control passes both readers and the actual linker at
+FHD, QHD and UHD. It retains two private child banks and reenters A at effective
+local tick 9600 with the same absolute source-clock origin. The first attempted
+fixture used incompatible clock origins and was correctly refused; that first
+result is retained. The corrected authored windows preserve the existing
+linker's origin equality guard.
+
+New compiler helpers are enrolled by the existing
+`tools/nw06_raster_*.py` source-fingerprint dependency in
+`tools/ci/product_plan.py`; source-free RPT7 reader dependencies are in both
+existing delivery helper lists. LF attributes bind new helper/test bytes under
+Windows-style checkout. The single received checkout-byte comparison covers
+the earlier exact-float/TCB/wire helpers and neutral controls.
 
 The already received original-source cages, material, TCB, camera, D,D,P,
 post and catalog receipts are retained; they are not rerun merely for custody.
-Subsequent increments add source TCB, absolute noise, the ordered hierarchy,
-typed RPT7 ownership/relocation, logical Q8 output and editable source cues.
+Subsequent increments adopt the two editable source cues and enforce the
+complete linked-catalog forecast and actual preparation ledger.
 Every added helper joins the existing export/runtime dependency lists when
 introduced. General package-version and linked PARM-limit work belongs to the
 parallel Debris author; RPT7-specific hooks have this task's single writer.
 
 Actual complete-source/compiled/driver budgets, independent final code review,
-Ready synthetic-merge CI and later qualification remain required. This first
-increment does not claim complete cue adoption or native execution. Physical
+Ready synthetic-merge CI and later qualification remain required. This
+increment does not claim complete cue adoption or rendered native output. Physical
 RTX validation remains deferred under the owner decision.
