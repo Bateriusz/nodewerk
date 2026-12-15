@@ -591,6 +591,123 @@ def test_source_point_lights_closed_edit_and_rollback_without_other_opt_in(tmp_p
     assert session.undo().valid and session.semantic_digest==prior
 
 
+def ribbon_controls():
+    marker=[[1,0,0,0],[0,1,0,0],[0,0,1,0]]
+    return {"version":1,"material":15936,"markers":[marker,marker],"lines":[
+        {"owner":101+i,"enqueue":i,"markers":[0,1],"a":[-1,0,z],"b":[1,0,z],"length":1,"width":.25}
+        for i,z in enumerate((0,.5))],"texture":{"flat":[64,64,64],"glows":[
+            {"center":[.5,.5],"radius":[.25,.375],"plateau":[.5,.125],"color":[0,0,0],"alpha":0,"power":.5},
+            {"center":[.5,.4],"radius":[.25,.125],"plateau":[.5,0],"color":[144,160,144],"alpha":0,"power":1.5},
+        ]}}
+
+
+def test_ordered_ribbon_wire_preparation_depth_and_single_shared_edge():
+    import film_ordered_ribbons as ribbons
+    import film_ribbon_wire as wire
+    from nw13_scene import camera_state
+
+    doc=compiler.load_graph(STOCK)
+    def configure(raw):
+        raw[ribbons.KEY]=ribbon_controls()
+        raw["rendering"]["max_distance"]=32
+    edit(doc,configure)
+    root=doc.nodes["film"]
+    (_,_,_,scene,_,_),dispatch,report=admit(doc)
+    profile=scene.film_ordered_ribbons
+    assert [line.owner for line in profile.lines]==[102,101]
+    assert report["ordered_ribbon_candidate_triangles"]==124 and report["ordered_ribbon_centers"]==64
+    extent=(65,49)
+    rect=(0,0,*extent)
+    camera=camera_state(scene,0)
+    for opaque,want in ((3.25,191),(3.5,96),(float("inf"),48),(4,48)):
+        image=[191/255]*3+[1.]
+        depth=[opaque]
+        got=ribbons.apply_crop(profile,image,depth,(32,24,33,25),extent,camera,rect)
+        assert got==[want/255]*3+[1.] and depth==[opaque]
+    for portable in (False,True):
+        _,blob,_=unpack(doc,portable=portable)
+        assert film.scene_table.validate(blob)
+        assert film.scene_table.prepared_layout_from_blob(blob,False)[0]==report["prepared_scene_bytes"]
+        with pytest.raises(ValueError,match="ordinary refit"):
+            film.scene_table.prepared_layout_from_blob(blob,True)
+        header=film.scene_table.HEADER.unpack_from(blob)
+        at=header[28]+4*header[29]
+        first,marker,line,texture,count=wire.layout(blob,at)
+        assert header[1]==wire.SCENE_VERSION and first==marker and count==2
+        for offset,value in ((at+8,2),(at+12,4),(line+wire.LINE.size,102),(line+4,32),(line+8,1),
+                             (line+48,0x7fc00000),(texture+64*64*4,0xffffffff)):
+            assert not film.scene_table.validate(word(blob,offset,value))
+        assert not film.scene_table.validate(blob[:-1])
+    base=film.emit(doc,root,entry_point="CSMain",point_shadow_primary=False)
+    primary=film.specialize_common_role(base,scene,"CSMain",dispatch.extent)
+    prepare=film.specialize_common_role(base,scene,"FilmPrepare",dispatch.extent)
+    assert ribbons.PRIMARY_MARKER in primary and ribbons.PREPARE_MARKER in prepare
+    assert "ribbonDepth(z,lens)>depth" in primary and "ribbonCamera=c" in prepare
+    assert film.specialize_common_role(base,scene,"FilmRefit",dispatch.extent)==base
+    edit(doc,lambda p:p["rendering"].update(resource_budget={"max_pixel_iterations":report["work_units"]}))
+    assert admit(doc)[2]["work_units"]==report["work_units"]
+    edit(doc,lambda p:p["rendering"]["resource_budget"].update(max_pixel_iterations=report["work_units"]-1))
+    with pytest.raises(ValueError,match="pixel traversal"):
+        admit(doc)
+
+
+def test_ordered_ribbons_textured_overlap_and_studio_rollback(tmp_path):
+    from dataclasses import replace
+    import film_ordered_ribbons as ribbons
+    from nw13_scene import camera_state
+
+    doc=compiler.load_graph(STOCK)
+    profile=ribbon_controls()
+    profile["texture"]["flat"]=[224]*3
+    profile["texture"]["glows"][0].update(center=[.5,.25],radius=[.25,.05],plateau=[.5,.08],color=[64]*3,alpha=1)
+    for line,y in zip(profile["lines"],(.44,.56),strict=True):
+        line["a"][1]=line["b"][1]=y
+    edit(doc,lambda p:(p.update(ordered_ribbons=profile),p["rendering"].update(max_distance=32)))
+
+    def image(extent,opaque):
+        scene,_,_=unpack(doc)
+        actual=scene.film_ordered_ribbons
+        cam=replace(camera_state(scene,0),position=(0,.5,4),target=(0,.5,0))
+        x,y=extent[0]//2,extent[1]//2
+        result=ribbons.apply_crop(actual,[191/255]*3+[1.],[opaque],(x,y,x+1,y+1),extent,cam,(0,0,*extent))
+        assert ribbons.texture_at(actual,(.25,.25),((0,0),(0,0)))==ribbons.texture_at(actual,(1.25,-.75),((0,0),(0,0)))
+        return tuple(round(v*255) for v in result)
+
+    assert image((1025,769),4)==(128,128,128,255)
+    assert image((1025,769),3.5)==(255,255,255,255)
+    # At this lower raster extent the same source site minifies the dark band.
+    assert image((65,49),4)==(255,255,255,255)
+    profile["lines"].reverse()
+    for index,row in enumerate(profile["lines"]):
+        row["enqueue"]=index
+    edit(doc,lambda p:p.update(ordered_ribbons=profile))
+    assert image((1025,769),4)==(169,169,169,255)
+
+    editable=tmp_path/"ribbons.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(doc),encoding="utf-8")
+    session=editor.GraphEditorSession.open(editable)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior=session.semantic_digest
+    token=session.parameter("film","production")[0]
+    for change,reason in (
+            (lambda p:p["lines"][1].update(owner=p["lines"][0]["owner"]),"must be unique"),
+            (lambda p:p["lines"][0].update(markers=[1,0]),"ordered marker references"),
+            (lambda p:p["lines"][0].update(width=0),"binary32 number"),
+            (lambda p:p["lines"][0].update(a=[0,99,2]),"scene domain"),
+            (lambda p:p["texture"]["glows"].pop(),"two ordered circular GlowRect")):
+        body=json.loads(token)
+        change(body["ordered_ribbons"])
+        with pytest.raises(editor.EditorError,match=reason):
+            application.set_parameter("film","production",[json.dumps(body)])
+        assert session.parameter("film","production")[0]==token
+        assert session.semantic_digest==prior and not session.undo_available
+    body=json.loads(token)
+    body["ordered_ribbons"]["lines"][0]["width"]=.3125
+    assert application.set_parameter("film","production",[json.dumps(body)]).valid
+    assert editor.GraphEditorSession.open(session.save(tmp_path/"ribbons-edited.nwgraph")).semantic_digest==session.semantic_digest
+    assert session.undo().valid and session.semantic_digest==prior
+
+
 def test_layered_source_camera_uses_pose_aperture_and_closed_order():
     from film_camera_layered import basis
     from nw13_scene import camera_state

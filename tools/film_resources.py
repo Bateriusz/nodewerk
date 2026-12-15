@@ -180,6 +180,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                             for o in objects),reach)
                 if convex else field_weight*(rendering["max_steps"]+6))
     fracture=scene.film_quad_fracture
+    ribbons=scene.film_ordered_ribbons
     receivers=scene.film_finite_receivers
     optics=scene.film_camera_optics
     if fracture:
@@ -257,7 +258,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     from film_scene_table import prepared_layout,refit_groups
     prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history),
                                                    particle_count=total_particles,
-                                                   fracture_count=len(fracture.ranks) if fracture else 0)
+                                                   fracture_count=len(fracture.ranks) if fracture else 0,
+                                                   ribbon_count=len(ribbons.lines) if ribbons else 0)
     refit_grid=refit_groups(len(objects),bool(history))
     # Count actual internal subtree scans, including original leaf slots.
     # The authored median-split tree bounds this sum by O(N log N).
@@ -311,6 +313,19 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         source_light_prepare=len(scene.lights)*len(source_lights.movement)+PREPARE_WORK*len(source_lights.movement)
         steps+=response
         source_light_work=dict(source_point_light_pixel_work=response,source_point_light_prepare_work=source_light_prepare)
+    ribbon_prepare=0
+    ribbon_work={}
+    if ribbons:
+        from film_ordered_ribbons import BOUND_WORK, PIXEL_WORK, PREPARE_WORK, TRIANGLE_WORK
+        from film_ribbon_wire import POINTS, TRIANGLES
+        count=len(ribbons.lines)
+        triangles=count*TRIANGLES
+        ribbon_pixel=PIXEL_WORK+count*BOUND_WORK+triangles*TRIANGLE_WORK
+        ribbon_prepare=count*PREPARE_WORK
+        steps+=ribbon_pixel
+        ribbon_work=dict(ordered_ribbon_count=count,ordered_ribbon_candidate_triangles=triangles,
+                         ordered_ribbon_centers=count*POINTS,ordered_ribbon_pixel_work=ribbon_pixel,
+                         ordered_ribbon_prepare_work=ribbon_prepare)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
     media=scene.film_media
@@ -352,6 +367,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     if partition: size+=partition.table_bytes
     if media is not None: size+=media.size
     if fracture: size+=fracture.size
+    if ribbons: size+=ribbons.size
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
     schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices
@@ -386,8 +402,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_bvh_refit_reduction_pairs=passes*(len(objects)-1)*63,
                 refit_group_shared_bytes=2*64*12,
                 max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work+optics_prepare
-                                                        +source_light_prepare)+len(scene.film_resets).bit_length(),
-                **optics_work,**source_light_work,
+                                                        +source_light_prepare+ribbon_prepare)+len(scene.film_resets).bit_length(),
+                **optics_work,**source_light_work,**ribbon_work,
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,

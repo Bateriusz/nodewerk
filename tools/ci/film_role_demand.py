@@ -95,6 +95,7 @@ def authored_cues(film):
     import film_camera_optics as optics
     import film_finite_receivers as receiver
     import film_source_point_lights as source_lights
+    import film_ordered_ribbons as ribbons
 
     cache={}
     for clip in film.clips:
@@ -175,6 +176,12 @@ def authored_cues(film):
                         "unsupported source point light version")
                 features.append(Feature(source_lights.KEY,1,_digest(binding),source_lights.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
+            if ribbons.KEY in options:
+                binding=options[ribbons.KEY]
+                require(type(binding.get("version")) is int and binding["version"]==1,
+                        "unsupported authored ordered ribbon version")
+                features.append(Feature(ribbons.KEY,1,_digest(binding),ribbons.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
             if convex.KEY in options:
                 # Selection is derived from the authenticated graph, never a
                 # shader marker. The child digest also binds all stock node
@@ -208,7 +215,9 @@ def known_material_markers():
     from film_finite_receivers import MARKER as RECEIVER
     from film_camera_optics import MARKER as OPTICS
     from film_source_point_lights import MARKER as SOURCE_LIGHTS
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,RECEIVER,OPTICS,SOURCE_LIGHTS))
+    from film_ordered_ribbons import MARKER as RIBBONS
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,
+                      RECEIVER,OPTICS,SOURCE_LIGHTS,RIBBONS))
 
 
 def require(condition,reason):

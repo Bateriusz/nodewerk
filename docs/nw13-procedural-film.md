@@ -855,3 +855,60 @@ this response. Current generated source distinguishes `CSMain` from
 roles. Production derives them from the authenticated child and actual cue
 schedule. Common optics, caster, fracture and point-light proof share one
 pinned replay per extent. Reuse requires matching program and DXIL identity.
+
+## Ordered static ribbons
+
+`ordered_ribbons` version 1 is one camera-only material pass with 1–25
+line owners and two ordered static marker poses in the reflected-X chart.
+The recipe gives the positive numeric `material` identity, `markers`, an
+ordered `lines` array and one `texture`. Each marker is a three-row,
+four-column affine map. Each line gives `owner`, increasing `enqueue`,
+`markers: [0,1]`, the marker-local points `a` and `b`, and its positive
+`length` and `width` in chart units. The compiler reverses source enqueue
+order. A missing source material has no line row. It cannot become another
+line owner's alias. No ribbon participates in the opaque field or shadow
+traversal.
+
+The flat RGB byte color and two ordered circular GlowRect rows produce a
+64² opaque color image. Each glow supplies `center`, `radius`, `plateau`,
+RGB byte `color`, `alpha` and `power`. The writer uses a Q15 glow lookup,
+converts to UNORM8, and generates all seven mip levels with rounded 2×2
+averages. The reader verifies the exact mip extents, opaque alpha and the
+complete mip chain. The sampler wraps both axes. It uses bilinear texels,
+trilinear levels, and up to four taps along the major axis of the local
+perspective UV gradient. The effective minor footprint is at least one
+texel and at least one quarter of the major footprint. Degenerate gradient
+values use the coarsest level. This contract defines the Nodewerk sample
+positions and quantization for the selected source recipe.
+
+Each prepared line has 32 ground-clamped points and 64 view-facing sides.
+At each station the renderer uses the difference of neighboring points,
+crosses its unit tangent with the current view axis, and offsets by half
+the line width. Two triangles per strip use the source fan order. Shared
+diagonal, strip edge and station vertices have one fixed owner within a
+line. The reflected chart keeps the original V assignment. Degenerate
+triangles produce no samples. A camera-independent certified box encloses
+the entire strip over the admitted camera interval. `FilmPrepare` shares
+one resolved camera within the first workgroup and builds the lines once
+per prepared tick. The CPU reference derives the same inputs from the
+editable source and resolved camera.
+
+`CSMain` processes covered contributions at the existing center sample
+after its ordinary display conversion. The shared prepared camera defines
+the finite near/far interval and projected depth. A contribution qualifies
+when its projected depth is less than or equal to the unchanged opaque
+depth. The initial display RGB and every `2 × source × destination` update
+use saturated half-up UNORM8. The later compositor receives the finished
+RGB fold and the existing alpha treatment. The shader charges bounds,
+every possible triangle test and constrained texture work to the per-pixel
+budget.
+
+This profile requires a stateless `production-v1` opaque Common fit with
+one center sample, one fixed base shot, `cs_6_0` and O2 or O3. NFS6 contains
+an `NRB1` extension, with a 32-byte header, optional intact NQF2 section,
+two 48-byte markers, 72 bytes per line, and the 21,844-byte RGBA8 mip bank.
+It requires one 1,024-byte prepared span per line after the ordinary
+prepared ranges. The source-free readers require exact span ownership,
+unique owners, descending draw ordinals, finite conservative bounds and
+the ordinary initialization and prepare/refit/primary schedule. Non-opted
+NFS1–5 producers continue to use their original layouts.

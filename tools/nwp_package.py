@@ -3997,6 +3997,7 @@ def _film_overlay_clock(blob):
 
 def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=None):
     from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
+    from film_ribbon_wire import SCENE_VERSION as RIBBON_VERSION
     from film_scene_table import SHOT, prepared_layout_from_blob, refit_groups_from_blob, particle_groups_from_blob
     from film_surface_screen import entry_groups, known_sequence, scratch_bytes
 
@@ -4205,8 +4206,8 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
             mesh_at = 13
         mesh = shader_at(body[mesh_at],full)
         post = body[mesh_at+1:]
-        fracture = struct.unpack_from("<I",blob,4)[0]==FRACTURE_VERSION
-        if mesh is None or mesh.entry_point != "CSMain" or len(post) % 3 or ((particles or fracture) and post):
+        ordered = struct.unpack_from("<I",blob,4)[0] in (FRACTURE_VERSION,RIBBON_VERSION)
+        if mesh is None or mesh.entry_point != "CSMain" or len(post) % 3 or ((particles or ordered) and post):
             fail(); return
         entries = []
         for j in range(0,len(post),3):
@@ -4478,6 +4479,7 @@ def prepared_scene_commands(groups, shader_id, *, refit_groups=None, particle_gr
 
 def _validate_prepared_scene(package,scene_tables,diagnostics):
     from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
+    from film_ribbon_wire import SCENE_VERSION as RIBBON_VERSION
 
     resources=[r for r in package.resources if r.name=="film_prepared"]
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
@@ -4486,8 +4488,9 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     post=[s for s in package.shaders if s.entry_point.startswith("FilmSurface")]
     refit=bool(refit_shaders)
     particles=bool(particle_shaders)
-    fracture=any(len(p.value)>=8 and struct.unpack_from("<I",p.value,4)[0]==FRACTURE_VERSION for p in scene_tables)
-    if not fracture and not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
+    ordered=any(len(p.value)>=8 and struct.unpack_from("<I",p.value,4)[0] in (FRACTURE_VERSION,RIBBON_VERSION)
+                for p in scene_tables)
+    if not ordered and not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
         return # existing NWP packages and internal compile-only History stage
     def error():
         diagnostics.append(package_diagnostic("package_film_prepared_scene",
@@ -4495,7 +4498,7 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
             section=SECTION_FRAME))
     if (len(resources)!=1 or len(shaders)!=1 or len(scene_tables)!=1 or len(refit_shaders)>1 or
             len(particle_shaders)>1 or (particles and not refit)
-            or (fracture and (not refit or post or particles or package.history))):
+            or (ordered and (not refit or post or particles or package.history))):
         error();return
     from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob,particle_groups_from_blob
     try:

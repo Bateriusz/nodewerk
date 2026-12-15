@@ -19,6 +19,7 @@ import film_solid_surface
 import film_point_shadow_casters
 import film_camera_optics
 import film_source_point_lights
+import film_ordered_ribbons
 import film_finite_receivers
 import film_projected_surface
 import film_projected_surface_hlsl
@@ -214,7 +215,7 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 
 
 COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY,
-                      film_source_point_lights.KEY)
+                      film_source_point_lights.KEY, film_ordered_ribbons.KEY)
 STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
 
 
@@ -225,7 +226,8 @@ def parse_production(raw):
         raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
     if film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
-    return film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
+    settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
+    return film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
 
 
 def section_scene_inputs(document,root):
@@ -342,6 +344,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
     scene.film_camera_optics = film_camera_optics.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_source_point_lights = film_source_point_lights.admit(settings,scene,dispatch,feedback,emitter,document.settings)
+    scene.film_ordered_ribbons = film_ordered_ribbons.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
@@ -991,6 +994,9 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
     if scene.film_quad_fracture:
         source=film_quad_fracture.specialize(source,scene.film_quad_fracture,TEMPLATE.parent)
+        if scene.film_ordered_ribbons:
+            source=_specialize_once(source,"uint fractureBase(){return word(112)+4u*word(116);}",
+                                     "uint fractureBase(){return word(112)+4u*word(116)+32u;}")
         film_resources.require("quad fracture generated shader bytes",len(source.encode("utf-8")),
                                nwp.MAX_BLOB_BYTES,"reuse geometry or split the film")
     source=film_media.specialize(source,scene.film_media)
@@ -1016,7 +1022,8 @@ def specialize_common_role(source, scene, entry, extent):
         source = film_finite_receivers.specialize(source,scene.film_finite_receivers,TEMPLATE.parent)
     source = film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry)
     source = film_source_point_lights.specialize(source,scene,entry)
-    return film_camera_optics.specialize(source,scene.film_camera_optics,entry,extent,TEMPLATE.parent)
+    source = film_camera_optics.specialize(source,scene.film_camera_optics,entry,extent,TEMPLATE.parent)
+    return film_ordered_ribbons.specialize(source,scene,entry,extent,TEMPLATE.parent)
 
 
 def reconstruction_jitter_source():
@@ -1161,7 +1168,13 @@ class FrameOracle:
             depth = [depth[i] for i in indexes]
         image=film_screen_layers.apply_crop(self.scene.film_screen_layers,image,(x0,y0,x1,y1),
                                             self.width,self.height,tick)
-        return image, depth, scenes.camera_state(self.scene, tick, action_tick=action)
+        camera=scenes.camera_state(self.scene,tick,action_tick=action)
+        if self.scene.film_ordered_ribbons:
+            extent=self.width,self.height
+            optics=self.scene.film_camera_optics
+            aperture=optics.rectangle(*extent) if optics else (0,0,*extent)
+            image=film_ordered_ribbons.apply_crop(self.scene.film_ordered_ribbons,image,depth,(x0,y0,x1,y1),extent,camera,aperture)
+        return image, depth, camera
 
     def render_crop(self, tick, region):
         """Final pixels at actual raster centers, with bloom halo and reprojected History."""

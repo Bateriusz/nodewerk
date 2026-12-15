@@ -4742,7 +4742,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
             !entry_is(shader(b+11, layout.particle_x, 1u, 1u), "FilmParticles") || !barrier(b+12,7u))) return false;
         const auto primary = b + (particles ? 13u : 11u);
         if (!entry_is(shader(primary, (width+7)/8, (height+7)/8, 1u), "CSMain") ||
-            (o - primary - 1u)%3u || ((particles || ReadU32(blob.data()+4u)==filmwire::kFractureSceneVersion)
+            (o - primary - 1u)%3u || ((particles || filmwire::IsOrderedScene(ReadU32(blob.data()+4u)))
                                       && o != primary + 1u)) return false;
         std::uint64_t needed = layout.bytes;
         std::vector<std::string_view> entries;
@@ -5120,16 +5120,16 @@ bool ValidatePackage(const Package& package,
             });
         }
     }
-    const bool fracture=scene_table && scene_table->value.size()>=8u &&
-        ReadU32(scene_table->value.data()+4u)==filmwire::kFractureSceneVersion;
-    if(!cue_film && (fracture || prepared || post_count ||
+    const bool ordered_scene=scene_table && scene_table->value.size()>=8u &&
+        filmwire::IsOrderedScene(ReadU32(scene_table->value.data()+4u));
+    if(!cue_film && (ordered_scene || prepared || post_count ||
                     (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count)))){
         const auto r=std::find_if(package.resources.begin(),package.resources.end(),
             [](const ResourceDescriptor& v){return v.name=="film_prepared";});
         const auto s=std::find_if(package.shaders.begin(),package.shaders.end(),
             [](const ShaderRecord& v){return v.entry_point=="FilmPrepare";});
         const std::uint32_t shader_id=prepared_history?3u:2u;
-        bool valid=screen_valid && (!fracture || (refit && !post_count && !particles && !prepared_history)) &&
+        bool valid=screen_valid && (!ordered_scene || (refit && !post_count && !particles && !prepared_history)) &&
             prepared_count==1 && prepared_shader_count==1 && scene_table &&
             prepared_layout.bytes && prepared_layout.bytes<=kMaxBufferBytes &&
             prepared_layout.groups_x && prepared_layout.groups_x<=65535u &&
