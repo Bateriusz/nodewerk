@@ -232,6 +232,9 @@ def euler_camera_hlsl(camera, duration):
 
 
 def curve_hlsl(curve, name):
+    if getattr(curve, "tension_q16", 0) or getattr(curve, "continuity_q16", 0):
+        from nw06_source_tcb import curve_hlsl as source_hlsl
+        return source_hlsl(curve, name)
     from nw06_raster_shaders import f, v
 
     def result(value):

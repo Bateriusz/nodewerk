@@ -63,6 +63,8 @@ TOOL_FILES = (
     "nw06_multipart_layout.py",
     "nwp_raster_multipart.py", "nwp_raster_grouped.py",
     "nwp_raster_cage.py", "nwp_raster_source.py", "nw06_indexed_cage.py",
+    "nw06_exact_float.py", "nw06_source_tcb.py",
+    "nw06_raster_motion.py", "nw06_raster_affine.py", "nw06_raster_projection.py",
     "nw06_retained_layout.py", "nwp_retained.py", "nwp_retained_v3.py", "nwp_retained_v4.py",
     "nw06_retained_geometry_wire.py", "nwp_retained_geometry_recipe.py",
     "nw06_retained_shell_wire.py", "nw06_retained_dots.py",

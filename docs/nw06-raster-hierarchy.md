@@ -16,6 +16,15 @@ preserved, including under a negative determinant. The final position domain
 remains +/-64, and the radius is recomputed outward from final stored words.
 Recipe 1 and 2 behavior is unchanged.
 
+The second increment adds the closed signed-Q16 TCB reader, exact rational to
+binary32 coefficient conversion, reflected endpoint tangents, explicit knot
+values and six separately rounded Horner operations. The zero-T/C case keeps
+the existing coefficient builder and shader bytes. A finite integer phase
+ratio routine fixes the binary32 boundary without approximate shader division.
+Absolute-noise recipe 4 applies absolute value to each octave before weighted
+accumulation, then the signed source Fade64 transfer with gamma fixed to one.
+The earlier cubic and sine specializations retain their output source.
+
 ## Validation and dependency ownership
 
 The neutral cage regressions use the existing portable pytest owner and no
@@ -25,6 +34,13 @@ closed fields and overflow/subnormal refusal. Each test has private in-memory
 inputs and can run independently under the existing bounded worker pool.
 Local selection stays one worker; it is a small arithmetic check, not a
 production bake or export. No new workflow or scheduler is introduced.
+
+The neutral TCB/noise controls also run independently without native setup.
+They cover exact ties and signed rationals, nonuniform endpoint reflection,
+exact knots and base addition, the zero-T/C compatibility path, per-octave
+absolute transfer and rejected mixed/out-of-domain operands. The implementation
+helpers and their direct import closure are included in both existing bundle
+helper lists; the current source fingerprint includes the two new modules.
 
 The already received original-source cages, material, TCB, camera, D,D,P,
 post and catalog receipts are retained; they are not rerun merely for custody.
