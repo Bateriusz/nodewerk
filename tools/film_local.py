@@ -135,6 +135,11 @@ def verify(root, index, deadline):
          and exact(doc["pair"], PAIR) and exact(doc["files"], files(root, INDEX, deadline)),
          "wrong identity or incomplete files")
     need(sha(root / "provenance/build.json") == doc["build"], "wrong build provenance")
+    facts = read(root / "provenance/build.json")
+    need(exact(facts.get("calibration"), source.calibration_identity()), "wrong historical calibration identity")
+    source.require_calibration_objects(facts.get("objects"))
+    with shared.member(root, "pair/end-gallery.nwgraph").open("rb") as stream:
+        source.calibration_bytes(stream.read(source.CALIBRATION_BYTES + 1))
     for arm in pixels.ARMS:
         nwp.decode_package((root / "pair" / arm / "scene.nwp").read_bytes())
     for slug, row in zip(SLUGS, doc["demos"], strict=True):

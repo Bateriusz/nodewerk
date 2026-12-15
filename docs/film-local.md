@@ -13,6 +13,36 @@
 
 The collector never uploads results. It requires no runner, checkout, installed Python, SDK, administrator action, tracing service or reboot. Optional power-profile failures can make comparative timings unavailable even when the physical identity checks pass.
 
+## Fixed gallery calibration and current films
+
+The small stock/selected pair is the historical R3 calibration. Its source is
+`fixtures/nw13/nw45-point-shadow-r3.nwgraph`, copied byte for byte from
+`samples/nw45-stairwell/end-gallery.nwgraph` at
+`103c4ea34ad31d09fbcc56ab13a8f8606fe01bea`: 57,338 bytes, Git blob
+`0be37e759278bf28456982ae84e1203cb1239883`, SHA-256
+`c8243839e61587d46d457cc9ecab373e35000bfa5a256d122ee1c6666490db0d`.
+The current authored gallery can develop independently. The four ordinary
+films still use the selected current revision, registered source roster,
+score, endpoints, ordinary build and independent package/PE verification.
+
+Film-local authenticates the fixed regular-file fixture and its literal
+tracked object before candidate production or Release setup, then reopens
+it for staging, child preparation and independent hosted reception. Build
+facts identify it as `historical-calibration`. The offline verifier checks
+that closed identity, object entry and bounded staged
+`pair/end-gallery.nwgraph` using its authenticated helpers; it needs neither
+Git nor a checkout fixture tree. Missing, changed or relabelled calibration
+material fails verification. All five derived controls, the CPU anchors,
+two ordinary package arms, five distinct programs and eight actual slots
+retain their original checks. The separate focused route keeps its live
+source default and both raw historical projection guards.
+
+Historical packets retain their own recorded helper versions and evidence
+identity. The original package comparisons below still gate any separately
+authorized physical handoff; export and hosted verification do not establish
+physical acceptance. The reconstruction work defers physical RTX until all
+four remakes are complete.
+
 ## Operator and receiver
 
 This opt-in path uses the existing RTX Artifacts manual workflow **before merge**. Select the current head of an open same-repository PR targeting main, with the current main base included in that head. Leave Production run/attempt and historical qualification inputs blank. The same Windows owner builds only the four ordinary FHD films, using one shared Release build directory; the independent Linux receiver verifies their exact Git inputs, receipts, build facts, source-derived packages, PE embedding and applicable shader programs. The candidate receipts explicitly identify the PR, branch, base, source, run and attempt and are not production publications.

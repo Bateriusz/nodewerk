@@ -435,7 +435,7 @@ def candidate_metadata_stage(stage):
     if trace is None:
         yield
         return
-    stage = stage if stage in {"plan", "ancestry", "catalog", "checkout", "source-roster"} else "other"
+    stage = stage if stage in {"plan", "ancestry", "catalog", "checkout", "source-roster", "historical-calibration"} else "other"
     previous = trace["stage"]
     trace["stage"] = stage
     try:
@@ -658,6 +658,8 @@ def candidate_authority_worker(request):
     with candidate_metadata_stage("source-roster"):
         rosters = candidate_source_roster(row["context"], local.SLUGS, row["deadline"])
     require_candidate_worker(row["context"], row["candidate"])
+    with candidate_metadata_stage("historical-calibration"):
+        calibration_preflight(lambda *args: local.native.git(ROOT, *args))
     info = worker_record(INPUT, "inputs.json")
     need(exact(info["context"], row["context"]) and exact(info["binding"]["production"], row["candidate"])
          and set(info) == {"context", "binding", "seconds"}, "candidate authority input changed")
@@ -1140,6 +1142,27 @@ def version_rule_hashes(root):
     return {shared.digest(raw),shared.digest(raw.replace(b"\n",b"\r\n"))}
 
 
+def calibration_preflight(query):
+    """Fixed bytes and literal index/commit entry, inside the caller's owner."""
+    local.source.calibration_source()
+    path, blob = local.source.CALIBRATION, local.source.CALIBRATION_BLOB
+    need(query("ls-files", "--stage", "--", path) == f"100644 {blob} 0\t{path}"
+         and query("ls-tree", "HEAD", "--", path) == f"100644 blob {blob}\t{path}",
+         "historical calibration is not the fixed tracked object")
+    return local.source.calibration_identity()
+
+
+def calibration_build_objects():
+    import common_reader_transfer as reader
+    import focused_native_setup as focused
+    required = (local.source.SOURCE, local.source.CALIBRATION)
+    names = focused.tracked_inputs(required)
+    need(set(required) <= set(names), "missing gallery build source")
+    objects = reader.source_objects(names)
+    local.source.require_calibration_objects(objects)
+    return objects
+
+
 def build_tools(scratch, revision, deadline):
     """Build only the normal Release helper, fixed headers, reader and enumeration probe."""
     import common_reader_transfer as reader
@@ -1152,6 +1175,11 @@ def build_tools(scratch, revision, deadline):
     start = phase("Release setup")
     owner = native_owner(min(deadline, start + 480), 360)
     probe_command = partial(setup_probe, owner, owner.family())
+    def query(*args):
+        checked = probe_command("calibration-" + args[0], ["git", "-C", ROOT, *args], cwd=ROOT, timeout=20)
+        need(checked.returncode == 0, "calibration Git probe failed")
+        return checked.stdout.strip()
+    calibration = calibration_preflight(query)
     host = host_sample()
     slots = runner_budget.hosted_build_slots()
     bootstrap = Path(os.environ["RUNNER_TEMP"])/"nw01-bootstrap-provenance.json"
@@ -1198,7 +1226,7 @@ def build_tools(scratch, revision, deadline):
                  helper=sha(helper),headers={n:sha(runtime/"shaders/generated"/n) for n in focused.RUNTIME_HEADERS},
                  overlay={n:sha(studio/"generated/nw08-authoring-runtime"/n) for n in ("package_player.cpp","package_player.h")},
                  slots=slots,cpus=host.logical_cpus,ram=host.ram_total_bytes,available=host.ram_available_bytes,
-                 objects=reader.source_objects(focused.tracked_inputs((local.source.SOURCE,))))
+                 objects=calibration_build_objects(), calibration=calibration)
     facts["setup_seconds"] = stop("Release setup",start,owner.work_end)
     return executables,active,facts
 
@@ -1209,9 +1237,9 @@ def prepare(scratch,tools,pair,deadline):
     owner = native_owner(min(deadline, start + 120), 100)
     work = guard.Deadline(owner.work_end, "observer preparation")
     pair.mkdir()
-    (pair/"end-gallery.nwgraph").write_bytes(production.git(ROOT,"show","HEAD:"+local.source.SOURCE))
+    (pair/"end-gallery.nwgraph").write_bytes(local.source.calibration_source())
     request = scratch/"prepare.json"
-    save(request,dict(output=str(pair),tools=tools,deadline=work.expires))
+    save(request,dict(output=str(pair),tools=tools,deadline=work.expires, source_mode=local.source.CALIBRATION_MODE))
     env = runner_budget.child_environment(runner_budget.hosted_build_slots())
     env.update(PYTHONUNBUFFERED="1", PYTHONPATH=os.pathsep.join(map(str,(ROOT/"tools",ROOT/"tools/ci"))))
     command = [sys.executable, ROOT/"tools/ci/nw45_point_shadow_native.py", "prepare", request]
@@ -1223,10 +1251,10 @@ def prepare(scratch,tools,pair,deadline):
 def pair_replay(pair, deadline, *, archive=None):
     """Fresh five-source Linux replay of all eight actual slots. No hosted-device predicates."""
     import nw45_point_shadow_native as gallery
-    live = (ROOT/local.source.SOURCE).read_bytes()
-    variants = local.source.reduced_sources(live)
+    calibration = local.source.calibration_source()
+    variants = local.source.reduced_sources(calibration)
     oracle = gallery.encoded(gallery.reference(variants))
-    need((pair/"end-gallery.nwgraph").read_bytes()==live and (pair/"oracle.json").read_bytes()==oracle
+    need((pair/"end-gallery.nwgraph").read_bytes()==calibration and (pair/"oracle.json").read_bytes()==oracle
          and exact(read(pair/"prepared.json"), dict(producer_compiles=5,expected_compiles=5,
                          compared_slots=8,oracle_sha256=shared.digest(oracle))),"gallery authority differs")
     cache,models = {},[]
@@ -1330,15 +1358,17 @@ def build(ctx,scratch,deadline):
 
 
 def verify_build(packet, facts, deadline):
-    import common_reader_transfer as reader
     import focused_native_setup as focused
     import nw08_authoring_runtime_overlay as overlay
     import nw11_pack_python_runtime as runtime
     import release_inputs
     need(set(facts)=={"release","bootstrap","tools","helper","headers","overlay","slots","cpus","ram","available",
-                      "objects","setup_seconds","observer_seconds","transfer_seconds","imports","python"},
+                      "objects","calibration","setup_seconds","observer_seconds","transfer_seconds","imports","python"},
          "wrong Release build facts")
-    need(facts["objects"]==reader.source_objects(focused.tracked_inputs((local.source.SOURCE,)))
+    local.source.calibration_source()
+    need(exact(facts["calibration"],local.source.calibration_identity()), "wrong historical calibration identity")
+    local.source.require_calibration_objects(facts["objects"])
+    need(facts["objects"]==calibration_build_objects()
          and exact(facts["imports"],imports(packet)), "unbound build source or PE imports")
     need(all(type(facts[k]) is int and facts[k]>0 for k in ("slots","cpus","ram","available"))
          and all(type(facts[k]) in (int,float) and 0<facts[k]<=cap for k,cap in

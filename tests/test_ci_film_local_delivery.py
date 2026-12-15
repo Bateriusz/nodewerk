@@ -22,6 +22,208 @@ CTX = dict(source="1"*40,tree="2"*40,repository=delivery.REPOSITORY,run="100",at
 IDENTITY = ("200","2")
 
 
+def _neutral_calibration(root, monkeypatch):
+    raw = b"neutral historical source\n"
+    source = local.source
+    monkeypatch.setattr(source, "ROOT", root)
+    monkeypatch.setattr(source, "CALIBRATION", "fixtures/control.nwgraph")
+    monkeypatch.setattr(source, "CALIBRATION_BYTES", len(raw))
+    monkeypatch.setattr(source, "CALIBRATION_SHA", local.shared.digest(raw))
+    monkeypatch.setattr(source, "CALIBRATION_BLOB",
+                        delivery.hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest())
+    path = root / source.CALIBRATION
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    return source, path, raw
+
+
+def test_film_local_calibration_keeps_closed_source_and_current_film_authority(tmp_path, monkeypatch):
+    import common_reader_transfer
+    import focused_native_setup
+    import nw45_point_shadow_native as gallery
+
+    source, path, raw = _neutral_calibration(tmp_path, monkeypatch)
+    assert source.calibration_source() == raw
+    for wrong in (raw[:-1], raw + b"x", b"x" + raw[1:]):
+        path.write_bytes(wrong)
+        with pytest.raises(ValueError, match="calibration"):
+            source.calibration_source()
+    path.unlink()
+    with pytest.raises(FileNotFoundError):
+        source.calibration_source()
+    path.write_bytes(raw)
+    with monkeypatch.context() as section:
+        section.setattr(source, "CALIBRATION_BLOB", "0" * 40)
+        with pytest.raises(ValueError, match="calibration bytes"):
+            source.calibration_source()
+    if sys.platform != "win32":
+        original = path.with_suffix(".original")
+        path.rename(original)
+        path.symlink_to(original)
+        with pytest.raises(ValueError, match="linked or nonregular"):
+            source.calibration_source()
+        path.unlink()
+        original.rename(path)
+        alias = tmp_path / "alias"
+        alias.symlink_to(path.parent, target_is_directory=True)
+        with monkeypatch.context() as section:
+            section.setattr(source, "ROOT", alias)
+            section.setattr(source, "CALIBRATION", path.name)
+            with pytest.raises(ValueError, match="linked or nonregular"):
+                source.calibration_source()
+    # Exercise Windows reparse attributes without requiring junction privileges.
+    original_lstat = Path.lstat
+    with monkeypatch.context() as section:
+        section.setattr(Path, "lstat", lambda member: SimpleNamespace(st_mode=0o100644,
+                        st_file_attributes=0x400) if member == path else original_lstat(member))
+        with pytest.raises(ValueError, match="linked or nonregular"):
+            source.calibration_source()
+
+    monkeypatch.setattr(gallery, "ROOT", tmp_path)
+    live = tmp_path / source.SOURCE
+    live.parent.mkdir(parents=True)
+    live.write_bytes(b"neutral current film")
+    assert gallery.pair_source({}) == gallery.pair_source({"source_mode": "live"}) == live.read_bytes()
+    assert gallery.pair_source({"source_mode": source.CALIBRATION_MODE}) == raw
+    for mode in (None, False, 1, [], {}, "", "unknown"):
+        with pytest.raises(ValueError, match="source mode"):
+            gallery.pair_source({"source_mode": mode})
+
+    rows = {"ls-files": f"100644 {source.CALIBRATION_BLOB} 0\t{source.CALIBRATION}",
+            "ls-tree": f"100644 blob {source.CALIBRATION_BLOB}\t{source.CALIBRATION}"}
+    queries = []
+    def query(*args):
+        queries.append(args)
+        assert args == (("ls-files", "--stage", "--", source.CALIBRATION) if args[0] == "ls-files"
+                        else ("ls-tree", "HEAD", "--", source.CALIBRATION))
+        return rows[args[0]]
+    assert delivery.calibration_preflight(query) == source.calibration_identity()
+    assert len(queries) == 2
+    for key in rows:
+        original = rows[key]
+        for wrong in ("", original.replace(source.CALIBRATION_BLOB, "0" * 40), original + "\nextra"):
+            rows[key] = wrong
+            with pytest.raises(ValueError, match="fixed tracked object"):
+                delivery.calibration_preflight(query)
+        rows[key] = original
+    roster = {source.SOURCE: "1" * 40, source.CALIBRATION: source.CALIBRATION_BLOB}
+    monkeypatch.setattr(focused_native_setup, "tracked_inputs", lambda _: list(roster))
+    monkeypatch.setattr(common_reader_transfer, "source_objects", lambda names: dict(roster))
+    assert delivery.calibration_build_objects() == roster
+    for name in tuple(roster):
+        value = roster.pop(name)
+        with pytest.raises(ValueError, match="missing gallery build source"):
+            delivery.calibration_build_objects()
+        roster[name] = value
+    roster[source.CALIBRATION] = "0" * 40
+    with pytest.raises(ValueError, match="calibration object"):
+        delivery.calibration_build_objects()
+
+    def expensive(*args, **kwargs):
+        pytest.fail("expensive work preceded the fixed-source refusal")
+    path.write_bytes(raw + b"x")
+    monkeypatch.setattr(local.native, "toolchain", expensive)
+    with pytest.raises(ValueError, match="calibration"):
+        delivery.build_tools(tmp_path, CTX["source"], time.monotonic() + 480)
+    authority = tmp_path / "candidate-authority"
+    authority.mkdir()
+    request = authority / "request.json"
+    delivery.save(request, dict(context=CTX, candidate={}, deadline=time.monotonic() + 20))
+    monkeypatch.setattr(delivery, "candidate_source_roster", lambda *args: {})
+    monkeypatch.setattr(delivery, "require_candidate_worker", lambda *args: None)
+    monkeypatch.setattr(delivery, "candidate_targets", expensive)
+    with pytest.raises(ValueError, match="calibration"):
+        delivery.candidate_authority_worker(request)
+    # The independent preparation child reopens its own fixed source before tools/compile.
+    monkeypatch.setattr(gallery.native, "_command_deadline", gallery.native._command_deadline)
+    monkeypatch.setattr(gallery.guard, "verify_tools", expensive)
+    delivery.save(request, dict(output=str(tmp_path), tools={}, deadline=time.monotonic() + 20,
+                                source_mode=source.CALIBRATION_MODE))
+    with pytest.raises(ValueError, match="calibration"):
+        gallery.prepare_pair(request)
+    assert live.read_bytes() == b"neutral current film"
+
+
+def test_film_local_calibration_receivers_keep_offline_and_checkout_authority(tmp_path, monkeypatch):
+    import common_reader_transfer
+    import focused_native_setup
+
+    source, fixture, raw = _neutral_calibration(tmp_path / "checkout", monkeypatch)
+    packet = tmp_path / "packet"
+    (packet / "pair").mkdir(parents=True)
+    (packet / "provenance").mkdir()
+    staged = packet / "pair/end-gallery.nwgraph"
+    staged.write_bytes(raw)
+    for arm in local.pixels.ARMS:
+        directory = packet / "pair" / arm
+        directory.mkdir()
+        (directory / "scene.nwp").write_bytes(arm.encode())
+    demos = [dict(target="sample." + slug, source_blob=str(i + 1) * 40) for i, slug in enumerate(local.SLUGS)]
+    monkeypatch.setattr(local.nwp, "decode_package", lambda raw: object())
+    def demo(directory, slug, blob):
+        expected = demos[local.SLUGS.index(slug)]
+        local.need(directory == packet / "production" / slug and blob == expected["source_blob"], "wrong neutral film")
+        return dict(expected)
+    monkeypatch.setattr(local, "demo", demo)
+    facts = dict(calibration=source.calibration_identity(), objects={source.CALIBRATION:source.CALIBRATION_BLOB})
+    base = dict(CTX, schema=local.SCHEMA, role="offline-handoff", plan_id="a" * 64, workflow=delivery.WORKFLOW,
+                production={"neutral":True}, pair=local.PAIR, demos=demos)
+    def sealed(facts=facts, doc=base):
+        local.save(packet / "provenance/build.json", facts)
+        local.save(packet / local.INDEX, dict(doc, build=local.sha(packet / "provenance/build.json"),
+                   files=local.files(packet, local.INDEX, time.monotonic() + 5)))
+        return local.sha(packet / local.INDEX)
+    def forbidden(*args, **kwargs):
+        pytest.fail("offline packet verification consulted a checkout or Git")
+    with monkeypatch.context() as offline:
+        offline.setattr(source, "calibration_source", forbidden)
+        offline.setattr(local.native, "git", forbidden)
+        assert local.verify(packet, sealed(), time.monotonic() + 5)["demos"] == demos
+        for mutate in (
+            lambda row: row.pop("calibration"),
+            lambda row: row["calibration"].update(role="current-film"),
+            lambda row: row["calibration"].update(revision="0" * 40),
+            lambda row: row["calibration"].update(extra=True),
+            lambda row: row["calibration"].update(bytes=True),
+            lambda row: row["objects"].clear(),
+            lambda row: row["objects"].update({source.CALIBRATION:"0" * 40}),
+        ):
+            changed = deepcopy(facts)
+            mutate(changed)
+            with pytest.raises(ValueError, match="calibration"):
+                local.verify(packet, sealed(changed), time.monotonic() + 5)
+        for wrong in (raw[:-1], raw + b"x", b"x" + raw[1:]):
+            staged.write_bytes(wrong)
+            with pytest.raises(ValueError, match="calibration bytes"):
+                local.verify(packet, sealed(), time.monotonic() + 5)
+        staged.write_bytes(raw)
+        foreign = deepcopy(base)
+        foreign["demos"][0]["source_blob"] = "0" * 40
+        with pytest.raises(ValueError, match="wrong neutral film"):
+            local.verify(packet, sealed(doc=foreign), time.monotonic() + 5)
+
+    # The hosted receiver additionally requires the real checkout and complete object roster.
+    roster = {source.SOURCE:"1" * 40, source.CALIBRATION:source.CALIBRATION_BLOB}
+    monkeypatch.setattr(focused_native_setup, "tracked_inputs", lambda _: list(roster))
+    monkeypatch.setattr(common_reader_transfer, "source_objects", lambda _: dict(roster))
+    build = dict.fromkeys(("release", "bootstrap", "tools", "helper", "headers", "overlay", "slots", "cpus", "ram",
+                          "available", "setup_seconds", "observer_seconds", "transfer_seconds", "imports", "python"))
+    build.update(calibration=source.calibration_identity(), objects=dict(roster))
+    class RemainingBuildChecks(Exception):
+        pass
+    def imports(*args):
+        raise RemainingBuildChecks("fixed-source checks passed; unrelated native build checks remain hosted")
+    monkeypatch.setattr(delivery, "imports", imports)
+    with pytest.raises(RemainingBuildChecks):
+        delivery.verify_build(packet, build, time.monotonic() + 5)
+    for changed in (dict(build, calibration={}), dict(build, objects={})):
+        with pytest.raises(ValueError, match="calibration"):
+            delivery.verify_build(packet, changed, time.monotonic() + 5)
+    fixture.write_bytes(raw + b"x")
+    with pytest.raises(ValueError, match="calibration"):
+        delivery.verify_build(packet, build, time.monotonic() + 5)
+
+
 def test_registered_composition_receiver_keeps_source_and_endpoint_authority(tmp_path):
     import release_sample_delivery as samples
 
@@ -1591,8 +1793,11 @@ def test_owned_film_local_reader_starts_after_runtime_while_probe_is_live(tmp_pa
     monkeypatch.setattr(delivery, "verify_native_tools", lambda *_: {key: (None, value) for key, value in
                         (("NW_BUILD_PROFILE", "release"), ("NW_CI_FAST_BUILD", "OFF"), ("NW_ENABLE_DLSS", "OFF"),
                          ("NW_ACTIVE_TOOLCHAIN_ID", "msvc-ltcg"))})
-    monkeypatch.setattr(focused_native_setup, "tracked_inputs", lambda _: [])
-    monkeypatch.setattr(common_reader_transfer, "source_objects", lambda _: {})
+    # This control owns setup ordering; the fixed-source guards have separate neutral controls.
+    monkeypatch.setattr(delivery, "calibration_preflight", lambda _: local.source.calibration_identity())
+    roster = {local.source.SOURCE: "1" * 40, local.source.CALIBRATION: local.source.CALIBRATION_BLOB}
+    monkeypatch.setattr(focused_native_setup, "tracked_inputs", lambda _: list(roster))
+    monkeypatch.setattr(common_reader_transfer, "source_objects", lambda _: dict(roster))
     version = delivery.read(ROOT / "tools/nw01/tool-version-identities.json")["dxc"]["1.8.2407"]["reported_banner"]
     version += " (416fab6b5); dxil.dll: 1.8(101.8.2407.12)"
     calls = []

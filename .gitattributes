@@ -254,3 +254,6 @@ tools/ci/raster_shader_verify.py text eol=lf
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
 tools/ci/theta_film_native.py text eol=lf
+
+# Fixed historical gallery calibration retains its original authenticated bytes.
+fixtures/nw13/nw45-point-shadow-r3.nwgraph text eol=lf
