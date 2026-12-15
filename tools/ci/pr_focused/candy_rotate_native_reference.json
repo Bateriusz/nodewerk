@@ -1,0 +1,1986 @@
+{
+  "authority": {
+    "addendum": "860ebc9907a1e268a30bd71e8f25b38d0a2733c749f1141e7d0f332458dc1a90",
+    "base_head": "554f6a9ea0c6cde1b1d61cba07c0ea809d6bcfe9",
+    "coordinator_comment": 7718392503,
+    "engine_head": "71c245129bf387d887a2b897332b2904834c36e6",
+    "engine_tree": "de4456faf8cc288c1ce2011e5f00233051bb7423",
+    "r0_design": "c35bdc9a6c86cb72dc8e8320c77119f8a518be56116c90dab671b170568fcc13",
+    "r0_seal": "db2754e1284eccdde72523e341643128e86963bba1a16184634b744d698e458d",
+    "r1_design": "08d25ac0a82f902a428e71bad14b22e7870cb4a156c3c211ec819fe47353f62b",
+    "r1_seal": "edb83c927a140bce53c8a95c1ab6a21e9e53577469f11af96a1a0ca6ecb5bbd3"
+  },
+  "matrix": {
+    "active_viewport": [
+      240,
+      0,
+      1440,
+      1080
+    ],
+    "actual_positive_packages": 1,
+    "camera_phase_q16": 23833,
+    "compile_only_donor_slots": 2,
+    "frame_present_bytes": 33177600,
+    "independent_linux_program_keys": 239,
+    "late_multiplier_rgb8": [
+      255,
+      255,
+      255
+    ],
+    "local_tick": 217697,
+    "master_tick": 3533986,
+    "native_frames": 1,
+    "original_windows_shader_slot_receipts": 453,
+    "output_extent": [
+      1920,
+      1080
+    ],
+    "positive_semantic_keys": 237,
+    "positive_shader_slots": 451,
+    "shipping_head": "71c245129bf387d887a2b897332b2904834c36e6",
+    "sites": [
+      {
+        "accepted": [
+          130,
+          150
+        ],
+        "channel": 0,
+        "name": "camera",
+        "source_cpu": [
+          134,
+          145
+        ],
+        "wrong_cpu": {
+          "fixed_y": [
+            98,
+            107
+          ]
+        },
+        "x": 661,
+        "y": 889
+      },
+      {
+        "accepted": [
+          125,
+          145
+        ],
+        "channel": 0,
+        "name": "normal-and-post",
+        "source_cpu": [
+          129,
+          141
+        ],
+        "wrong_cpu": {
+          "force_unit": [
+            106,
+            117
+          ],
+          "omit_light0": [
+            41,
+            52
+          ],
+          "omit_tint": [
+            70,
+            76
+          ]
+        },
+        "x": 686,
+        "y": 616
+      },
+      {
+        "accepted": [
+          132,
+          154
+        ],
+        "channel": 2,
+        "name": "light1",
+        "source_cpu": [
+          136,
+          150
+        ],
+        "wrong_cpu": {
+          "omit_light1": [
+            103,
+            116
+          ]
+        },
+        "x": 686,
+        "y": 616
+      }
+    ],
+    "windows_bootstrap_compiles": 11
+  },
+  "memory": {
+    "descriptors": {
+      "headless_descriptors": 245,
+      "package_dsv": 7,
+      "package_rtv": 7,
+      "reserved_display_uav": 1,
+      "root_constant_buffer_planes": 1,
+      "samplers": 0,
+      "shader_visible_package": 230
+    },
+    "development_master_sha256": "7cc96148c09cd93c457780b1ccf642d23b7bc7eba0cdd1699ca8da3e18d35c08",
+    "frame_present_bytes": 33177600,
+    "init_player_reserve": 25473024,
+    "initial_upload_count": 27,
+    "largest_initial_upload": 474880,
+    "memory_budget_bytes": 206569472,
+    "preflight_max": 198750208,
+    "preflight_resource_count": 160,
+    "previous_candy_warp": {
+      "measured_descriptor_count": 193,
+      "measured_readback_cumulative_increment": 33226752,
+      "measured_upload_ring_bytes": 1048576,
+      "nominal_and_measured_package_bytes": 150863872,
+      "package_sha256": "cc447a7ba464df4375edea132e9765e2e80341aa7602d81cfabf27982a33bcd8",
+      "resource_count": 125,
+      "stats_sha256": "f7f636af2b4e68903a9e018c4673a68db3319a63eeab180250c6988bbb313b29"
+    },
+    "readback_committed_bytes": 33226752,
+    "readback_peak_max": 206519616,
+    "resource_bytes_ceiling": 172228608,
+    "resource_bytes_nominal": 164233216,
+    "resources": [
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 64,
+        "max_queried_bytes": 65536,
+        "name": "params",
+        "resource_id": 1,
+        "usage": "cbv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 33177600,
+        "max_queried_bytes": 33226752,
+        "name": "output",
+        "resource_id": 2,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3744,
+        "max_queried_bytes": 65536,
+        "name": "film_prepared",
+        "resource_id": 7,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 28,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 8,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 216,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 36,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 792,
+        "max_queried_bytes": 65536,
+        "name": "position1",
+        "resource_id": 37,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3096,
+        "max_queried_bytes": 65536,
+        "name": "position2",
+        "resource_id": 38,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 8256,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 39,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 6144,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 40,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance",
+        "resource_id": 41,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args",
+        "resource_id": 42,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image0",
+        "resource_id": 43,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image1",
+        "resource_id": 44,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "color",
+        "resource_id": 45,
+        "usage": "rtv_srv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_D32_FLOAT",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "depth",
+        "resource_id": 46,
+        "usage": "dsv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 216,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 47,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 792,
+        "max_queried_bytes": 65536,
+        "name": "position1",
+        "resource_id": 48,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3096,
+        "max_queried_bytes": 65536,
+        "name": "position2",
+        "resource_id": 49,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 8256,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 50,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 6144,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 51,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 474880,
+        "max_queried_bytes": 524288,
+        "name": "cage_vertices",
+        "resource_id": 52,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 356160,
+        "max_queried_bytes": 393216,
+        "name": "cage_indices",
+        "resource_id": 53,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 272,
+        "max_queried_bytes": 65536,
+        "name": "parts",
+        "resource_id": 54,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance0",
+        "resource_id": 55,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args0",
+        "resource_id": 56,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance1",
+        "resource_id": 57,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args1",
+        "resource_id": 58,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image0",
+        "resource_id": 59,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image1",
+        "resource_id": 60,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image2",
+        "resource_id": 61,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image3",
+        "resource_id": 62,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "color",
+        "resource_id": 63,
+        "usage": "rtv_srv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_D32_FLOAT",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "depth",
+        "resource_id": 64,
+        "usage": "dsv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_a",
+        "resource_id": 65,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_b",
+        "resource_id": 66,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 216,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 67,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 792,
+        "max_queried_bytes": 65536,
+        "name": "position1",
+        "resource_id": 68,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3096,
+        "max_queried_bytes": 65536,
+        "name": "position2",
+        "resource_id": 69,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 8256,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 70,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 6144,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 71,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 474880,
+        "max_queried_bytes": 524288,
+        "name": "cage_vertices",
+        "resource_id": 72,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 356160,
+        "max_queried_bytes": 393216,
+        "name": "cage_indices",
+        "resource_id": 73,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 272,
+        "max_queried_bytes": 65536,
+        "name": "parts",
+        "resource_id": 74,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance0",
+        "resource_id": 75,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args0",
+        "resource_id": 76,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance1",
+        "resource_id": 77,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args1",
+        "resource_id": 78,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image0",
+        "resource_id": 79,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image1",
+        "resource_id": 80,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image2",
+        "resource_id": 81,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image3",
+        "resource_id": 82,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "color",
+        "resource_id": 83,
+        "usage": "rtv_srv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_D32_FLOAT",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "depth",
+        "resource_id": 84,
+        "usage": "dsv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_a",
+        "resource_id": 85,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_b",
+        "resource_id": 86,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 216,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 87,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 792,
+        "max_queried_bytes": 65536,
+        "name": "position1",
+        "resource_id": 88,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3096,
+        "max_queried_bytes": 65536,
+        "name": "position2",
+        "resource_id": 89,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 8256,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 90,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 6144,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 91,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 474880,
+        "max_queried_bytes": 524288,
+        "name": "cage_vertices",
+        "resource_id": 92,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 356160,
+        "max_queried_bytes": 393216,
+        "name": "cage_indices",
+        "resource_id": 93,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 272,
+        "max_queried_bytes": 65536,
+        "name": "parts",
+        "resource_id": 94,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance0",
+        "resource_id": 95,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args0",
+        "resource_id": 96,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance1",
+        "resource_id": 97,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args1",
+        "resource_id": 98,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image0",
+        "resource_id": 99,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image1",
+        "resource_id": 100,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image2",
+        "resource_id": 101,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image3",
+        "resource_id": 102,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "color",
+        "resource_id": 103,
+        "usage": "rtv_srv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_D32_FLOAT",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "depth",
+        "resource_id": 104,
+        "usage": "dsv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_a",
+        "resource_id": 105,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_b",
+        "resource_id": 106,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 216,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 107,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 792,
+        "max_queried_bytes": 65536,
+        "name": "position1",
+        "resource_id": 108,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3096,
+        "max_queried_bytes": 65536,
+        "name": "position2",
+        "resource_id": 109,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 8256,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 110,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 6144,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 111,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 474880,
+        "max_queried_bytes": 524288,
+        "name": "cage_vertices",
+        "resource_id": 112,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 356160,
+        "max_queried_bytes": 393216,
+        "name": "cage_indices",
+        "resource_id": 113,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 272,
+        "max_queried_bytes": 65536,
+        "name": "parts",
+        "resource_id": 114,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance0",
+        "resource_id": 115,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args0",
+        "resource_id": 116,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance1",
+        "resource_id": 117,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "args1",
+        "resource_id": 118,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image0",
+        "resource_id": 119,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image1",
+        "resource_id": 120,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image2",
+        "resource_id": 121,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image3",
+        "resource_id": 122,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "color",
+        "resource_id": 123,
+        "usage": "rtv_srv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_D32_FLOAT",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "depth",
+        "resource_id": 124,
+        "usage": "dsv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_a",
+        "resource_id": 125,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 64,
+        "kind": "texture2d",
+        "logical_bytes": 32768,
+        "max_queried_bytes": 131072,
+        "name": "spatial_b",
+        "resource_id": 126,
+        "usage": "uav_srv",
+        "width": 128
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 144,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 127,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 384,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 128,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 240,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 129,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 216,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 130,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 792,
+        "max_queried_bytes": 65536,
+        "name": "position1",
+        "resource_id": 131,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3096,
+        "max_queried_bytes": 65536,
+        "name": "position2",
+        "resource_id": 132,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 12312,
+        "max_queried_bytes": 65536,
+        "name": "position3",
+        "resource_id": 133,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 37888,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 134,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 24576,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 135,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 272,
+        "max_queried_bytes": 65536,
+        "name": "parts",
+        "resource_id": 136,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 5760,
+        "max_queried_bytes": 65536,
+        "name": "instance_bank0",
+        "resource_id": 137,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance_bank1",
+        "resource_id": 138,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args0",
+        "resource_id": 139,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args1",
+        "resource_id": 140,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args2",
+        "resource_id": 141,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image0",
+        "resource_id": 142,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image1",
+        "resource_id": 143,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image2",
+        "resource_id": 144,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "color",
+        "resource_id": 145,
+        "usage": "rtv_srv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_D32_FLOAT",
+        "height": 1080,
+        "kind": "texture2d",
+        "logical_bytes": 8294400,
+        "max_queried_bytes": 8912896,
+        "name": "depth",
+        "resource_id": 146,
+        "usage": "dsv",
+        "width": 1920
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 256,
+        "kind": "texture2d",
+        "logical_bytes": 262144,
+        "max_queried_bytes": 327680,
+        "name": "spatial_a",
+        "resource_id": 147,
+        "usage": "uav_srv",
+        "width": 256
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 256,
+        "kind": "texture2d",
+        "logical_bytes": 262144,
+        "max_queried_bytes": 327680,
+        "name": "spatial_b",
+        "resource_id": 148,
+        "usage": "uav_srv",
+        "width": 256
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 5756,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 28,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 27372,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 29,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 4520,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 30,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 4556,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 31,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 1024,
+        "kind": "texture2d",
+        "logical_bytes": 4194304,
+        "max_queried_bytes": 4259840,
+        "name": "color",
+        "resource_id": 149,
+        "usage": "rtv_srv",
+        "width": 1024
+      },
+      {
+        "format": "DXGI_FORMAT_D32_FLOAT",
+        "height": 1024,
+        "kind": "texture2d",
+        "logical_bytes": 4194304,
+        "max_queried_bytes": 4259840,
+        "name": "depth",
+        "resource_id": 150,
+        "usage": "dsv",
+        "width": 1024
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 256,
+        "kind": "texture2d",
+        "logical_bytes": 262144,
+        "max_queried_bytes": 327680,
+        "name": "spatial_a",
+        "resource_id": 151,
+        "usage": "uav_srv",
+        "width": 256
+      },
+      {
+        "format": "DXGI_FORMAT_R8G8B8A8_UNORM",
+        "height": 256,
+        "kind": "texture2d",
+        "logical_bytes": 262144,
+        "max_queried_bytes": 327680,
+        "name": "spatial_b",
+        "resource_id": 152,
+        "usage": "uav_srv",
+        "width": 256
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 1040,
+        "max_queried_bytes": 65536,
+        "name": "parts",
+        "resource_id": 153,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 118720,
+        "max_queried_bytes": 131072,
+        "name": "cage_vertices",
+        "resource_id": 154,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 89040,
+        "max_queried_bytes": 131072,
+        "name": "cage_indices",
+        "resource_id": 155,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 21568,
+        "max_queried_bytes": 65536,
+        "name": "cage_vertices",
+        "resource_id": 156,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 16128,
+        "max_queried_bytes": 65536,
+        "name": "cage_indices",
+        "resource_id": 157,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 144,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 158,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 384,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 159,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 240,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 160,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 216,
+        "max_queried_bytes": 65536,
+        "name": "position0",
+        "resource_id": 161,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 792,
+        "max_queried_bytes": 65536,
+        "name": "position1",
+        "resource_id": 162,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 3096,
+        "max_queried_bytes": 65536,
+        "name": "position2",
+        "resource_id": 163,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32G32B32A32_FLOAT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 10752,
+        "max_queried_bytes": 65536,
+        "name": "vertices",
+        "resource_id": 164,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 6144,
+        "max_queried_bytes": 65536,
+        "name": "indices",
+        "resource_id": 165,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 240,
+        "max_queried_bytes": 65536,
+        "name": "instance_bank0",
+        "resource_id": 166,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 5760,
+        "max_queried_bytes": 65536,
+        "name": "instance_bank1",
+        "resource_id": 167,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 80,
+        "max_queried_bytes": 65536,
+        "name": "instance_bank2",
+        "resource_id": 168,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args0",
+        "resource_id": 169,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args1",
+        "resource_id": 170,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args2",
+        "resource_id": 171,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args3",
+        "resource_id": 172,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args4",
+        "resource_id": 173,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args5",
+        "resource_id": 174,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args6",
+        "resource_id": 175,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args7",
+        "resource_id": 176,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 20,
+        "max_queried_bytes": 65536,
+        "name": "draw_args8",
+        "resource_id": 177,
+        "usage": "uav",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image0",
+        "resource_id": 178,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image1",
+        "resource_id": 179,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image2",
+        "resource_id": 180,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image3",
+        "resource_id": 181,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image4",
+        "resource_id": 182,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image5",
+        "resource_id": 183,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 349524,
+        "max_queried_bytes": 393216,
+        "name": "image6",
+        "resource_id": 184,
+        "usage": "uav_srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 15240,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 33,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 13604,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 34,
+        "usage": "srv",
+        "width": 0
+      },
+      {
+        "format": "DXGI_FORMAT_R32_UINT",
+        "height": 0,
+        "kind": "buffer",
+        "logical_bytes": 5324,
+        "max_queried_bytes": 65536,
+        "name": "input",
+        "resource_id": 35,
+        "usage": "srv",
+        "width": 0
+      }
+    ],
+    "scope": "Source-derived accounting envelope for the current declared resources, two stock upload rings, a single headless raw readback, and the player initialization reserve. Future WARP native allocation queries are required to fit it. No new D3D query/device run.",
+    "shipping_head": "71c245129bf387d887a2b897332b2904834c36e6",
+    "status": "PASS",
+    "textures": [
+      {
+        "count": 8,
+        "extent": [
+          128,
+          64
+        ]
+      },
+      {
+        "count": 4,
+        "extent": [
+          256,
+          256
+        ]
+      },
+      {
+        "count": 2,
+        "extent": [
+          1024,
+          1024
+        ]
+      },
+      {
+        "count": 12,
+        "extent": [
+          1920,
+          1080
+        ]
+      }
+    ],
+    "upload_ring_bytes": 1048576
+  },
+  "producer_source_paths": [
+    "samples/candytron",
+    "src/studio",
+    "src/player",
+    "cmake",
+    "shaders/nw06",
+    "tools",
+    "schemas",
+    "CMakeLists.txt",
+    "CMakePresets.json",
+    "shaders/compute_fixture.hlsl",
+    "shaders/display_fixture.hlsl",
+    "tests/nw06_raster_package_contract.cpp",
+    ".github/workflows/pr-focused-tests.yml"
+  ],
+  "schema": "candy-rotate-native-v1",
+  "source_inventory": {
+    "count": 584,
+    "sha256": "a917df79dede31a83e9df4a7c22d8f2a98b85cc64bc396297daf4ddacac319a9"
+  },
+  "source_sample": {
+    "samples/candytron/.gitattributes": "3770035e5b02f08ace9a2044c2191a1242e638bb6d33ce5593f03b1748d67064",
+    "samples/candytron/README.md": "f8eae6ab09e221aabaf2325aa57fa837a560c5356f4dce3bd3d4b113c42839c0",
+    "samples/candytron/SOURCE-MAP.md": "a18cd1dd7aa551203d621a967940f2f3da838e9886abc28f46f60f5ae810c624",
+    "samples/candytron/blau_raum_fx0.nwgraph": "ca8c4327126e282b54ff8ffcf2352ecc79b55b57e83e5f2f89b4e5c3de5d530d",
+    "samples/candytron/blau_raum_fx8.nwgraph": "231d29cb8b7e8a0ef4834a1d92c03bc4d6d0d1e000e860e83c2373d0999b5212",
+    "samples/candytron/blau_raum_fx8_2.nwgraph": "b24e72bb531f25a308d94d71677a2166d89290f27e07561ea0f1278d03c39154",
+    "samples/candytron/blau_raum_fx9.nwgraph": "a09da258e1203589642ba570be4b997a673d12705933a0b8e92b61bee78acf89",
+    "samples/candytron/blau_raum_fxs.nwgraph": "4e6f01041b4279b4f2b9e3b43830b79c1d2e47281ad4981f9623785ff4838692",
+    "samples/candytron/build.ps1": "f8b8429647443820a6568401a0efc647568a674f832931050ef38d38b3e58e42",
+    "samples/candytron/bunt.nwgraph": "e34fd960603753e070ab716ea3385ce8857b45365f564dcc513aac4853f44e68",
+    "samples/candytron/candytron.nwgraph": "2b7b464d6519841af1477bdc0ad080bfae653408a3971dd35a5bc5bcb4b01c8b",
+    "samples/candytron/delivery.json": "23f43d16f9fcecd2cb012bc376cf3defb75c56aea37fec741bfc1b5929485622",
+    "samples/candytron/neutral-clock.song.json": "dd6bced1dd7c571deee603aef4775005dc35af9a553faf078dbc06acf2e62746",
+    "samples/candytron/rotate_josie_fx.nwgraph": "f2d40d26518b768e977acff4d076fe48cea6625c44438861b692cd74bc06eef8",
+    "samples/candytron/start.nwgraph": "200b97b490de98d35a3780107dc58b5bc16ee5892bdc29c1ea3fa8e24494c331",
+    "samples/candytron/start003.nwgraph": "d7beaeafe0491a44d2dcba6e849d2d3f8eb56be6eeff295a1d0d2192f9702dbc",
+    "samples/candytron/start004.nwgraph": "7e8cd5e81913b59c34b58957448530993e468130b98f4bf60c4198e443302b8b",
+    "samples/candytron/start01.nwgraph": "a385cc93de1b72758ab0c24d02eb7aeaf6dbdb32f36f8ad52aaa484503c0f37d",
+    "samples/candytron/start02.nwgraph": "dec22e042d66738bdcf37e64931238ca58bd2564c4d6201a0361deb00fe6c2b1",
+    "samples/candytron/test_candytron_start004_controls.py": "bcdb0f744222797e7eae79c3aee1e01a2fccd39d37ddcd3a50a3fec3ee5913ce",
+    "samples/candytron/verify_start004_clock.py": "cd96c24cfe9fd2326a713844324582607f28343f9cb3759cbeb16333126ff1b4",
+    "samples/candytron/walk_scene_fx1.nwgraph": "3803a5a02813cda1b6a0912a4902149cd232ed3298ae66eb57ae5412fd90afa2",
+    "samples/candytron/walk_scene_fx2.nwgraph": "5e99ec0685bdb8741a74915f63565ab654ad6ebb681493d13d848e22642ef1a0"
+  }
+}
