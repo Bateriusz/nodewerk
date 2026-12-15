@@ -778,7 +778,7 @@ jobs:
     - name: Build four FHD candidate films with one shared Release build
       if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local' && inputs.candidate_pr != '0'
       shell: pwsh
-      timeout-minutes: 20
+      timeout-minutes: 49
       run: python tools/ci/film_local_delivery.py candidate-films
     - name: Assemble and smoke the sealed local film packet
       id: film-local-build
