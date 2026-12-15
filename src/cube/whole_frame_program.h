@@ -16,12 +16,12 @@ namespace cube {
 // DecodePackage already proves the typed command schedule, workspaces and
 // shader contracts. Bind its cue clocks and compositor to the linked metadata.
 template<bool GenericFilm, class Cue>
-bool VerifyFrameProgram(const nw::package::Package& package, std::span<const Cue> cues,
-                        std::uint32_t scoreEnd, std::uint32_t presentationEnd,
-                        std::uint32_t titleAtlasResource, std::uint32_t filmOutput) {
+bool VerifyFrameProgram(const nw::package::Package& package, std::span<const Cue> expectedCues,
+                        std::uint32_t expectedScoreEnd, std::uint32_t expectedPresentationEnd,
+                        std::uint32_t expectedTitleAtlasResource, std::uint32_t expectedFilmOutput) {
     using Operand = nw::package::OperandType;
     namespace glarewire = nw::package::glarewire;
-    if (!ValidTimeline(cues, scoreEnd, presentationEnd, GenericFilm)) return false;
+    if (!ValidTimeline(expectedCues, expectedScoreEnd, expectedPresentationEnd, GenericFilm)) return false;
 
     std::optional<glarewire::Clock> glare;
     std::array<std::uint32_t, glarewire::kStages.size()> glareRoles{};
@@ -43,8 +43,8 @@ bool VerifyFrameProgram(const nw::package::Package& package, std::span<const Cue
         }
     }
 
-    const auto sceneCount = cues.size();
-    const auto segmentCount = sceneCount + (presentationEnd > scoreEnd ? 1u : 0u);
+    const auto sceneCount = expectedCues.size();
+    const auto segmentCount = sceneCount + (expectedPresentationEnd > expectedScoreEnd ? 1u : 0u);
     std::size_t count = 0, glareStage = 0;
     bool global = false, bound = false, presented = false;
     bool glareActive = false, glareBound = false;
@@ -55,9 +55,9 @@ bool VerifyFrameProgram(const nw::package::Package& package, std::span<const Cue
             if ((count != 0 && !presented) || count >= segmentCount || args.size() != 3 ||
                 args[0].type != Operand::U32 || args[1].type != Operand::U32 ||
                 args[2].type != Operand::U32) return false;
-            const std::uint32_t begin = count == sceneCount ? scoreEnd : cues[count].begin;
-            const std::uint32_t end = count == sceneCount ? presentationEnd : cues[count].end;
-            const std::uint32_t local = count == sceneCount ? 0u : cues[count].local_begin;
+            const std::uint32_t begin = count == sceneCount ? expectedScoreEnd : expectedCues[count].begin;
+            const std::uint32_t end = count == sceneCount ? expectedPresentationEnd : expectedCues[count].end;
+            const std::uint32_t local = count == sceneCount ? 0u : expectedCues[count].local_begin;
             if (args[0].u32 != begin || args[1].u32 != end || args[2].u32 != local) return false;
             if constexpr (GenericFilm) {
                 glareActive = glare && count < sceneCount && glare->Intersects(begin, end);
@@ -74,7 +74,7 @@ bool VerifyFrameProgram(const nw::package::Package& package, std::span<const Cue
             global = true;
         } else if (global && instruction.opcode == "frame.set_descriptor_table") {
             if (args.size() == 3 && args[0].type == Operand::U32 && args[0].u32 == 2u) {
-                bound = args[2].type == Operand::ResourceRef && args[2].u32 == titleAtlasResource;
+                bound = args[2].type == Operand::ResourceRef && args[2].u32 == expectedTitleAtlasResource;
                 if constexpr (GenericFilm) {
                     glareBound = args[1].type == Operand::String && args[1].string_value == "cbv_srv_uav" &&
                                  args[2].type == Operand::ResourceRef && args[2].u32 == glarewire::kResource;
@@ -98,7 +98,7 @@ bool VerifyFrameProgram(const nw::package::Package& package, std::span<const Cue
             sharedOverlay = overlay;
         } else if (instruction.opcode == "frame.present") {
             if (!global || !overlay || args.size() != 1 ||
-                args[0].type != Operand::ResourceRef || args[0].u32 != filmOutput)
+                args[0].type != Operand::ResourceRef || args[0].u32 != expectedFilmOutput)
                 return false;
             presented = true;
         }
