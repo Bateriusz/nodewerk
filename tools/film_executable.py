@@ -203,11 +203,13 @@ def _publish(files):
 
 
 def link(graph, output, asset_directory, *, build_directory, export_options, report_path,
-         dxr_comparison=False, owned_build_bounds=None, _prepared_assets=None):
+         dxr_comparison=False, owned_build_bounds=None, _prepared_assets=None, _candidate_prepared_request=None):
     """Build against a private stage; a failed compile/link/check never replaces the EXE."""
     _check_windows()
     if export_options.get("allow_unpinned_dxc") or export_options.get("allow_test_payloads"):
         raise nw05_export.ExportError("standalone whole-film export requires release DXIL")
+    if _candidate_prepared_request is not None and (_prepared_assets is None or dxr_comparison or report_path is not None):
+        raise nw05_export.ExportError("invalid internal candidate prepared linkage")
     output, assets = Path(output).absolute(), Path(asset_directory).absolute()
     if any(c in assets.as_posix() for c in '"\r\n') or output.is_symlink() or assets.is_symlink():
         raise nw05_export.ExportError("unsupported or linked whole-film output location")
@@ -253,10 +255,18 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
             # Only the internal, source/attempt-bound production scheduler may
             # supply a sealed package from an earlier owned preparation process.
             # Ordinary CLI exports never accept arbitrary prepared assets.
-            if (os.environ.get("GITHUB_ACTIONS") != "true" or
-                    os.environ.get("GITHUB_EVENT_NAME") != "push" or
-                    os.environ.get("GITHUB_REF") != "refs/heads/main" or dxr_comparison):
-                raise nw05_export.ExportError("prepared whole-film assets require the hosted production route")
+            if _candidate_prepared_request is None:
+                if (os.environ.get("GITHUB_ACTIONS") != "true" or
+                        os.environ.get("GITHUB_EVENT_NAME") != "push" or
+                        os.environ.get("GITHUB_REF") != "refs/heads/main" or dxr_comparison):
+                    raise nw05_export.ExportError("prepared whole-film assets require the hosted production route")
+            else:
+                from ci.film_local_delivery import admit_candidate_prepared
+                def check_candidate():
+                    return admit_candidate_prepared(Path(_candidate_prepared_request), graph=graph_path,
+                        prepared=Path(_prepared_assets), output=output, assets=assets,
+                        build=reuse, options=export_options)
+                candidate_preparation = check_candidate()
             prepared = Path(_prepared_assets).resolve(strict=True)
             if not prepared.is_dir() or Path(_prepared_assets).is_symlink():
                 raise nw05_export.ExportError("invalid prepared whole-film directory")
@@ -341,5 +351,7 @@ def link(graph, output, asset_directory, *, build_directory, export_options, rep
             staged_report = external_stage / "report.json"
             staged_report.write_bytes(encoded)
             files.append((staged_report,extra))
+        if _candidate_prepared_request is not None and check_candidate() != candidate_preparation:
+            raise nw05_export.ExportError("candidate preparation changed during native link")
         _publish(files)
     return manifest

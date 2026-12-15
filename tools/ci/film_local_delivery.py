@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Lock
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,6 +35,16 @@ ATTACHMENTS = ("receipt.json", "FHD/film.nwp", "FHD/nodewerk-player.exe", "FHD/c
 PRODUCTION_PLAN = "production-plan.json"
 NATIVE_RETIRE_SECONDS = 20
 PROBE_STREAM_BYTES = 64 * 1024
+PREPARE_SECONDS = 900
+LINK_SECONDS = 180
+PREPARED_ROLE = "film-local-prepared.v1"
+# Generic whole-film linkage emits exactly these five members. These are
+# transfer/admission ceilings, not new authored-film or compiler budgets.
+PREPARED_LIMITS = {"film.nwp": 64 << 20, "film_assets.h": 4 << 20,
+                   "film_assets.rc": 64 << 10, "composition.json": 4 << 20,
+                   "film_profile_stats.json": 4 << 20}
+SOURCE_MEMBER_LIMIT = 64 << 20
+SOURCE_MEMBER_COUNT = 1024
 
 
 def phase(name):
@@ -289,55 +300,260 @@ def worker_deadline(deadline):
     return remaining(deadline)
 
 
-def export_candidate_worker(request):
-    from release_sample_delivery import toolchain
-    import nodewerkc
-    import nw03_compiler as compiler
+def bounded_members(root, limits, *, git_blobs=False):
+    """Closed regular-file namespace and streaming hashes, before any copy/use."""
+    root = production.ordinary_root(root)
+    directories = {p.as_posix() for name in limits for p in Path(name).parents if p != Path(".")}
+    seen = set()
+    for path in root.rglob("*"):
+        name = path.relative_to(root).as_posix()
+        need(name not in seen and not path.is_symlink()
+             and not getattr(path, "is_junction", lambda: False)(), "linked or aliased prepared input")
+        seen.add(name)
+        need(name in directories if path.is_dir() else name in limits, "unexpected prepared input: " + name)
+    need(seen == set(limits) | directories, "missing prepared inputs")
+    result = {}
+    for name, ceiling in limits.items():
+        path = production.members.member(root, name)
+        before = path.stat()
+        need(0 < before.st_size <= ceiling, "prepared input exceeds byte bound: " + name)
+        digest = hashlib.sha256()
+        blob = hashlib.sha1(b"blob " + str(before.st_size).encode() + b"\0") if git_blobs else None
+        size = 0
+        with path.open("rb") as stream:
+            while chunk := stream.read(1 << 20):
+                size += len(chunk)
+                need(size <= ceiling, "prepared input grew beyond byte bound: " + name)
+                digest.update(chunk)
+                if blob is not None:
+                    blob.update(chunk)
+        after = path.stat()
+        stable = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        need(size == before.st_size and stable(before) == stable(after), "prepared input changed while reading: " + name)
+        result[name] = {"bytes": size, "sha256": digest.hexdigest()}
+        if blob is not None:
+            result[name]["blob"] = blob.hexdigest()
+    return result
 
+
+def candidate_request(request):
     folder = production.ordinary_root(request.parent.absolute())
-    need(request.name == "request.json", "unexpected film-local worker request path")
+    need(request == folder / "request.json", "unexpected film-local worker request path")
     row = worker_record(folder, request.name)
-    need(set(row) == {"context", "candidate", "target", "helper_sha256", "deadline"}
-         and folder.name in local.SLUGS and row["target"] == "sample." + folder.name,
-         "invalid candidate export request")
+    need(set(row) == {"context", "candidate", "target", "profile", "helper_sha256", "slots",
+                     "deadline", "prepare_deadline"}
+         and folder.name in local.SLUGS and row["target"] == "sample." + folder.name
+         and exact(row["profile"], production.PROFILES[0])
+         and type(row["slots"]) is int and row["slots"] > 0
+         and type(row["prepare_deadline"]) in (int, float) and math.isfinite(row["prepare_deadline"])
+         and row["prepare_deadline"] <= row["deadline"], "invalid candidate preparation request")
     worker_deadline(row["deadline"])
     ctx, candidate = row["context"], row["candidate"]
     require_candidate_worker(ctx, candidate)
     info = read(INPUT / "inputs.json")
-    need(exact(info["context"], ctx) and exact(info["binding"]["production"], candidate),
-         "candidate input changed before owned export")
-    slug = folder.name
-    target, = candidate_targets(ctx, (slug,))
-    source_helper = production.members.member(folder.parent / "nw02-predecessor", "nw_graph_cli.exe")
-    need(os.environ.get("NW_CI_SHARED_DIGEST_HELPER") == str(source_helper)
-         and os.environ.get("NW_CI_SHARED_DIGEST_SHA256") == row["helper_sha256"] == sha(source_helper)
-         and os.environ.get("NW_CI_SHARED_DIGEST_SOURCE") == ctx["source"], "foreign shared export helper")
-    private = folder / "nw_graph_cli.exe"
-    shutil.copy2(source_helper, private)
-    out = INPUT / "production" / slug
+    need(exact(info["context"], ctx) and exact(info["binding"]["production"], candidate)
+         and set(info) == {"context", "binding", "seconds"}, "candidate input changed before owned preparation")
+    target, = candidate_targets(ctx, (folder.name,))
+    need(target["id"] == row["target"] and target["slug"] == folder.name, "wrong registered preparation target")
+    shared_helper = production.members.member(folder.parent / "nw02-predecessor", "nw_graph_cli.exe")
+    private = production.members.member(folder, "nw_graph_cli.exe")
+    need(sha(shared_helper) == sha(private) == row["helper_sha256"], "changed candidate preparation helper")
+    for name in ("tmp", "shader-cache"):
+        production.ordinary_root(folder / name)
+    return row, target, folder, INPUT / "production" / folder.name
+
+
+def candidate_worker_environment(folder, row):
+    need(os.environ.get("NW_CI_SHARED_DIGEST_HELPER") == str(folder.parent / "nw02-predecessor/nw_graph_cli.exe")
+         and os.environ.get("NW_CI_SHARED_DIGEST_SHA256") == row["helper_sha256"]
+         and os.environ.get("NW_CI_SHARED_DIGEST_SOURCE") == row["context"]["source"]
+         and all(os.environ.get(k) == str(row["slots"]) for k in
+                 (runner_budget.ENV, "CMAKE_BUILD_PARALLEL_LEVEL", "CTEST_PARALLEL_LEVEL"))
+         and all(os.environ.get(k) == str(folder / "tmp") for k in ("TMPDIR", "TMP", "TEMP")),
+         "foreign helper, mutable roots or candidate child quota")
+
+
+def candidate_export_options():
+    import nw05_export
+    name = shutil.which("dxc.exe")
+    need(name is not None, "pinned candidate DXC unavailable")
+    dxc = Path(name).resolve(strict=True)
+    production.members.member(dxc.parent, dxc.name)
+    return dict(settings=nw05_export.ExportSettings(requirements_digest=""),
+                dxc_executable=str(dxc), optimization="O2", composition_render_profile="1080p")
+
+
+def candidate_preparation(request):
+    """Recompute authority; neither a child result nor a caller flag admits assets."""
+    from dataclasses import asdict
+    from release_sample_delivery import toolchain
+
+    row, target, folder, out = candidate_request(request)
+    names = {entry["name"]: SOURCE_MEMBER_LIMIT for entry in target["inputs"].values()}
+    need(0 < len(names) == len(target["inputs"]) <= SOURCE_MEMBER_COUNT, "invalid candidate source member count")
+    sources = bounded_members(out / "source", names, git_blobs=True)
+    need(all(sources[e["name"]]["blob"] == e["blob"] for e in target["inputs"].values()),
+         "prepared source differs from registered Git blobs")
+    graph = production.film_source(target, out)
+    options = candidate_export_options()
+    files = bounded_members(folder / "prepared", PREPARED_LIMITS)
+    meta = worker_record(folder / "prepared", "composition.json")
+    need(meta.get("delivery_state") == "whole-film-package" and meta.get("package_file") == "film.nwp"
+         and meta.get("source") == graph.name and meta.get("target") == target["slug"]
+         and meta.get("render_profile") == row["profile"]["render_profile"]
+         and exact(meta.get("render_extent"), row["profile"]["extent"])
+         and exact(meta.get("package_bytes"), files["film.nwp"]["bytes"])
+         and meta.get("package_sha256") == files["film.nwp"]["sha256"]
+         and meta.get("score_sha256") == target["score_sha256"]
+         and exact(meta.get("score_end"), target["end"]) and exact(meta.get("presentation_end"), target["end"]),
+         "wrong prepared source, profile, package or score identity")
+    identity = dict(role=PREPARED_ROLE, request=row, request_sha256=sha(request), target=target,
+                    source_files=sources, graph_sha256=sources[graph.name]["sha256"],
+                    helper_source=row["context"]["source"], toolchain=toolchain(ROOT, row["context"]["source"]),
+                    export_options=dict(settings=asdict(options["settings"]), generic_assets=True,
+                        optimization=options["optimization"], render_profile=options["composition_render_profile"],
+                        dxc={"path": options["dxc_executable"], "sha256": sha(Path(options["dxc_executable"]))}),
+                    members=files)
+    worker_deadline(row["deadline"])
+    return identity, options
+
+
+def check_preparation_result(request):
+    record, options = candidate_preparation(request)
+    need(exact(worker_record(request.parent, "prepared-result.json"), record),
+         "foreign or incomplete preparation result")
+    return record, options
+
+
+def admit_candidate_prepared(request, *, graph, prepared, output, assets, build, options):
+    """Internal linker gate for the actual candidate PLAN, never a main-event alias."""
+    need(sys.platform == "win32" and os.environ.get("GITHUB_ACTIONS") == "true"
+         and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch",
+         "candidate prepared assets require the actual hosted candidate route")
+    folder = production.ordinary_root(request.parent.absolute())
+    need(request == folder / "link-request.json", "unexpected candidate link request path")
+    row = worker_record(folder, request.name)
+    need(set(row) == {"preparation", "receipt", "deadline"}, "invalid candidate link request")
+    worker_deadline(row["deadline"])
+    original = folder / "request.json"
+    record, expected_options = check_preparation_result(original)
+    candidate_worker_environment(folder, record["request"])
+    need(row["deadline"] <= record["request"]["deadline"] and row["preparation"] == sha(original)
+         and row["receipt"] == sha(production.members.member(folder, "prepared-receipt.json"))
+         and exact(worker_record(folder, "prepared-receipt.json"),
+                   dict(state="owned-preparation-retired", preparation=record)),
+         "unsealed, foreign or changed candidate preparation")
+    out = INPUT / "production" / folder.name
+    player = folder / "FHD/nodewerk-player.exe"
+    need(Path(graph) == production.film_source(record["target"], out)
+         and Path(prepared) == folder / "prepared" and Path(output) == player
+         and Path(assets) == player.with_suffix(".export") and Path(build) == folder.parent / "shared-film-build"
+         and options == expected_options, "foreign candidate link paths or ordinary export options")
+    return record
+
+
+def prepare_candidate_worker(request):
+    from release_sample_delivery import composition_source_contract
+    import nw03_compiler as compiler
+    import nw05_export
+
+    row, target, folder, out = candidate_request(request)
+    candidate_worker_environment(folder, row)
+    worker_deadline(row["prepare_deadline"])
     out.mkdir()
     production.stage_sources(ROOT, target, out)
-    dxc = Path(shutil.which("dxc.exe")).resolve(strict=True)
-    cfg = toolchain(ROOT, ctx["source"])
+    options = candidate_export_options()
+    observe, validate = composition_source_contract(out / "source", target)
+    # One ordinary read supplies both dependency observations and the complete
+    # registered contract. Its result cannot be replaced by the validation hook.
+    with compiler._verified_nw02_executable(folder / "nw_graph_cli.exe", folder,
+                                           expected_hash=row["helper_sha256"]):
+        document = compiler.load_graph(production.film_source(target, out))
+        nw05_export.export_film_composition(document, folder / "prepared", settings=options["settings"],
+            dxc_executable=options["dxc_executable"], optimization=options["optimization"],
+            render_profile=options["composition_render_profile"], generic_assets=True,
+            cache_dir=folder / "shader-cache", observe_source=observe, validate_read=validate)
+    record, _ = candidate_preparation(request)
+    worker_deadline(row["prepare_deadline"])
+    # Untrusted until the parent owner has confirmed the entire process tree's
+    # retirement; only that parent may create prepared-receipt.json.
+    production.write_new(folder, "prepared-result.json", production.encode(record))
 
-    def run_export(argv, *, cwd, check):
-        need(cwd == ROOT and check and argv[:3] == [sys.executable, str(ROOT / "tools/nodewerkc.py"), "export"],
-             "unexpected ordinary export command")
-        need(nodewerkc.main(argv[2:]) == 0, "ordinary FHD export failed")
 
-    # The canonical digest probes and real editable closure run inside the
-    # same Job as the stock exporter and against the same private helper.
-    with compiler._verified_nw02_executable(private, folder, expected_hash=row["helper_sha256"]):
-        rows, facts = production.build_film(ROOT, ctx, target, out, folder, dxc,
-            profiles_to_build=(production.PROFILES[0],), shared_build=folder.parent / "shared-film-build",
-            run_export=run_export)
+def link_candidate_worker(request):
+    import film_executable
+    from ci import release_inputs
+
+    folder = production.ordinary_root(request.parent.absolute())
+    row, target, _, out = candidate_request(folder / "request.json")
+    candidate_worker_environment(folder, row)
+    options = candidate_export_options()
+    player = folder / "FHD/nodewerk-player.exe"
+    build = folder.parent / "shared-film-build"
+    film_executable.link(production.film_source(target, out), player, player.with_suffix(".export"),
+                         build_directory=build, export_options=options, report_path=None,
+                         _prepared_assets=folder / "prepared", _candidate_prepared_request=request)
+    facts = release_inputs.configuration(build)
+    production.write_new(folder, "link-result.json", production.encode(
+        {"request": sha(request), "facts": facts, "player": sha(player)}))
+
+
+@contextmanager
+def candidate_link_lease(lock, owner, family, name):
+    """Keep the first-fault transition inside the lease, including receiving."""
+    acquired = False
+    start = phase(name + " lease wait")
+    try:
+        while not acquired:
+            need(family.first_fault is None, "candidate family closed before link lease")
+            left = owner.work_end - owner.clock()
+            need(left > 0, "candidate shared-tree lease deadline")
+            acquired = lock.acquire(timeout=min(left, 0.1))
+        need(family.first_fault is None, "candidate family closed while waiting for link lease")
+        need(owner.clock() < owner.work_end, "candidate shared-tree lease deadline")
+        stop(name + " lease wait", start, owner.work_end)
+        yield min(owner.work_end, owner.clock() + LINK_SECONDS)
+    except BaseException as exc:
+        family.fail(name, "link-receive" if acquired else "lease", str(exc))
+        raise
+    finally:
+        if acquired:
+            lock.release()
+
+
+def receive_candidate_link(request, prepared, target, end):
+    """Called under the lease, after successful retirement of the linker Job."""
+    from ci import release_inputs
+
+    folder = request.parent
+    actual, _ = check_preparation_result(folder / "request.json")
+    need(exact(actual, prepared) and exact(worker_record(folder, "prepared-receipt.json"),
+                dict(state="owned-preparation-retired", preparation=prepared)), "link changed sealed preparation")
+    facts = release_inputs.configuration(folder.parent / "shared-film-build")
+    row = prepared["request"]
+    ctx, candidate = row["context"], row["candidate"]
+    player = production.members.member(folder, "FHD/nodewerk-player.exe")
+    need(exact(worker_record(folder, "link-result.json"),
+               {"request": sha(request), "facts": facts, "player": sha(player)}), "foreign or incomplete owned link result")
     production.verify_build_facts(facts, ctx, ROOT)
-    record = dict(candidate_receipt(ctx, candidate, target, cfg), profiles=rows, build_facts=facts,
-                  files=production.inventory(out))
+    need(facts["tools"]["NW_DXC_EXECUTABLE"] == prepared["export_options"]["dxc"]["sha256"],
+         "prepared and linked DXC identities differ")
+    exported = player.with_suffix(".export")
+    files = bounded_members(exported, PREPARED_LIMITS)
+    need(all(files[name] == prepared["members"][name] for name in
+             ("film.nwp", "film_assets.h", "film_profile_stats.json")), "linked assets differ from sealed preparation")
+    original = worker_record(folder / "prepared", "composition.json")
+    need(exact(worker_record(exported, "composition.json"), dict(original, delivery_state="whole-film-executable",
+               executable_bytes=player.stat().st_size, executable_sha256=sha(player), native_assets_verified=True)),
+         "incomplete candidate native asset verification")
+    out = INPUT / "production" / folder.name
+    profile = production._retain_film_profile(out, production.PROFILES[0], player)
+    record = dict(candidate_receipt(ctx, candidate, target, prepared["toolchain"]),
+                  profiles={"FHD": profile}, build_facts=facts, files=production.inventory(out))
     production.write_new(out, production.RECEIPT, production.encode(record))
-    need(sha(source_helper) == row["helper_sha256"], "shared export helper changed")
-    worker_deadline(row["deadline"])
-    production.write_new(folder, "result.json", production.encode(dict(row, receipt=sha(out / production.RECEIPT))))
+    result = demo_row(out, folder.name, target)
+    worker_deadline(end)
+    return result
 
 
 def build_candidate_films(ctx, selection, scratch, deadline):
@@ -353,30 +569,67 @@ def build_candidate_films(ctx, selection, scratch, deadline):
     dest.mkdir()
     need(sys.platform == "win32", "candidate export requires hosted Windows")
     owner = native_owner(deadline)
-    family = owner.family()
     slots = runner_budget.hosted_build_slots()
-    env = runner_budget.child_environment(slots)
-    env["PYTHONUNBUFFERED"] = "1"
-    env.update(prepare_shared_digest_for_checkout(scratch, (120, NATIVE_RETIRE_SECONDS), ctx["source"], parent=owner))
-    helper_sha = env["NW_CI_SHARED_DIGEST_SHA256"]
-    demos = []
+    shared_env = prepare_shared_digest_for_checkout(scratch, (120, NATIVE_RETIRE_SECONDS), ctx["source"], parent=owner)
+    helper_sha = shared_env["NW_CI_SHARED_DIGEST_SHA256"]
+    helper = production.members.member(scratch / "nw02-predecessor", "nw_graph_cli.exe")
+    need(shared_env == {"NW_CI_SHARED_DIGEST_HELPER": str(helper), "NW_CI_SHARED_DIGEST_SHA256": sha(helper),
+                        "NW_CI_SHARED_DIGEST_SOURCE": ctx["source"]}, "foreign candidate helper predecessor")
+    lock, tasks = Lock(), []
     for slug, target in zip(local.SLUGS, candidate_targets(ctx), strict=True):
-        started = phase("candidate FHD " + slug)
         folder = scratch / slug
         folder.mkdir()
-        row = dict(context=ctx, candidate=candidate, target=target["id"], helper_sha256=helper_sha,
-                   deadline=owner.work_end)
-        request = folder / "request.json"
-        production.write_new(folder, request.name, production.encode(row))
-        owner.call(f"film-local/FHD/{slug}", family, worker_command("export-candidate", request),
-                   cwd=ROOT, env=env, phase="build")
-        out = production.ordinary_root(dest / slug)
-        receipt = sha(out / production.RECEIPT)
-        need(exact(worker_record(folder, "result.json"), dict(row, receipt=receipt)),
-             "foreign or incomplete owned export result")
-        demos.append(demo_row(out, slug, target))
-        stop("candidate FHD " + slug, started, owner.work_end)
-    info["binding"]["demos"] = demos
+        for name in ("tmp", "shader-cache"):
+            (folder / name).mkdir()
+        shutil.copyfile(helper, folder / helper.name)
+        name = f"film-local/FHD/{slug}"
+
+        def arm(count, family, *, folder=folder, target=target, name=name):
+            began = phase(name)
+            try:
+                prepare_end = min(owner.work_end, owner.clock() + PREPARE_SECONDS)
+                row = dict(context=ctx, candidate=candidate, target=target["id"], profile=production.PROFILES[0],
+                           helper_sha256=helper_sha, slots=count, deadline=owner.work_end, prepare_deadline=prepare_end)
+                request = folder / "request.json"
+                production.write_new(folder, request.name, production.encode(row))
+                env = runner_budget.child_environment(count)
+                env.update(shared_env, PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1",
+                           TMP=str(folder / "tmp"), TEMP=str(folder / "tmp"), TMPDIR=str(folder / "tmp"))
+                owner.call(name + "/prepare", family, worker_command("prepare-candidate", request),
+                           cwd=ROOT, env=env, phase="build", timeout=remaining(prepare_end))
+                # The child has exited and its process tree has retired. Reject
+                # all other results before the parent seals this preparation.
+                prepared, _ = check_preparation_result(request)
+                need(exact(prepared["request"], row) and exact(prepared["target"], target),
+                     "changed candidate preparation request or target")
+                worker_deadline(prepare_end)
+                production.write_new(folder, "prepared-receipt.json", production.encode(
+                    dict(state="owned-preparation-retired", preparation=prepared)))
+                print(f"RECEIVED CI {name}/prepare slots={count} remaining={remaining(owner.work_end):.3f}s", flush=True)
+                with candidate_link_lease(lock, owner, family, name) as link_end:
+                    link_started = phase(name + " link and receipt")
+                    request = folder / "link-request.json"
+                    production.write_new(folder, request.name, production.encode(dict(
+                        preparation=sha(folder / "request.json"), receipt=sha(folder / "prepared-receipt.json"),
+                        deadline=link_end)))
+                    owner.call(name + "/link", family, worker_command("link-candidate", request),
+                               cwd=ROOT, env=env, phase="build", timeout=remaining(link_end))
+                    result = receive_candidate_link(request, prepared, target, link_end)
+                    # Completion and receipt construction still belong to the
+                    # sole tree lease; even exit0 is not a release by itself.
+                    stop(name + " link and receipt", link_started, link_end)
+                    stop(name, began, owner.work_end)
+                    return result
+            except BaseException as exc:
+                family.fail(name, "prepare-or-receive", str(exc))
+                raise
+
+        tasks.append((name, "candidate-four-films", arm))
+    # One required family, at most four balanced owners, canonical result order.
+    # Each first-ready arm can link while peers continue their private prepare.
+    results = runner_budget.run_independent_owned(tasks, owner=owner, max_workers=4, total=slots).require_success()
+    need(len(results) == len(local.SLUGS) and sha(helper) == helper_sha, "incomplete candidate preparation join")
+    info["binding"]["demos"] = results
     info["files"] = local.files(dest, local.INDEX, owner.work_end)
     save(INPUT / "inputs.json", info)
 
@@ -933,13 +1186,14 @@ def dispatch(mode):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("inputs", "candidate-films", "build", "receive", "export-candidate", "verify-candidate"))
+    parser.add_argument("mode", choices=("inputs", "candidate-films", "build", "receive", "prepare-candidate", "link-candidate", "verify-candidate"))
     parser.add_argument("--request", type=Path)
     args = parser.parse_args()
     mode = args.mode
     try:
-        workers = {"export-candidate": export_candidate_worker, "verify-candidate": verify_candidate_worker}
-        need((mode in workers) == (args.request is not None), "worker request is only valid for a verifier or export child")
+        workers = {"prepare-candidate": prepare_candidate_worker, "link-candidate": link_candidate_worker,
+                   "verify-candidate": verify_candidate_worker}
+        need((mode in workers) == (args.request is not None), "worker request is only valid for a verifier or film stage child")
         if mode in workers:
             need(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN")), "worker received API credentials")
             workers[mode](args.request)

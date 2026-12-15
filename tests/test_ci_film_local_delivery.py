@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 import json
 import sys
-from threading import Event
+from threading import Event, Lock
 import time
 from types import SimpleNamespace
 import zipfile
@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/"tools"),str(ROOT/"tools/ci")]
-import film_local_delivery as delivery
+from ci import film_local_delivery as delivery
 import film_local_receive as verify
 import film_local as local
 from test_film_local_device import ROW, PEER, inventory
@@ -280,132 +280,561 @@ def test_owned_film_local_deadline_and_retirement_scratch(tmp_path, monkeypatch)
     assert not released.exists()
 
 
-def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, monkeypatch):
+def _candidate_control(tmp_path, monkeypatch, *, slots=3):
+    """Tiny synthetic transfer members; no production graph/compiler/native work."""
     import independent_builds
+    import product_plan as pp
+    import release_sample_delivery
+    from ci import release_inputs
 
-    candidate_input = tmp_path / "inputs"
-    candidate_input.mkdir()
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    ctx = dict(CTX, plan_id="a" * 64)
+    tmp_path.mkdir(exist_ok=True)
+    inputs, scratch = tmp_path / "inputs", tmp_path / "scratch"
+    inputs.mkdir(); scratch.mkdir()
     selection = {"pr": "228", "source_ref": "refs/heads/topic"}
     candidate = dict(selection, role=delivery.service.LOCAL_PR_ROLE, base="b" * 40)
+    plan = dict(revision=CTX["source"], tree=CTX["tree"], id="a" * 64,
+                delivery="film-local", film_local=selection)
+    for key, value in dict(GITHUB_REPOSITORY=delivery.REPOSITORY, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1",
+                           GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF=selection["source_ref"],
+                           GITHUB_SHA=CTX["source"], PLAN=json.dumps(plan)).items():
+        monkeypatch.setenv(key, value)
+    ctx = delivery.context(plan)
     original = {"context": ctx, "binding": {"production": candidate}, "seconds": 1}
-    delivery.save(candidate_input / "inputs.json", original)
-    monkeypatch.setattr(delivery, "INPUT", candidate_input)
-    monkeypatch.setattr(delivery.sys, "platform", "win32")
-    monkeypatch.setattr(delivery, "require_candidate_worker", lambda *_: None)
-    monkeypatch.setattr(delivery.runner_budget, "hosted_build_slots", lambda: 3)
-    targets = [{"id": "sample." + slug, "kind": "sample", "slug": slug} for slug in local.SLUGS]
-    monkeypatch.setattr(delivery, "candidate_targets", lambda _: targets)
-    monkeypatch.setattr(delivery, "demo_row", lambda out, slug, target: {"slug": slug})
-    helper_sha = "b" * 64
-    predecessor = []
-    calls = []
-    end = time.monotonic() + 120
+    delivery.save(inputs / "inputs.json", original)
+    blobs, targets = {}, []
+    for slug in local.SLUGS:
+        raw = ("small editable source for " + slug).encode()
+        oid = delivery.production.blob(raw)
+        blobs[oid] = raw
+        targets.append(dict(id="sample." + slug, slug=slug, kind="sample", shipping_role=delivery.production.FILM_ROLE,
+            variant_roles=["common"], end=12000, score_sha256=delivery.shared.digest(b"neutral compiled score"),
+            inputs={"fixture/" + slug + ".nwgraph": {"name": slug + ".nwgraph", "role": "graph", "blob": oid}}))
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"bounded unexecuted tool identity")
+    cfg = {"fixture": "pinned setup identity"}
+    facts = {"tools": {"NW_DXC_EXECUTABLE": delivery.sha(dxc)}, "effective": {"fixture": "release"}}
+    predecessor, authenticated = [], []
 
-    def prepare(root, bounds, source, *, parent):
+    def check_plan(actual):
+        # The existing product_plan tests own independent runner-event/Git
+        # reconstruction. Here it is a bounded fixture authority, never a flag.
+        assert actual == plan
+        authenticated.append(actual["id"])
+
+    def git(root, *args):
+        assert root == ROOT
+        if args[:2] == ("merge-base", "--is-ancestor"):
+            delivery.need(args == ("merge-base", "--is-ancestor", candidate["base"], ctx["source"]),
+                          "foreign candidate ancestor")
+            return b""
+        assert args[:2] == ("cat-file", "blob")
+        return blobs[args[2]]
+
+    def helper(root, bounds, source, *, parent):
         assert root == scratch and bounds == (120, 20) and source == ctx["source"]
-        assert parent.work_end == end - 20 and parent.hard_end == end
         predecessor.append(source)
-        return {"NW_CI_SHARED_DIGEST_HELPER": str(root / "nw02-predecessor/nw_graph_cli.exe"),
-                "NW_CI_SHARED_DIGEST_SHA256": helper_sha, "NW_CI_SHARED_DIGEST_SOURCE": source}
+        folder = scratch / "nw02-predecessor"
+        folder.mkdir()
+        path = folder / "nw_graph_cli.exe"
+        path.write_bytes(b"immutable unexecuted semantic helper")
+        return {"NW_CI_SHARED_DIGEST_HELPER": str(path), "NW_CI_SHARED_DIGEST_SHA256": delivery.sha(path),
+                "NW_CI_SHARED_DIGEST_SOURCE": source}
+
+    monkeypatch.setattr(delivery, "INPUT", inputs)
+    monkeypatch.setattr(delivery.sys, "platform", "win32")
+    monkeypatch.setattr(pp, "check", check_plan)
+    monkeypatch.setattr(delivery.production, "git", git)
+    monkeypatch.setattr(delivery, "candidate_targets", lambda ctx, slugs=local.SLUGS:
+                        [next(t for t in targets if t["slug"] == slug) for slug in slugs])
+    monkeypatch.setattr(delivery.shutil, "which", lambda _: str(dxc))
+    monkeypatch.setattr(release_sample_delivery, "toolchain", lambda *_: cfg)
+    monkeypatch.setattr(release_inputs, "configuration", lambda _: facts)
+    monkeypatch.setattr(delivery.production, "verify_build_facts", lambda value, *_: delivery.need(value == facts, "wrong facts"))
+    monkeypatch.setattr(delivery.production, "pe_imports", lambda _: ["kernel32.dll"])
+    monkeypatch.setattr(delivery, "demo_row", lambda out, slug, target: {"target": target["id"], "slug": slug})
+    monkeypatch.setattr(delivery.runner_budget, "hosted_build_slots", lambda: slots)
+    monkeypatch.setattr(independent_builds, "prepare_shared_digest_for_checkout", helper)
+    return SimpleNamespace(inputs=inputs, scratch=scratch, ctx=ctx, candidate=candidate, selection=selection,
+                           original=original, targets=targets, blobs=blobs, helper=helper, predecessor=predecessor,
+                           authenticated=authenticated, facts=facts, dxc=dxc)
+
+
+def _candidate_prepared(state, request):
+    folder = request.parent
+    row = delivery.read(request)
+    target = next(t for t in state.targets if t["id"] == row["target"])
+    out = state.inputs / "production" / folder.name
+    out.mkdir(parents=True)
+    delivery.production.stage_sources(ROOT, target, out)
+    prepared = folder / "prepared"
+    prepared.mkdir()
+    package = b"synthetic transfer bytes for " + folder.name.encode()
+    meta = dict(delivery_state="whole-film-package", package_file="film.nwp", source=folder.name + ".nwgraph",
+                target=folder.name, render_profile="1080p", render_extent=[1920, 1080],
+                package_bytes=len(package), package_sha256=delivery.shared.digest(package),
+                score_sha256=target["score_sha256"], score_end=12000, presentation_end=12000,
+                clip_count=1, title_count=0, executable_bytes=0)
+    for name, raw in {"film.nwp": package, "film_assets.h": b"neutral header", "film_assets.rc": b"neutral resource",
+                      "film_profile_stats.json": b"{}", "composition.json": delivery.production.encode(meta)}.items():
+        (prepared / name).write_bytes(raw)
+    record, _ = delivery.candidate_preparation(request)
+    delivery.save(folder / "prepared-result.json", record)
+    assert not (folder / "prepared-receipt.json").exists()
+    return record
+
+
+def _candidate_linked(state, request):
+    folder = request.parent
+    player = folder / "FHD/nodewerk-player.exe"
+    player.parent.mkdir()
+    player.write_bytes(b"synthetic unexecuted PE fixture " + folder.name.encode())
+    assets = player.with_suffix(".export")
+    delivery.shutil.copytree(folder / "prepared", assets)
+    meta = delivery.read(assets / "composition.json")
+    delivery.save(assets / "composition.json", dict(meta, delivery_state="whole-film-executable",
+                  executable_bytes=player.stat().st_size, executable_sha256=delivery.sha(player), native_assets_verified=True))
+    delivery.save(folder / "link-result.json", {"request": delivery.sha(request), "facts": state.facts,
+                                               "player": delivery.sha(player)})
+
+
+def _candidate_sealed(state, monkeypatch):
+    env = state.helper(state.scratch, (120, 20), state.ctx["source"], parent=None)
+    folder = state.scratch / local.SLUGS[0]
+    folder.mkdir()
+    for name in ("tmp", "shader-cache"):
+        (folder / name).mkdir()
+    delivery.shutil.copyfile(Path(env["NW_CI_SHARED_DIGEST_HELPER"]), folder / "nw_graph_cli.exe")
+    row = dict(context=state.ctx, candidate=state.candidate, target="sample." + folder.name,
+               profile=delivery.production.PROFILES[0], helper_sha256=env["NW_CI_SHARED_DIGEST_SHA256"], slots=1,
+               deadline=time.monotonic() + 60, prepare_deadline=time.monotonic() + 40)
+    request = folder / "request.json"
+    delivery.save(request, row)
+    record = _candidate_prepared(state, request)
+    delivery.save(folder / "prepared-receipt.json", dict(state="owned-preparation-retired", preparation=record))
+    link = folder / "link-request.json"
+    delivery.save(link, dict(preparation=delivery.sha(request), receipt=delivery.sha(folder / "prepared-receipt.json"),
+                             deadline=row["deadline"]))
+    for key, value in dict(env, NW_CI_CPU_SLOTS="1", CMAKE_BUILD_PARALLEL_LEVEL="1", CTEST_PARALLEL_LEVEL="1",
+                           TMP=str(folder / "tmp"), TEMP=str(folder / "tmp"), TMPDIR=str(folder / "tmp")).items():
+        monkeypatch.setenv(key, value)
+    return link, record
+
+
+def _candidate_gate_args(state, request):
+    folder = request.parent
+    player = folder / "FHD/nodewerk-player.exe"
+    return dict(graph=state.inputs / "production" / folder.name / "source" / (folder.name + ".nwgraph"),
+                prepared=folder / "prepared", output=player, assets=player.with_suffix(".export"),
+                build=state.scratch / "shared-film-build", options=delivery.candidate_export_options())
+
+
+def _retired():
+    return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+
+
+class _ObservedLease:
+    def __init__(self):
+        self.lock = Lock()
+        self.queued = Event()
+        self.on_release = lambda: None
+
+    def acquire(self, *, timeout):
+        if self.lock.locked():
+            self.queued.set()
+        return self.lock.acquire(timeout=timeout)
+
+    def release(self):
+        self.on_release()
+        self.lock.release()
+
+
+def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, monkeypatch):
+    state = _candidate_control(tmp_path, monkeypatch)
+    lease = _ObservedLease()
+    monkeypatch.setattr(delivery, "Lock", lambda: lease)
+    second_preparing, first_link, second_prepared = Event(), Event(), Event()
+    active, max_active, quotas, temp_roots, links, received = [], [], {}, set(), [], []
+    guard = Lock()
+    end = time.monotonic() + 120
+    original_receiver = delivery.receive_candidate_link
 
     def run(name, args, *, cwd, env, family, window):
-        slug = local.SLUGS[len(calls)]
-        assert name == f"film-local/FHD/{slug}" and cwd == ROOT
-        assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == "3"
-        assert window.work_end == end - 20 and window.effective_hard_end == end
-        assert env["NW_CI_SHARED_DIGEST_SHA256"] == helper_sha and env["NW_CI_SHARED_DIGEST_SOURCE"] == ctx["source"]
-        assert args[1:5] == ["-u", str(Path(delivery.__file__)), "export-candidate", "--request"]
-        request = Path(args[5])
-        row = delivery.read(request)
-        assert row["target"] == "sample." + slug and row["deadline"] == end - 20
-        calls.append(name)
-        if len(calls) == 2:
-            fault = family.fail(name, "descendants-after-exit", "live descendant after exit zero")
-            return delivery.runner_budget.bounded_build.Result("failed", 0, fault, (), False, True, b"")
-        folder = candidate_input / "production" / slug
-        folder.mkdir()
-        receipt = folder / delivery.production.RECEIPT
-        delivery.save(receipt, row)
-        delivery.save(request.parent / "result.json", dict(row, receipt=delivery.sha(receipt)))
-        return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+        assert cwd == ROOT and 0 < window.work_end - time.monotonic() <= 100
+        assert window.cleanup_reserve == 20 and window.effective_hard_end <= end
+        request = Path(args[-1]); slug = request.parent.name
+        assert args[1:3] == ["-u", str(Path(delivery.__file__))]
+        assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == env["CTEST_PARALLEL_LEVEL"] == "1"
+        assert env["TMP"] == env["TEMP"] == env["TMPDIR"] == str(request.parent / "tmp")
+        assert (request.parent / "shader-cache").is_dir()
+        assert delivery.sha(request.parent / "nw_graph_cli.exe") == env["NW_CI_SHARED_DIGEST_SHA256"]
+        with guard:
+            active.append(name); max_active.append(len(active)); quotas[name] = int(env["NW_CI_CPU_SLOTS"])
+            temp_roots.add(env["TMP"])
+            assert sum(quotas[n] for n in active) <= 3
+        try:
+            if name.endswith("/prepare"):
+                assert args[3] == "prepare-candidate"
+                if slug == local.SLUGS[0]:
+                    assert second_preparing.wait(2)
+                elif slug == local.SLUGS[1]:
+                    second_preparing.set()
+                    assert first_link.wait(2)  # No global preparation barrier.
+                else:
+                    assert first_link.wait(2)
+                _candidate_prepared(state, request)
+                if slug == local.SLUGS[1]:
+                    second_prepared.set()
+            else:
+                assert args[3] == "link-candidate" and lease.lock.locked()
+                assert all(not n.endswith("/link") for n in active if n != name)
+                if not links:
+                    assert slug == local.SLUGS[0] and second_preparing.is_set() and not second_prepared.is_set()
+                    first_link.set()
+                    assert second_prepared.wait(2)
+                else:
+                    assert len(received) == len(links)
+                links.append(slug)
+                _candidate_linked(state, request)
+            return _retired()
+        finally:
+            with guard:
+                active.remove(name)
 
-    monkeypatch.setattr(independent_builds, "prepare_shared_digest_for_checkout", prepare)
+    def receive(request, *args):
+        assert lease.lock.locked() and not any(n.endswith("/link") for n in active)
+        if not received:
+            assert lease.queued.wait(2)  # A contender exists during reception.
+        result = original_receiver(request, *args)
+        received.append(request.parent.name)
+        return result
+
     monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
-    with pytest.raises(delivery.runner_budget.BoundedCommandFailure, match="live descendant after exit zero"):
-        delivery.build_candidate_films(ctx, selection, scratch, end)
-    assert len(predecessor) == 1 and len(calls) == 2
-    assert delivery.read(candidate_input / "inputs.json") == original
-    assert not (candidate_input / "production" / local.SLUGS[2]).exists()
+    monkeypatch.setattr(delivery, "receive_candidate_link", receive)
+    delivery.build_candidate_films(state.ctx, state.selection, state.scratch, end)
+    actual = delivery.read(state.inputs / "inputs.json")
+    assert len(state.predecessor) == 1 and len(links) == len(received) == 4 and len(temp_roots) == 4
+    assert max(max_active) >= 2 and state.authenticated
+    assert [r["slug"] for r in actual["binding"]["demos"]] == list(local.SLUGS)
+    assert set(actual) == {"context", "binding", "seconds", "files"}
+    assert all((state.inputs / "production" / slug / "receipt.json").is_file() for slug in local.SLUGS)
 
+
+def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path, monkeypatch):
+    for mode in ("receiving", "post-link-mutation", "unretired-link"):
+        with monkeypatch.context() as patch:
+            state = _candidate_control(tmp_path / mode, patch, slots=2)
+            lease = _ObservedLease()
+            patch.setattr(delivery, "Lock", lambda: lease)
+            first_link, peer_prepared = Event(), Event()
+            calls, released, family_seen = [], [], []
+            receiver = delivery.receive_candidate_link
+
+            def receive(request, *args):
+                assert lease.queued.wait(2) and lease.lock.locked()
+                if mode == "receiving":
+                    raise ValueError("original post-link receiving failure")
+                return receiver(request, *args)
+
+            def run(name, args, *, cwd, env, family, window):
+                request = Path(args[-1]); slug = request.parent.name
+                family_seen.append(family)
+                if name.endswith("/prepare"):
+                    if slug != local.SLUGS[0]:
+                        assert first_link.wait(2)
+                    _candidate_prepared(state, request)
+                    if slug != local.SLUGS[0]:
+                        peer_prepared.set()
+                    return _retired()
+                calls.append(slug)
+                first_link.set()
+                assert peer_prepared.wait(2) and lease.queued.wait(2)
+                if mode == "unretired-link":
+                    fault = family.fail(name, "descendants-after-exit", "live descendant after exit zero")
+                    return delivery.runner_budget.bounded_build.Result("failed", 0, fault, (), False, True, b"")
+                _candidate_linked(state, request)
+                if mode == "post-link-mutation":
+                    (request.parent / "prepared/film_assets.h").write_bytes(b"changed after link child exit")
+                return _retired()
+
+            def releasing():
+                # This runs BEFORE the mutex unlocks, with a real queued peer.
+                assert lease.lock.locked() and lease.queued.is_set()
+                assert family_seen[0].first_fault is not None
+                released.append(family_seen[0].first_fault)
+
+            lease.on_release = releasing
+            patch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+            patch.setattr(delivery, "receive_candidate_link", receive)
+            with pytest.raises(RuntimeError, match="original post-link|preparation result|live descendant"):
+                delivery.build_candidate_films(state.ctx, state.selection, state.scratch, time.monotonic() + 120)
+            assert calls == [local.SLUGS[0]] and released and all(f is released[0] for f in released)
+            assert len({id(f) for f in family_seen}) == 1
+            assert delivery.read(state.inputs / "inputs.json") == state.original
+            assert not any((state.inputs / "production" / slug / "receipt.json").exists() for slug in local.SLUGS)
+
+
+def test_candidate_pool_prepare_failure_and_lease_deadline_never_publish(tmp_path, monkeypatch):
+    for mode in ("prepare-failure", "unretired-prepare", "lease-deadline"):
+        with monkeypatch.context() as patch:
+            state = _candidate_control(tmp_path / mode, patch, slots=1)
+            seen, owners = [], []
+            original_owner = delivery.native_owner
+            def owner(end):
+                value = original_owner(end)
+                owners.append(value)
+                return value
+            patch.setattr(delivery, "native_owner", owner)
+            if mode == "lease-deadline":
+                class Busy:
+                    def acquire(self, *, timeout):
+                        assert 0 < timeout <= .1
+                        owners[0].clock = lambda: owners[0].work_end + 1
+                        return False
+                    def release(self):
+                        pytest.fail("a lease that was never acquired cannot be released")
+                patch.setattr(delivery, "Lock", Busy)
+
+            def run(name, args, *, cwd, env, family, window):
+                seen.append(name)
+                assert name.endswith("/prepare")
+                request = Path(args[-1])
+                _candidate_prepared(state, request)
+                if mode != "lease-deadline":
+                    fault = family.fail(name, "prepare", mode)
+                    return delivery.runner_budget.bounded_build.Result("failed", 0 if mode == "unretired-prepare" else 2,
+                        fault, (), mode != "unretired-prepare", True, b"")
+                return _retired()
+
+            patch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+            with pytest.raises(RuntimeError, match="prepare-failure|unretired-prepare|lease deadline"):
+                delivery.build_candidate_films(state.ctx, state.selection, state.scratch, time.monotonic() + 120)
+            assert len(seen) == 1 and delivery.read(state.inputs / "inputs.json") == state.original
+            if mode != "lease-deadline":
+                assert not any(state.scratch.glob("*/prepared-receipt.json"))
 
 
 def test_owned_export_child_validates_actual_editable_film_before_export(tmp_path, monkeypatch):
-    import nodewerkc
+    from contextlib import contextmanager
     import nw03_compiler as compiler
-    from ci import release_inputs
+    import nw05_export
+    import nw20_whole_film as whole
 
-    if sys.platform != "linux":
-        return  # The hosted Windows selector and candidate exercise the native path.
-    source = delivery.production.git(ROOT, "rev-parse", "HEAD").decode().strip()
-    ctx = dict(CTX, source=source, plan_id="a" * 64)
-    candidate = {"role": delivery.service.LOCAL_PR_ROLE, "pr": "228", "source_ref": "refs/heads/topic", "base": source}
-    target, = delivery.candidate_targets(ctx, ("theta",))
-    helper = compiler._ensure_nw02_digest_binary()
-    assert helper is not None, "portable native digest helper required for actual closure test"
-    inputs = tmp_path / "inputs"
-    (inputs / "production").mkdir(parents=True)
-    delivery.save(inputs / "inputs.json", {"context": ctx, "binding": {"production": candidate}, "seconds": 1})
-    scratch = tmp_path / "scratch"
-    folder = scratch / "theta"
-    folder.mkdir(parents=True)
-    shared_helper = scratch / "nw02-predecessor/nw_graph_cli.exe"
-    shared_helper.parent.mkdir()
-    delivery.shutil.copy2(helper, shared_helper)
-    dxc = tmp_path / "dxc.exe"
-    dxc.touch()
-    digest = delivery.sha(shared_helper)
-    monkeypatch.setenv("NW_CI_SHARED_DIGEST_HELPER", str(shared_helper))
-    monkeypatch.setenv("NW_CI_SHARED_DIGEST_SHA256", digest)
-    monkeypatch.setenv("NW_CI_SHARED_DIGEST_SOURCE", source)
-    monkeypatch.setattr(delivery, "INPUT", inputs)
-    monkeypatch.setattr(delivery, "require_candidate_worker", lambda *_: None)
-    monkeypatch.setattr(delivery.shutil, "which", lambda _: str(dxc))
-    monkeypatch.setattr(delivery.production, "pe_imports", lambda _: ["kernel32.dll"])
-    monkeypatch.setattr(delivery.production, "verify_build_facts", lambda *_: None)
-    monkeypatch.setattr(release_inputs, "configuration", lambda _: {"fixture": True})
-    captured = []
-
-    def export(args):
-        assert args[0] == "export" and args[args.index("--render-profile") + 1] == "1080p"
-        assert args[args.index("--film-build-dir") + 1] == str(scratch / "shared-film-build")
-        assert compiler._PARALLEL_DIGEST_HELPER.get()[0] == folder / "nw_graph_cli.exe"
-        captured.append(args)
-        player = Path(args[2])
-        player.write_bytes(b"PE fixture")
-        exported = player.with_suffix(".export")
-        exported.mkdir()
-        (exported / "film.nwp").write_bytes(b"package fixture")
-        (exported / "composition.json").write_text("{}")
-        return 0
-
-    monkeypatch.setattr(nodewerkc, "main", export)
-    monkeypatch.setattr(delivery, "candidate_targets", lambda *_: [target])
+    state = _candidate_control(tmp_path, monkeypatch)
+    link, record = _candidate_sealed(state, monkeypatch)
+    folder = link.parent
     request = folder / "request.json"
-    delivery.save(request, {"context": ctx, "candidate": candidate, "target": target["id"],
-                            "helper_sha256": digest, "deadline": time.monotonic() + 90})
-    delivery.export_candidate_worker(request)
-    assert len(captured) == 1 and (folder / "result.json").is_file()
-    (folder / "result.json").unlink()
-    delivery.shutil.rmtree(folder / "FHD")
-    delivery.shutil.rmtree(inputs / "production/theta")
-    monkeypatch.setattr(delivery, "candidate_targets", lambda *_: [dict(target, score_sha256="0" * 64)])
-    with pytest.raises(ValueError, match="wrong native raster, soundtrack or endpoint"):
-        delivery.export_candidate_worker(request)
-    assert len(captured) == 1 and not (folder / "result.json").exists()
+    # Replace synthetic source bytes with the existing small ordinary neutral
+    # composition. This test ends at the first atlas boundary, never lowering.
+    fixture = ROOT / "fixtures/release-samples/chromatic-transit"
+    target = state.targets[0]
+    target["inputs"] = {}
+    for original, name, role in (("chromatic-transit.nwgraph", folder.name + ".nwgraph", "graph"),
+                                 ("orb.nwgraph", "orb.nwgraph", "children"), ("step.song.json", "step.song.json", "score")):
+        raw = (fixture / original).read_bytes(); oid = delivery.production.blob(raw)
+        state.blobs[oid] = raw
+        target["inputs"]["fixture/" + name] = {"name": name, "role": role, "blob": oid}
+    target["score_sha256"] = "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e"
+    delivery.shutil.rmtree(state.inputs / "production" / folder.name)
+    delivery.shutil.rmtree(folder / "prepared")
+    for name in ("prepared-result.json", "prepared-receipt.json", "link-request.json"):
+        (folder / name).unlink()
+    @contextmanager
+    def private(path, root, *, expected_hash):
+        assert path == folder / "nw_graph_cli.exe" and root == folder and delivery.sha(path) == expected_hash
+        yield
+    monkeypatch.setattr(compiler, "_verified_nw02_executable", private)
+    monkeypatch.setattr(compiler.GraphDocument, "semantic_digest", lambda _: "sha256:v1:" + "1" * 64)
+    def forbidden(*args, **kwargs):
+        pytest.fail("no native helper, lowering or DXC is part of this source authority control")
+    monkeypatch.setattr(compiler, "_native_nw02_digest", forbidden)
+    monkeypatch.setattr(whole, "compile_whole", forbidden)
+    monkeypatch.setattr(whole, "lower_program", forbidden)
+    accepted = []
+    class Validated(RuntimeError):
+        pass
+    def atlas(film, extent):
+        accepted.append((film, extent))
+        raise Validated("ordinary actual read accepted before atlas")
+    monkeypatch.setattr(whole, "overlay_atlas", atlas)
+    with pytest.raises(Validated):
+        delivery.prepare_candidate_worker(request)
+    assert len(accepted) == 1 and accepted[0][1] == (1920, 1080)
+    delivery.shutil.rmtree(state.inputs / "production" / folder.name)
+    target["score_sha256"] = "0" * 64
+    with pytest.raises(nw05_export.ExportError, match="raster, soundtrack or endpoint"):
+        delivery.prepare_candidate_worker(request)
+    assert len(accepted) == 1 and not (folder / "prepared-result.json").exists()
 
+
+def test_candidate_prepared_gate_binds_exact_identity_paths_options_and_members(tmp_path, monkeypatch):
+    state = _candidate_control(tmp_path, monkeypatch)
+    request, record = _candidate_sealed(state, monkeypatch)
+    args = _candidate_gate_args(state, request)
+    assert delivery.admit_candidate_prepared(request, **args) == record
+    original_path = request.parent / "request.json"
+    original = original_path.read_bytes()
+    for group, values in (("context", {"source": "3" * 40, "tree": "4" * 40, "repository": "foreign/repo",
+                            "run": "101", "attempt": "2", "plan_id": "5" * 64}),
+                          ("candidate", {"role": "wrong", "pr": "229", "source_ref": "refs/heads/foreign",
+                                         "base": "6" * 40})):
+        for key, value in values.items():
+            row = json.loads(original)
+            row[group][key] = value
+            delivery.save(original_path, row)
+            with pytest.raises(ValueError):
+                delivery.admit_candidate_prepared(request, **args)
+    original_path.write_bytes(original)
+    for key, value in (("profile", delivery.production.PROFILES[1]), ("target", "sample.theta"), ("slots", True),
+                       ("helper_sha256", "0" * 64), ("deadline", time.monotonic() - 1)):
+        row = json.loads(original); row[key] = value
+        delivery.save(original_path, row)
+        with pytest.raises(ValueError):
+            delivery.admit_candidate_prepared(request, **args)
+    original_path.write_bytes(original)
+    for key in ("graph", "prepared", "output", "assets", "build"):
+        with pytest.raises(ValueError, match="paths or ordinary export options"):
+            delivery.admit_candidate_prepared(request, **dict(args, **{key: tmp_path / "foreign"}))
+    for key, value in (("optimization", "O0"), ("composition_render_profile", "2160p"),
+                       ("allow_test_payloads", True), ("dxc_executable", str(tmp_path / "foreign-dxc.exe"))):
+        options = dict(args["options"], **{key: value})
+        with pytest.raises(ValueError, match="ordinary export options"):
+            delivery.admit_candidate_prepared(request, **dict(args, options=options))
+    for name in delivery.PREPARED_LIMITS:
+        path = args["prepared"] / name
+        raw = path.read_bytes()
+        path.unlink()
+        with pytest.raises(ValueError, match="missing prepared inputs"):
+            delivery.admit_candidate_prepared(request, **args)
+        path.write_bytes(raw + b"mutation")
+        with pytest.raises((ValueError, json.JSONDecodeError)):
+            delivery.admit_candidate_prepared(request, **args)
+        path.write_bytes(raw)
+    extra = args["prepared"] / "unexpected"
+    extra.mkdir()
+    with pytest.raises(ValueError, match="unexpected prepared input"):
+        delivery.admit_candidate_prepared(request, **args)
+    extra.rmdir()
+    header = args["prepared"] / "film_assets.h"
+    raw = header.read_bytes()
+    with header.open("wb") as stream:
+        stream.truncate(delivery.PREPARED_LIMITS[header.name] + 1)
+    with pytest.raises(ValueError, match="byte bound"):
+        delivery.admit_candidate_prepared(request, **args)
+    header.write_bytes(raw)
+    if delivery.os.name != "nt":
+        saved = tmp_path / "same-header"
+        saved.write_bytes(raw)
+        header.unlink(); header.symlink_to(saved)
+        with pytest.raises(ValueError, match="linked or aliased"):
+            delivery.admit_candidate_prepared(request, **args)
+        header.unlink(); header.write_bytes(raw)
+    source = args["graph"]
+    saved = source.read_bytes()
+    source.write_bytes(b"foreign source")
+    with pytest.raises(ValueError, match="registered Git blobs"):
+        delivery.admit_candidate_prepared(request, **args)
+    source.write_bytes(saved)
+    seal = request.parent / "prepared-receipt.json"
+    saved = seal.read_bytes()
+    seal.unlink()
+    with pytest.raises(ValueError, match="ordinary immutable"):
+        delivery.admit_candidate_prepared(request, **args)
+    seal.write_bytes(saved)
+    link = delivery.read(request)
+    delivery.save(request, dict(link, receipt="0" * 64))
+    with pytest.raises(ValueError, match="unsealed, foreign or changed"):
+        delivery.admit_candidate_prepared(request, **args)
+    delivery.save(request, link)
+    for variable, value in (("NW_CI_CPU_SLOTS", "2"), ("TEMP", str(tmp_path)),
+                            ("NW_CI_SHARED_DIGEST_SOURCE", "0" * 40)):
+        with monkeypatch.context() as patch:
+            patch.setenv(variable, value)
+            with pytest.raises(ValueError, match="mutable roots or candidate child quota"):
+                delivery.admit_candidate_prepared(request, **args)
+
+
+def test_candidate_and_genuine_main_linker_gates_keep_separate_authority(tmp_path, monkeypatch):
+    import film_executable
+    import nw05_export
+    state = _candidate_control(tmp_path, monkeypatch)
+    request, _ = _candidate_sealed(state, monkeypatch)
+    args = _candidate_gate_args(state, request)
+    monkeypatch.setattr(film_executable, "_check_windows", lambda: None)
+    monkeypatch.setattr(film_executable.nw03_compiler, "resolve_dxc", lambda _: state.dxc)
+    class NativeBoundary(RuntimeError):
+        pass
+    calls = []
+    def boundary(*args, **kwargs):
+        calls.append(args)
+        raise NativeBoundary("no native operation in portable gate control")
+    monkeypatch.setattr(film_executable, "_configure_and_build", boundary)
+    def link(candidate=request):
+        return film_executable.link(args["graph"], args["output"], args["assets"], build_directory=args["build"],
+            export_options=args["options"], report_path=None, _prepared_assets=args["prepared"],
+            _candidate_prepared_request=candidate)
+    with pytest.raises(NativeBoundary):
+        link()
+    with pytest.raises(nw05_export.ExportError, match="hosted production route"):
+        link(None)  # workflow_dispatch alone never admits prepared inputs.
+    monkeypatch.setenv("ALLOW_PREPARED_ASSETS", "true")
+    with pytest.raises(nw05_export.ExportError, match="hosted production route"):
+        link(None)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    with pytest.raises(NativeBoundary):
+        link(None)  # The genuine main predicate and code path are unchanged.
+    with pytest.raises(ValueError, match="actual hosted candidate route"):
+        link()  # A candidate request cannot use the main alternative.
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/foreign")
+    with pytest.raises(nw05_export.ExportError, match="hosted production route"):
+        link(None)
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")
+    with pytest.raises(ValueError, match="actual hosted candidate route"):
+        link()
+    assert len(calls) == 2 and not args["output"].exists()
+
+
+def test_candidate_link_rechecks_preparation_before_publication(tmp_path, monkeypatch):
+    import film_executable
+    for mutate in (False, True):
+        with monkeypatch.context() as patch:
+            state = _candidate_control(tmp_path / ("mutated" if mutate else "stable"), patch)
+            request, _ = _candidate_sealed(state, patch)
+            args = _candidate_gate_args(state, request)
+            args["output"].parent.mkdir()
+            args["output"].write_bytes(b"old published executable")
+            patch.setattr(film_executable, "_check_windows", lambda: None)
+            patch.setattr(film_executable.nw03_compiler, "resolve_dxc", lambda _: state.dxc)
+            package = (args["prepared"] / "film.nwp").read_bytes()
+            patch.setattr(film_executable.film_pe, "embedded_package", lambda _: package)
+            patch.setattr(film_executable.nwp_package, "decode_package", lambda *a, **k:
+                          SimpleNamespace(audio_song=b"neutral compiled score"))
+            seen = []
+            def build(*unused, **kwargs):
+                seen.append("bounded synthetic build boundary")
+                kwargs["build"].mkdir()
+                (kwargs["build"] / "nw_film_player.exe").write_bytes(b"synthetic new PE")
+            def verify_native(command, **kwargs):
+                seen.append("bounded synthetic native-asset boundary")
+                if mutate:
+                    (args["prepared"] / "film_assets.h").write_bytes(b"changed during link")
+                meta = delivery.read(args["prepared"] / "composition.json")
+                return (f"NW_FILM_PACKAGE_SHA256={meta['package_sha256']} NW_FILM_SCORE_SHA256={meta['score_sha256']} "
+                        "NW_FILM_ASSETS=verified cues:1 titles:0 score_end:12000 presentation_end:12000")
+            patch.setattr(film_executable, "_configure_and_build", build)
+            patch.setattr(film_executable, "_run", verify_native)
+            def link():
+                return film_executable.link(args["graph"], args["output"], args["assets"], build_directory=args["build"],
+                    export_options=args["options"], report_path=None, _prepared_assets=args["prepared"],
+                    _candidate_prepared_request=request)
+            if mutate:
+                with pytest.raises(ValueError, match="foreign or incomplete preparation result"):
+                    link()
+                assert args["output"].read_bytes() == b"old published executable" and not args["assets"].exists()
+            else:
+                assert link()["native_assets_verified"] is True
+                assert args["output"].read_bytes() == b"synthetic new PE"
+            assert len(seen) == 2
 
 def test_film_local_linux_owner_keeps_queued_and_finished_work_inside_cutoff(tmp_path):
     import os
