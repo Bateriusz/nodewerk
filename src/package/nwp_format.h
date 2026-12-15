@@ -484,6 +484,8 @@ inline constexpr std::string_view kRasterCagePartsType = "raster_parts_v4";
 inline constexpr std::string_view kRasterGeneratedPartsType = "raster_parts_v5";
 inline constexpr std::string_view kRasterSourcePartsType = "raster_parts_v6";
 inline constexpr std::string_view kRasterSourceSurface = "graphics.nw06.raster_surface.v4";
+inline constexpr std::string_view kRasterHierarchyPartsType = "raster_parts_v7";
+inline constexpr std::string_view kRasterHierarchySurface = "graphics.nw06.raster_surface.v5";
 inline constexpr std::string_view kRasterCageVerticesType = "raster_cage_vertices_v1";
 inline constexpr std::string_view kRasterCageIndicesType = "raster_cage_indices_v1";
 constexpr bool IsRasterCagePayload(std::string_view type) noexcept {
@@ -491,7 +493,7 @@ constexpr bool IsRasterCagePayload(std::string_view type) noexcept {
 }
 constexpr bool IsRasterPartsType(std::string_view type) noexcept {
     return type == kRasterPartsType || type == kRasterGroupedPartsType || type == kRasterCagePartsType ||
-           type == kRasterGeneratedPartsType || type == kRasterSourcePartsType;
+           type == kRasterGeneratedPartsType || type == kRasterSourcePartsType || type == kRasterHierarchyPartsType;
 }
 constexpr bool IsRasterInitializationType(std::string_view type) noexcept {
     return IsRasterPartsType(type) || IsRasterCagePayload(type);

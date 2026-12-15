@@ -365,6 +365,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     import nw06_retained_geometry_recipe as recipe
     import nwp_raster_multipart as multipart
     import nwp_raster_grouped as grouped
+    import nwp_raster_hierarchy as hierarchy
     import nwp_raster_cage as cage
 
     width,height=render_extent
@@ -456,6 +457,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                     continue
                 if parameter.type == multipart.TYPE:
                     wire = multipart
+                elif parameter.type == hierarchy.TYPE:
+                    wire = hierarchy
                 elif parameter.type in grouped.TYPES:
                     wire = grouped
                 elif parameter.type in nwp_retained.TYPES:

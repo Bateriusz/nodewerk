@@ -25,6 +25,14 @@ Absolute-noise recipe 4 applies absolute value to each octave before weighted
 accumulation, then the signed source Fade64 transfer with gamma fixed to one.
 The earlier cubic and sine specializations retain their output source.
 
+RPT7 now has independent Python/native revision-2 directory readers, canonical
+aspect words 32/33, zero words 34/35 and the 144-byte header. Both readers derive
+the adapted viewport and checked reduced sampling denominator. The ownership
+route binds the complete prototype, parent/leaf, group, material, image, light,
+draw, initialization and frame relationships. Typed linking relocates only
+declared resource/root/shader references. The Player recognizes the v5 surface
+and includes RPT7 in its ordinary actual-upload-ring budget predicate.
+
 ## Validation and dependency ownership
 
 The neutral cage regressions use the existing portable pytest owner and no
@@ -41,6 +49,11 @@ exact knots and base addition, the zero-T/C compatibility path, per-octave
 absolute transfer and rejected mixed/out-of-domain operands. The implementation
 helpers and their direct import closure are included in both existing bundle
 helper lists; the current source fingerprint includes the two new modules.
+The RPT7 wire controls exercise canonical and overflowing aspect domains,
+stale layouts, reserved words, foreign mesh/material bindings, placement order,
+aliasing and typed relocation. Portable C++ syntax and the retained source
+reader control are intermediate checks; a complete neutral new-source package
+roundtrip remains required after the Render11 producer is connected.
 
 The already received original-source cages, material, TCB, camera, D,D,P,
 post and catalog receipts are retained; they are not rerun merely for custody.

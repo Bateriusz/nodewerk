@@ -4791,7 +4791,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 [&](const auto& record) {
                     return record.root_signature_id == instruction.operands[2].u32 &&
                         (record.convention == "graphics.nw06.raster_surface.v3" ||
-                         record.convention == package::kRasterSourceSurface);
+                         record.convention == package::kRasterSourceSurface || record.convention == package::kRasterHierarchySurface);
                 });
             if (explicit_state) {
                 if (instruction.operands[3].type != package::OperandType::ResourceRef ||
@@ -8654,7 +8654,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
                         [](const auto& p) { return p.type == package::kRasterCagePartsType ||
-                            p.type == package::kRasterGeneratedPartsType || p.type == package::kRasterSourcePartsType ||
+                            p.type == package::kRasterGeneratedPartsType || p.type == package::kRasterSourcePartsType || p.type == package::kRasterHierarchyPartsType ||
                             p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8 ||
                             p.type == package::kRetainedDrawsTypeV9 || p.type == package::kRetainedDrawsTypeV10; })) {
             // Charge the actual aligned ring in every frame slot. A linked
