@@ -303,3 +303,71 @@ def test_shipping_receives_resealed_wrong_program_after_all_descriptor_checks(tm
     with pytest.raises(ValueError, match="actual program differs"):
         shipping.verify_film(target, out, shipping.PROFILES[0], row, archive=archive)
     assert CodecReplay.instances[-1].archive == archive
+
+
+def test_linked_radial_grid_binds_three_roles_to_child_clock_and_source(tmp_path):
+    from test_nw13_film_quad_fracture import radial_document, edit
+    import film_quad_fracture as quad
+    import quad_fracture_shader_verify as replay
+
+    graph, reference = film_control(tmp_path, selected=False)
+    extent = (1920,1080)
+    child = radial_document()
+    edit(child, lambda p: p["rendering"].update(width=1920, height=1080))
+    child.settings.update(nw05_output_width="1920", nw05_output_height="1080")
+
+    def master():
+        text = compiler.emit_semantic_graph_text(child)
+        cue = replace(reference.clips[0], graph=text, target="neutral-radial.nwgraph",
+                      end=2400, local_start=512, sources={"graph":sha256(text.encode()).hexdigest()})
+        return replace(reference, clips=(cue,))
+
+    film = master()
+    program = lowered(graph, film, extent)
+    frame, shaders = program[3], program[5]
+    model = codec_model(shaders)
+    CodecReplay.instances = []
+    receipt = replay.verify_programs(film, frame, shaders, model, extent,
+                                     shared=replay.SharedCommonReplay(CodecReplay()))
+    rows = receipt["programs"]
+    assert [r["entry"] for r in rows] == ["FilmPrepare", "FilmRefit", "CSMain"]
+    assert len({r["slot"] for r in rows}) == 3
+
+    def digest(value):
+        return sha256(json.dumps(value, sort_keys=True, separators=(",",":")).encode()).hexdigest()
+
+    recipe = json.loads(child.nodes["film"].params["production"][0])[quad.KEY]
+    for row in rows:
+        assert row["binding"] == dict(cue=0, begin=0, end=2400, local_start=512, scene_resource=16,
+                                      child_digest=digest(film.clips[0].sources), root="film",
+                                      recipe_sha256=digest(recipe))
+    prepare = rows[0]["slot"] - 1
+    compose = next(i for i,s in enumerate(shaders) if s.entry_point == "FilmCompose")
+    for slot, text in ((prepare, shaders[prepare].hlsl.replace(quad.RADIAL_MARKER, "")),
+                       (compose, shaders[compose].hlsl+"\n"+quad.RADIAL_MARKER+"\n")):
+        changed = list(shaders)
+        changed[slot] = replace(changed[slot], hlsl=text)
+        with pytest.raises(ValueError, match="radial marker"):
+            replay.source_demands(film, frame, changed)
+
+    def wrong_operand(index, value):
+        changed = list(frame)
+        op = changed[index]
+        changed[index] = replace(op, operands=(*op.operands[:-1], replace(op.operands[-1],value=value)))
+        with pytest.raises(ValueError):
+            replay.source_demands(film, changed, shaders)
+
+    binding = next(i for i,op in enumerate(frame) if op.opcode=="frame.set_descriptor_table"
+                   and op.operands[0].value==2 and op.operands[-1].value==16)
+    dispatches = [i for i,op in enumerate(frame) if op.opcode=="frame.dispatch"]
+    wrong_operand(0, 0)
+    wrong_operand(binding, 17)
+    wrong_operand(dispatches[1], rows[0]["slot"])
+    changed = list(frame)
+    a, b = dispatches[:2]
+    changed[a], changed[b] = changed[b], changed[a]
+    with pytest.raises(ValueError, match="reordered"):
+        replay.source_demands(film, changed, shaders)
+    edit(child, lambda p: p[quad.KEY].update(version=4))
+    with pytest.raises(ValueError):
+        replay.source_demands(master(), frame, shaders)

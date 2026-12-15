@@ -136,10 +136,23 @@ def _exercise_readers(tmp_path, cases, *, check_adapter=False):
             if (insufficient != (limit < cap)) return 6;
         }
     """ if check_adapter else ""
+    ring_check = r"""
+    // The reader uses immutable words. Independently derive both components
+    // in the test only, without introducing libm into package reconstruction.
+    using namespace nw::package::filmwire::radial;
+    for (const auto& words : kRingWords) {
+        const double angle = std::bit_cast<float>(words[0]);
+        const float x = static_cast<float>(std::sin(angle) * kRingRadius);
+        const float y = static_cast<float>(-std::cos(angle) * kRingRadius);
+        if (std::bit_cast<std::uint32_t>(x) != words[1] ||
+            std::bit_cast<std::uint32_t>(y) != words[2]) return 7;
+    }
+    """ if any(name == "radial" for name, _, _ in cases) else ""
     src.write_text(
+        '#include "package/film_quad_fracture_wire.h"\n'
         '#include "package/nwp_format.h"\n#include "player/capability_requirements.h"\n'
         '#include <fstream>\n#include <iostream>\n#include <iterator>\n'
-        'int main(int argc, char** argv) {\n'
+        'int main(int argc, char** argv) {\n' + ring_check +
         '  for(int i=1; i<argc; i+=2) {\n'
         '    std::ifstream in(argv[i], std::ios::binary);\n'
         '    if (!in) return 2;\n'
@@ -242,6 +255,53 @@ def _fracture_wire_cases(tmp_path):
             yield (f"fracture-{route}-{label}",_with_param(data,model,scene.name,change),
                    "package_film_scene_table")
 
+def _radial_wire_cases():
+    import film_quad_fracture as quad
+    import film_scene_table as table
+    from test_nw13_film_quad_fracture import radial_document, admit, collapse_fracture_leaf
+
+    child = radial_document()
+    generated, _ = compiler.lower_to_fused_hlsl(child)
+    roles = tuple(replace(generated[0],entry_point=role) for role in ("CSMain","FilmPrepare","FilmRefit"))
+    compiled = {role.specialization_key: {"blob": make_dxil_container()} for role in roles}
+    _, dispatch, _ = admit(child)
+    data = nwp.encode_package(compiler._build_package(
+        child, roles, compiled, semantic_digest=child.semantic_identity().digest,
+        dxc_identity="dxc:portable wire fixture",dxc_version="portable wire fixture",
+        optimization="O2",release=False,film_dispatch=dispatch))
+    yield "radial", data, None
+    model = nwp.decode_package(data, allow_dev=True)
+    scene, = (p for p in model.parameters if p.type == "film_scene_v1")
+    header = table.HEADER.unpack_from(scene.value)
+    tail = header[28]+4*header[29]
+    assert quad.HEADER.unpack_from(scene.value, tail) == (0x3346514e, 3, 1, 1, 2, 2, 12, 24)
+    group = tail+32
+    place = group+2*96
+    rank = place+2*552
+    release = rank+12*96
+    bind = release+12*8
+    assert bind+24*32 == len(scene.value)
+
+    def word(at):
+        return struct.unpack_from("<I", scene.value, at)[0]
+
+    for label, offset, value in (
+            ("magic", tail, quad.MAGIC), ("version", tail+4, 4), ("ribbon", 4, 6),
+            ("vertices", tail+28, 0xffffffff), ("bind-start", place+44, 1),
+            ("placement-owner", rank, 1), ("source-order", rank+12, 1),
+            ("compact-index", rank+16, 24), ("fan-order", rank+32, 1),
+            ("vertex", bind, word(bind)^1), ("first", bind+4, word(bind+4)^1),
+            ("uv", bind+20, word(bind+20)^1), ("fan-y", bind+28, word(bind+28)^1),
+            ("enabled", release, 0), ("offset", release+4, word(release+4)^1),
+            ("bias", group+48, 0x3f800000), ("gravity", group+88, 0x42c20000),
+            ("chart", place+480, 0), ("ancestor", header[10]+16, word(header[10]))):
+        assert word(offset) != value
+        damaged = _with_param(data, model, scene.name, lambda b: _set_u32(b, offset, value))
+        yield "radial-"+label, damaged, "package_film_scene_table"
+    yield ("radial-leaf", _with_param(data, model, scene.name, lambda b: collapse_fracture_leaf(b, 1)),
+           "package_film_scene_table")
+
+
 def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path, monkeypatch):
     data, clean, one_scene_data = _wire_test_packages(tmp_path, monkeypatch)
     model = nwp.decode_package(data, allow_dev=True)
@@ -296,6 +356,7 @@ def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path,
                                        lambda b: _set_u32(b, 0, 12345)), category),
     ]
     cases.extend(_fracture_wire_cases(tmp_path))
+    cases.extend(_radial_wire_cases())
     from test_nw20_film_glare import wire_cases
     cases.extend(wire_cases(tmp_path/"glare"))
     from linked_film_wire_cases import wire_cases as section_cases
