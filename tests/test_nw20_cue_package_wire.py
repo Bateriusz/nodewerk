@@ -105,9 +105,11 @@ def _exercise_readers(tmp_path, cases, *, check_adapter=False):
         path = tmp_path / (name + ".nwp")
         path.write_bytes(data)
         if category:
+            code,_,limit=category.partition("@")
+            options={"max_section_bytes":int(limit)} if limit else {}
             with pytest.raises(nwp.PackageValidationError) as error:
-                nwp.decode_package(data, allow_dev=True)
-            assert category in {d["code"] for d in error.value.diagnostics}, (name, error.value)
+                nwp.decode_package(data, allow_dev=True, **options)
+            assert code in {d["code"] for d in error.value.diagnostics}, (name, error.value)
         else:
             assert nwp.encode_package(nwp.decode_package(data, allow_dev=True)) == data
 
@@ -144,9 +146,15 @@ def _exercise_readers(tmp_path, cases, *, check_adapter=False):
         '    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});\n'
         '    nw::package::Package model;\n'
         '    std::vector<nw::package::Diagnostic> diagnostics;\n'
-        '    const bool ok = nw::package::DecodePackage(bytes.data(), bytes.size(), model, diagnostics, true);\n'
-        '    const std::string expected(argv[i+1]);\n'
-        '    if (ok && expected == "-") {' + adapter_check + ' continue; }\n'
+        '    std::string expected(argv[i+1]);\n'
+        '    const auto at = expected.find(\'@\');\n'
+        '    const auto limit = at == std::string::npos ? nw::package::kMaxSupportedSectionBytes : std::stoull(expected.substr(at+1));\n'
+        '    if (at != std::string::npos) expected.resize(at);\n'
+        '    const bool ok = nw::package::DecodePackage(bytes.data(), bytes.size(), model, diagnostics, true, nw::package::kMaxPackageBytes, limit);\n'
+        '    if (ok && expected == "-") {\n'
+        '      const auto encoded = nw::package::EncodePackage(model, diagnostics);\n'
+        '      if (encoded != bytes) { std::cerr << "noncanonical roundtrip"; return 4; }\n'
+        + adapter_check + ' continue; }\n'
         '    for (const auto& d : diagnostics) { if (!ok && d.code == expected) goto next; }\n'
         '    std::cerr << argv[i] << ": expected " << expected << "\\n";\n'
         '    for (const auto& d : diagnostics) std::cerr << d.code << " " << d.message << "\\n";\n'
@@ -290,6 +298,8 @@ def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path,
     cases.extend(_fracture_wire_cases(tmp_path))
     from test_nw20_film_glare import wire_cases
     cases.extend(wire_cases(tmp_path/"glare"))
+    from linked_film_wire_cases import wire_cases as section_cases
+    cases.extend(section_cases())
     _exercise_readers(tmp_path, cases)
 
 
