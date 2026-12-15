@@ -155,6 +155,10 @@ def test_fixture_validity_rejects_empty_edges_and_inactive_filter():
 
 
 def test_owned_budget_and_evidence_limits_fail_before_work(tmp_path):
+    from dataclasses import replace
+    import bounded_build
+    import development
+
     epoch = "1760000000000"
     assert native.private_seconds(epoch, 1760000600) == (600, 380)
     assert native.private_seconds(epoch, 1760000680) == (680, 300)
@@ -170,6 +174,40 @@ def test_owned_budget_and_evidence_limits_fail_before_work(tmp_path):
         native.quota(tmp_path, retained=True)
     with pytest.raises(ValueError, match="seven-section"):
         native.package_preflight(bytes(96))
+
+    # A cancelled CLI can strand its temporary raster directory next to its target.
+    private = tmp_path / "worker-a"
+    residue = private / ".nw03-raster-interrupted"
+    residue.mkdir(parents=True)
+    (residue / "partial.dxil").write_bytes(b"partial")
+    stage = tmp_path / "stage"
+    packages = stage / "packages"
+    packages.mkdir(parents=True)
+    (private / "a.nwp").write_bytes(b"package")
+    (private / "a-build.json").write_bytes(b"")
+    with pytest.raises(ValueError, match="finalized export"):
+        native.retain_export(private, packages, "a")
+    assert not list(packages.iterdir())
+    (private / "a-build.json").write_bytes(b"{}")
+    package, report = native.retain_export(private, packages, "a")
+    assert package.read_bytes() == b"package" and report.read_bytes() == b"{}"
+    output = tmp_path / "focused"
+    evidence = output / "evidence"
+    evidence.mkdir(parents=True)
+    native.copy_retired(stage, evidence)
+    development.validate_focused_evidence(output)
+    assert sorted(p.name for p in (evidence / "packages").iterdir()) == ["a-build.json", "a.nwp"]
+    assert (residue / "partial.dxil").read_bytes() == b"partial"
+    (evidence / "packages" / residue.name).mkdir()
+    with pytest.raises(ValueError, match="hidden focused evidence directory"):
+        development.validate_focused_evidence(output)
+
+    raw = b"omitted" + b"x"*2048 + b"\r\ncausal exception\xff"
+    fault = bounded_build.Fault("rpt7/a", "exit", "command exited 1", 1.)
+    failed = bounded_build.Result("failed", 1, fault, (), True, True, raw)
+    assert native.causal_tail("a", failed) == repr(raw[-2048:])
+    assert native.causal_tail("off", replace(failed, status="cancelled")) is None
+    assert native.causal_tail("a", replace(failed, tree_empty=False)) is None
 
 
 def test_per_frame_stats_bind_current_package_and_schedule():

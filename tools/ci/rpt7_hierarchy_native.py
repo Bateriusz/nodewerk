@@ -132,6 +132,32 @@ def copy_retired(stage, output):
     shutil.copytree(stage, output, dirs_exist_ok=True)
 
 
+def retain_export(private, packages, variant):
+    """Promote only closed CLI outputs within the same private scratch volume."""
+    need(variant in reference.VARIANTS, "unknown export owner")
+    ordinary_directory(private)
+    ordinary_directory(packages)
+    files = []
+    for suffix, limit in ((".nwp", 16*MIB), ("-build.json", 4*MIB)):
+        source = private / (variant+suffix)
+        target = packages / source.name
+        info = ordinary_member(source)
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= limit
+             and not target.exists() and not target.is_symlink(), "invalid finalized export: " + source.name)
+        files.append((source, target))
+    for source, target in files:
+        source.rename(target)
+    return tuple(target for _, target in files)
+
+
+def causal_tail(name, result):
+    """One bounded console line, with the original merged stream preserved in owners/."""
+    if (result.safe_to_release and result.status == "failed" and result.primary is not None
+            and result.primary.command == "rpt7/"+name):
+        return repr(result.tail[-2048:]).replace("##[", r"\x23#[")
+    return None
+
+
 def phase_owner(cutoff, hard_end, *, clock=time.monotonic):
     import runner_budget
     left = cutoff - clock()
@@ -611,7 +637,10 @@ def windows_worker(phase, scratch, cutoff):
     source = stage / "packages" / (phase+".nwgraph")
     source.write_bytes(reference.graph_bytes(phase))
     need(source.stat().st_size <= MIB, "neutral graph exceeds 1 MiB")
-    package, report = (stage / "packages" / (phase+suffix) for suffix in (".nwp", "-build.json"))
+    # compile-package creates hidden temporary directories beside its output.
+    # Interrupting another arm must never strand those in the upload inventory.
+    private = scratch / ("worker-"+phase)
+    package, report = (private / (phase+suffix) for suffix in (".nwp", "-build.json"))
     helper = prepared["nw02"]
     env = {**os.environ, "NW_CI_SHARED_DIGEST_HELPER": helper["path"], "NW_CI_SHARED_DIGEST_SHA256": helper["sha256"],
            "NW_CI_SHARED_DIGEST_SOURCE": context["source_sha"]}
@@ -619,11 +648,12 @@ def windows_worker(phase, scratch, cutoff):
             "--report", str(report), "--dxc", tools["dxc"]["path"], "--optimization", "O2"]
     save(stage / "packages" / (phase+"-command.json"), {"arguments": argv, "timeout_seconds": 180,
           "graph_sha256": sha256(source.read_bytes()).hexdigest(), "source_sha": context["source_sha"], "tools": tools})
-    focused.setup_command(work, cleanup, argv, cwd=scratch / ("worker-"+phase), env=env,
+    focused.setup_command(work, cleanup, argv, cwd=private, env=env,
                           log=stage / "packages" / (phase+"-compiler.log"), timeout=180)
     # This is the first ordinary source export; no imported production shader
     # cache, retained Candy admission or private generator override is used.
-    quota(scratch / ("worker-"+phase), retained=False)
+    quota(private, retained=False)
+    package, report = retain_export(private, stage / "packages", phase)
     _, ledger = package_ledger(package, report, tools)
     save(stage / "packages" / (phase+"-ledger.json"), ledger)
     focused.guard.verify_tools(tools, work)
@@ -686,6 +716,9 @@ def produce():
                     output_retired=result.output_retired, cleanup_faults=list(result.cleanup_faults),
                     safe_to_release=result.safe_to_release,
                     primary=None if result.primary is None else asdict(result.primary))
+                tail = causal_tail(name, result)
+                if tail is not None:
+                    record["causal_tail"] = tail
             save(stage / "owners" / (name+".json"), record)
 
     try:
@@ -744,10 +777,19 @@ def produce():
                    "quarantined": not observations or not all(row["safe_to_release"] for row in observations.values())}
         try:
             if not failure["quarantined"]:
+                for name, row in observations.items():
+                    if "causal_tail" in row:
+                        focused.command_notice(f"RPT7 retired {name} tail {row['causal_tail']}")
                 copy_retired(stage, output)
-            focused.guard.save_failure(output / "failure.json", failure)
         except BaseException as secondary:
             first.add_note("RPT7 failure custody: " + str(secondary))
+        try:
+            ordinary_directory(output)
+            pending = output / ".failure.json.failed"
+            need(not pending.exists() and not pending.is_symlink(), "unexpected failure staging path")
+            focused.guard.save_failure(output / "failure.json", failure)
+        except BaseException as secondary:
+            first.add_note("RPT7 failure record: " + str(secondary))
         raise
 
 
@@ -853,12 +895,13 @@ def receive_worker(evidence, focused_receipt, expected, scratch, cutoff):
         need(ledgers[variant] == read(evidence / "packages" / (variant+"-ledger.json")), "producer ledger differs from original package")
         command = read(evidence / "packages" / (variant+"-command.json"))
         argv = command["arguments"]
+        private = PureWindowsPath(report["owners"][variant]["arguments"][5]) / ("worker-"+variant)
         need(command["timeout_seconds"] == 180 and command["tools"] == tools and command["source_sha"] == context["source_sha"]
              and command["graph_sha256"] == sha256(regular_bytes(evidence / "packages" / (variant+".nwgraph"), MIB)).hexdigest()
              and len(argv) == 12 and argv[1] == "-B" and PureWindowsPath(argv[2]).name == "nodewerkc.py"
              and argv[3] == "compile-package" and PureWindowsPath(argv[4]).name == variant+".nwgraph"
-             and PureWindowsPath(argv[5]).name == variant+".nwp"
-             and argv[6] == "--report" and PureWindowsPath(argv[7]).name == variant+"-build.json"
+             and PureWindowsPath(argv[5]) == private / (variant+".nwp")
+             and argv[6] == "--report" and PureWindowsPath(argv[7]) == private / (variant+"-build.json")
              and argv[8:] == ["--dxc", tools["dxc"]["path"], "--optimization", "O2"], "nonordinary export command or graph custody")
     need(capture["packages"] == {k:v["package_sha256"] for k,v in ledgers.items()}, "captured packages differ")
     need(capture["reload_compatibility"] == reload_compatibility(models, ledgers),
