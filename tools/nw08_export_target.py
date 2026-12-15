@@ -38,6 +38,15 @@ _DEVICE = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³
                      re.IGNORECASE | re.ASCII)
 
 
+def is_unambiguous_component(part: str) -> bool:
+    """Conservative portable spelling check, not an OS identity check."""
+    # Check before the first extension, even for e.g. NUL .a.exe.
+    device = part.partition(".")[0].rstrip(" ")
+    return bool(part and not part.endswith((" ", "."))
+                and not re.search(r'[<>:"/\\|?*\x00-\x1f\ud800-\udfff]', part)
+                and not _DEVICE.fullmatch(device) and not re.search(r"~[0-9]", part))
+
+
 def _path(raw: str) -> Path:
     if not isinstance(raw, str) or not raw:
         raise TargetError("Choose an absolute path.")
@@ -52,11 +61,7 @@ def _path(raw: str) -> Path:
         tail = raw[1:]
 
     for part in tail.split("/"):
-        # Check the name before the first extension, even for e.g. NUL .a.exe.
-        device = part.partition(".")[0].rstrip(" ")
-        if (not part or part.endswith((" ", "."))
-                or re.search(r'[<>:"/\\|?*\x00-\x1f\ud800-\udfff]', part)
-                or _DEVICE.fullmatch(device) or re.search(r"~[0-9]", part)):
+        if not is_unambiguous_component(part):
             raise TargetError("Avoid ambiguous path components, traversal, reserved characters and short-name patterns.")
     return Path(raw)
 
