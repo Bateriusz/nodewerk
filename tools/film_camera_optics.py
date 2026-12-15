@@ -4,11 +4,12 @@ import math
 import struct
 
 from film_wire_numeric import fp32
-from film_camera_layered import Layer, LayeredOptics, segments
+from film_camera_layered import Layer, LayeredOptics, ZoomLayer, ZoomOptics, segments
 
 
 KEY = "camera_optics"
 MARKER = "#define NW_CAMERA_OPTICS_V1 1"
+ZOOM_MARKER = "#define NW_CAMERA_OPTICS_V3 1"
 PRIMARY_MARKER = "#define NW_CAMERA_APERTURE_V1 1"
 PREPARE_MARKER = "#define NW_CAMERA_OPTICS_PREPARE_V1 1"
 PREPARE_WORK = 192
@@ -45,6 +46,21 @@ def _fail(reason):
     raise ValueError(f"{KEY}: {reason}")
 
 
+def check_authored_phase(source, settings):
+    """Keep offsets and spans exact even before the JSON float conversion."""
+    raw = settings.get(KEY)
+    if type(raw) is dict and raw.get("version") == 3:
+        import json
+        from decimal import Decimal, InvalidOperation
+
+        try:
+            phase = json.loads(source, parse_float=Decimal)[KEY].get("phase")
+        except InvalidOperation:
+            _fail("invalid zoom numeric input")
+        if type(phase) is not list or phase[:2] != [0, 1]:
+            _fail("zoom requires the full phase [0,1,duration]")
+
+
 def _number(value, low, high):
     if type(value) not in (int, float) or not low <= value <= high:
         _fail(f"expected finite numeric input within [{low}, {high}]")
@@ -58,14 +74,19 @@ def _triple(value, low, high):
 
 
 def _layered(raw, aspect, offset, span, duration, shot, reach):
+    zoom = raw["version"] == 3
     rows=raw["keys"]
     if type(rows) is not list or not 2<=len(rows)<=8:
         _fail("layered optics requires two to eight bounded Hermite keys")
     keys=[]
     for row in rows:
-        if type(row) is not list or len(row)!=3:
+        if zoom and (type(row) is not list or len(row)!=4):
+            _fail("zoom keys require phase, chart eye, Euler turns and zoom")
+        if not zoom and (type(row) is not list or len(row)!=3):
             _fail("each Hermite key requires phase, chart eye and Euler turns")
         key=(_number(row[0],0,1),*_triple(row[1],-128,128),*_triple(row[2],-4,4))
+        if zoom:
+            key += (_number(row[3], 1, 8),)
         if keys and key[0]-keys[-1][0]<2**-12:
             _fail("Hermite phases must be increasing with a finite minimum span")
         keys.append(key)
@@ -73,14 +94,26 @@ def _layered(raw, aspect, offset, span, duration, shot, reach):
         _fail("Hermite keys must span the complete normalized phase")
     layers=raw["layers"]
     if type(layers) is not list or len(layers)!=2:
-        _fail("layered optics requires one sine then one Perlin layer")
+        _fail("zoom requires two ordered layers" if zoom else "layered optics requires one sine then one Perlin layer")
     chosen=[]
-    for row,modes in zip(layers,((1,2),(33,34)),strict=True):
+    choices = ((35,32),(1,3)) if zoom else ((1,2),(33,34))
+    layer = ZoomLayer if zoom else Layer
+    for row,modes in zip(layers,choices,strict=True):
         if (type(row) is not dict or set(row)!={"mode","amplitude","frequency"}
                 or type(row["mode"]) is not int or row["mode"] not in modes):
             _fail("layered optics requires the closed ordered layer modes and fields")
-        chosen.append(Layer(row["mode"],_triple(row["amplitude"],-.25,.25),
-                            _triple(row["frequency"],0,160)))
+        chosen.append(layer(row["mode"],_triple(row["amplitude"],-.25,.25),
+                            _triple(row["frequency"],0,323 if zoom else 160)))
+    if zoom:
+        from film_camera_envelope import certify as certify_zoom
+
+        if tuple(item.mode for item in chosen) not in ((35, 1), (32, 3)):
+            _fail("zoom requires ordered modes (35, 1) or (32, 3)")
+        if fp32(shot.fov_degrees) != fp32(math.degrees(2*math.atan(1/fp32(shot.aspect)))):
+            _fail("zoom requires a unit horizontal half-angle tangent")
+        pieces = segments(tuple(keys))
+        bounds = certify_zoom(keys, pieces, shot, reach)
+        return ZoomOptics(aspect, offset, span, duration, pieces, tuple(chosen), bounds)
     optics=LayeredOptics(aspect,offset,span,duration,segments(tuple(keys)),tuple(chosen))
     for segment in optics.segments:
         for (lo,hi),bound in zip(segment.bounds(),(128.,128.,128.,4.,4.,4.),strict=True):
@@ -102,7 +135,8 @@ def admit(settings, scene, dispatch, feedback, emitter, graph_settings):
     raw = settings[KEY]
     base={"version","mode","content_aspect","phase"}
     variants={1:("reverse_sine_squared",base|{"amplitude","frequency"}),
-              2:("layered_source",base|{"keys","layers"})}
+              2:("layered_source",base|{"keys","layers"}),
+              3:("layered_zoom",base|{"keys","layers"})}
     version=raw.get("version") if type(raw) is dict else None
     if (type(version) is not int or version not in variants
             or set(raw)!=variants[version][1] or raw["mode"]!=variants[version][0]):
@@ -121,6 +155,12 @@ def admit(settings, scene, dispatch, feedback, emitter, graph_settings):
     phase = raw["phase"]
     if type(phase) is not list or len(phase) != 3:
         _fail("phase needs normalized offset, span and the owning shot duration")
+    if version == 3:
+        if any(key in settings for key in ("ordered_ribbons", "ordered_planar_layers")):
+            _fail("zoom cannot be combined with fixed-FOV ordered layers")
+        # Compare original inputs before narrowing a nearly unit span.
+        if any(type(n) not in (int, float) for n in phase[:2]) or phase[:2] != [0, 1]:
+            _fail("zoom requires the full phase [0,1,duration]")
     offset,span = (_number(x,0,1) for x in phase[:2])
     duration = phase[2]
     if (type(duration) is not int or not 1 <= duration <= 2**24 or duration != scene.duration_ticks or
@@ -134,7 +174,7 @@ def admit(settings, scene, dispatch, feedback, emitter, graph_settings):
         _fail("base shot must be fixed, unblended and agree with the phase interval")
     reach=settings["rendering"]["max_distance"]
     _camera_domain(shot,reach,aspect[0]/aspect[1])
-    if version==2:
+    if version in (2,3):
         optics=_layered(raw,tuple(aspect),offset,span,duration,shot,reach)
     else:
         optics=Optics(tuple(aspect),offset,span,duration,_triple(raw["amplitude"],-.125,.125),
@@ -217,6 +257,22 @@ def camera_at(controls, camera, tick):
     return replace(camera,target=target,up=up,forward=forward)
 
 
+def require_zoom_role(source, entry):
+    """Verify one member of the private prepared-tangent pair."""
+    expected = {"CSMain": PRIMARY_MARKER, "FilmPrepare": PREPARE_MARKER}.get(entry)
+    if (expected is None or source.count(ZOOM_MARKER) != 1 or MARKER in source
+            or source.count(expected) != 1
+            or source.count(PRIMARY_MARKER)+source.count(PREPARE_MARKER) != 1):
+        _fail("invalid zoom shader role markers")
+    if entry == "CSMain":
+        if source.count("cam.lens.x") != 1 or "*cam.lens.x*float2(cam.lens.y,-1)" not in source:
+            _fail("expected a single prepared zoom tangent consumer")
+    elif (source.count("camera.lens.x=tangent;") != 1 or
+          source.count("Camera c=applyCameraOptics(cameraAt(t),t);") != 1 or
+          source.count("preparedScene.Store4(base+36,asuint(c.lens));") != 1):
+        _fail("expected a single prepared zoom tangent writer")
+
+
 def specialize(source, optics, entry, extent, shaders):
     if optics is None:
         return source
@@ -224,14 +280,21 @@ def specialize(source, optics, entry, extent, shaders):
     from nw13_film import _literal, _specialize_once
     from nwp_package import MAX_BLOB_BYTES
 
+    zoom = isinstance(optics, ZoomOptics)
+    marker = ZOOM_MARKER if zoom else MARKER
     if entry == "FilmPrepare":
-        declarations = (MARKER + "\n" + PREPARE_MARKER + f"\n#define NW_OPTICS_PHASE float3({_literal(optics.offset)},"
+        declarations = (marker + "\n" + PREPARE_MARKER + f"\n#define NW_OPTICS_PHASE float3({_literal(optics.offset)},"
                         f"{_literal(optics.span)},{_literal(optics.duration)})\n")
         if isinstance(optics,LayeredOptics):
             from film_camera_layered import shader_data
 
-            helper = ((shaders/"film_quad_source_motion.hlsl").read_text(encoding="utf-8")+"\n"
-                      +(shaders/"film_camera_layered.hlsl").read_text(encoding="utf-8"))
+            layered = (shaders/"film_camera_layered.hlsl").read_text(encoding="utf-8")
+            if zoom:
+                # Share the Euler and Perlin routines without adding any
+                # declarations to older translation units.
+                prefix, _ = layered.split("float3 layeredOpticsAngles(uint layer,float phase){")
+                layered = prefix + (shaders/"film_camera_zoom.hlsl").read_text(encoding="utf-8")
+            helper = (shaders/"film_quad_source_motion.hlsl").read_text(encoding="utf-8")+"\n"+layered
             declarations += shader_data(optics,_literal)
         else:
             helper = (shaders/"film_camera_optics.hlsl").read_text(encoding="utf-8")
@@ -243,12 +306,16 @@ def specialize(source, optics, entry, extent, shaders):
     elif entry == "CSMain":
         x,y,w,h = optics.rectangle(*extent)
         uv = "    float2 uv=(float2(pixel)+jitter)/float2(FRAME_WIDTH,FRAME_HEIGHT);"
-        source = MARKER + "\n" + PRIMARY_MARKER + "\n" + _specialize_once(source,uv,
+        if zoom:
+            source = _specialize_once(source,"tan(radians(cam.lens.x)*0.5)","cam.lens.x")
+        source = marker + "\n" + PRIMARY_MARKER + "\n" + _specialize_once(source,uv,
             f"    int2 localPixel=pixel-int2({x},{y});\n"
             f"    if(any(localPixel<0)||any(localPixel>=int2({w},{h}))){{depth=1e20;return 0;}}\n"
             f"    float2 uv=(float2(localPixel)+jitter)/float2({w},{h});")
     elif entry != "FilmRefit":
         _fail("unsupported prepared Common shader entry")
+    if zoom and entry != "FilmRefit":
+        require_zoom_role(source, entry)
     require("camera optics generated shader source bytes", len(source.encode("utf-8")),
             MAX_BLOB_BYTES, "reuse static optic controls or split the film")
     return source

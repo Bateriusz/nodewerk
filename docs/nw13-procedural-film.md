@@ -810,6 +810,95 @@ forward directions separated, including rounding at the stored
 eye-to-target difference. `FilmPrepare` resolves the camera at presentation
 time. Scene action and light clocks remain independent.
 
+### Layered zoom
+
+Version 3 uses `mode: "layered_zoom"`, the same reduced content aspect,
+two to eight `[phase, eye3, eulerTurns3, zoom]` keys and two ordered layers.
+Use a single fixed base shot with vertical FOV in degrees equal after packing
+to `degrees(2 atan(1 / packedAspect))`. The two allowed mode pairs are
+
+| First rotation | Second rotation |
+|---|---|
+| 35, vector Perlin at t, gain a | 1, sine at 1−t, gain a × t twice |
+| 32, vector Perlin at t, gain a × (1−t) | 3, sine at t, gain a twice |
+
+Each layer has three signed amplitudes in [−.25,.25] and three frequencies
+in [0,323] cycles. Each local matrix multiplies its parent on the left.
+Only the two direction rows need X reflection as the eye already uses
+the target chart. The base Euler shortcut selects identity only below
+the binary32 threshold 10⁻⁶ on every absolute turn component.
+
+Use exactly `phase: [0,1,D]`, where D is the child duration in 1…2²⁴.
+Clamp the integer presentation tick i to [0,D]. A split reuses the full
+child with its local start applied once. Endpoints select their exact
+keys without shake. Only 0 < i < D activates both layers. Clamp this
+interior ratio to [2⁻²⁴,1−2⁻²⁴] before any sampling. The exact i/D lies
+inside, so rounding cannot change the gate and clamping cannot increase
+phase error. CPU and shader absolute reserves are 2⁻²⁴ and 2⁻²², covering
+the [D3D §3.1.3](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm#FloatingPointRules)
+reciprocal and multiply allowance of 2⁻²³ + 2⁻²⁴ + 2⁻⁴⁷. The certificate
+includes their sum times the largest slope over all segments per channel.
+
+Zoom keys are in [1,8]. The segment certificate encloses both endpoints,
+every real interior derivative root, packed tangents and ordered arithmetic
+with a normal-boundary allowance for flushing. A positive enclosure inside
+[.5,16] is required. Key-only checks can miss an interior reversal. For
+phases 0,¼,¾,1 and zooms 1,1,1,4, the middle cubic 1+2u²(u−1) reaches
+19/27. The whole far rectangle and swept object distances from the full
+eye enclosure must fit the existing primary reach.
+
+The CPU oracle uses a binary64 sine and first gain on the rounded radian
+argument before storing binary32 and applying the second gain. The shader
+reduces that argument by the nearest integer cycle split into 6.28125 and
+the residual of 2π. The high product is exact through 323 periods. The
+residual argument has magnitude below 3.143, within the [DXIL Sin
+domain](https://github.com/microsoft/DirectXShaderCompiler/blob/main/docs/DXIL.rst#sin).
+At equal input x, budget (.0008 + |reduced − (x − 2πk)|) × gain² plus
+product and flush errors. Across phases also include the rate times phase
+spread, multiplication rounding and ramp spread. The safety proof covers
+every rotation in the domain independently of phase agreement.
+
+* Each vector-noise coordinate uses a saturated fraction. The quintic is
+  monotone from 0 to 1. Its binary32 evaluation stays within .0001 of
+  that interval by summing product and addition errors at intermediate
+  magnitudes below 32. Three interpolations of gradients in [−1,1] thus
+  stay inside ±1.001. Both local rotations remain inside ±.251 radians.
+* The source Euler polynomial on a folded quadrant differs from sine by
+  under .001. On [0,1.571] the three coefficient deviations from the
+  seventh-degree Taylor polynomial and the ninth-order remainder sum to
+  under .0007. Folding up to four turns, quadrant endpoints and polynomial
+  rounding consume less than .0001 more. A two-axis plane rotation
+  therefore differs from an orthogonal matrix by at most .002 in Frobenius
+  norm. Nine such factors give (1.002)⁹−1 < .019. The short matrix products
+  and packed eye + forward subtraction at |eye| ≤ 128 leave the row error
+  under .02. The identity shortcut satisfies the same bound independently,
+  even across the threshold. Both row lengths exceed .98 and their absolute
+  dot is below .041, leaving the normalized cross products well conditioned.
+* Reconstruct forward, right and up with normalization and two crosses.
+  At unit scale a three-term dot or cross accumulates below 2⁻²⁰ absolute
+  arithmetic error per component. With reciprocal-square-root relative
+  error ≤2⁻²¹, reserve 2⁻¹⁶ relative on ray length and 2⁻¹⁶ absolute on
+  its forward projection, including the final normalized dot. Refuse a
+  nonpositive lower projection or a corner outside the reach.
+
+Only the matched `FilmPrepare` and `CSMain` exchange the vertical tangent
+1/(aspect × zoom) at byte 36 of the transient header. Both cached and
+direct primary reads feed the same slope expression. The authored scene
+keeps base degrees and CPU diagnostics report effective degrees. Ordered
+ribbons and planar layers require fixed projection and are excluded here.
+The usual stateless opaque optics exclusions also apply. The linked
+receiver checks the authored version, occurrence, shader slots, prepared
+resource and barriers. Refit and display composition keep their old roles.
+
+The v3 work charge is 1152 + 16 per segment, once per prepared tick.
+Above the existing 1024 fixed charge, reserve 32 units for integer gating,
+clamp and key selection, 32 for three period reductions and ramp choices,
+32 for zoom interpolation and reciprocal projection and 32 for the base
+identity test and selections. These cover the scalar operations of the
+extra paths, which introduce no new loops. The existing aperture charge
+is 16 per sample. The primary reads one prepared slope in place of its
+trigonometric conversion. Generated source remains byte-budgeted as emitted.
+
 ## Source point lights
 
 `source_point_lights` selects 1–32 existing opaque materials and 1–8

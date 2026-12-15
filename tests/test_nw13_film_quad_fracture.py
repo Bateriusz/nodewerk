@@ -742,3 +742,144 @@ def test_layered_source_camera_uses_pose_aperture_and_closed_order():
     edit(doc,lambda raw:raw["camera_optics"]["layers"].reverse())
     with pytest.raises(ValueError,match="closed ordered layer modes"):
         admit(doc)
+
+
+def zoom_document(modes=(35, 1), *, far=128):
+    import math
+
+    doc = compiler.load_graph(STOCK)
+    root = doc.nodes["film"]
+    scene = json.loads(root.params["scene"][0])
+    scene["cameras"][0]["shots"][0]["projection"].update(
+        aspect=2, far=far, fov_degrees=math.degrees(2*math.atan(.5)))
+    root.params["scene"] = [json.dumps(scene)]
+    def configure(settings):
+        settings["rendering"]["max_distance"] = 256
+        settings["camera_optics"] = {
+            "version": 3, "mode": "layered_zoom", "content_aspect": [2, 1], "phase": [0, 1, 2400],
+            "keys": [[p, [0, 0, 4], [0, .5, .0625], z] for p, z in ((0, 1), (.25, 1), (.75, 1), (1, 4))],
+            "layers": [
+                {"mode": modes[0], "amplitude": [.25, -.1875, .125], "frequency": [12, 24, 36]},
+                {"mode": modes[1], "amplitude": [.1875, -.125, .25], "frequency": [323, 7.25, .25]},
+            ],
+        }
+    edit(doc, configure)
+    return doc
+
+
+def test_layered_zoom_camera_certifies_interior_reach_and_order(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import math
+    from film_wire_numeric import fp32
+    from nw06_retained_geometry_wire import permutation, GRADIENTS
+    from nw13_scene import camera_state
+
+    # Independent row rotation, evaluated with host trigonometry.
+    def rotate(row, angles):
+        x, y, z = row
+        a, b, c = angles
+        y, z = y*math.cos(a)-z*math.sin(a), y*math.sin(a)+z*math.cos(a)
+        z, x = z*math.cos(b)-x*math.sin(b), z*math.sin(b)+x*math.cos(b)
+        return x*math.cos(c)-y*math.sin(c), x*math.sin(c)+y*math.cos(c), z
+
+    def unit(v):
+        return tuple(x/math.hypot(*v) for x in v)
+
+    # At t=1/4 the vector interpolation picks the exact lattice (3,6,9).
+    perm = permutation()
+    grad = GRADIENTS[perm[perm[perm[3]+6]+9] & 15]
+    for modes in ((32, 3), (35, 1)):
+        doc = zoom_document(modes)
+        (_, _, _, scene, _, _), _, report = admit(doc)
+        optics = scene.film_camera_optics
+        assert report["camera_optics_prepare_work"] == 1152+16*3
+        assert report["aperture_pixel_work"] == 16
+        phase = .25
+        ramp = .75 if modes[0] == 32 else 1.
+        parent = tuple(x*a*ramp for x, a in zip(grad, (.25, -.1875, .125), strict=True))
+        local, ramp = (.75, .25) if modes[1] == 1 else (.25, 1.)
+        outer = tuple(fp32(fp32(fp32(math.sin(fp32(local*f*fp32(math.tau)))*a*ramp)*a)*ramp)
+                      for a, f in zip((.1875, -.125, .25), (323, 7.25, .25), strict=True))
+        assert optics.layers[0].angles(phase) == parent
+        assert optics.layers[1].angles(phase) == outer
+        orientation = optics.pose(600)[1]
+        for j, row in enumerate(((1, 0, 0), (0, 1, 0), (0, 0, 1))):
+            expected = rotate(rotate(rotate(row, outer), parent), (0, math.pi, math.pi/8))
+            assert orientation[j] == pytest.approx(expected, abs=3e-5)
+        assert optics.pose(0)[1] == optics.pose(2400)[1]
+        assert optics.pose(0)[2] == 1 and optics.pose(2400)[2] == 4
+
+        # No long graph or tick enumeration. A legal reciprocal at the odd
+        # duration rounds its penultimate quotient to one on the shader path.
+        odd = 2**24-1
+        assert fp32((odd-1)*(2**-24+2**-47)) == 1
+        for duration in (1, odd, 2**24):
+            long = replace(optics, duration=duration)
+            assert long.pose(0) == optics.pose(0) and long.pose(duration) == optics.pose(2400)
+            if duration > 1:
+                if modes[0] == 35:
+                    assert math.dist(long.pose(1)[1][1], long.pose(0)[1][1]) > .05
+                else:
+                    assert long.layers[1].angles(1-2**-24)[2] == pytest.approx(.0625)
+                    assert math.dist(long.pose(duration-1)[1][1], long.pose(duration)[1][1]) > .04
+
+    for tick in (-.5, -math.inf, math.inf, math.nan, True):
+        with pytest.raises(ValueError, match="finite integer presentation tick"):
+            camera_state(scene, tick)
+    authored = doc.nodes["film"].params["production"][0]
+    with pytest.raises(ValueError, match="full phase"):
+        film.parse_production(authored.replace('"phase":[0,1,2400]', '"phase":[1e-500,1,2400]'))
+    # Middle polynomial 1 + 2u²(u−1) has a minimum at u=2/3.
+    state = camera_state(scene, 1400)
+    assert optics.enclosure[6][0] <= 19/27
+    assert state.vertical_tangent == pytest.approx(27/38)
+    assert state.fov_degrees == pytest.approx(math.degrees(2*math.atan(27/38)))
+    assert 160*math.hypot(1, .5, 1) < 256 < 160*math.hypot(1, 27/38, 27/19)
+    with pytest.raises(ValueError, match="continuous zoom far corners"):
+        admit(zoom_document(far=160))
+
+    oracle = film.FrameOracle(doc, doc.nodes["film"])
+    with pytest.raises(ValueError, match="finite integer presentation tick"):
+        oracle.sample(-.5)
+    directions = []
+    def observe(start, direction, *, max_distance):
+        directions.append(direction)
+    monkeypatch.setattr(oracle.renderer, "trace", observe)
+    # At the unshaken first tick the reflected camera points down -Z.
+    # Rotate the content slopes by the known roll before normalizing.
+    for x, y in ((32, 24), (0, 8), (63, 8), (0, 39), (63, 39)):
+        oracle.sample(0, (x, y, x+1, y+1))
+        expected = rotate(((x+.5-32)/32, (24-y-.5)/32, -1), (0, 0, -math.pi/8))
+        assert directions[-1] == pytest.approx(unit(expected), abs=3e-5)
+    image, depth, _ = oracle.sample(1400, (0, 0, 1, 1))
+    assert len(directions) == 5 and image == [0, 0, 0, 1] and depth == [math.inf]
+    oracle.sample(1400, (0, 8, 1, 9))
+    projection = sum(x*y for x,y in zip(state.forward, directions[-1], strict=True))
+    assert projection == pytest.approx(1/math.hypot(1, (31.5/16)*(27/38), (15.5/16)*(27/38)))
+
+    editable = tmp_path/"zoom.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(doc), encoding="utf-8")
+    session = editor.GraphEditorSession.open(editable)
+    app = studio.StudioApplication(session=session, pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior = session.semantic_digest
+    for mutate in (lambda o:o.update(phase=[2**-149, .5, 2400]),
+                   lambda o:o.update(phase=[0, 1-2**-26, 2400]),
+                   lambda o:o["keys"].append(o["keys"][-1]),
+                   lambda o:o["layers"].reverse(),
+                   lambda o:o["layers"][1].update(mode=3),
+                   lambda o:o["layers"][1].update(frequency=[324, 1, 1])):
+        raw = json.loads(session.parameter("film", "production")[0])
+        mutate(raw["camera_optics"])
+        with pytest.raises(editor.EditorError, match="camera_optics"):
+            app.set_parameter("film", "production", [json.dumps(raw)])
+        assert session.semantic_digest == prior and not session.undo_available
+    for key in ("ordered_ribbons", "ordered_planar_layers"):
+        candidate = zoom_document()
+        edit(candidate, lambda p:p.update({key: {}}))
+        with pytest.raises(ValueError, match="fixed-FOV"):
+            admit(candidate)
+    valid = json.loads(session.parameter("film", "production")[0])
+    valid["camera_optics"]["keys"][3][3] = 3
+    assert app.set_parameter("film", "production", [json.dumps(valid)]).valid
+    saved = editor.GraphEditorSession.open(session.save(tmp_path/"edited.nwgraph"))
+    assert saved.semantic_digest == session.semantic_digest != prior

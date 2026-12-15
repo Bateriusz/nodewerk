@@ -610,7 +610,8 @@ class Renderer:
             if type(tick) is not int or not 0<=tick<=self.scene.duration_ticks:
                 raise RenderError("projected_surface requires an in-range integer presentation tick")
             projection=(camera.position,(right,up,forward),tick)
-        tangent = math.tan(math.radians(camera.fov_degrees) * 0.5)
+        tangent = (camera.vertical_tangent if isinstance(camera, scene_module.ZoomCameraState)
+                   else math.tan(math.radians(camera.fov_degrees) * 0.5))
         optics = self.scene.film_camera_optics
         left,top,content_width,content_height = optics.rectangle(width,height) if optics else (0,0,width,height)
         image = [0.0] * (region_width * region_height * 4)

@@ -187,7 +187,7 @@ def require_shader(shader, optimization):
 
 
 def require_common_shader(shader, optimization):
-    from film_camera_optics import KEY as OPTICS, PRIMARY_MARKER, PREPARE_MARKER
+    from film_camera_optics import KEY as OPTICS, PRIMARY_MARKER, PREPARE_MARKER, ZOOM_MARKER, require_zoom_role
     from film_finite_receivers import KEY as RECEIVER, MARKER as RECEIVER_MARKER
     import film_source_point_lights as lights
     import film_ordered_ribbons as ribbons
@@ -196,6 +196,8 @@ def require_common_shader(shader, optimization):
     import film_finite_patches as patches
 
     require_shader(shader,optimization)
+    if ZOOM_MARKER in shader.hlsl:
+        require_zoom_role(shader.hlsl, shader.entry_point)
     for marker,feature,entry in ((RECEIVER_MARKER,RECEIVER,"CSMain"),(PRIMARY_MARKER,OPTICS,"CSMain"),
                                  (PREPARE_MARKER,OPTICS,"FilmPrepare"),(lights.PRIMARY_MARKER,lights.KEY,"CSMain"),
                                  (lights.PREPARE_MARKER,lights.KEY,"FilmPrepare"),

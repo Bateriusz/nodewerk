@@ -303,3 +303,72 @@ def test_shipping_receives_resealed_wrong_program_after_all_descriptor_checks(tm
     with pytest.raises(ValueError, match="actual program differs"):
         shipping.verify_film(target, out, shipping.PROFILES[0], row, archive=archive)
     assert CodecReplay.instances[-1].archive == archive
+
+
+def test_layered_zoom_pairs_preparation_and_primary_across_local_cues(tmp_path, monkeypatch):
+    import film_camera_optics as optics
+    import nw13_film as film
+    from nw13_scene import camera_state
+    from test_nw13_film_quad_fracture import zoom_document, edit
+
+    graph, reference = film_control(tmp_path, selected=False)
+    extent = (1920, 1080)
+    child = zoom_document()
+    edit(child, lambda p:p["rendering"].update(width=1920, height=1080))
+    child.settings.update(nw05_output_width="1920", nw05_output_height="1080")
+    text = compiler.emit_semantic_graph_text(child)
+    cue = replace(reference.clips[0], graph=text, start=0, end=1400, local_start=0,
+                  target="neutral-zoom.nwgraph", sources={"graph": sha256(text.encode()).hexdigest()})
+    linked = replace(reference, clips=(cue, replace(cue, start=1400, end=2400, local_start=1400)))
+    _, _, _, frame, _, shaders, _ = lowered(graph, linked, extent)
+    # Compare identical direct and linked role inputs. Only the paired
+    # primary and prepare entries exchange the private lens convention.
+    root = child.nodes["film"]
+    (_, _, _, scene, _, _), _, _ = film.admit_film(child, root, portable_scene=True)
+    source = film.emit(child, root, entry_point="CSMain", point_shadow_primary=False, portable_scene=True)
+    for i, role in enumerate(("CSMain", "FilmPrepare", "FilmRefit")):
+        direct = film.specialize_common_role(source, scene, role, extent)
+        assert direct == shaders[i].hlsl == shaders[i+3].hlsl
+        assert (optics.ZOOM_MARKER in direct) == (i != 2)
+        assert optics.MARKER not in direct
+        casters.require_common_shader(shaders[i], "O2")
+    prepare = shaders[1].hlsl
+    assert "bool active=i>0u && i<duration;" in prepare
+    assert "phase=clamp(ratio,0.000000059604644775390625,0.999999940395355224609375)" in prepare
+    assert "camera.lens.x=tangent;" in prepare and "cam.lens.x*float2(cam.lens.y,-1)" in shaders[0].hlsl
+    assert "sin(reduced)" in prepare and "nwOpticsZoomOutgoing" in prepare
+
+    monkeypatch.setattr(replay_module, "SolidSurfaceReplay", CodecReplay)
+    model = codec_model(shaders)
+    receipt = proof.verify_programs(linked, frame, shaders, model, extent)
+    assert receipt["metrics"] == {"distinct_compiles": 4, "matched_slots": 7}
+    rows = [r for r in receipt["programs"] if r["binding"] is not None]
+    assert sorted(row["slot"] for row in rows) == list(range(1, 7))
+    assert len({row["binding"]["child_digest"] for row in rows}) == 1
+    for row in rows:
+        binding = row["binding"]
+        assert binding["features"][0][:2] == ["camera_optics", 3]
+        assert binding["scene_resource"] == 16+binding["cue"]
+        assert binding["local_start"] == binding["begin"] == 1400*binding["cue"]
+    cuts = [tuple(o.value for o in cmd.operands) for cmd in frame if cmd.opcode == "frame.select_cue"]
+    assert cuts[:2] == [(0, 1400, 0), (1400, 2400, 1400)]
+    for tick in (1399, 1400, 1401):
+        begin, _, offset = next(row for row in cuts if row[0] <= tick < row[1])
+        assert camera_state(scene, tick-begin+offset) == camera_state(scene, tick)
+    assert camera_state(scene, 1400).vertical_tangent != camera_state(scene, 0).vertical_tangent
+
+    wrong = list(shaders)
+    wrong[4] = replace(wrong[4], hlsl=wrong[4].hlsl.replace(optics.ZOOM_MARKER, optics.MARKER))
+    with pytest.raises(ValueError, match="feature markers"):
+        proof.source_demands(linked, frame, wrong)
+    broken = list(frame)
+    at = next(i for i, cmd in enumerate(frame) if cmd.opcode == "frame.barrier")
+    broken[at] = replace(broken[at], operands=(*broken[at].operands[:1], replace(broken[at].operands[1], value=8)))
+    with pytest.raises(ValueError, match="broken prepared zoom binding"):
+        proof.source_demands(linked, broken, shaders)
+    for i in (3, 4):
+        # Same entry and descriptor, wrong slope convention on the second use.
+        stale = codec_model(shaders)
+        stale.shaders[i] = replace(stale.shaders[i], blob=codec_blob(source, shaders[i].entry_point))
+        with pytest.raises(ValueError, match="actual program differs from expected source"):
+            proof.verify_programs(linked, frame, shaders, stale, extent)

@@ -228,6 +228,8 @@ def parse_production(raw):
     # can materialize it. Each feature still admits the actual ordinary clip.
     settings = film_projected_surface.strict_production(
         raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
+    if isinstance(settings, dict):
+        film_camera_optics.check_authored_phase(raw, settings)
     if film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
     settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
@@ -1157,10 +1159,16 @@ class FrameOracle:
             return {flash["light"]: float(any(onset <= tick < onset + flash["duration_ticks"] for onset in self.onsets))}
         return {}
 
+    def _presentation_tick(self, tick):
+        optics = self.scene.film_camera_optics
+        if isinstance(optics, film_camera_optics.ZoomOptics):
+            return optics.presentation_tick(tick)
+        return max(0, min(tick, self.scene.duration_ticks))
+
     def sample(self, tick, region=None, *, media_work=None):
         import nw13_production
 
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         action = self.timing.at(tick)["action_tick"]
         x0,y0,x1,y1 = region or (0, 0, self.width, self.height)
         if not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height):
@@ -1211,7 +1219,7 @@ class FrameOracle:
 
     def render_crop(self, tick, region):
         """Final pixels at actual raster centers, with bloom halo and reprojected History."""
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         pixels, depth, camera = self.sample(tick, region)
         past = history.compatible_tick(tick, self.resets)
         if past is None or not self.feedback or not self.feedback.weight:
@@ -1246,7 +1254,7 @@ class FrameOracle:
         return pixels
 
     def render(self, tick):
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         current = self.sample(tick)
         if not self.feedback or not self.feedback.weight:
             return current[0]
