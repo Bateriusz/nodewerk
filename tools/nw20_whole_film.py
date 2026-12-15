@@ -652,6 +652,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     if any(p.type in ("retained_draws_v8", "retained_draws_v9", "retained_draws_v10", "retained_draws_v11") for p in parameters):
         from nw06_retained_composition_program import fingerprint_entries, FINGERPRINT_KEY
         fingerprint[FINGERPRINT_KEY] = fingerprint_entries(parameters)
+    import nwp_retained
     if any(p.type==nwp_retained.abi.V12_TABLE_TYPE for p in parameters):
         from nw06_retained_v12_program import fingerprint_entries, FINGERPRINT_KEY
         fingerprint[FINGERPRINT_KEY]=fingerprint_entries(parameters)
