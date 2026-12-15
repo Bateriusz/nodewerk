@@ -32,7 +32,7 @@ static_assert([] {
     // exact binary64 midpoint squares without a library sqrt in this proof.
     constexpr double low = (kRingRadius + double(std::bit_cast<float>(0x3f3504f2u))) * .5;
     constexpr double high = (kRingRadius + double(std::bit_cast<float>(0x3f3504f4u))) * .5;
-    if (!(low * low < .5 && high * high > .5)) return false;
+    static_assert(low * low < .5 && high * high > .5);
     for (unsigned i = 0u; i < 4u; ++i) {
         const auto turn = static_cast<float>(double(i) * kTau);
         const auto angle = static_cast<float>(kRingPhase + double(turn) * .25);
