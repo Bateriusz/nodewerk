@@ -58,7 +58,7 @@ V5_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"scene_translation
 # Source-only light-policy extension. Its package remains the existing RDL5
 # bank; source admission must not infer this version from a wire header.
 V6 = "6.0.0"
-V6_OPERATORS = dict(V5_OPERATORS)
+V6_OPERATORS = {**V5_OPERATORS, "nw.mesh.assembly": OPERATORS["nw.mesh.assembly"]}
 
 V7 = "7.0.0"
 V7_OPERATORS = {"nw.render.retained_passes": (*V5_OPERATORS["nw.render.retained_passes"][:2], {
@@ -113,9 +113,19 @@ V15 = "15.0.0"
 COMPOSITION_VERSIONS = (V12, V13, V14, V15)
 V15_OPERATORS = {name: (output, residency, ports, dict(params, spatial_post="string"))
                  for name, (output, residency, ports, params) in V12_OPERATORS.items()}
+V16 = "16.0.0"
+V16_OPERATORS = {"nw.render.retained_passes": ("image", "gpu", {
+    **{f"geometry_{i}": ("mesh", "logical") for i in range(8)},
+    **{f"image_{i}": ("texture", "logical") for i in range(8)}},
+    V15_OPERATORS["nw.render.retained_passes"][3])}
+V16_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
+    f"{kind}_{i}" for kind in ("geometry", "image") for i in range(1, 8))}
+
 
 
 def operator_specs(version):
+    if version == V16:
+        return V16_OPERATORS
     if version == V15:
         return V15_OPERATORS
     if version in (V12, V13, V14):

@@ -1042,6 +1042,24 @@ def _verified_composition_fingerprints(parameters):
     return sorted(entries, key=lambda row: row["owner_table_id"])
 
 
+
+def _verified_procedural_compositions(parameters):
+    import nwp_retained_v12
+    import nw06_retained_layout as abi
+
+    by_id={p.parameter_id:p for p in parameters}
+    entries=[]
+    for p in parameters:
+        if p.type!=abi.V12_TABLE_TYPE:
+            continue
+        shape=nwp_retained_v12.read_header(p.value)
+        need(p.parameter_id==shape.header[3] and p.name==f"nw.buffer.init.{p.parameter_id}"
+             and p.phase=="initialization" and 4*p.component_count==len(p.value),
+             "RDL12 table source fingerprint association differs")
+        entries.append(dict(owner_table_id=p.parameter_id,table_sha256=rs.sha(p.value),
+                            recipes=nwp_retained_v12.fingerprint_recipes(shape,by_id)))
+    return sorted(entries,key=lambda r:r["owner_table_id"])
+
 def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None):
     from film_role_demand import SharedCommonReplay
     from point_shadow_shader_verify import verify_programs as verify_point_shadows
@@ -1109,6 +1127,9 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
     composition_entries = _verified_composition_fingerprints(params)
     if composition_entries:
         fingerprint["retained_composition_tables_v1"] = composition_entries
+    procedural_entries = _verified_procedural_compositions(params)
+    if procedural_entries:
+        fingerprint["retained_procedural_compositions_v1"] = procedural_entries
     if whole.uses_reference_lowering(document) and profile["render_profile"] == "2160p":
         import nw21_whole_uhd_promotion as promotion
         shaders, promoted = promotion.specialize(shaders, fingerprint, frame, resources, params)

@@ -22,8 +22,9 @@ python tools/nodewerkc.py export samples/candytron/candytron.nwgraph out/candytr
 
 The Windows command is the ordinary [whole-film build path](../../docs/whole-film-export.md).
 Linux can export to NWP, not link or play the Windows executable. The
-ordinary Linux export and Studio round trip below cover the current 20-cue
-draft. A prior [physical run of the diagnostic baseline](https://github.com/Bateriusz/nodewerk/pull/122#issuecomment-7474929565)
+historical Linux exports and Studio round trips below cover their recorded
+source revisions. The paired blue-room section describes the current CPU
+qualification boundary. A prior [physical run of the diagnostic baseline](https://github.com/Bateriusz/nodewerk/pull/122#issuecomment-7474929565)
 completed transport, but its visuals were rejected. That run does not
 qualify the current image or executable.
 
@@ -103,6 +104,33 @@ The scene renders into the source 1024 × 1024 target and combines the
 marker score keep their existing timing. The glyph-outline approximation,
 original driver precision and authored native frame comparison remain
 explicit boundaries. [Rotate Josie source mapping](SOURCE-MAP.md#rotate-josie-source-schedule)
+
+## Paired blue room, beats 184–216
+
+Open `blau_raum_fx8.nwgraph` or `blau_raum_fx8_2.nwgraph` to edit the
+source-selected key-5 actor, shared pillow mesh, inward room and their
+hierarchical transforms. Both graphs contain the complete seven-placement,
+fourteen-draw scene, five procedural image owners, two directional lamps
+and one world-space point lamp. The room applies its signed position scale
+after subdivision while retaining its normal, UV and index channels.
+
+The first cue uses the source tension/continuity curves and moving eye;
+the second uses its own curves and fixed viewport. Both preserve the
+147/160 sample clock, sixteen-beat cuts, 1024-square scene target and
+128 × 64 RGB branch. The branch retains the two quarter blurs and four
+radial Crashzoom passes. Presentation-domain Merge and every late color
+layer store logical RGB8 values separately; the second cue applies add
+before multiply. The RPT7 aspect words bind centered 4:3 presentation.
+
+These source-derived graphs bring the current draft to 15 raster intervals
+out of 20. Five environment-study intervals, nine later source intervals,
+the original song and final visual acceptance remain open. The fresh
+`farb`/`rausch` polygon outlines approximate the original Arial/GDI text.
+Current evidence covers source geometry, finite CPU preparation and both
+independent readers of the complete FHD structural catalog. The film retains
+all twenty intervals and 445 unchanged peer/compositor source roles. Production
+shader compilation and native observation qualification continue separately.
+[Paired blue-room source mapping](SOURCE-MAP.md#paired-blue-room-source-schedule)
 
 ## Opening cue: procedural Bunt raster, beats 0–8
 
@@ -405,16 +433,10 @@ physical timing or `#146` projection capability is implied.
   tessellation counts are not dimensions. The cage correction changes no
   scene transforms, tracks, lights, shots or material values. Subdivided
   surface topology remains a separate comparison.
-- Beats 184–200 link the original route's moving enclosure and separate
-  foreground transform with independent stock panel geometry and three
-  light roles. Actor geometry, texture passes and post are not included.
-- Beats 200–216 use the same source `fx8_scene` environment with an independent
-  fixed viewport and independent enclosure/foreground tracks from
-  [Splines 67–69](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3826-L3838)
-  and the [second render chain](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2204-L2234).
-  The existing neutral geometry and lights are reused; the tracks use linear
-  interpolation between source knots (not a qualified legacy spline evaluator).
-  The two Layer2D passes, Crashzoom, textures and character remain absent.
+- Beats 184–216 now use the paired source-derived raster graphs above.
+  Their exact Arial/GDI coverage, original-driver numerical fidelity and
+  rendered native comparison remain open. The earlier neutral environment
+  studies and their observations describe historical graph inputs.
 - The remaining held-up-vector studies approximate continuous camera roll
   and use bounded marker geometry and light proxies. Source actors,
   projected materials and post effects are covered by the specific raster

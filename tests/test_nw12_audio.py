@@ -846,13 +846,17 @@ def test_package_rejects_unsupported_header_flags_generically():
 
     raw, _ = _audio_package_bytes()
     model = nwp.decode_package(raw)
-    with pytest.raises(nwp.PackageValidationError):
-        nwp.encode_package(replace(model, flags=model.flags | 8))
-    bad = bytearray(raw)
-    struct.pack_into("<I", bad, 16, model.flags | 8)
-    bad[-32:] = sha256(bad[:-32]).digest()
-    with pytest.raises(nwp.PackageValidationError, match="unsupported package header flags"):
-        nwp.decode_package(bytes(bad))
+    for flag,message in ((1 << 31,"unsupported package header flags"),
+                         (nwp.LINKED_FILM_EXTENSION_FLAG,"linked-film version/flags mismatch")):
+        # A known extension on an incompatible version is distinct from an
+        # unknown bit. Neither may turn this audio-only package into a film.
+        with pytest.raises(nwp.PackageValidationError):
+            nwp.encode_package(replace(model, flags=model.flags | flag))
+        bad = bytearray(raw)
+        struct.pack_into("<I", bad, 16, model.flags | flag)
+        bad[-32:] = sha256(bad[:-32]).digest()
+        with pytest.raises(nwp.PackageValidationError, match=message):
+            nwp.decode_package(bytes(bad))
 
 
 def test_public_projection_is_allowlisted_historical_and_has_no_acceptance_authority(tmp_path):

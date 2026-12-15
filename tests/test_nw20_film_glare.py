@@ -1,10 +1,12 @@
 """Neutral authored post ownership; synthetic containers do not claim GPU output."""
+from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
 import struct
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,6 +36,7 @@ def document(folder, *, selected=True, fracture=False):
         edit(child,lambda p:p["rendering"].update(width=1920,height=1080))
         child.settings.update(nw05_output_width="1920",nw05_output_height="1080")
         (folder/"selected.nwgraph").write_text(editor.emit_graph_text(child),encoding="utf-8")
+    doc.nodes["sequence"].version="2.0.0"
     doc.nodes["sequence"].params["glare"]=[json.dumps(recipe())]
     path=folder/"neutral-film.nwgraph"
     path.write_text(editor.emit_graph_text(doc),encoding="utf-8")
@@ -45,17 +48,174 @@ def program(doc,film,extent=(1920,1080)):
     return whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
 
 
-def mixed_document(folder):
-    """Neutral retained/SDF alternation; the post touches only the middle SDF."""
+def mixed_source(folder, *, hierarchy=False, retained_sampling=False):
+    """Reuse a neutral mixed master and choose the ordinary typed raster leaf."""
     doc,_=document(folder,selected=False)
-    child=compiler.load_graph(ROOT/"fixtures/graphs/channels15/neutral-group-deformation.nwgraph")
+    if hierarchy:
+        from test_nw06_raster_hierarchy import hierarchy_document
+
+        child = hierarchy_document()
+        # Both occurrences keep the leaf's absolute projection origin at zero.
+        # Reentry advances its local clock instead of restarting the same track.
+        child.nodes["render"].params["duration_ticks"] = ["14400"]
+        camera = json.loads(child.nodes["camera"].params["recipe"][0])
+        camera["windows"][0].update(local_end=14400, cut_end_q16=3*65536)
+        child.nodes["camera"].params["recipe"] = [json.dumps(camera)]
+        doc.nodes["color"].params["local_start"] = ["2400"]
+        doc.nodes["wall"].params["local_start"] = ["9600"]
+        doc.nodes["neutral"].params["production"] = ["selected.nwgraph"]
+        doc.nodes["wall"].params["production"] = ["stock.nwgraph"]
+        window = [4800, 9600]  # Two SDF occurrences share one post bank.
+    else:
+        leaf = ("fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph" if retained_sampling
+                else "fixtures/graphs/channels15/neutral-group-deformation.nwgraph")
+        child = compiler.load_graph(ROOT/leaf)
+        window = [4800, 7200]
     child.settings.update(nw06_output_width="1920",nw06_output_height="1080")
     (folder/"stock.nwgraph").write_text(editor.emit_graph_text(child),encoding="utf-8")
-    doc.nodes["sequence"].params["glare"]=[json.dumps(recipe(interval=[4800,7200]))]
+    doc.nodes["sequence"].params["glare"]=[json.dumps(recipe(interval=window))]
     path=folder/"neutral-film.nwgraph"
     path.write_text(editor.emit_graph_text(doc),encoding="utf-8")
-    doc=compiler.load_graph(path)
+    return compiler.load_graph(path)
+
+
+def mixed_document(folder):
+    doc = mixed_source(folder)
     return doc,composition.read(doc)
+
+
+def test_rpt7_glare_is_reserved_before_any_linked_source_reader(tmp_path, monkeypatch):
+    import nw06_raster_hierarchy_catalog as catalog
+
+    doc = mixed_source(tmp_path, hierarchy=True)
+    no_glare = deepcopy(doc)
+    del no_glare.nodes["sequence"].params["glare"]
+    receipts = []
+
+    class FirstReaderReached(RuntimeError):
+        pass
+
+    def first_reader(*args):
+        assert receipts and receipts[-1]["actual_roles"] == 0
+        raise FirstReaderReached
+
+    monkeypatch.setattr(composition, "_source_graph", first_reader)
+    for candidate in (no_glare, doc):
+        with pytest.raises(FirstReaderReached):
+            composition.read(candidate, observe_budget=receipts.append)
+    baseline, with_glare = receipts
+    bank, = [row for row in with_glare["banks"] if row["family"] == "global_glare"]
+    assert bank["role_reservation"] == 8 and bank["source_reservation"] == 40200
+    assert bank["actual"] is None and bank["construction"] is None
+    assert baseline["reserved_roles"] + 8 == with_glare["reserved_roles"]
+    assert baseline["reserved_source_bytes"] + 40200 == with_glare["reserved_source_bytes"]
+    monkeypatch.setattr(catalog, "MASTER_ROLE_LIMIT", baseline["reserved_roles"])
+    receipts.clear()
+
+    def forbidden(*args):
+        pytest.fail("overbooked Glare reservation reached a linked source reader")
+
+    monkeypatch.setattr(composition, "_source_graph", forbidden)
+    with pytest.raises(compiler.CompilerError, match="complete linked role reservation"):
+        composition.read(doc, observe_budget=receipts.append)
+    assert receipts == []
+
+
+def hierarchy_glare_wire_cases(folder):
+    """Actual mixed lowering and wire parity, with synthetic checker payloads."""
+    from test_nw20_cue_package_wire import _set_u32, _with_param
+
+    doc = mixed_source(folder, hierarchy=True)
+    admission = []
+    film = composition.read(doc, observe_budget=admission.append)
+    assert [(film.clips[i].start, film.clips[i].end, film.clips[i].local_start)
+            for i in (1, 4)] == [(2400, 4800, 2400), (9600, 12000, 9600)]
+    extent = (1920, 1080)
+    receipts = []
+    data = whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent,
+                               observe_budget=receipts.append)
+    initial, complete = receipts
+    assert admission == [initial]
+    bank, = [row for row in complete["banks"] if row["family"] == "global_glare"]
+    assert bank["actual"] == {"roles": 8, "source_bytes": 40200, "maximum_role_bytes": 5025}
+    assert bank["construction"]["roles"] == 8 and bank["construction"]["source_bytes"] == 40200
+    assert complete["section_counts"]["SHDR"] == complete["actual_roles"] == len(data[5])
+    raster_bank, = [row for row in complete["banks"] if row["family"] == "hierarchy_rpt7"]
+    assert raster_bank["occurrences"] == [1, 4]
+    model = structural_package(doc, film, program_data=data)
+    check_hierarchy_glare_replay(doc, film, model, data, raster_bank["occurrences"])
+    entries = {s.shader_id: s.entry_point for s in model.shaders}
+    glare_slots = [op.operands[-1].value for op in model.frame if op.opcode == "frame.dispatch"
+                   and entries[op.operands[-1].value] in glare.STAGES]
+    assert len(glare_slots) == 16 and glare_slots[:8] == glare_slots[8:]
+    assert tuple(entries[slot] for slot in glare_slots[:8]) == glare.STAGES
+    encoded = nwp.encode_package(model)
+    assert model.flags == 12 and model.version_minor == 3
+    assert any(p.type == "raster_parts_v7" for p in model.parameters)
+    yield "rpt7-glare-mixed", encoded, None
+    yield ("rpt7-glare-mixed-overlap", _with_param(encoded, model, glare.PARAMETER,
+                                               lambda value: _set_u32(value, 20, 4799)), "package_film_cue_schedule")
+
+    # Exercise the actual-extent reservation and a final PARM rejection in
+    # the same owner. No complete observation may survive the failure.
+    other_extent = (2560, 1440)
+    rejected = []
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(nwp, "MAX_LINKED_FILM_PARAMETER_BYTES", 6)
+        with pytest.raises(ValueError, match="complete linked-film PARM"):
+            whole.lower_program(doc, film, whole.overlay_atlas(film, other_extent), other_extent,
+                                observe_budget=rejected.append)
+    prospective, = rejected
+    assert prospective["extent"] == [2560, 1440] and prospective["section_counts"] is None
+    bank, = [row for row in prospective["banks"] if row["family"] == "global_glare"]
+    assert (bank["source_reservation"], bank["role_reservation"]) == whole.glare_source_reservation(other_extent)
+
+
+def check_hierarchy_glare_replay(doc,film,model,data,raster_occurrences):
+    import raster_shader_verify as shader_replay
+    import release_sample_delivery as delivery
+
+    rows=delivery.raster_program_rows(doc,film,model,data)
+    slots=[row for row in rows if row["entry"] in glare.STAGES]
+    assert tuple(row["entry"] for row in slots)==glare.STAGES
+    expected=[[i,sha256(film.clips[i].graph.encode()).hexdigest()] for i in (2,3)]
+    assert all(row["occurrences"]==expected for row in slots)
+    assert all([i for i,_ in row["occurrences"]]==raster_occurrences for row in rows
+               if row["entry"]=="RasterVS")
+    assert next(row for row in rows if row["entry"]=="FilmCompose")["occurrences"]==[]
+
+    observed=[]
+
+    class ContractReplay:
+        def verify(self,*,hlsl,slot,actual_dxil,entry_point,target,thread_group,family):
+            shader_replay.role_contract(entry_point,target,thread_group,family)
+            observed.append((entry_point,hlsl,slot,actual_dxil))
+            return {}
+
+    # Enter the actual mixed-film receipt path with a neutral descriptor-level
+    # reader. Synthetic payloads never enter the real-DXC comparison.
+    cap=replace(model.capability,toolchain_dxc_version="1.8.2407.7",toolchain_identity="dxc:1.8.2407.7")
+    delivery.replay_raster_candidates(film,replace(model,capability=cap),rows,
+                                    SimpleNamespace(raster_replay=ContractReplay()),"neutral-rpt7-glare")
+    assert observed==[(row["entry"],row["hlsl"],row["ordinal"],shader.blob)
+                      for row,shader in zip(rows,model.shaders,strict=True)]
+    for descriptor in (("FilmGlareUnknown","cs_6_0",(8,8,1),whole.FAMILY),
+                       (glare.STAGES[0],"ps_6_0",(8,8,1),whole.FAMILY),
+                       (glare.STAGES[0],"cs_6_0",(64,1,1),whole.FAMILY),
+                       (glare.STAGES[0],"cs_6_0",(8,8,1),"compute.nw06.raster_init")):
+        with pytest.raises(ValueError,match="unsupported entry, target, thread group or family"):
+            shader_replay.role_contract(*descriptor)
+
+    frame=list(model.frame)
+    glare_id=slots[0]["slot"]
+    dispatches=[i for i,op in enumerate(frame)
+                if op.opcode=="frame.dispatch" and op.operands[-1].value==glare_id]
+    first,second=dispatches
+    for at,replacement in ((first-1,whole.barrier(whole.OUTPUT)),(second,frame[second+2])):
+        changed=frame.copy()
+        changed[at]=replacement
+        with pytest.raises(ValueError,match="invalid global Glare or compositor suffix"):
+            delivery.raster_role_sources(film,replace(model,frame=changed))
 
 
 def structural_package(doc,film,extent=(1920,1080),*,program_data=None):
@@ -122,6 +282,78 @@ def wire_cases(folder):
     wrong_version=bytearray(data);struct.pack_into("<H",wrong_version,10,2)
     wrong_version[-32:]=sha256(wrong_version[:-32]).digest()
     yield "glare-mixed-version",bytes(wrong_version),"package_linked_film_extension_mismatch"
+    yield from hierarchy_glare_wire_cases(folder/"hierarchy")
+
+    # Produce a neutral v9 sampled retained peer in the same mixed master.
+    # Production distribution filters these retained rows out of the full
+    # combined program before separately verifying their shader sources.
+    from retained_sampling_shader_verify import demands
+    doc=mixed_source(folder/"retained-sampling",retained_sampling=True)
+    film=composition.read(doc)
+    extent=(1920,1080)
+    lowered=program(doc,film,extent)
+    model=structural_package(doc,film,program_data=lowered)
+    retained=demands(doc,film,model,lowered,extent)
+    expected=[[i,sha256(film.clips[i].graph.encode()).hexdigest()] for i in (1,3)]
+    assert retained and all(occurrences==expected and row.entry_point not in glare.STAGES
+                            for _,occurrences,_,_,row in retained)
+    yield "retained-sampling-glare-mixed",nwp.encode_package(model),None
+
+
+def test_compose_versions_preserve_legacy_identity_and_reject_downgrades(monkeypatch):
+    # This reads graph metadata only. It never admits a Cube scene or exports
+    # the production; the full UHD promotion predicate remains unchanged.
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST",raising=False)
+    cube=compiler.load_graph(ROOT/composition.GRAPH).semantic_identity()
+    assert not cube.is_test
+    assert cube.digest=="sha256:v1:95c78a5332aeaa44b5e5bcf17352b63c48863ec1dc107d41b8ece99174bdf891"
+    legacy=compiler.load_graph(ROOT/"fixtures/nw08/linked-film/sequence.nwgraph")
+    before=legacy.semantic_identity()
+    explicit=deepcopy(legacy)
+    explicit.nodes["sequence"].version="2.0.0"
+    current=explicit.semantic_identity()
+    assert not current.is_test and current.digest!=before.digest
+    reopened,diagnostics=compiler.parse_graph_text(editor.emit_graph_text(explicit))
+    assert not diagnostics and reopened.nodes["sequence"].version=="2.0.0"
+    assert reopened.semantic_identity()==current and not reopened.nodes["sequence"].params
+
+    for node_id,version,params,code in (
+            ("sequence","1.0.0",{"glare":[json.dumps(recipe())]},"unknown_parameter"),
+            ("sequence","3.0.0",{},"unknown_operator_version"),
+            ("clock","2.0.0",{},"unknown_operator_version")):
+        invalid=deepcopy(legacy)
+        invalid.nodes[node_id].version=version
+        invalid.nodes[node_id].params=params
+        _,diagnostics=compiler.parse_graph_text(editor.emit_graph_text(invalid))
+        assert any(row["code"]==code for row in diagnostics)
+        with pytest.raises(compiler.CanonicalSourceRejected) as rejected:
+            invalid.semantic_identity()
+        assert any(row["code"]==code for row in rejected.value.diagnostics)
+
+
+def test_compose_root_contract_precedes_source_and_metadata_work(monkeypatch):
+    legacy=compiler.load_graph(ROOT/"fixtures/nw08/linked-film/sequence.nwgraph")
+    for version in ("1.0.0","2.0.0"):
+        valid=deepcopy(legacy)
+        valid.nodes["sequence"].version=version
+        assert composition.authored_duration(valid,primary=True)==12000
+        assert composition.release_sample_end(valid)==12000
+
+    def forbidden(*args,**kwargs):
+        pytest.fail("invalid composition root reached source preparation")
+    monkeypatch.setattr(composition,"_source_folder",forbidden)
+    monkeypatch.setattr(composition,"_source_graph",forbidden)
+    for version,params in (("1.0.0",{"glare":[json.dumps(recipe())]}),
+                           ("3.0.0",{}),("2.0.0",{"foreign":["1"]}),
+                           ("2.0.0",{"glare":["{}"]})):
+        invalid=deepcopy(legacy)
+        invalid.nodes["sequence"].version=version
+        invalid.nodes["sequence"].params=params
+        assert composition.authored_duration(invalid) is None
+        with pytest.raises(ValueError):
+            composition.release_sample_end(invalid)
+        with pytest.raises(ValueError):
+            composition.read(invalid,observe_source=forbidden)
 
 
 def test_glare_recipe_has_closed_finite_authored_and_wire_domains():
@@ -240,13 +472,27 @@ def test_glare_roles_preserve_independent_scene_receiver_ownership(tmp_path):
 def test_glare_studio_edit_save_reopen_and_invalid_change_rollback(tmp_path):
     from nw08_studio import StudioApplication
     from types import SimpleNamespace
+    legacy=StudioApplication(editor.GraphEditorSession.open(
+        ROOT/"fixtures/nw08/linked-film/sequence.nwgraph"),SimpleNamespace(apply_edit=lambda value:value))
+    session=legacy.session
+    original=(session.source_text,session.semantic_digest,session.snapshot_generation)
+    assert session.node("sequence").version=="1.0.0"
+    assert "glare" not in session.parameter_names("sequence")
+    with pytest.raises(editor.EditorError,match="explicit nw.film.compose@2.0.0"):
+        legacy.set_parameter("sequence","glare",json.dumps(recipe()))
+    assert (session.source_text,session.semantic_digest,session.snapshot_generation)==original
+
     doc,film=document(tmp_path)
     app=StudioApplication(editor.GraphEditorSession.open(tmp_path/"neutral-film.nwgraph"),
                           SimpleNamespace(apply_edit=lambda value:value))
+    assert app.session.node("sequence").version=="2.0.0"
+    assert "glare" in app.session.parameter_names("sequence")
     before=app.session.source_text
     assert app.set_parameter("sequence","glare",json.dumps(recipe(threshold=128))).valid
     path=app.session.save(tmp_path/"edited.nwgraph")
-    updated=composition.read(compiler.load_graph(path))
+    reopened=compiler.load_graph(path)
+    assert reopened.nodes["sequence"].version=="2.0.0"
+    updated=composition.read(reopened)
     assert updated.glare.threshold==128 and updated.score==film.score and updated.clips==film.clips
     fixed=app.session.source_text
     for invalid in (recipe(interval=[12000,12100]),recipe(flags=1),recipe(gains=[0,1e-100])):
@@ -254,4 +500,5 @@ def test_glare_studio_edit_save_reopen_and_invalid_change_rollback(tmp_path):
             app.set_parameter("sequence","glare",json.dumps(invalid))
         assert app.session.source_text==fixed
     assert app.session.undo().valid and app.session.source_text==before
+    assert app.session.node("sequence").version=="2.0.0"
     assert composition.read(app.session.document).glare==film.glare

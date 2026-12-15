@@ -10,6 +10,11 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
+if __package__:
+    from . import catalog_blobs
+else:
+    import catalog_blobs
+
 FIXTURE = "chromatic-transit"
 MEDIA_FIXTURE = "chromatic-media"
 SOLID_SURFACE_FIXTURE = "solid-surface"
@@ -61,7 +66,7 @@ PINNED_SETUP_INPUTS = (
 SAMPLE_DELIVERY_INPUTS = (
     "tools/nw11_pe_dependencies.py", "tools/ci/cube_delivery.py", "tools/ci/whole_film_proof.py",
     "tools/ci/release_samples.py", "tools/ci/release_sample_delivery.py",
-    "tools/ci/production_targets.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
+    "tools/ci/production_targets.py", "tools/ci/catalog_blobs.py", "tools/ci/product_plan.py", "tools/ci/payload.py",
     "tools/ci/solid_surface_shader_verify.py", "tools/ci/solid_surface_dxil_validator.cc",
     "tools/ci/raster_shader_verify.py", "tools/ci/debris_retained_native.py", BUNT_NATIVE_HELPER,
     "tools/ci/native_wait_observation.py",
@@ -70,7 +75,7 @@ SAMPLE_DELIVERY_INPUTS = (
 )
 SHARED = ("tools/nodewerkc.py","tools/nw20*.py","tools/nw02*.py","tools/nw03*.py","tools/nw05*.py","tools/nw06*.py",
           "tools/nw07*.py","tools/nw08*.py","tools/nw13*.py","tools/film_*.py","tools/audio_*.py",
-          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/nwp_retained_v3.py","tools/nwp_retained_v4.py","tools/nwp_retained_v7.py","tools/nwp_retained_v8.py","tools/nwp_retained_spatial.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
+          "tools/geometry_dag.py","tools/nwp_package.py","tools/nwp_raster*.py","tools/nwp_retained.py","tools/nwp_retained_v3.py","tools/nwp_retained_v4.py","tools/nwp_retained_v7.py","tools/nwp_retained_v8.py","tools/nwp_retained_v12.py","tools/nwp_retained_outward.py","tools/nwp_retained_v12_schedule.py","tools/nwp_retained_procedural.py","tools/nwp_retained_spatial.py","tools/schema_validator.py","schemas/nw13*","schemas/nw06*",
           "CMakeLists.txt","CMakePresets.json","cmake/**","include/**","src/core/**","src/platform/**",
           "src/cube/**","src/whole_film/**","src/graph/**","src/player/**","src/package/**","src/audio/**",
           "src/studio/**","shaders/nw06/**","shaders/nw13/**","shaders/nw20/**","shaders/cube/**","shaders/display_fixture.hlsl",
@@ -161,15 +166,29 @@ def local_score_name(name):
 
 def catalog(root,revision="HEAD"):
     root=Path(root).resolve()
+    if isinstance(revision, str) and ":" not in revision and catalog_blobs.literal_eligible(root):
+        tree=catalog_blobs.literal_git(root,"rev-parse","--verify",revision+"^{tree}").decode("ascii").strip()
+        if catalog_blobs.OID.fullmatch(tree):
+            return _catalog(root,tree,True)
     # Only content-addressed trees are cached; never cache mutable branch names.
     tree=git(root,"rev-parse","--verify",revision+"^{tree}").decode().strip()
     return _catalog(root,tree)
 
 @lru_cache(maxsize=12)
-def _catalog(root,tree):
+def _catalog(root,tree,literal=False):
+    if literal:
+        with catalog_blobs.LiteralBlobs(root) as read_blob:
+            return _read_catalog(root,tree,literal=True,read_blob=read_blob)
+    return _read_catalog(root,tree)
+
+
+def _read_catalog(root,tree,*,literal=False,read_blob=None):
+    tree_git=catalog_blobs.literal_git if literal else git
+    if read_blob is None:
+        read_blob=lambda oid:git(root,"cat-file","blob",oid)
     patterns=["samples","fixtures/release-samples",JOINT_NATIVE_HELPER,*[s.rsplit("/",1)[0] for s,_,_ in SCORES.values()]]
     index={}
-    for row in git(root,"ls-tree","-rz",tree,"--",*patterns).split(b"\0"):
+    for row in tree_git(root,"ls-tree","-rz",tree,"--",*patterns).split(b"\0"):
         if row:
             meta,name=row.split(b"\t",1); mode,kind,oid=meta.decode().split()
             index[name.decode()]=(mode,kind,oid)
@@ -191,7 +210,7 @@ def _catalog(root,tree):
         if slug==JOINT_FIXTURE:
             blob(JOINT_NATIVE_HELPER)
         mf=prefix+"delivery.json"
-        doc=load(git(root,"cat-file","blob",blob(mf)))
+        doc=load(read_blob(blob(mf)))
         fields={"version",*FIELDS}
         if local_score:fields.add("score")
         need(isinstance(doc,dict) and set(doc)==fields and type(doc["version"]) is int
@@ -204,7 +223,7 @@ def _catalog(root,tree):
                  and re.fullmatch(r"[a-f0-9]{64}",declaration["sha256"]) is not None,
                  "invalid sample-local score declaration")
             score=prefix+declaration["source"]; nwas=declaration["sha256"]
-            end=local_score_end(load(git(root,"cat-file","blob",blob(score))))
+            end=local_score_end(load(read_blob(blob(score))))
         else:
             score,nwas,end=SCORES[slug]
         graph=prefix+slug+".nwgraph"
@@ -237,7 +256,7 @@ def _catalog(root,tree):
              (slug in FIXTURES or "build.ps1" in doc["tools"]),
              "sample needs editable child, README and documented build route")
         add(score,"score",PurePosixPath(score).name)
-        song=load(git(root,"cat-file","blob",blob(score)))
+        song=load(read_blob(blob(score)))
         need(song.get("duration_ticks")==end and song.get("tick_rate_hz")==48000,"approved score clock changed")
         if not local_score and slug not in FIXTURES:
             blocks=song.get("blocks")

@@ -222,18 +222,23 @@ bool ReadRetainedShellImageBindings(const Package& package,
         RetainedCompositionShape shape;
         if(!ReadRetainedCompositionHeader(parameter,shape) || !owners.emplace(shape.table,shape).second)return false;
     }
+    std::set<std::uint32_t> newest;
+    for(const auto& parameter:package.parameters)
+        if(parameter.type==kRetainedDrawsTypeV12)newest.insert(parameter.parameter_id);
     std::set<std::uint32_t> resources;
     for(const auto& parameter:package.parameters) {
         if (!IsRetainedShellImageType(parameter.type) && parameter.type != kRetainedSpatialType) continue;
-        if(parameter.value.size()<64u || !parameter.parameter_id ||
+        const bool spatial = parameter.type == kRetainedSpatialType;
+        if(parameter.value.size()<64u)return false;
+        const auto owner = ReadU32(parameter.value.data()+(spatial?16u:8u));
+        if(newest.count(owner))continue;
+        if(!parameter.parameter_id ||
            parameter.name!="nw.buffer.init."+std::to_string(parameter.parameter_id) ||
            parameter.phase!="initialization" || parameter.timeline_start_frame || parameter.timeline_end_frame ||
            parameter.timeline_step || parameter.timeline_interpolation!="none" ||
            parameter.component_count*4ull!=parameter.value.size() ||
            std::count_if(package.parameters.begin(),package.parameters.end(),
                [&](const auto& p){return p.name==parameter.name;})!=1 || !resources.insert(parameter.parameter_id).second)return false;
-        const bool spatial = parameter.type == kRetainedSpatialType;
-        const auto owner = ReadU32(parameter.value.data() + (spatial ? 16u : 8u));
         const auto found=owners.find(owner);
         if(found==owners.end())return false;
         auto& shape=found->second;

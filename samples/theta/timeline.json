@@ -129,13 +129,13 @@
       "end": 128,
       "scene": "cp2a + alternating cp2b/c",
       "start": 112,
-      "status": "The authored Interlock uses the incoming [112,114) and outgoing [126,128) subtractive fades. Original camera and rotation splines, UVs, material and particles remain open."
+      "status": "Interlock has ten source-spaced hinge placements for each alternating branch, the sixteen one-beat gates and sampled cp2 camera anchors. The [112,114) and [126,128) subtract fades are unchanged. Continuous camera and roll, cp2rot, cp2jump, echo2, the other scene branches, UVs, materials, lights, particles and source post remain open."
     },
     {
       "end": 160,
       "scene": "cp3a",
       "start": 128,
-      "status": "The authored Tripod Array uses the incoming [128,130) and outgoing [158,160) subtractive fades. Original tetra mesh, camera splines, timed offset and surface content remain open."
+      "status": "Tripod Array carries seven editable source geometry and material owners, six generated images, the cp3 camera with its timed cp2jump term, both animated Grid groups and the source subtractive fades over [128,130) and [158,160). The retained scene uses the ordered Color, Blur and Merge chain with modern cube shadows and sampling."
     },
     {
       "end": 208,

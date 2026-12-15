@@ -124,3 +124,79 @@ dispatch, and 256 per visited node. The extra allowance covers caller joins
 and UV interpolation. Frame counters report the actual bounded alias
 reads, possible gradient corners, RNG draw and jump counts, and vertex
 writes independently of pixel work.
+
+## Version 3 radial grids
+
+Choose `production.quad_fracture.version = 3` for one to eight independently
+clocked groups. This is the single-sample, stateless Common production-v1
+route with ordinary untextured stock materials, SM6.0 and O2/O3. Turn off
+shadows, reflections, effects and other optional production operators.
+Start from an ordinary scene with a stock field. Use the existing scene
+bounds to declare the entire motion, including gravity. The certified world
+domain remains ±512 and maximum reach remains 256.
+
+Each group needs a unique `id`, a `motion`, a `release` and exactly one
+element of `placements`. For example, this group uses 8192 local action
+ticks and the existing material `solid`.
+
+```json
+{
+  "id": "panel",
+  "motion": {
+    "seed": 1, "clock": [0, 1, 8192], "clock_stages": [[2, -0.875]],
+    "center": [4, 0, 1.5], "rates": [2, 2, 2], "random_speed": 8,
+    "gravity": 96, "extrusion": 0.375, "shrink": 0.125
+  },
+  "release": {"kind": "radial", "distance": 0.125, "power": 0.3},
+  "placements": [{
+    "kind": "grid", "tessellation": [3, 1, 2], "material": "solid",
+    "before": [[5, 1, 3, 0.5, 0, 0, 0, 1.375, 0]],
+    "uv": [[8, 8, 8, 0, 0, 0, 0, 0, 0]],
+    "outer": [[1, 1, 1, 0, 0, 0, 8, 0, 0]]
+  }]
+}
+```
+
+Position uses one X half-turn, X/Z scales 1–64 and translations up to 32
+in magnitude. UV uses a separate scale of 1–16. List one to four rigid
+outer SRTs outermost first with unit scale, Y turn up to half a turn and
+translation up to 128 per axis. The ordered split and crease algorithm uses
+the original ring and paired position and UV aliases. Each axis X,Z is
+2–32, with XZ ≤ 512 and at most 768 accepted pieces across all groups.
+Stored negative-Y faces become positive-Y fronts after the half-turn.
+Logical IDs use the group name followed by a colon and the accepted ordinal.
+
+The clock denominator equals the last shot endpoint, at most 2²⁴.
+The single scale/bias stage accepts [1/16,2] and [−1,.25]. Its input is
+the clamped local phase. Clamp the result from below at zero, add the
+stored nonpositive release offset and clamp again. The offset uses the
+squared pivot distance raised to `power` in [1/8,1] and multiplied by
+negative `distance` of magnitude [2⁻¹⁰,1]. Both readers require one
+certified binary32 rounding cell. The three center coordinates have
+magnitude at most 64. Use extrusion [1/16,1] and shrink [0,.5].
+
+Each uint32 seed initializes an independent stream. Seven draws per
+accepted piece give XYZ velocity, an unused fourth draw and ZYX rotation
+rates. Each rate has magnitude at most two turns per time unit. The sweep
+uses the nonnegative speed limit 0–8 in both directions. Signed Y gravity
+of magnitude at most 96 contributes separately. Authoring and readers
+reject ambiguous normal intervals, excessive sweeps and over-budget grids.
+A scalar normal uses two normalization stages with binary64 reciprocal
+square root and rounded component products. The shader uses two bounded
+binary32 reciprocal-square-root stages on the same cap and hard-side fans.
+
+### Package and linked roles
+
+NFS5 carries NQF3 with prepared layout 1. For G groups, R accepted pieces
+and V compact bind vertices, the tail occupies exactly 32 + 648G + 104R +
+32V bytes. Both readers recompute V as the sum of (X+1)(Z+1) and R as
+the sum of XZ before allocating topology. They replay face order, raw and
+First vertex IDs, UVs, ordered adjacency, fan normals, release words and
+sweeps. Prepared geometry remains 24 vertices of 32 bytes per piece plus
+one shared 16-byte tail. NFS6 ribbons require their existing NQF2 prefix.
+
+A linked occurrence binds the authenticated recipe and child digest to
+the selected local clock and scene resource. FilmPrepare, FilmRefit and
+CSMain each carry the radial marker and use distinct scheduled slots.
+FilmCompose remains separate. Synthetic package controls exercise this
+routing. Native shader and device observations require their own evidence.

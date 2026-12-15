@@ -8,6 +8,7 @@
 #else
 #include "cube_assets.h"
 #endif
+#include "whole_frame_program.h"
 #include "whole_playback.h"
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
 #include "nw23_dxr_assets.h"
@@ -38,14 +39,12 @@
 
 using Player = nw::player::PackagePlayer;
 using Status = nw::player::ExitCode;
-using Operand = nw::package::OperandType;
 
 namespace {
 constexpr int kAudioStartFailed = 80;
 constexpr int kAudioFailed = 81;
 constexpr std::uint32_t kAtlasTag = 0x31414643; // CFA1, little endian
 constexpr std::uint32_t kFilmOutput = 2;
-constexpr std::uint32_t kAtlasRootParameter = 2;
 #if defined(NW21_RENDER_WIDTH) && defined(NW21_RENDER_HEIGHT)
 constexpr std::uint32_t kWidth = NW21_RENDER_WIDTH, kHeight = NW21_RENDER_HEIGHT;
 #elif !defined(NW21_RENDER_WIDTH) && !defined(NW21_RENDER_HEIGHT)
@@ -101,58 +100,6 @@ std::span<const std::uint8_t> embeddedFilm() {
     const auto* bytes = handle ? static_cast<const std::uint8_t*>(LockResource(handle)) : nullptr;
     return bytes ? std::span(bytes, SizeofResource(module, item)) :
                    std::span<const std::uint8_t>{};
-}
-
-bool verifyFrameProgram(const nw::package::Package& package) {
-    // The full decoder checks instruction syntax and resource/shader references.
-    // Bind its actual marker clocks and atlas use to this executable's metadata.
-    if (!cube::ValidTimeline(kSchedule, scoreEnd, presentationEnd, kGraphCoda)) return false;
-    std::size_t count = 0;
-    bool global = false, bound = false, presented = false;
-    std::uint32_t sharedOverlay = 0, overlay = 0;
-    for (const auto& instruction : package.frame) {
-        const auto& args = instruction.operands;
-        if (instruction.opcode == "frame.select_cue") {
-            if ((count != 0 && !presented) || count >= kSegmentCount || args.size() != 3 ||
-                args[0].type != Operand::U32 || args[1].type != Operand::U32 ||
-                args[2].type != Operand::U32) return false;
-            const std::uint32_t begin = count == kSceneCount ? scoreEnd : cues[count].begin;
-            const std::uint32_t end = count == kSceneCount ? presentationEnd : cues[count].end;
-            const std::uint32_t local = count == kSceneCount ? 0u : cues[count].local_begin;
-            if (args[0].u32 != begin || args[1].u32 != end || args[2].u32 != local) return false;
-            ++count;
-            global = bound = presented = false;
-            overlay = 0;
-        } else if (count == 0 || presented) {
-            return false;
-        } else if (instruction.opcode == "frame.global_clock") {
-            if (global || !args.empty()) return false;
-            global = true;
-        } else if (global && instruction.opcode == "frame.set_descriptor_table") {
-            if (args.size() == 3 && args[0].type == Operand::U32 &&
-                args[0].u32 == kAtlasRootParameter) {
-                bound = args[2].type == Operand::ResourceRef &&
-                        args[2].u32 == titleAtlasResource;
-            }
-        } else if (global && instruction.opcode == "frame.dispatch") {
-            if (!bound || overlay || args.size() != 4 ||
-                args[3].type != Operand::ShaderRef || args[3].u32 == 0) return false;
-            overlay = args[3].u32;
-            if (sharedOverlay != 0 && sharedOverlay != overlay) return false;
-            sharedOverlay = overlay;
-        } else if (instruction.opcode == "frame.present") {
-            if (!global || !overlay || args.size() != 1 ||
-                args[0].type != Operand::ResourceRef || args[0].u32 != kFilmOutput)
-                return false;
-            presented = true;
-        }
-    }
-    return count == kSegmentCount && presented &&
-        std::any_of(package.shaders.begin(), package.shaders.end(),
-            [sharedOverlay](const auto& shader) {
-                return shader.shader_id == sharedOverlay &&
-                       shader.entry_point == "FilmCompose" && shader.target == "cs_6_0";
-            });
 }
 
 std::uint32_t word(const std::vector<std::uint8_t>& bytes, std::size_t index) {
@@ -269,8 +216,10 @@ bool loadMedia(Media& media, bool retainGlyphs = false) {
         return false;
     }
 #endif
-    if (!verifyRenderProfile(package) || !verifyFrameProgram(package) || !verifyAtlasHeader(package, &media.closingCaption,
-                           retainGlyphs ? &media.outroGlyphs : nullptr) ||
+    if (!verifyRenderProfile(package) ||
+        !cube::VerifyFrameProgram<kGraphCoda>(package, kSchedule, scoreEnd, presentationEnd,
+                                             titleAtlasResource, kFilmOutput) ||
+        !verifyAtlasHeader(package, &media.closingCaption, retainGlyphs ? &media.outroGlyphs : nullptr) ||
         !score || nw::package::Sha256Hex(*score) != scoreSha256 ||
         !nw::audio::DecodeSong(score->data(), score->size(), media.song) ||
         media.song.duration_ticks != scoreEnd) {

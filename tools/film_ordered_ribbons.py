@@ -132,6 +132,7 @@ def admit(settings,scene,dispatch,feedback,emitter,graph_settings):
     if KEY not in settings:
         return None
     from film_point_shadow_casters import compile_options
+    from film_quad_wire import SOURCE_VERSION
 
     raw=_record(settings[KEY],"version material markers lines texture")
     _uint(raw["version"],1,1)
@@ -139,7 +140,7 @@ def admit(settings,scene,dispatch,feedback,emitter,graph_settings):
     if (dispatch.profile!="production-v1" or feedback is not None or emitter is not None or len(scene.shots)!=1
             or settings.get("effects") or settings["rendering"]["reflection_bounces"] or settings["rendering"]["samples"]!=1
             or any(key in settings for key in ("analytic_surfaces","solid_surface","projected_surface","screen_layers","media"))
-            or (scene.film_quad_fracture is not None and not scene.film_quad_fracture.releases)):
+            or (scene.film_quad_fracture is not None and scene.film_quad_fracture.version != SOURCE_VERSION)):
         _fail("requires one stateless single-sample Common shot with stock surfaces or ordered source fracture")
     if not 0<settings["rendering"]["max_distance"]<=256:
         _fail("the camera ray must fit the finite 256-unit reach")

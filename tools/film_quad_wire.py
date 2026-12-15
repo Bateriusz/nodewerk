@@ -14,6 +14,9 @@ MAGIC = 0x3146514e  # NQF1
 VERSION = 1
 SOURCE_MAGIC = 0x3246514e  # NQF2
 SOURCE_VERSION = 2
+RADIAL_MAGIC = 0x3346514e  # NQF3
+RADIAL_VERSION = 3
+BIND = struct.Struct("<2I6f")
 RELEASE = struct.Struct("<If")
 PREPARED_VERSION = 1
 HEADER = struct.Struct("<8I")
@@ -138,6 +141,9 @@ def span(data, start, objects):
     if not HEADER.size<=len(data)-start or start<120:
         fail("truncated ordered quad directory")
     magic,version,prepared,first,groups,placements,ranks,reserved = HEADER.unpack_from(data,start)
+    if (magic, version) == (RADIAL_MAGIC, RADIAL_VERSION):
+        from film_quad_radial import layout
+        return layout(data, start, objects, prepared, first, groups, placements, ranks, reserved)
     layouts = {(MAGIC, VERSION):0, (SOURCE_MAGIC, SOURCE_VERSION):RELEASE.size}
     pair = magic, version
     end = start+HEADER.size+groups*GROUP.size+placements*PLACEMENT.size+ranks*(RANK.size+layouts.get(pair,0))+TABLE_BYTES
@@ -199,6 +205,20 @@ def _source_release_advance(mode, releases):
 def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras,shot_start):
     try:
         gcount,pcount,rcount = span(data,start,objects)
+        if struct.unpack_from("<I", data, start)[0] == RADIAL_MAGIC:
+            from film_quad_radial import reconstruct
+            if not extras[4] or any(extras[i] for i in (1, 2, 7, 8)):
+                return False
+            duration, = struct.unpack_from("<I", data, shot_start+84*(extras[4]-1)+4)
+            boxes, owners = reconstruct(data, start, gcount, rcount, materials, duration)
+            first = objects-rcount
+            carrier, = struct.unpack_from("<I", data, object_start+4)
+            for i, material in enumerate(owners, first):
+                at = object_start+140*i
+                if (struct.unpack_from("<3I", data, at) != (NONE, carrier, material)
+                        or any(data[at+48:at+72]) or struct.unpack_from("<I", data, at+72)[0] != NONE):
+                    return False
+            return _valid_tree(data, tree_start, nodes, first, objects, boxes.__getitem__, radial=True)
         source_version = struct.unpack_from("<I",data,start+4)[0] == SOURCE_VERSION
         replay_work = 128 if source_version else 96
         if (512*pcount+replay_work*rcount>TOPOLOGY_WORK_LIMIT or not extras[4]
@@ -289,29 +309,34 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
             next_placement+=1
         if next_rank!=rcount or next_group!=gcount:
             return False
-        # Both BVHs use the authored preorder hierarchy. Reject an ancestry
-        # that could prune its finite swept descendants.
-        for i in range(nodes):
-            at = tree_start+32*i
-            lo0,lo1,lo2,end,hi0,hi1,hi2,leaf = struct.unpack_from("<3fI3fI",data,at)
-            if leaf!=NONE:
-                if leaf>=first:
-                    if leaf>=objects or max(map(abs,(lo0,lo1,lo2,hi0,hi1,hi2)))>DOMAIN:
-                        return False
-                    low,high=placement_bounds[rank_rows[leaf-first][0]]
-                    if not all(a<=b and c>=d for a,b,c,d in zip(
-                            (lo0,lo1,lo2),low,(hi0,hi1,hi2),high,strict=True)):
-                        return False
-                continue
-            if i+1>=end or end>nodes:
-                return False
-            split = struct.unpack_from("<I",data,at+44)[0]
-            if not i+1<split<end:
-                return False
-            for child in (i+1,split):
-                a,b,c,_,d,e,f,_ = struct.unpack_from("<3fI3fI",data,tree_start+32*child)
-                if not (a>=lo0 and b>=lo1 and c>=lo2 and d<=hi0 and e<=hi1 and f<=hi2):
-                    return False
-        return True
+        return _valid_tree(data, tree_start, nodes, first, objects,
+                           lambda r: placement_bounds[rank_rows[r][0]])
     except (ValueError,struct.error):
         return False
+
+
+def _valid_tree(data, tree_start, nodes, first, objects, rank_box, *, radial=False):
+    # Both BVHs use the authored preorder hierarchy. Reject an ancestry
+    # that could prune its finite swept descendants.
+    for i in range(nodes):
+        at = tree_start+32*i
+        lo0,lo1,lo2,end,hi0,hi1,hi2,leaf = struct.unpack_from("<3fI3fI",data,at)
+        if leaf!=NONE:
+            if leaf>=first:
+                if leaf>=objects or max(map(abs,(lo0,lo1,lo2,hi0,hi1,hi2)))>DOMAIN:
+                    return False
+                low,high=rank_box(leaf-first)
+                if not all(a<=b and c>=d for a,b,c,d in zip(
+                        (lo0,lo1,lo2),low,(hi0,hi1,hi2),high,strict=True)):
+                    return False
+            continue
+        if i+1>=end or end>nodes:
+            return False
+        split = struct.unpack_from("<I",data,at+44)[0]
+        if not i+1<split<end or (radial and abs((split-i-1)-(end-split)) > 2):
+            return False
+        for child in (i+1,split):
+            a,b,c,_,d,e,f,_ = struct.unpack_from("<3fI3fI",data,tree_start+32*child)
+            if not (a>=lo0 and b>=lo1 and c>=lo2 and d<=hi0 and e<=hi1 and f<=hi2):
+                return False
+    return True
