@@ -3,6 +3,7 @@
 OPERATORS = {
     "nw.mesh.box": ("mesh", "logical", {}, {
         "tessellation": "int3", "scale": "vec3", "translation": "vec3"}),
+    "nw.mesh.skinned_cage": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.indexed_cage": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.section_surface": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.subdivide": ("mesh", "logical", {"mesh": ("mesh", "logical")}, {
@@ -45,7 +46,7 @@ OPTIONAL_PARAMETERS = {
 }
 OPTIONAL_INPUTS = {"nw.material.raster_pass": frozenset({"previous"})}
 INITIALIZATION_ONLY = frozenset({
-    "nw.mesh.box", "nw.mesh.subdivide", "nw.mesh.section_surface", "nw.mesh.indexed_cage",
+    "nw.mesh.box", "nw.mesh.subdivide", "nw.mesh.section_surface", "nw.mesh.indexed_cage", "nw.mesh.skinned_cage",
     "nw.texture.layered", "nw.scene.affine",
     "nw.texture.channels15", "nw.mesh.displaced_pair", "nw.scene.repeated_affine"})
 RASTER_OPERATORS = frozenset(OPERATORS)
@@ -63,7 +64,7 @@ OPERATOR_VERSIONS = {
     "nw.texture.channels15": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0"}),
     "nw.camera.tracked": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0"}),
     "nw.light.directional": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0"}),
-    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0", "9.0.0", "10.0.0", "11.0.0"}),
+    "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0", "9.0.0", "10.0.0", "11.0.0", "12.0.0"}),
 }
 # Directional v1 is a generic instanced-renderer value. Do not put its ID in
 # RASTER_OPERATORS: doing so would select this closed route for legacy graphs.
@@ -117,6 +118,8 @@ TWO_DIRECTIONAL_VERSION = "8.0.0"
 ORDERED_LIGHT_VERSION = "9.0.0"
 SOURCE_SCENE_VERSION = "10.0.0"
 HIERARCHY_SCENE_VERSION = "11.0.0"
+SKIN_SCENE_VERSION = "12.0.0"
+HIERARCHY_VERSIONS = (HIERARCHY_SCENE_VERSION, SKIN_SCENE_VERSION)
 LIGHT_PORTS = ("light", "light_aux", "light_extra")
 TWO_POINT_VERSIONS = (TWO_POINT_VERSION, PREFILTER_VERSION)
 INDEXED_VERSIONS = ("5.0.0", *TWO_POINT_VERSIONS, TWO_DIRECTIONAL_VERSION, ORDERED_LIGHT_VERSION)
@@ -138,8 +141,12 @@ VERSIONED_OPERATORS["nw.render.raster_passes", HIERARCHY_SCENE_VERSION] = (
     {"duration_ticks": "int", "content_aspect": "int2", "draw_groups": "string", "rgb_filter": "string", "screen_layers": "string"})
 
 
+VERSIONED_OPERATORS["nw.render.raster_passes", SKIN_SCENE_VERSION] = VERSIONED_OPERATORS[
+    "nw.render.raster_passes", HIERARCHY_SCENE_VERSION]
+
+
 def optional_parameters(node):
-    if node.operator_id == "nw.render.raster_passes" and node.version == HIERARCHY_SCENE_VERSION:
+    if node.operator_id == "nw.render.raster_passes" and node.version in HIERARCHY_VERSIONS:
         return frozenset()
     if node.operator_id == "nw.render.raster_passes" and node.version == PREFILTER_VERSION:
         return frozenset({"screen_layers"})
@@ -159,7 +166,7 @@ def is_raster_value(node):
 def optional_inputs(node):
     if node.operator_id == "nw.scene.affine" and node.version == "7.0.0":
         return frozenset({"bank", "parent"})
-    if node.operator_id == "nw.render.raster_passes" and node.version == HIERARCHY_SCENE_VERSION:
+    if node.operator_id == "nw.render.raster_passes" and node.version in HIERARCHY_VERSIONS:
         return frozenset(port for port in operator_spec(node)[2] if port not in
                          {"camera", "mesh_0", "material_0", "scene_0", "light_0"})
     if node.operator_id == "nw.scene.affine" and node.version in ("5.0.0", "6.0.0"):

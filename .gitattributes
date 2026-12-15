@@ -281,3 +281,7 @@ tests/test_nw06_raster_hierarchy*.py text eol=lf
 tools/ci/rpt7_hierarchy_native.py text eol=lf
 tools/ci/rpt7_hierarchy_reference.py text eol=lf
 tests/focused_windows_rpt7_hierarchy.py text eol=lf
+tools/nw06_raster_skin*.py text eol=lf
+tools/nwp_raster_skin.py text eol=lf
+tests/test_nw06_raster_skin*.py text eol=lf
+src/package/nwp_raster_skin.inl text eol=lf

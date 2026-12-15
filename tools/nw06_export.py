@@ -288,6 +288,9 @@ def _compile_raster_shaders(document, extent, *, dxc_executable, optimization,
                             allow_unpinned_dxc, allow_test_payloads, working_directory):
     raster=raster_backend(document)
     leaf=raster.lower_program(document,extent)
+    if any(p.type == "raster_parts_v8" for p in leaf.parameters):
+        from nw06_raster_skin import preflight
+        preflight(leaf.resources, leaf.roots, leaf.initialization, leaf.frame_body, linked=False)
     draw_versions = {"retained_draws_v7": 7, "retained_draws_v8": 8, "retained_draws_v9": 9, "retained_draws_v10": 10, "retained_draws_v11": 11, "retained_draws_v12": 12}
     version = next((draw_versions[p.type] for p in leaf.parameters if p.type in draw_versions), None)
     if version is not None:

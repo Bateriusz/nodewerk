@@ -4374,6 +4374,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             // D3D12 requires a raw UAV: R32_TYPELESS with the
                             // RAW flag and a zero structure stride.  A typed or
                             // UNKNOWN-format structured view is invalid.
+                            // The skin family also uses raw offsets, including
+                            // the buffer later bound as a 32-byte IA vertex.
                             const bool raster_uint = (placement->descriptor.pass_family == "compute.nw06.raster_init" ||
                                 package::IsRetainedInitFamily(placement->descriptor.pass_family) ||
                                 package::IsRetainedOutputFamily(placement->descriptor.pass_family)) &&
@@ -5500,7 +5502,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const bool spatial_recipe = package::IsRetainedSpatialResource(upload_target);
             const auto v12_recipe = package::RetainedV12PayloadType(upload_target);
             const auto cage_type = package::RasterCagePayloadType(upload_target);
-            if (raster_table || !cage_type.empty() || retained_table
+            const auto skin_type = package::RasterSkinPayloadType(upload_target);
+            const auto indexed_payload = cage_type.empty() ? skin_type : cage_type;
+            if (raster_table || !indexed_payload.empty() || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 || (!state->cues.empty() && upload_target.usage == "srv")
 #endif
@@ -5520,7 +5524,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (prototype_recipe) return p.type == package::kRetainedPrototypeRecipeType && p.parameter_id == resource_id;
                         if (geometry_recipe) return package::IsRetainedGeometryRecipeType(p.type) &&
                             p.parameter_id == resource_id;
-                        if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
+                        if (!indexed_payload.empty()) return p.type == indexed_payload && p.parameter_id == resource_id &&
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if (raster_table) return package::IsRasterPartsType(p.type);
                         if (retained_table && upload_target.pass_family == package::kRetainedInitV10)
@@ -8680,7 +8684,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
                         [](const auto& p) { return p.type == package::kRasterCagePartsType ||
-                            p.type == package::kRasterGeneratedPartsType || p.type == package::kRasterSourcePartsType || p.type == package::kRasterHierarchyPartsType ||
+                            p.type == package::kRasterGeneratedPartsType || p.type == package::kRasterSourcePartsType || package::IsRasterHierarchyPartsType(p.type) ||
                             p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8 ||
                             p.type == package::kRetainedDrawsTypeV9 || p.type == package::kRetainedDrawsTypeV10 ||
                             p.type == package::kRetainedDrawsTypeV11 || p.type == package::kRetainedDrawsTypeV12; })) {

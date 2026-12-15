@@ -478,7 +478,7 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
-    if any(n.operator_id == "nw.render.raster_passes" and n.version == contract.HIERARCHY_SCENE_VERSION
+    if any(n.operator_id == "nw.render.raster_passes" and n.version in contract.HIERARCHY_VERSIONS
            for n in nodes.values()):
         from nw06_raster_hierarchy_scene import read_scene
         return read_scene(document)
