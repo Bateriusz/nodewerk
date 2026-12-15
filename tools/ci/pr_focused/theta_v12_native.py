@@ -224,6 +224,7 @@ def receive_sources(stage, tools):
              and graph["semantic_digest"] == info["ir"] and graph["semantic_digest_test_identity"] is False
              and re.fullmatch("sha256:v1:[0-9a-f]{64}",graph["canonical_semantic_digest"]), "source or package identity")
         model = models[arm] = wire.decode_package(raw, allow_dev=False)
+        need(source.resource_ownership(model) == info["ownership"], "decoded resource ownership")
         bank, = nwp_retained.parse_ownership(model).banks
         need(bank.version == 12 and len(bank.rows) == 12 and model.flags == 1
              and model.capability.profile_id == wire.COMMON_PROFILE_ID and not model.capability.optional_profile_id,
@@ -243,7 +244,8 @@ def receive_sources(stage, tools):
         need(wire.encode_package(rebuilt) == raw, "ordinary package differs from source reconstruction")
         ledger_by_arm[arm] = dict(sha256=digest(raw), frame=[i.opcode for i in model.frame])
     a,b = models.values()
-    need(a.resources == b.resources and a.root_signatures == b.root_signatures
+    need(a.capability.requirements_digest == b.capability.requirements_digest == wire.COMMON_REQUIREMENTS_DIGEST
+         and a.resources == b.resources and a.root_signatures == b.root_signatures
          and a.initialization == b.initialization and a.frame == b.frame, "edit changed topology or schedule")
     params = [(x,y) for x,y in zip(a.parameters,b.parameters,strict=True) if x != y]
     (x,y), = params
@@ -268,6 +270,14 @@ def receive_sources(stage, tools):
     return ledger_by_arm
 
 
+def check_reload_counts(record, *, hot, prefix=""):
+    fields = ("reused_resources", "recreated_resources", "executed_init_dispatches", "skipped_init_dispatches")
+    observed = tuple(record[prefix+field] for field in fields)
+    expected = (36, 8, 34, 0) if hot else (0, 0, 0, 0)
+    need(all(type(value) is int for value in observed) and observed == expected,
+         f"resource/INIT reload counts {observed}, expected {expected}")
+
+
 def frame_stats(path, label, packages, adapter, number):
     stats = read(path)
     package = packages["A" if label == "A0" else "B"]
@@ -276,9 +286,7 @@ def frame_stats(path, label, packages, adapter, number):
          and stats["frames_presented"] == 0 and (stats["width"],stats["height"]) == EXTENT
          and stats["post_initialization_allocation_violation"] is False
          and stats["frame_instructions"] == package["frame"], "stats or executed frame")
-    need(stats["authoring_executed_init_dispatches"] == (34 if label == "hot0" else 0)
-         and stats["authoring_skipped_init_dispatches"] == 0
-         and stats["authoring_recreated_resources"] == 0, "INIT or resource recreation telemetry")
+    check_reload_counts(stats, hot=label == "hot0", prefix="authoring_")
 
 
 def observe(stage, bound, work):
@@ -303,6 +311,8 @@ def observe(stage, bound, work):
                 need(tick == ticks[index], "unexpected frame tick")
                 stats = folder/(label+".json")
                 shutil.copyfile(folder/"stats.json",stats)
+                if label == "hot0":
+                    check_reload_counts(report["sessions"][-1]["reload"], hot=True)
                 frame_stats(stats, label, packages, report["adapter"], index+1)
                 report["measurements"][label] = source.observe(frames,label,regular_bytes(file,65536))
                 save(stage/"capture.json",report)
@@ -356,10 +366,8 @@ def verify_captures(stage, report, packages, tools):
             reload = rendered.pop(1)
             need(reload == row["reload"] and reload["event"] == "reload" and reload["ok"] is True
                  and reload["exit_code"] == 0 and reload["package_sha256"] == packages["B"]["sha256"]
-                 and reload["requires_device_recreation"] is False and reload["reused_resources"] > 0
-                 and reload["recreated_resources"] == 0
-                 and all(type(reload[k]) is int for k in ("recreated_resources","executed_init_dispatches","skipped_init_dispatches"))
-                 and (reload["executed_init_dispatches"],reload["skipped_init_dispatches"]) == (34,0), "reload replay")
+                 and reload["requires_device_recreation"] is False, "reload replay")
+            check_reload_counts(reload, hot=True)
         else:
             need("reload" not in row, "unexpected second reload")
         need(events[-1] == dict(event="shutdown",ok=True,fence_retired=True,session_renders=2)
@@ -551,7 +559,8 @@ def receive(stage, receipt_path, expected):
     verify_captures(stage,captures,packages,bound["tools"])
     return dict(identity=ctx,packages=packages,observations=captures["measurements"],
                 arm_slots=62, version_probes=54, translated=54, independent_replay=54, dumps=54,
-                witness_dxc_invocations=216, compared=124, recreated_resources=0,
+                witness_dxc_invocations=216, compared=124, resources=44, uploaded=list(source.UPLOADS),
+                reused_resources=36, recreated_resources=8, requires_device_recreation=False,
                 reload_executed=34, reload_skipped=0, capture_bytes=262144,
                 receiver_compiles=0, receiver_frames=0)
 

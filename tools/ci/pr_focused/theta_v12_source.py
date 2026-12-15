@@ -202,6 +202,52 @@ def key(shader):
     return (shader.hlsl, shader.entry_point, shader.target, shader.family, tuple(shader.thread_group))
 
 
+# V12 uploads are typed buffer SRVs, with no nw05.texture_seed.* parameters.
+# Stock authoring reload recreates these eight even when only one payload changes.
+UPLOADS = {
+    10: ("draw_table", 8, "retained_draws_v12"),
+    150: ("procedural_geometry_recipe", 14, "retained_procedural_geometry_v1"),
+    151: ("subdivided_shell_recipe", 15, "retained_subdivided_shell_v1"),
+    152: ("procedural_geometry_recipe", 14, "retained_procedural_geometry_v1"),
+    160: ("retained_image_recipe", 18, "retained_image_program_v1"),
+    161: ("ordered_dots_recipe", 18, "retained_ordered_dots_v1"),
+    172: ("frame_pose_recipe", 20, "retained_frame_pose_v1"),
+    166: ("retained_spatial_post", 9, "retained_spatial_post_v1"),
+}
+
+
+def resource_ownership(program):
+    """Check both the source leaf and each decoded package before trusting reload counts."""
+    ids = [1, 2, *range(10,16), 124, 125, 100, 103, 150, 151, 152, 160, 161, 172, 166,
+           174, 175, 20, 21, 22, *range(40,46), 23, 24, *range(1000,1012)]
+    resources = {r.resource_id:r for r in program.resources}
+    textures = {20, 21, 22, *range(40,46), 23, 24}
+    need(len(resources) == len(program.resources) == 44 and list(resources) == ids
+         and all(r.kind == ("texture2d" if rid in textures else "buffer") for rid,r in resources.items()),
+         "resource roster")
+
+    def targets(opcode):
+        refs = [op.operands for op in program.initialization if op.opcode == opcode]
+        need(all(len(args) == 1 and args[0].type == "resource_ref" for args in refs), opcode)
+        return [args[0].value for args in refs]
+
+    uploaded = targets("init.upload_resource")
+    need(targets("init.create_resource") == ids and uploaded == list(UPLOADS), "INIT resource ownership")
+    params = {p.parameter_id:p for p in program.parameters}
+    need(len(params) == len(program.parameters) == 16 and list(params) == [*range(1,9), *uploaded]
+         and not any(p.name.startswith("nw05.texture_seed.") for p in program.parameters),
+         "foreign upload owner")
+    for rid, (name, slot, kind) in UPLOADS.items():
+        r, p = resources[rid], params[rid]
+        need((r.name, r.binding_slot, r.usage, r.format, r.pass_family) ==
+             (name, slot, "srv", "DXGI_FORMAT_R32_UINT", "compute.nw06.retained_init.v12")
+             and (p.name, p.type, p.phase) == (f"nw.buffer.init.{rid}", kind, "initialization")
+             and r.size_bytes == len(p.value) == p.component_count*4, "typed upload " + str(rid))
+    return dict(resources=[r.to_dict() for r in program.resources], upload_ids=uploaded,
+                upload_types=[params[rid].type for rid in uploaded],
+                reused=len(ids)-len(uploaded), recreated=len(uploaded))
+
+
 def lower(arm):
     """No NW-02 identity, package export, DXC or device. Reconstruct the ordinary retained shader directory."""
     import nw03_compiler as compiler
@@ -218,6 +264,7 @@ def lower(arm):
     need(scene.version == 12 and scene.aperture.present == scene.aperture.storage == EXTENT
          and scene.plan.header[4:14] == (12,3,2,3,3,3,4,1,1,1), "surface, pose or light ownership")
     leaf = retained.lower_program(materialized, EXTENT)
+    ownership = resource_ownership(leaf)
     by_id = {role.shader_id: role.generated for role in leaf.shaders}
     need(len(by_id) == len(leaf.shaders) == 62, "shader roster")
     for g in by_id.values():
@@ -238,7 +285,7 @@ def lower(arm):
                    "RetainedSpatialMergeCS","RetainedSpatialOutputCS"]
          and sum(op.opcode == "frame.execute_indirect" for op in leaf.frame_body) == 12, "FRAME sequence")
     need(len({key(g) for g in by_id.values()}) == 53, "unique translations")
-    info = dict(graph_sha256=digest(raw), ir=optimized.ir_sha256(), init_ids=init, frame=frame,
+    info = dict(graph_sha256=digest(raw), ir=optimized.ir_sha256(), init_ids=init, frame=frame, ownership=ownership,
                 slots=[dict(shader_id=r.shader_id, root=r.root_signature_id, entry_point=g.entry_point,
                             family=g.family, target=g.target, thread_group=list(g.thread_group), hlsl_sha256=g.hlsl_sha256)
                        for r in leaf.shaders for g in (r.generated,)])
@@ -255,6 +302,7 @@ def inventory():
                 unique[ident] = (f"{len(unique):03d}", role)
             row["key"] = unique[ident][0]
     a,b = (programs[arm][0] for arm in ARMS)
+    need(a["ownership"] == b["ownership"], "reloaded resource shape changed")
     differences = [(x,y) for x,y in zip(a["slots"],b["slots"],strict=True) if x != y]
     need(len(unique) == 54 and len(differences) == 1 and a["init_ids"] == b["init_ids"], "A/B roles")
     (x,y), = differences
