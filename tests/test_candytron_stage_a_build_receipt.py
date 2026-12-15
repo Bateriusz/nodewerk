@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "ci"))
 from candytron_stage_a_build_receipt import BuildPin, digest, manifest_for, receive_build
@@ -64,3 +64,18 @@ class BuildReceiptTests(unittest.TestCase):
             self.check_bytes(archive)
         with self.assertRaisesRegex(ValueError, "missing build component"):
             self.check_bytes(archive, replace(PIN, members=MEMBERS[1:]))
+
+    def test_exact_pins_do_not_allow_unmanifested_comments(self):
+        for location in ("archive", "member"):
+            raw = BytesIO()
+            with ZipFile(raw, "w") as z:
+                if location == "archive":
+                    z.comment = b"unmanifested text"
+                for name, payload in BYTES.items():
+                    info = ZipInfo(name)
+                    if location == "member" and name == "probe.exe":
+                        info.comment = b"unmanifested text"
+                    z.writestr(info, payload)
+                z.writestr("build-receipt.json", json.dumps(manifest_for(PIN, FILES)))
+            with self.subTest(location=location), self.assertRaisesRegex(ValueError, "ZIP comments"):
+                self.check_bytes(raw.getvalue())

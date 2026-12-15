@@ -88,6 +88,8 @@ def receive_build(path, pin: BuildPin):
         raw = stream.read(pin.zip_size + 1)
     need(len(raw) == pin.zip_size and digest(raw) == pin.zip_sha256, "diagnostic build ZIP identity")
     with ZipFile(BytesIO(raw)) as z:
+        need(not z.comment and all(not i.comment for i in z.infolist()),
+             "diagnostic build ZIP comments are not allowed")
         need(zip_inventory(z) == names | {MANIFEST}, "diagnostic build ZIP inventory")
         need(sum(i.file_size for i in z.infolist()) <= CAP, "diagnostic build ZIP expansion limit")
         need(z.getinfo(MANIFEST).file_size <= 128 * 1024, "diagnostic build receipt extent")
