@@ -579,6 +579,117 @@ class DeveloperCheckTests(unittest.TestCase):
         self.assertTrue(refused.retirement_unconfirmed)
         self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
 
+    def test_pending_status_advances_high_water_and_only_accepts_current_callbacks(self):
+        for callback_tick, allowed in ((23, False), (24, True), (25, True)):
+            with self.subTest(callback_tick=callback_tick):
+                lane, ctx = DeveloperCheck(), check_context()
+                ticket = start(lane, ctx).ticket
+                self.assertIs(lane.status(ctx, sample=point(ctx, 24)).phase, CheckPhase.CHECK_PENDING)
+                callback = point(ctx, callback_tick)
+                result = lane.complete_check(ctx, observed(ticket, sample=callback), sample=callback)
+                if allowed:
+                    self.assertIs(result.phase, CheckPhase.CHECK_PASSED)
+                else:
+                    self.assertIs(result.revocation.fault, Fault.INVALID_OBSERVATION)
+                    self.assertIsNone(result.receipt)
+                    self.assertIs(proceed(lane, ctx, ticket).finding.fault, Fault.CHECK_REQUIRED)
+
+    def test_pending_status_rejects_bad_sample_and_quarantines_exact_pending_ticket(self):
+        for sample in (None, point(check_context(), 23), WindowSample("foreign", 25), point(check_context(), True)):
+            with self.subTest(sample=sample):
+                lane, ctx = DeveloperCheck(), check_context()
+                ticket = start(lane, ctx).ticket
+                lane.status(ctx, sample=point(ctx, 24))
+                revoked = lane.status(ctx, sample=sample)
+                self.assertIs(revoked.phase, CheckPhase.SUPERSEDED)
+                self.assertIs(revoked.revocation.fault, Fault.INVALID_OBSERVATION)
+                self.assertTrue(revoked.retirement_unconfirmed)
+                self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+                self.assertFalse(lane.confirm_retirement(ticket, confirmed=True).retirement_unconfirmed)
+
+    def test_pending_status_at_deadline_then_older_success_never_becomes_ready(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        ticket = start(lane, ctx).ticket
+        revoked = lane.status(ctx, sample=point(ctx, 30))
+        self.assertIs(revoked.phase, CheckPhase.SUPERSEDED)
+        self.assertIs(revoked.revocation.fault, Fault.TIMED_OUT)
+        self.assertTrue(revoked.retirement_unconfirmed)
+        result = finish(lane, ctx, ticket)
+        self.assertEqual(result, revoked)
+        self.assertIsNone(result.receipt)
+        self.assertIs(proceed(lane, ctx, ticket).finding.fault, Fault.CHECK_REQUIRED)
+        self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+
+    def test_superseded_original_first_diagnostic_survives_either_retirement_order(self):
+        scenarios = (
+            (CheckOutcome.TIMED_OUT, None, Finding(Fault.TIMED_OUT)),
+            (CheckOutcome.OBSERVED, replace(good_facts(), members=change_member(
+                Gate.CHECK, GraphKind.SCENE, Subject.LINKER, Evidence.FOREIGN)),
+             Finding(Fault.FOREIGN_FIRST_MATCH, subject=Subject.LINKER)),
+        )
+        for outcome, facts, expected in scenarios:
+            for retire_first in (True, False):
+                with self.subTest(outcome=outcome, retire_first=retire_first):
+                    lane, ctx = DeveloperCheck(), check_context()
+                    other = replace(ctx, graph_owner_identity="reopened")
+                    ticket = start(lane, ctx).ticket
+                    self.assertIs(lane.status(other).phase, CheckPhase.NOT_CHECKED)
+                    if retire_first:
+                        self.assertFalse(lane.confirm_retirement(ticket, confirmed=True).retirement_unconfirmed)
+                    callback = observed(ticket, facts, outcome=outcome, retired=False)
+                    # No live-window authority is needed to keep a historical
+                    # failure; a foreign or old sample cannot revive this Check.
+                    result = lane.complete_check(other, callback, sample=WindowSample("foreign", True))
+                    self.assertEqual(result.first_cause, expected)
+                    self.assertIs(result.revocation.fault, Fault.STALE_OPERATION)
+                    self.assertIs(result.phase, CheckPhase.SUPERSEDED)
+                    self.assertIs(result.retirement_unconfirmed, not retire_first)
+                    self.assertIsNone(result.receipt)
+                    if not retire_first:
+                        self.assertIs(start(lane, other).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+                        result = lane.confirm_retirement(ticket, confirmed=True)
+                    self.assertEqual(result.first_cause, expected)
+                    self.assertFalse(result.retirement_unconfirmed)
+                    duplicate = finish(lane, other, ticket, outcome=CheckOutcome.PROBE_FAILED)
+                    self.assertIs(duplicate.finding.fault, Fault.STALE_OPERATION)
+                    replacement = start(lane, other)
+                    self.assertIs(replacement.phase, CheckPhase.CHECK_PENDING)
+                    mine = lane.status(other, sample=point(other, 24))
+                    self.assertEqual(mine, replacement)
+                    refused = lane.complete_check(other, callback, sample=point(other, 29))
+                    self.assertIs(refused.finding.fault, Fault.STALE_OPERATION)
+                    self.assertEqual(lane.status(other, sample=point(other, 24)), replacement)
+                    valid = point(other, 25)
+                    self.assertIs(lane.complete_check(other, observed(replacement.ticket, sample=valid),
+                                                      sample=valid).phase, CheckPhase.CHECK_PASSED)
+
+    def test_first_old_callback_after_replacement_cannot_add_diagnostic_or_quarantine(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        other = replace(ctx, graph_owner_identity="reopened")
+        old = start(lane, ctx).ticket
+        lane.status(other)
+        lane.confirm_retirement(old, confirmed=True)
+        replacement = start(lane, other)
+        denied = finish(lane, other, old, outcome=CheckOutcome.TIMED_OUT, retired=False)
+        self.assertIs(denied.finding.fault, Fault.STALE_OPERATION)
+        self.assertIsNone(denied.ticket)
+        self.assertEqual(lane.status(other, sample=point(other)), replacement)
+        self.assertIs(finish(lane, other, replacement.ticket).phase, CheckPhase.CHECK_PASSED)
+
+    def test_nonterminal_or_untrusted_historical_observation_does_not_consume_diagnostic_slot(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        other = replace(ctx, graph_owner_identity="reopened")
+        old = start(lane, ctx).ticket
+        lane.status(other)
+        retired = lane.confirm_retirement(old, confirmed=True)
+        untrusted = finish(lane, other, old, outcome=CheckOutcome.TIMED_OUT, context=other)
+        self.assertIs(untrusted.finding.fault, Fault.INVALID_OBSERVATION)
+        unconfirmed = finish(lane, other, old, outcome=CheckOutcome.RETIREMENT_UNCONFIRMED, retired=False)
+        self.assertEqual(unconfirmed, retired)
+        received = finish(lane, other, old, outcome=CheckOutcome.TIMED_OUT, retired=False)
+        self.assertIs(received.first_cause.fault, Fault.TIMED_OUT)
+        self.assertFalse(received.retirement_unconfirmed)
+
 
 if __name__ == "__main__":
     unittest.main()

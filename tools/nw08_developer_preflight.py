@@ -422,6 +422,7 @@ class DeveloperCheck:
     def __init__(self) -> None:
         self._current = CheckDecision(CheckPhase.NOT_CHECKED)
         self._quarantined_ticket: CheckTicket | None = None
+        self._awaiting_diagnostic = False
         self._last_tick = 0
 
     @staticmethod
@@ -432,8 +433,10 @@ class DeveloperCheck:
         self, phase: CheckPhase, ticket: CheckTicket, *,
         first: Finding | None = None, revoke: Finding | None = None,
         quarantined: bool = False, receipt: MemberReceipt | None = None,
+        awaiting_diagnostic: bool = False,
     ) -> CheckDecision:
         self._quarantined_ticket = ticket if quarantined else None
+        self._awaiting_diagnostic = awaiting_diagnostic
         self._current = CheckDecision(phase, ticket, first, revoke, quarantined, receipt)
         return self._current
 
@@ -451,8 +454,9 @@ class DeveloperCheck:
         return Finding(Fault.TIMED_OUT) if sample.tick >= ticket.window.deadline else None
 
     def _revoke(self, ticket: CheckTicket, reason: Finding) -> CheckDecision:
+        pending = self._current.phase is CheckPhase.CHECK_PENDING
         return self._finish(CheckPhase.SUPERSEDED, ticket, revoke=reason,
-                            quarantined=self._current.phase is CheckPhase.CHECK_PENDING)
+                            quarantined=pending, awaiting_diagnostic=pending)
 
     def begin_check(self, context: CheckContext, *, window: CheckWindow | None = None) -> CheckDecision:
         if _is_package(context):
@@ -480,7 +484,7 @@ class DeveloperCheck:
             if current.phase in (CheckPhase.CHECK_PENDING, CheckPhase.CHECK_PASSED):
                 self._revoke(current.ticket, Finding(Fault.STALE_OPERATION))
             return CheckDecision(CheckPhase.NOT_CHECKED)
-        if current.phase is CheckPhase.CHECK_PASSED:
+        if current.phase in (CheckPhase.CHECK_PENDING, CheckPhase.CHECK_PASSED):
             fault = self._sample_fault(current.ticket, sample)
             if fault is not None:
                 return self._revoke(current.ticket, fault)
@@ -495,37 +499,50 @@ class DeveloperCheck:
             return self._refuse(Fault.INVALID_OBSERVATION)
         current = self._current
         ticket = current.ticket
-        # A superseded, still-quarantined operation may contribute its first
-        # authentic terminal cause. It can never become ready or lift quarantine.
-        prior_revoke = current.phase is CheckPhase.SUPERSEDED and self._quarantined_ticket is ticket
-        if (ticket is None or observation.ticket is not ticket or current.first_cause is not None
-                or (current.phase is not CheckPhase.CHECK_PENDING and not prior_revoke)):
+        first_diagnostic_only = current.phase is CheckPhase.SUPERSEDED and self._awaiting_diagnostic
+        if (ticket is None or observation.ticket is not ticket
+                or (current.phase is not CheckPhase.CHECK_PENDING and not first_diagnostic_only)):
             return self._refuse(Fault.STALE_OPERATION)
 
         observed_fault = self._context_fault(ticket, observation.observed_context)
         outcome = observation.outcome
+        first = self._observation_cause(ticket, observation) if observed_fault is None else None
+        if first_diagnostic_only:
+            # The prior freshness/retirement decision stands. This exact old
+            # callback may contribute a diagnostic only, never a clock sample,
+            # receipt, READY signal, or change to the worker's retirement.
+            if observed_fault is not None or type(outcome) is not CheckOutcome:
+                return self._refuse(Fault.INVALID_OBSERVATION)
+            if outcome is CheckOutcome.RETIREMENT_UNCONFIRMED:
+                return current
+            return self._finish(CheckPhase.SUPERSEDED, ticket, first=first,
+                                revoke=current.revocation, quarantined=current.retirement_unconfirmed)
+
         retired = (observed_fault is None and type(outcome) is CheckOutcome
                    and outcome is not CheckOutcome.RETIREMENT_UNCONFIRMED
                    and observation.retirement_confirmed is True)
-        revoke = current.revocation or self._context_fault(ticket, context) or observed_fault
+        revoke = self._context_fault(ticket, context) or observed_fault
         window_fault = self._sample_fault(ticket, sample)
         revoke = revoke or window_fault
-
-        first = None
-        if observed_fault is None:
-            if type(outcome) is not CheckOutcome:
-                first = Finding(Fault.INVALID_OBSERVATION)
-            elif outcome in _PROBE_FAULT:
-                first = Finding(_PROBE_FAULT[outcome])
-            elif outcome is CheckOutcome.OBSERVED:
-                first = assess_developer_check(ticket.context.graph_kind, observation.facts)
-                if (first is None and window_fault is None
-                        and _receipt_inventory(ticket, sample, observation.receipt) is None):
-                    first = Finding(Fault.INVALID_OBSERVATION)
+        if (observed_fault is None and outcome is CheckOutcome.OBSERVED and first is None
+                and window_fault is None and _receipt_inventory(ticket, sample, observation.receipt) is None):
+            first = Finding(Fault.INVALID_OBSERVATION)
         if first is not None or revoke is not None or not retired:
             return self._finish(CheckPhase.SUPERSEDED if revoke else CheckPhase.REFUSED, ticket,
-                                first=first, revoke=revoke, quarantined=prior_revoke or not retired)
+                                first=first, revoke=revoke, quarantined=not retired,
+                                awaiting_diagnostic=observed_fault is not None)
         return self._finish(CheckPhase.CHECK_PASSED, ticket, receipt=observation.receipt)
+
+    @staticmethod
+    def _observation_cause(ticket: CheckTicket, observation: CheckObservation) -> Finding | None:
+        outcome = observation.outcome
+        if type(outcome) is not CheckOutcome:
+            return Finding(Fault.INVALID_OBSERVATION)
+        if outcome in _PROBE_FAULT:
+            return Finding(_PROBE_FAULT[outcome])
+        if outcome is CheckOutcome.OBSERVED:
+            return assess_developer_check(ticket.context.graph_kind, observation.facts)
+        return None
 
     def _stop(self, ticket: CheckTicket, cause: Fault, retirement_confirmed: bool) -> CheckDecision:
         current = self._current
@@ -553,7 +570,8 @@ class DeveloperCheck:
         current = self._current
         if confirmed is not True:
             return current
-        return self._finish(current.phase, ticket, first=current.first_cause, revoke=current.revocation)
+        return self._finish(current.phase, ticket, first=current.first_cause, revoke=current.revocation,
+                            awaiting_diagnostic=self._awaiting_diagnostic)
 
     def continue_exe(
         self, context: CheckContext, ticket: CheckTicket, *, explicit: bool,
