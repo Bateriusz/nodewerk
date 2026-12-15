@@ -40,6 +40,7 @@ PROBE_STREAM_BYTES = 64 * 1024
 PREPARE_SECONDS = 900
 LINK_SECONDS = 180
 COLD_LINK_SECONDS = 240
+LINK_RECEIVE_SECONDS = 30
 AUTHORITY_SECONDS = 30
 PREPARED_ROLE = "film-local-prepared.v1"
 # Generic whole-film linkage emits exactly these five members. These are
@@ -967,22 +968,38 @@ def receive_candidate_link(request, prepared, target, end):
 
 def receive_link_worker(request):
     folder = production.ordinary_root(request.parent.absolute())
-    need(request == folder / "link-request.json", "unexpected candidate link receiver request")
-    link = worker_record(folder, request.name)
-    prepared = worker_record(folder, "prepared-receipt.json")
-    need(prepared.get("state") == "owned-preparation-retired", "unsealed preparation at link receiving")
+    need(request == folder / "receive-link-request.json", "unexpected candidate link receiver request")
+    receive_raw = worker_record_bytes(folder, request.name)
+    receive_row = shared.json_object(receive_raw)
+    need(set(receive_row) == {"link", "deadline"}, "invalid candidate link receiver request")
+    end = receive_row["deadline"]
+    worker_deadline(end)
+
+    link_request = folder / "link-request.json"
+    link_raw = worker_record_bytes(folder, link_request.name)
+    link_digest = shared.digest(link_raw)
+    need(receive_row["link"] == link_digest, "foreign original link request at receiving")
+    link = shared.json_object(link_raw)
+    sealed_raw = worker_record_bytes(folder, "prepared-receipt.json")
+    prepared = shared.json_object(sealed_raw)
+    need(set(link) == {"preparation", "receipt", "deadline"}
+         and link["preparation"] == worker_record_sha(folder, "request.json")
+         and link["receipt"] == shared.digest(sealed_raw)
+         and set(prepared) == {"state", "preparation"}
+         and prepared["state"] == "owned-preparation-retired", "unsealed preparation at link receiving")
     record = prepared["preparation"]
+    need(end <= record["request"]["deadline"], "link receiver cutoff exceeds the candidate owner")
     candidate_worker_environment(folder, record["request"])
-    result = receive_candidate_link(request, record, record["target"], link["deadline"])
+    result = receive_candidate_link(link_request, record, record["target"], end)
     out = INPUT / "production" / folder.name
-    received = dict(request=worker_record_sha(folder, request.name),
-                    preparation=worker_record_sha(folder, "prepared-receipt.json"),
+    received = dict(request=link_digest, receive_request=shared.digest(receive_raw),
+                    preparation=link["receipt"],
                     receipt=worker_record_sha(out, production.RECEIPT), demo=result)
-    worker_deadline(link["deadline"])
+    worker_deadline(end)
     production.write_new(folder, "link-checked.json", production.encode(received))
 
 
-def checked_link(request, link, prepared, target, end):
+def checked_link(request, link, receive_request, receive_row, prepared, target):
     """Bounded parent fan-in, with no catalog/Git/toolchain reconstruction."""
     folder = request.parent
     out = INPUT / "production" / folder.name
@@ -990,8 +1007,11 @@ def checked_link(request, link, prepared, target, end):
     receipt = worker_record(out, production.RECEIPT)
     row = prepared["request"]
     expected = candidate_receipt(row["context"], row["candidate"], target, prepared["toolchain"])
-    need(set(received) == {"request", "preparation", "receipt", "demo"}
+    need(set(received) == {"request", "receive_request", "preparation", "receipt", "demo"}
          and received["request"] == worker_record_sha(folder, request.name) == shared.digest(production.encode(link))
+         and received["request"] == receive_row["link"]
+         and received["receive_request"] == worker_record_sha(folder, receive_request.name)
+             == shared.digest(production.encode(receive_row))
          and received["preparation"] == worker_record_sha(folder, "prepared-receipt.json") == link["receipt"]
          and received["receipt"] == worker_record_sha(out, production.RECEIPT)
          and set(receipt) == {*expected, "profiles", "build_facts", "files"}
@@ -999,7 +1019,7 @@ def checked_link(request, link, prepared, target, end):
          and set(receipt["profiles"]) == {"FHD"}
          and received["demo"].get("target") == target["id"]
          and received["demo"].get("receipt") == received["receipt"], "foreign or incomplete owned link reception")
-    worker_deadline(end)
+    worker_deadline(receive_row["deadline"])
     return received["demo"]
 
 
@@ -1078,12 +1098,18 @@ def build_candidate_films(ctx, selection, scratch, deadline):
                     production.write_new(folder, request.name, production.encode(link))
                     candidate_call(owner, name + "/link", family, worker_command("link-candidate", request),
                                    env=env, end=link_end)
-                    candidate_call(owner, name + "/receive-link", family, worker_command("receive-link", request),
-                                   env=env, end=link_end)
-                    result = checked_link(request, link, prepared, target, link_end)
+                    receive_end = min(owner.work_end, owner.clock() + LINK_RECEIVE_SECONDS)
+                    receive_request = folder / "receive-link-request.json"
+                    receive_row = dict(link=shared.digest(production.encode(link)), deadline=receive_end)
+                    left = worker_deadline(receive_end)
+                    print(f"LEASE RECEIVE CI {name} work_end={receive_end:.6f} remaining={left:.3f}s", flush=True)
+                    production.write_new(folder, receive_request.name, production.encode(receive_row))
+                    candidate_call(owner, name + "/receive-link", family,
+                                   worker_command("receive-link", receive_request), env=env, end=receive_end)
+                    result = checked_link(request, link, receive_request, receive_row, prepared, target)
                     # Completion and receipt construction still belong to the
                     # sole tree lease; even exit0 is not a release by itself.
-                    stop(name + " link and receipt", link_started, link_end)
+                    stop(name + " link and receipt", link_started, receive_end)
                     stop(name, began, owner.work_end)
                     return result
             except BaseException as exc:

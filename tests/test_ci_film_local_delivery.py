@@ -811,7 +811,11 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
                 _candidate_job(state, args, env)
             else:
                 assert name.endswith("/receive-link") and lease.lock.locked()
-                assert window.work_end == delivery.read(request)["deadline"]
+                row = delivery.read(request)
+                assert request.name == "receive-link-request.json"
+                assert row["link"] == delivery.sha(request.parent / "link-request.json")
+                assert window.work_end == row["deadline"] <= end - delivery.NATIVE_RETIRE_SECONDS
+                assert 0 < window.work_end - time.monotonic() <= delivery.LINK_RECEIVE_SECONDS
                 _candidate_job(state, args, env)
             return _retired()
         finally:
@@ -1035,6 +1039,19 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
                 assert owns_children
                 yield state.scratch
             patch.setattr(delivery, "handoff_scratch", scratch)
+            native_owner = delivery.native_owner
+            late_clock = []
+            outer_work_end = []
+
+            def clock():
+                return late_clock[0] if late_clock else time.monotonic()
+
+            def owner(end):
+                result = native_owner(end, clock=clock)
+                outer_work_end.append(result.work_end)
+                return result
+
+            patch.setattr(delivery, "native_owner", owner)
 
             def run(name, args, *, cwd, env, family, window):
                 assert "GH_TOKEN" not in env and "GITHUB_TOKEN" not in env
@@ -1055,11 +1072,10 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
                     first_link.set()
                     assert peer_prepared.wait(2) and lease.queued.wait(2)
                 elif name.endswith("/receive-link"):
-                    # The actual parent routes reception through its ordinary
-                    # owned-command boundary, with the original absolute end.
                     assert lease.lock.locked() and lease.queued.is_set()
                     assert args[3] == "receive-link" and window.work_end == delivery.read(request)["deadline"]
-                    assert 0 < window.work_end - time.monotonic() <= delivery.COLD_LINK_SECONDS
+                    assert window.work_end == outer_work_end[0]
+                    assert window.work_end - clock() == 5
                     receivers.append(name)
                     fault = family.fail(name, "deadline", "receiving operation work deadline")
                     faults.append(fault)
@@ -1070,6 +1086,9 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
                 else:
                     assert name.endswith("/receive-prepared")
                 _candidate_job(state, args, env)
+                if name.endswith("/link"):
+                    # State just after native retirement with five seconds of outer work left.
+                    late_clock.append(outer_work_end[0] - 5)
                 return _retired()
 
             def release():
@@ -1607,6 +1626,67 @@ def test_candidate_prepared_gate_binds_exact_identity_paths_options_and_members(
             patch.setenv(variable, value)
             with pytest.raises(ValueError, match="mutable roots or candidate child quota"):
                 delivery.admit_candidate_prepared(request, **args)
+
+    # Freeze the receipt just after link retirement. A receiver and parent
+    # comparison that crossed the native deadline still use the original link bytes.
+    owner_end = record["request"]["deadline"]
+    link["deadline"] = owner_end - 30
+    delivery.save(request, link)
+    _candidate_linked(state, request)
+    original_link = request.read_bytes()
+    retired_at = link["deadline"] - 2.281
+    receive_request = request.parent / "receive-link-request.json"
+    receive_row = {"link": delivery.sha(request), "deadline": retired_at + delivery.LINK_RECEIVE_SECONDS}
+    now = link["deadline"] + 1
+
+    def remaining(end):
+        if end <= now:
+            raise TimeoutError("phase expired")
+        return end - now
+
+    monkeypatch.setattr(delivery, "remaining", remaining)
+    delivery.save(receive_request, dict(receive_row, deadline=link["deadline"]))
+    with pytest.raises(TimeoutError, match="phase expired"):
+        delivery.receive_link_worker(receive_request)
+    invalid = json.dumps(dict(receive_row, deadline=None)).replace('"deadline": null', '"deadline": 1e999')
+    receive_request.write_text(invalid, encoding="ascii")
+    with pytest.raises(ValueError, match="invalid film-local worker deadline"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, dict(receive_row, deadline=owner_end + 1))
+    with pytest.raises(ValueError, match="cutoff exceeds the candidate owner"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, dict(receive_row, link="0" * 64))
+    with pytest.raises(ValueError, match="foreign original link request"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, receive_row)
+    delivery.save(request, dict(link, deadline=link["deadline"] - 1))
+    with pytest.raises(ValueError, match="foreign original link request"):
+        delivery.receive_link_worker(receive_request)
+    request.write_bytes(original_link)
+    delivery.save(receive_request, dict(receive_row, unexpected=True))
+    with pytest.raises(ValueError, match="invalid candidate link receiver request"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, receive_row)
+    with pytest.raises(ValueError, match="unexpected candidate link receiver request"):
+        delivery.receive_link_worker(request)
+    delivery.receive_link_worker(receive_request)
+    target = record["target"]
+    assert delivery.checked_link(request, link, receive_request, receive_row, record, target)["target"] == target["id"]
+    checked = request.parent / "link-checked.json"
+    returned = delivery.read(checked)
+    for field in ("request", "receive_request"):
+        delivery.save(checked, dict(returned, **{field: "0" * 64}))
+        with pytest.raises(ValueError, match="incomplete owned link reception"):
+            delivery.checked_link(request, link, receive_request, receive_row, record, target)
+    delivery.save(receive_request, dict(receive_row, deadline=receive_row["deadline"] - 1))
+    delivery.save(checked, dict(returned, receive_request=delivery.sha(receive_request)))
+    with pytest.raises(ValueError, match="incomplete owned link reception"):
+        delivery.checked_link(request, link, receive_request, receive_row, record, target)
+    delivery.save(receive_request, receive_row)
+    delivery.save(checked, returned)
+    now = receive_row["deadline"]
+    with pytest.raises(TimeoutError, match="phase expired"):
+        delivery.checked_link(request, link, receive_request, receive_row, record, target)
 
 
 def test_candidate_and_genuine_main_linker_gates_keep_separate_authority(tmp_path, monkeypatch):
