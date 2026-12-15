@@ -1,6 +1,8 @@
 """Dormant existing-file fixture probe for NW-58, not production admission.
 
-Only an independently authorized, disposable NTFS fixture is an input. No
+Only a trusted harness may authorize a disposable fixture root by independently
+recorded volume/directory identity. The leaf is selected relative to that root.
+The authority is an in-process contract, not authenticated user input. No
 filesystem/namespace mutation or privilege changes, no destination, no UI.
 Native Win32/NT ABI, ordinary-token and race evidence still require separate
 qualification. A matching before/after observation does not freeze metadata,
@@ -24,6 +26,16 @@ from nw08_source_capture import AdmittedRead, SealedCapture, SourceKey, Stamp, c
 
 class ProbeError(ValueError):
     """The probe cannot establish its narrow observation."""
+
+
+@dataclass(frozen=True)
+class FixtureRoot:
+    """Trusted harness root, recorded independently of the untrusted leaf choice."""
+
+    drive: str
+    components: tuple[str, ...]
+    volume: int
+    directory_id: bytes
 
 
 @dataclass(frozen=True)
@@ -97,33 +109,51 @@ class _Reader:
         return data
 
 
-def _validate(drive: str, parts: tuple[str, ...], max_bytes: int, max_entries: int) -> None:
-    if not isinstance(drive, str) or not _DRIVE.fullmatch(drive):
-        raise ProbeError("Need a literal local drive root.")
+def _validate(fixture: FixtureRoot, leaf: tuple[str, ...], max_bytes: int,
+              max_entries: int) -> tuple[str, ...]:
+    if (type(fixture) is not FixtureRoot or type(fixture.drive) is not str
+            or not _DRIVE.fullmatch(fixture.drive) or type(fixture.volume) is not int
+            or not 0 < fixture.volume < 1 << 64 or type(fixture.directory_id) is not bytes
+            or len(fixture.directory_id) != 16 or not any(fixture.directory_id)):
+        raise ProbeError("Need an independently identified fixture directory on a literal local drive.")
     # Fixture-resource bounds, not path or export format policy.
-    if (type(parts) is not tuple or not 1 < len(parts) <= 32
+    if (type(fixture.components) is not tuple or not fixture.components
+            or type(leaf) is not tuple or not leaf or len(fixture.components) + len(leaf) > 32
             or type(max_bytes) is not int or not 0 <= max_bytes <= 1 << 20
             or type(max_entries) is not int or not 0 < max_entries <= 8192):
         raise ProbeError("Invalid fixture path or observation budget.")
+    parts = fixture.components + leaf
     for name in parts:
         if (type(name) is not str or len(name) > 255 or not is_unambiguous_component(name)
                 or len(name.encode("utf-16-le")) > 510):
             raise ProbeError("Need exact, unambiguous single path components.")
+    return parts
 
 
-def _probe(backend: _Backend, drive: str, parts: tuple[str, ...], *,
+def _probe(backend: _Backend, fixture: FixtureRoot, leaf: tuple[str, ...], *,
            max_bytes: int, max_entries: int) -> SealedCapture:
-    _validate(drive, parts, max_bytes, max_entries)
+    parts = _validate(fixture, leaf, max_bytes, max_entries)
+    drive = fixture.drive
     result = None
+    retirement_faults = 0
+
+    def retire(handle: int) -> None:
+        # Keep the first fault and attempt every retirement even when one fails.
+        nonlocal retirement_faults
+        try:
+            backend.close(handle)
+        except BaseException:
+            retirement_faults += 1
+
     try:
         with ExitStack() as stack:
             mount = backend.volume(drive)
             if not _GUID_ROOT.fullmatch(mount.guid_path) or not _DEVICE.fullmatch(mount.device):
                 raise ProbeError("Drive is not a qualified local volume root.")
             root = backend.root(mount.guid_path)
-            stack.callback(backend.close, root)
+            stack.callback(retire, root)
             root_info = backend.info(root, True)
-            volume = root_info.volume
+            volume = fixture.volume
             _require_info(root_info, True, volume)
             # Do not reopen by the mutable drive letter. Compare its mapping
             # sample with the same held GUID root's own NT device name.
@@ -137,11 +167,13 @@ def _probe(backend: _Backend, drive: str, parts: tuple[str, ...], *,
             for index, name in enumerate(parts):
                 directory = index < len(parts) - 1
                 child = backend.child(parent, name, directory)
-                stack.callback(backend.close, child)
+                stack.callback(retire, child)
                 info = backend.info(child, directory)
                 _require_info(info, directory, volume)
                 if backend.exact_entry(parent, name, max_entries) != info.file_id:
                     raise ProbeError("Long directory entry did not match the opened child.")
+                if index + 1 == len(fixture.components) and info.file_id != fixture.directory_id:
+                    raise ProbeError("Opened directory is not the independently authorized fixture root.")
                 chain.append((parent, name, child, directory, info))
                 parent = child
 
@@ -161,7 +193,7 @@ def _probe(backend: _Backend, drive: str, parts: tuple[str, ...], *,
 
             check_chain()
             handle, info = chain[-1][2], chain[-1][4]
-            key = SourceKey("/".join(parts[:-1]), parts[-1], "windows-fixture")
+            key = SourceKey("/".join(leaf[:-1]), leaf[-1], "windows-fixture")
             expected = _stamp(info)
 
             def observe() -> Stamp:
@@ -175,18 +207,29 @@ def _probe(backend: _Backend, drive: str, parts: tuple[str, ...], *,
                 max_metadata_bytes=40_000, max_path_parts=32,
             )
             check_chain()
+        if retirement_faults:
+            raise ProbeError("Fixture handle retirement is unconfirmed.")
         return result
-    except BaseException:
+    except BaseException as first:
+        if retirement_faults:
+            first.add_note(f"Unconfirmed fixture handle retirements: {retirement_faults}.")
         if result is not None:
-            result.close()
+            try:
+                result.close()
+            except BaseException:
+                first.add_note("Private fixture seal retirement is unconfirmed.")
         raise
 
 
-def probe_ntfs_fixture(drive: str, parts: tuple[str, ...], *,
+def probe_ntfs_fixture(fixture: FixtureRoot, leaf: tuple[str, ...], *,
                        max_bytes: int, max_entries: int) -> SealedCapture:
-    """Observe one small existing file below an authorized local test root."""
-    _validate(drive, parts, max_bytes, max_entries)
-    return _probe(_Win32(), drive, parts, max_bytes=max_bytes, max_entries=max_entries)
+    """Observe one existing leaf inside a separately identified fixture root.
+
+    The authorized harness supplies FixtureRoot before accepting leaf selectors.
+    Never derive its expected identity by looking up the selected leaf's parent.
+    """
+    _validate(fixture, leaf, max_bytes, max_entries)
+    return _probe(_Win32(), fixture, leaf, max_bytes=max_bytes, max_entries=max_entries)
 
 
 # Handle metadata and NtCreateFile public ABI. All integral fields have fixed
@@ -336,9 +379,13 @@ class _Win32:
         )
         valid = out.value not in (None, C.c_void_p(-1).value)
         if result != 0 or iosb.information != 1 or not valid:  # NT I/O result FILE_OPENED.
+            first = ProbeError(f"Existing relative open unconfirmed (NTSTATUS 0x{result & 0xFFFFFFFF:08X}).")
             if valid:
-                self.close(out.value)
-            raise ProbeError(f"Existing relative open unconfirmed (NTSTATUS 0x{result & 0xFFFFFFFF:08X}).")
+                try:
+                    self.close(out.value)
+                except BaseException:
+                    first.add_note("Unconfirmed fixture handle retirements: 1.")
+            raise first
         return out.value
 
     def _metadata(self, handle: int, info_class: int, value):

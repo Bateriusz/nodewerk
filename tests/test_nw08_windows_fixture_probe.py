@@ -83,8 +83,13 @@ class _Fake:
         self.closed.append(handle)
 
 
-def _run(k, parts=_PARTS, max_bytes=100):
-    return probe._probe(k, _DRIVE, parts, max_bytes=max_bytes, max_entries=100)
+_FIXTURE = probe.FixtureRoot(_DRIVE, (_PARTS[0],), 15, (3).to_bytes(16, "little"))
+
+
+def _run(k, parts=_PARTS, max_bytes=100, fixture=_FIXTURE):
+    # Keep expected identity fixed when a test changes the visible root spelling.
+    selected = replace(fixture, components=(parts[0],)) if parts[0] != _PARTS[0] else fixture
+    return probe._probe(k, selected, parts[1:], max_bytes=max_bytes, max_entries=100)
 
 
 class TestDormantFixtureProbe(unittest.TestCase):
@@ -96,7 +101,7 @@ class TestDormantFixtureProbe(unittest.TestCase):
             self.assertFalse(fake.open)
             key, = sealed.receipts
             receipt = sealed.receipts[key]
-            self.assertEqual((key.owner, key.name, key.role), (*_PARTS, "windows-fixture"))
+            self.assertEqual((key.owner, key.name, key.role), ("", _PARTS[1], "windows-fixture"))
             self.assertEqual(receipt.stamp.identity, (15).to_bytes(8, "little") + fake.metadata[4].file_id)
             self.assertEqual(receipt.sha256, sha256(_DATA).hexdigest())
             self.assertEqual(sealed.read(key, 0, len(_DATA)), _DATA)
@@ -196,13 +201,14 @@ class TestDormantFixtureProbe(unittest.TestCase):
 
     def test_unqualified_platform_and_failed_retirement_return_no_capture(self):
         with patch.object(probe.sys, "platform", "linux"), self.assertRaisesRegex(probe.ProbeError, "Windows x64"):
-            probe.probe_ntfs_fixture(_DRIVE, _PARTS, max_bytes=100, max_entries=100)
+            probe.probe_ntfs_fixture(_FIXTURE, (_PARTS[1],), max_bytes=100, max_entries=100)
 
         class CloseFailed(_Fake):
             def close(self, handle):
-                super().close(handle)
                 if handle == 4:
+                    self.closed.append(handle)  # Attempted, not actually closed.
                     raise probe.ProbeError("fixture CloseHandle failed")
+                super().close(handle)
 
         fake = CloseFailed()
         retained = []
@@ -214,13 +220,51 @@ class TestDormantFixtureProbe(unittest.TestCase):
             return result
 
         with patch.object(probe, "capture_sources", record_capture):
-            with self.assertRaisesRegex(probe.ProbeError, "CloseHandle failed"):
+            with self.assertRaisesRegex(probe.ProbeError, "retirement is unconfirmed") as error:
                 _run(fake)
+        self.assertIn("Unconfirmed fixture handle retirements: 1.", error.exception.__notes__)
         self.assertEqual(fake.closed, [4, 3, 1])
+        self.assertEqual(fake.open, {4})
         sealed, = retained
         key, = sealed.receipts
         with self.assertRaisesRegex(CaptureError, "closed"):
             sealed.read(key, 0, 1)
+
+    def test_same_volume_plain_subtree_cannot_impersonate_fixture_root(self):
+        fake = _Fake()
+        # Directory is present under the exact normal name, untagged and on
+        # the same volume; its independent file ID alone must reject it.
+        fake.metadata[3] = _metadata(999, True)
+        with self.assertRaisesRegex(probe.ProbeError, "not the independently authorized fixture root"):
+            _run(fake)
+        self.assertEqual(fake.paths, [(1, _PARTS[0], True)])
+        self.assertEqual(fake.read_calls, 0)
+        self.assertEqual(fake.closed, [3, 1])
+
+    def test_first_binding_or_read_fault_is_not_replaced_by_retirement(self):
+        class CloseFailed(_Fake):
+            def close(self, handle):
+                if handle != 1:
+                    self.closed.append(handle)  # Attempted, not actually closed.
+                    raise probe.ProbeError("secondary diagnostic with private identifiers")
+                super().close(handle)
+
+        fake = CloseFailed()
+        fake.content = b"short"
+        with self.assertRaisesRegex(CaptureError, "before its admitted extent") as error:
+            _run(fake)
+        self.assertEqual(fake.closed, [4, 3, 1])
+        self.assertEqual(error.exception.__notes__, ["Unconfirmed fixture handle retirements: 2."])
+        self.assertEqual(fake.open, {3, 4})
+
+        fake = CloseFailed()
+        fake.spelling[1].clear()
+        with self.assertRaisesRegex(probe.ProbeError, "Long directory entry") as error:
+            _run(fake)
+        self.assertEqual(fake.closed, [3, 1])
+        self.assertEqual(error.exception.__notes__, ["Unconfirmed fixture handle retirements: 1."])
+        self.assertEqual(fake.open, {3})
+        self.assertEqual(fake.read_calls, 0)
 
     def test_directory_record_count_and_utf16_bounds(self):
         encoded = "Edit.nwgraph".encode("utf-16-le")
