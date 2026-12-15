@@ -48,7 +48,7 @@ class SourceCatalog:
 
 @dataclass(frozen=True)
 class SourceEntry:
-    graph: str
+    graph: str | bytes
 
 
 def scan_sources(names, inspect_peer, extent):
@@ -66,9 +66,15 @@ def scan_sources(names, inspect_peer, extent):
         if name not in inspected:
             suffix = ".nwgraph" if name.endswith(".nwgraph") else ".production.json"
             data = inspect_peer(name, suffix)
-            text = data.decode("utf-8")
+            # The legacy JSON reader owns manifest decoding. Its fixed quota
+            # only needs the original bytes, including any supported JSON BOM.
+            text = data
             child = None
             if suffix == ".nwgraph":
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError as exc:
+                    raise ValueError(f"invalid linked film graph {name}: {exc}") from exc
                 child, diagnostics = compiler.parse_graph_text(text, source_name=name, _defer_source_admission=True)
                 if child is None or diagnostics:
                     reason = diagnostics[0]["message"] if diagnostics else "invalid document"
@@ -197,7 +203,8 @@ def make_plan(film, raster, extent):
             family, size, count = "hierarchy_rpt7", forecast["source_bytes"], forecast["roles"]
         else:
             family, (size, count) = "legacy_raster", LEGACY_RASTER_QUOTA
-        rows.append(Reservation(identity, family, sha256(clip.graph.encode("utf-8")).hexdigest(),
+        source = clip.graph.encode("utf-8") if isinstance(clip.graph, str) else clip.graph
+        rows.append(Reservation(identity, family, sha256(source).hexdigest(),
                                 size, count, (ordinal,)))
         require(sum(row.roles for row in rows) <= MASTER_ROLE_LIMIT,
                 "complete prospective role reservation exceeds 4096")
