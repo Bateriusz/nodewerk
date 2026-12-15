@@ -417,11 +417,21 @@ class FilmRetimeDialog:
         self.on_apply(result, len(refs))
 
 
+def _canvas_pixel(value) -> int:
+    from fractions import Fraction
+
+    # Tk 8.6 RoundCoord (tkCanvUtil.c): nearest integer, ties away
+    # from zero. Do this once with exact rational canvas coordinates.
+    half = Fraction(1, 2)
+    return math.floor(value + half) if value >= 0 else math.ceil(value - half)
+
+
 @dataclass(frozen=True)
 class _GraphCanvasView:
     session: Any
     document: Any
     geometry: Any
+    pixel_rectangles: dict[str, tuple[int, int, int, int]]
     width: int
     height: int
 
@@ -839,7 +849,12 @@ class StudioWindow:
         else:
             left, top = bounds.left, bounds.top
         if not same_geometry:
-            self._graph_view = _GraphCanvasView(session, session.document, geometry, width, height)
+            pixels = {
+                node_id: (_canvas_pixel(rect.left - bounds.left), _canvas_pixel(rect.top - bounds.top),
+                          _canvas_pixel(rect.right - bounds.left), _canvas_pixel(rect.bottom - bounds.top))
+                for node_id, rect in geometry.rectangles.items()
+            }
+            self._graph_view = _GraphCanvasView(session, session.document, geometry, pixels, width, height)
         self._graph_status.configure(text="")
         self.canvas.configure(scrollregion=(0, 0, width, height))
         if not same_session or (old_bounds.left, old_bounds.top) != (bounds.left, bounds.top):
@@ -848,13 +863,9 @@ class StudioWindow:
             self.canvas.xview_moveto(float(min(1, max(0, (left - bounds.left) / width))))
             self.canvas.yview_moveto(float(min(1, max(0, (top - bounds.top) / height))))
 
-        # One resolved geometry snapshot supplies the visible rectangles, wire
-        # endpoints, and the coordinate space used by hit tests and dragging.
-        positions = {
-            node_id: (float(rect.left - bounds.left), float(rect.top - bounds.top),
-                      float(rect.right - bounds.left), float(rect.bottom - bounds.top))
-            for node_id, rect in geometry.rectangles.items()
-        }
+        # Drawing and hit testing share the same integer canvas pixels. The
+        # exact world model remains separate for dragging and persistence.
+        positions = self._graph_view.pixel_rectangles
         for connection in session.connections():
             source = positions.get(connection["source_node"])
             target = positions.get(connection["target_node"])
@@ -879,12 +890,11 @@ class StudioWindow:
         if view is None:
             return
         selected = view.session.selection
-        rect = view.geometry.rectangles.get(selected[0]) if selected else None
+        rect = view.pixel_rectangles.get(selected[0]) if selected else None
         if rect is None:
             return
-        bounds = view.geometry.scroll_region
-        left = (rect.left + rect.right - self.canvas.winfo_width()) / 2 - bounds.left
-        top = (rect.top + rect.bottom - self.canvas.winfo_height()) / 2 - bounds.top
+        left = (rect[0] + rect[2] - self.canvas.winfo_width()) / 2
+        top = (rect[1] + rect[3] - self.canvas.winfo_height()) / 2
         self.canvas.xview_moveto(float(left / view.width))
         self.canvas.yview_moveto(float(top / view.height))
 
@@ -1453,7 +1463,13 @@ class StudioWindow:
         view = self._active_graph_view()
         if view is None:
             return None
-        return view.geometry.hit_test(*self._world_point(view, x, y))
+        cx, cy = self.canvas.canvasx(x), self.canvas.canvasy(y)
+        for node_id in reversed(view.geometry.draw_order):
+            left, top, right, bottom = view.pixel_rectangles[node_id]
+            # Half-open filled pixels, not the decorative outline or text.
+            if left <= cx < right and top <= cy < bottom:
+                return node_id
+        return None
 
     def _canvas_press(self, event: Any) -> None:
         self.canvas.delete("graph-drag")
@@ -1492,7 +1508,8 @@ class StudioWindow:
         limit_x = (1 << 31) - 1 - self.canvas.winfo_width()
         limit_y = (1 << 31) - 1 - self.canvas.winfo_height()
         if -limit_x <= lx <= right <= limit_x and -limit_y <= ly <= bottom <= limit_y:
-            self.canvas.create_rectangle(float(lx), float(ly), float(right), float(bottom),
+            self.canvas.create_rectangle(_canvas_pixel(lx), _canvas_pixel(ly),
+                                         _canvas_pixel(right), _canvas_pixel(bottom),
                                          outline="#93c5fd", dash=(3, 3), tags=("graph-drag",))
 
     def _canvas_release(self, event: Any) -> None:

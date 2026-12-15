@@ -139,6 +139,45 @@ class CanvasLayoutTests(unittest.TestCase):
         self.assertEqual(window.application.edits, [])
         self.assertEqual(session.saved, {"m_saved": (40, 40), "z_saved": (45, 50)})
 
+    def test_fractional_drawn_pixels_own_the_same_scrolled_half_open_hit_area(self):
+        session = _Session(("anchor", "behind", "front", "tie"), {
+            "anchor": (0, 0), "behind": (300.20, 200.20),
+            "front": (300.49, 200.49), "tie": (500.5, 200.5),
+        })
+        window = _window(session)
+        window.canvas.width = 230
+        window.canvas.height = 100
+        window.canvas.xview_moveto(300 / window.canvas.region[2])
+        window.canvas.yview_moveto(210 / window.canvas.region[3])
+        drawn = {
+            opts["tags"][0]: coords
+            for kind, coords, opts in window.canvas.items if kind == "rectangle"
+        }
+        self.assertEqual(drawn["node:front"], (340, 240, 510, 292))
+        self.assertEqual(drawn["node:behind"], drawn["node:front"])
+        self.assertEqual(drawn["node:tie"], (541, 241, 711, 293))
+        self.assertTrue(all(type(value) is int for box in drawn.values() for value in box))
+        self.assertEqual(window._node_at(40, 30), "front")
+        self.assertEqual(window._node_at(209, 81), "front")
+        self.assertIsNone(window._node_at(39, 30))
+        self.assertIsNone(window._node_at(40, 29))
+        self.assertIsNone(window._node_at(210, 81))
+        self.assertIsNone(window._node_at(209, 82))
+
+    def test_fractional_left_edge_can_start_drag_without_snapping_the_saved_origin(self):
+        session = _Session(("anchor", "fractional"), {"anchor": (0, 0), "fractional": (300.25, 200.25)})
+        window = _window(session)
+        window.canvas.xview_moveto(300 / window.canvas.region[2])
+        window.canvas.yview_moveto(210 / window.canvas.region[3])
+        # Ensure the offset actually reached those pixels inside the scrollable range.
+        self.assertEqual((window.canvas.x_offset, window.canvas.y_offset), (300, 210))
+        window._canvas_press(_event(40, 30))
+        self.assertEqual(session.selection, ("fractional",))
+        window._canvas_drag(_event(45, 37))
+        self.assertEqual(window.canvas.items[-1][1], (345, 247, 515, 299))
+        window._canvas_release(_event(45, 37))
+        self.assertEqual(window.application.edits, [("fractional", 305.25, 207.25)])
+
     def test_center_and_hit_offscreen_auto_stage_on_narrow_viewport(self):
         nodes = tuple(f"stage_{i:03d}" for i in range(60))
         session = _Session(nodes, {})
