@@ -999,6 +999,16 @@ AuthoringReloadResult PackagePlayer::reloadForAuthoringFromFile(
                 // Replay the retained INIT bank with its current uploaded bytes,
                 // even when geometry DXIL and the root remain identical.
                 keep = false;
+            } else if (placement != nullptr &&
+                       placement->descriptor.kind == "buffer" &&
+                       placement->descriptor.usage == "srv" &&
+                       ((placement->descriptor.pass_family == "compute.nw06.raster_init" &&
+                         placement->descriptor.binding_slot == 8u &&
+                         placement->descriptor.name == "parts") ||
+                        !package::RasterCagePayloadType(placement->descriptor).empty())) {
+                // Both packages passed typed upload validation and descriptor
+                // equality. These read-only bytes depend only on parameters.
+                keep = parameters_unchanged;
             } else {
                 keep = texture_seed_equal(old_package, loaded.package,
                                           slot.resource_id);

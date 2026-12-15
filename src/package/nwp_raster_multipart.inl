@@ -27,6 +27,8 @@ struct RasterPart {
     std::uint32_t ps, root, material, reserved;
 };
 
+#include "nwp_raster_hierarchy.inl"
+
 struct RasterSourceDraw {
     std::uint32_t owner, image, slice, first, count;
 };
@@ -44,6 +46,12 @@ constexpr std::array<std::uint32_t, 9u> kRasterSourceFirstRows{0u, 2u, 4u, 6u, 8
 
 bool ReadRasterPartTable(const ParameterRecord& parameter, std::uint32_t& table,
                          std::vector<RasterPart>& parts) {
+    if (parameter.type == kRasterHierarchyPartsType) {
+        RasterHierarchyTable hierarchy;
+        if (!ReadRasterHierarchyTable(parameter,hierarchy)) return false;
+        table = hierarchy.header[3]; parts = std::move(hierarchy.parts);
+        return true;
+    }
     const auto& value = parameter.value;
     const bool cage = parameter.type == kRasterCagePartsType;
     const bool generated = parameter.type == kRasterGeneratedPartsType;
@@ -140,7 +148,7 @@ bool CageTriangles(const std::vector<std::uint8_t>& indices, std::uint32_t count
 bool ValidateRasterCageBanks(const Package& package) {
     using T = OperandType;
     if (std::none_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
-            return IsRasterCagePayload(p.type) || p.type == kRasterCagePartsType || p.type == kRasterSourcePartsType;
+            return IsRasterCagePayload(p.type) || p.type == kRasterCagePartsType || p.type == kRasterSourcePartsType || p.type == kRasterHierarchyPartsType;
         })) return std::none_of(package.resources.begin(), package.resources.end(),
             [](const auto& r) { return !RasterCagePayloadType(r).empty(); });
 
@@ -173,7 +181,7 @@ bool ValidateRasterCageBanks(const Package& package) {
         for (const auto& a : op.operands) {
             if (a.type != T::ResourceRef || !params.count(a.u32)) continue;
             const auto type = std::string_view(params.at(a.u32)->type);
-            const bool cage_table = type == kRasterCagePartsType || type == kRasterSourcePartsType;
+            const bool cage_table = type == kRasterCagePartsType || type == kRasterSourcePartsType || type == kRasterHierarchyPartsType;
             if (!IsRasterCagePayload(type) && !cage_table) continue;
             if (op.opcode == "init.create_resource") {
                 if (!RasterSignature(op, op.opcode, {T::ResourceRef}) || !created.insert(a.u32).second) return false;
@@ -196,6 +204,22 @@ bool ValidateRasterCageBanks(const Package& package) {
         return uploads.at(index);
     };
     for (const auto& p : package.parameters) {
+        if (p.type == kRasterHierarchyPartsType) {
+            RasterHierarchyTable hierarchy;
+            if (!ReadRasterHierarchyTable(p,hierarchy) || !resources.count(p.parameter_id) ||
+                !RasterHierarchyDescriptorShape(*resources.at(p.parameter_id)) ||
+                resources.at(p.parameter_id)->binding_slot != 8u || resources.at(p.parameter_id)->size_bytes != p.value.size() ||
+                !uploads.count(p.parameter_id)) return false;
+            auto previous_upload = uploads.at(p.parameter_id);
+            for (const auto& proto : hierarchy.directory[0]) {
+                RasterPart primary{};
+                primary.vertex = proto[1]; primary.index = proto[2]; primary.vertex_count = proto[3]; primary.index_count = proto[4];
+                const auto received = prove_pair(primary,previous_upload);
+                if (!received) return false;
+                previous_upload = *received;
+            }
+            continue;
+        }
         const bool ordered = p.type == kRasterSourcePartsType;
         if (p.type != kRasterCagePartsType && !ordered) continue;
         std::uint32_t table = 0u;

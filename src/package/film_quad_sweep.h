@@ -32,7 +32,8 @@ inline QuadSweep EncloseQuadAffine(const std::array<double,12>& matrix,const Qua
 // coefficients and conservative clock, rather than trusting its swept leaf.
 inline bool ProveQuadSweep(const std::array<double,126>& p,const std::array<double,19>& motion,
                            std::array<std::uint32_t,3> tess,bool box,
-                           std::uint32_t action_end,std::uint32_t ticks,QuadSweep& result) {
+                           std::uint32_t action_end,std::uint32_t ticks,QuadSweep& result,
+                           double release_advance=0.,bool source_clock=false) {
     auto matrix=[&](unsigned at) {
         std::array<double,12> m{};
         std::copy_n(p.begin()+at,m.size(),m.begin());
@@ -60,7 +61,9 @@ inline bool ProveQuadSweep(const std::array<double,126>& p,const std::array<doub
         total_span+=extent+0x1p-9;
         if (std::abs(local.low[axis])>64 || std::abs(local.high[axis])>64) return false;
     }
-    const double duration=1.001*(motion[0]+motion[1]*(double(action_end)/ticks))+0x1p-10;
+    double end=motion[0]+motion[1]*(double(action_end)/ticks);
+    if (source_clock) end=(end*motion[7]+motion[8])*motion[9]+motion[10];
+    const double duration=1.001*(end+release_advance)+0x1p-10;
     const double rate=(std::max)({std::abs(motion[11]),std::abs(motion[12]),std::abs(motion[13])});
     if (duration>8 || rate*duration*1.001>50 || total_span>32) return false;
     const double radius=1.01*(.75*total_span+1.75*motion[2])+0x1p-8;

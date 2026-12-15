@@ -18,7 +18,9 @@
     "rise.nwgraph",
     "stairs.nwgraph",
     "retained-facades.nwgraph",
-    "bridge-under.nwgraph"
+    "bridge-under.nwgraph",
+    "tumble-source.nwgraph",
+    "hund-source.nwgraph"
   ],
   "titles": [],
   "docs": [
@@ -27,9 +29,11 @@
   "tools": [
     "build.ps1"
   ],
-  "evidence": [],
+  "evidence": [
+    "tumble-hund-source-map.json"
+  ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "1df4795499e625f37aedfde01bad337916844bc2458c3ceaa3483ab627e6c06f"
+    "sha256": "f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b"
   }
 }

@@ -31,6 +31,7 @@ class CueDemand:
     child_digest: str
     root: str
     features: tuple[Feature, ...]
+    glare: Feature | None = None
 
 
 @dataclass(frozen=True)
@@ -94,8 +95,16 @@ def authored_cues(film):
     import film_quad_fracture as fracture
     import film_camera_optics as optics
     import film_finite_receivers as receiver
+    import film_source_point_lights as source_lights
+    import film_ordered_ribbons as ribbons
+    import film_unlit_uv as unlit
+    import film_ordered_planar as planar
+    import film_finite_patches as patches
+    from film_glare_wire import STAGES as glare_stages
 
     cache={}
+    glare=getattr(film,"glare",None)
+    global_feature=Feature("glare",1,_digest(asdict(glare)),"",glare_stages) if glare else None
     for clip in film.clips:
         # Closure comes from the independently authenticated source archive and
         # exact linked graph reader; retain every occurrence, even if identical.
@@ -164,8 +173,29 @@ def authored_cues(film):
                                         ("CSMain",),("CSMain",)))
             if optics.KEY in options:
                 binding=options[optics.KEY]
-                features.append(Feature(optics.KEY,1,_digest(binding),optics.MARKER,
+                version=binding.get("version")
+                require(type(version) is int and version in (1,2),"unsupported authored optics version")
+                features.append(Feature(optics.KEY,version,_digest(binding),optics.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
+            if source_lights.KEY in options:
+                binding=options[source_lights.KEY]
+                require(type(binding.get("version")) is int and binding["version"]==1,
+                        "unsupported source point light version")
+                features.append(Feature(source_lights.KEY,1,_digest(binding),source_lights.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
+            if ribbons.KEY in options:
+                binding=options[ribbons.KEY]
+                require(type(binding.get("version")) is int and binding["version"]==1,
+                        "unsupported authored ordered ribbon version")
+                features.append(Feature(ribbons.KEY,1,_digest(binding),ribbons.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
+            for module in (unlit,planar,patches):
+                if module.KEY in options:
+                    binding=options[module.KEY]
+                    require(type(binding.get("version")) is int and binding["version"]==1,
+                            f"unsupported authored {module.KEY} version")
+                    features.append(Feature(module.KEY,1,_digest(binding),module.MARKER,
+                                            ("CSMain","FilmPrepare","FilmRefit"),("CSMain",)))
             if convex.KEY in options:
                 # Selection is derived from the authenticated graph, never a
                 # shader marker. The child digest also binds all stock node
@@ -179,12 +209,15 @@ def authored_cues(film):
                                         ("CSMain","FilmPrepare","FilmRefit")))
             if fracture.KEY in options:
                 binding=options[fracture.KEY]
-                require(binding.get("version")==fracture.VERSION,"unsupported authored quad fracture version")
-                features.append(Feature(fracture.KEY,fracture.VERSION,_digest(binding),fracture.MARKER,
+                version=binding.get("version")
+                require(type(version) is int and version in (fracture.VERSION,fracture.SOURCE_VERSION),
+                        "unsupported authored quad fracture version")
+                features.append(Feature(fracture.KEY,version,_digest(binding),fracture.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit")))
             cache[identity]=root.node_id,tuple(features)
         root,features=cache[identity]
-        yield CueDemand(clip.start,clip.end,clip.local_start,identity,root,features)
+        active_glare=global_feature if glare is not None and glare.active_in(clip.start,clip.end) else None
+        yield CueDemand(clip.start,clip.end,clip.local_start,identity,root,features,active_glare)
 
 
 def known_material_markers():
@@ -196,7 +229,13 @@ def known_material_markers():
     from film_quad_fracture import MARKER as FRACTURE
     from film_finite_receivers import MARKER as RECEIVER
     from film_camera_optics import MARKER as OPTICS
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,RECEIVER,OPTICS))
+    from film_source_point_lights import MARKER as SOURCE_LIGHTS
+    from film_ordered_ribbons import MARKER as RIBBONS
+    from film_unlit_uv import MARKER as UNLIT
+    from film_ordered_planar import MARKER as PLANAR
+    from film_finite_patches import MARKER as PATCHES
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,
+                      RECEIVER,OPTICS,SOURCE_LIGHTS,RIBBONS,UNLIT,PLANAR,PATCHES))
 
 
 def require(condition,reason):
@@ -266,6 +305,36 @@ def resolve_scene_block(i, cue, block, shaders, *, known_markers):
     return demands,used,overlay
 
 
+def split_global_glare(i, cue, block, shaders, *, known_markers):
+    """Receive the source-owned post suffix before inspecting scene-only roles."""
+    if cue.glare is None:
+        return block,()
+    from film_glare_wire import FRAME_COMMANDS, PREFIX_COMMANDS, RESOURCE, WORK_WIDTH, WORK_HEIGHT
+
+    stop=len(block)-4
+    start=stop-FRAME_COMMANDS
+    require(start>0 and block[start].opcode=="frame.global_clock"
+            and _values(block[start],())==()
+            and block[start+4].opcode=="frame.set_descriptor_table"
+            and _values(block[start+4],("u32","string","resource_ref"))==(2,"cbv_srv_uav",RESOURCE),
+            f"cue {i} has no global Glare recipe binding")
+    full=_values(block[-2],("u32","u32","u32","shader_ref"))[:3]
+    current=[]
+    for index,entry in enumerate(cue.glare.entries):
+        dispatch=block[start+PREFIX_COMMANDS+2*index]
+        groups=full if index in (0,len(cue.glare.entries)-1) else (WORK_WIDTH//8,WORK_HEIGHT//8,1)
+        x,y,z,slot=_values(dispatch,("u32","u32","u32","shader_ref"))
+        require(dispatch.opcode=="frame.dispatch" and (x,y,z)==groups and type(slot) is int and
+                1<=slot<=len(shaders) and shaders[slot-1].entry_point==entry,
+                f"cue {i} has the wrong global Glare stage {entry}")
+        require(shaders[slot-1].target=="cs_6_0" and shaders[slot-1].thread_group==(8,8,1)
+                and not set(shaders[slot-1].hlsl.splitlines()).intersection(known_markers),
+                f"cue {i} global Glare role crosses the selected Common scene contract")
+        current.append(slot)
+    require(len(set(current))==len(current),"global Glare stages must have distinct slots")
+    return (*block[:start],*block[stop:]),tuple(current)
+
+
 def resolve(frame, shaders, cues, *, known_markers):
     """Match each source-cue occurrence, including repeated identical children.
 
@@ -278,15 +347,24 @@ def resolve(frame, shaders, cues, *, known_markers):
     overlay=None
     used=set()
     demands=[]
+    glare_slots=()
     for i,cue in enumerate(cues):
         offset,finish=starts[i],starts[i+1] if i+1<len(starts) else len(frame)
         block=frame[offset:finish]
+        block,selected_slots=split_global_glare(i,cue,block,shaders,known_markers=known_markers)
+        if selected_slots:
+            require(not glare_slots or selected_slots==glare_slots,
+                    "global Glare stages must reuse the same distinct slots")
+            if not glare_slots:
+                demands.extend(SlotDemand(i,cue,entry,slot) for entry,slot in zip(cue.glare.entries,selected_slots,strict=True))
+                glare_slots=selected_slots
         selected,slots,compositor=resolve_scene_block(i,cue,block,shaders,known_markers=known_markers)
         require(not used.intersection(slots),f"cue {i} repeats another scene shader slot")
         require(overlay is None or overlay==compositor,"unexpected compositor program")
         overlay=compositor
         used.update(slots)
         demands.extend(selected)
-    require(overlay is not None and overlay not in used and len(used)+1==len(shaders),
+    require(overlay is not None and overlay not in used and overlay not in glare_slots
+            and not used.intersection(glare_slots) and len(used)+len(glare_slots)+1==len(shaders),
             "unassigned or overlapping shader slots")
     return demands

@@ -788,7 +788,127 @@ CPU oracle uses the same camera-local orientation and fit for full frames and
 crops. These options require stateless opaque Common, `production-v1`, `cs_6_0`
 and O2. They add no source-free package bank or player pipeline.
 
-Production resolves these roles from the authenticated child and actual cue
-schedule. Common optics, caster and fracture proof share one pinned replay
-per extent. The program and delivered DXIL identity must match before a
-previously verified slot can satisfy a second source feature's receipt.
+Version 2, `mode: "layered_source"`, replaces the fixed basis with two
+to eight ordered `keys`. A row is `[phase, [eye_x,eye_y,eye_z],
+[euler_x,euler_y,euler_z]]`. Coordinates are in the reflected-X world
+chart and angles are in turns. The optical fit and the base shot lens
+are constant. The admitted source key span is exactly zero to one.
+Hermite interpolation uses finite nonuniform segment widths and explicit
+end tangents. The selected closed source mode admits bounded position and
+Euler curves and preserves the independently proved half-open phase of
+each layer. The primary reach includes the entire far-plane rectangle.
+
+`layers` contains two rows, each with `mode`, `amplitude` and
+`frequency`. Inner mode 1 uses a reverse-time oscillator and a linear
+ramp. Inner mode 2 uses forward time and a sine ramp. Both use the two
+source gain applications. Outer mode 33 or 34 uses the corresponding
+ramp/time selection, with one gain application to the closed
+gradient-vector noise. Angles are in radians after the oscillator.
+The outer layer composes with the already rotated inner/base basis. The
+bounded approximation to source sine/cosine keeps the resulting up and
+forward directions separated, including rounding at the stored
+eye-to-target difference. `FilmPrepare` resolves the camera at presentation
+time. Scene action and light clocks remain independent.
+
+## Source point lights
+
+`source_point_lights` selects 1–32 existing opaque materials and 1–8
+existing point lights per material for a range-normalized response. For each named
+material and light pair, the ordinary material response and the light RGB
+are multiplied by `intensity × (1 − saturate((distance/range)²))`. The
+receiver clamps each light contribution before adding it. Its ambient RGB
+multiplies the existing base color. Other material/light pairs use the
+ordinary Common response. The separate `point_shadow_casters` declaration
+still controls ray eligibility and self-ignore.
+
+```json
+"source_point_lights": {
+  "version":1, "viewport":[0.25,0.75,2400], "scene_scale":1.5,
+  "ambient":[0.0625,0.125,0.15625], "receivers":{"concrete":["key","fill"]},
+  "movement":{
+    "key":{"rate":[0,0,-1.25],"outer":[0,0,0.5],"gain":[64,1.01,0.25,1]}
+  }
+}
+```
+
+`viewport` is offset, span and exact child duration at 48 kHz. It agrees
+with any opt-in camera and ordered fracture viewport, with a separately
+scaled scene clock for these lights. Tick duration is at most `2²⁴`,
+normalized phase is in `[0,1]` and `scene_scale` is in `[1/16,2]`.
+`FilmPrepare` first adds `rate × scene_time` to the authored chart position
+and then adds `outer`. The optional gain row is `[frequency,bias,multiplier,
+constant]`. It evaluates `constant + multiplier × (sin(2π × frequency ×
+scene_time) + bias)` with the ordered source operands. Null gain keeps the
+authored intensity. Frequencies are in `[0,64]`, the other gain controls
+are in `[0,4]`, and the gain is nonnegative throughout its domain. A
+light can be static by omitting its movement row. These point owners
+accept no ordinary position track, and their complete swept influence
+spheres must fit the finite light domain. The light bounds cover both the
+ordinary light traversal and its prepared data.
+
+The profile requires stateless opaque Common, `production-v1`, `cs_6_0`
+and O2 or O3. It adds no source-free package bank or player pipeline. It
+models the normalized range and per-light clamp with the authored Nodewerk
+material. Original texture, bump-map and vertex-color passes are outside
+this response. Current generated source distinguishes `CSMain` from
+`FilmPrepare`. `FilmRefit` and the whole-film compositor keep their existing
+roles. Production derives them from the authenticated child and actual cue
+schedule. Common optics, caster, fracture and point-light proof share one
+pinned replay per extent. Reuse requires matching program and DXIL identity.
+
+## Ordered static ribbons
+
+`ordered_ribbons` version 1 is one camera-only material pass with 1–25
+line owners and two ordered static marker poses in the reflected-X chart.
+The recipe gives the positive numeric `material` identity, `markers`, an
+ordered `lines` array and one `texture`. Each marker is a three-row,
+four-column affine map. Each line gives `owner`, increasing `enqueue`,
+`markers: [0,1]`, the marker-local points `a` and `b`, and its positive
+`length` and `width` in chart units. The compiler reverses source enqueue
+order. A missing source material has no line row. It cannot become another
+line owner's alias. No ribbon participates in the opaque field or shadow
+traversal.
+
+The flat RGB byte color and two ordered circular GlowRect rows produce a
+64² opaque color image. Each glow supplies `center`, `radius`, `plateau`,
+RGB byte `color`, `alpha` and `power`. The writer uses a Q15 glow lookup,
+converts to UNORM8, and generates all seven mip levels with rounded 2×2
+averages. The reader verifies the exact mip extents, opaque alpha and the
+complete mip chain. The sampler wraps both axes. It uses bilinear texels,
+trilinear levels, and up to four taps along the major axis of the local
+perspective UV gradient. The effective minor footprint is at least one
+texel and at least one quarter of the major footprint. Degenerate gradient
+values use the coarsest level. This contract defines the Nodewerk sample
+positions and quantization for the selected source recipe.
+
+Each prepared line has 32 ground-clamped points and 64 view-facing sides.
+At each station the renderer uses the difference of neighboring points,
+crosses its unit tangent with the current view axis, and offsets by half
+the line width. Two triangles per strip use the source fan order. Shared
+diagonal, strip edge and station vertices have one fixed owner within a
+line. The reflected chart keeps the original V assignment. Degenerate
+triangles produce no samples. A camera-independent certified box encloses
+the entire strip over the admitted camera interval. `FilmPrepare` shares
+one resolved camera within the first workgroup and builds the lines once
+per prepared tick. The CPU reference derives the same inputs from the
+editable source and resolved camera.
+
+`CSMain` processes covered contributions at the existing center sample
+after its ordinary display conversion. The shared prepared camera defines
+the finite near/far interval and projected depth. A contribution qualifies
+when its projected depth is less than or equal to the unchanged opaque
+depth. The initial display RGB and every `2 × source × destination` update
+use saturated half-up UNORM8. The later compositor receives the finished
+RGB fold and the existing alpha treatment. The shader charges bounds,
+every possible triangle test and constrained texture work to the per-pixel
+budget.
+
+This profile requires a stateless `production-v1` opaque Common fit with
+one center sample, one fixed base shot, `cs_6_0` and O2 or O3. NFS6 contains
+an `NRB1` extension, with a 32-byte header, optional intact NQF2 section,
+two 48-byte markers, 72 bytes per line, and the 21,844-byte RGBA8 mip bank.
+It requires one 1,024-byte prepared span per line after the ordinary
+prepared ranges. The source-free readers require exact span ownership,
+unique owners, descending draw ordinals, finite conservative bounds and
+the ordinary initialization and prepare/refit/primary schedule. Non-opted
+NFS1–5 producers continue to use their original layouts.

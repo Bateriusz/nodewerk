@@ -91,3 +91,52 @@ historical resource names, exact qualified compiler profiles, dedicated
 caption/cut/assets tests and optional DXR experiments; those are not
 requirements for an independently authored film. The [CI
 proof](ci/whole-film-proof.md) uses an original, independent two-cut project.
+
+## Global display Glare
+
+An ordinary all-SDF composition may author one optional `glare` JSON parameter
+on `nw.film.compose@2.0.0`. Version 1.0.0 keeps its original empty parameter
+schema and canonical identity; it rejects `glare`. Graphs select version 2
+explicitly and Studio never upgrades a version-1 node on edit. The closed
+version-1 effect recipe contains `version`, positive
+integer `owner`, `pass:31`, `flags:0`, a nonempty half-open global-tick
+`interval`, integer `threshold` in 0..254, three RGB tint bytes, two ordered
+binary32 `radii` in 2^-16..0.125, two `gains` in 0..4, and `smooth` in 0..1.
+Reject extra/duplicate members, nonfinite values, nonzero subnormal controls
+and an interval with no primary-film intersection. The owner identifies the
+authored effect; each cue continues to use its own local camera/action clock.
+Retained/raster peers, the fixed reference and private observer do not select
+this variant. Omitting the parameter keeps the prior program exactly, while
+a version-2 graph retains its distinct source identity. The operator version,
+effect recipe version and NWP package minor version are separate contracts.
+
+One eight-stage shader bank runs after the ordinary child display result and
+before titles in every intersecting cue. Each stage checks the same global
+tick, so partial-cue endpoints, seeks and re-entry do not reset the effect.
+The immutable display grab uses packed RGBA8 and the two intermediate ranges
+are always 512×256. All ranges reuse the already declared prepared UAV after
+explicit ordering of the child's output and workspace. The required maximum
+is the larger of the existing scene workspace and `4*width*height+1,048,576`
+bytes, with the existing 64 MiB ceiling. There is one 60-byte immutable recipe
+and no separate per-cue allocation. A silent coda keeps the ordinary title path.
+
+The stages are grab, downsample, threshold, X0, Y0, X1, Y1 and composite.
+The centre-sampled, centred 2:1 active rectangle is resampled into 512×256
+using a clamped bilinear 3×3 `(5,6,5)/16` kernel at source-pixel offsets
+−1.2/0/+1.2. Threshold subtracts the selected gray byte and divides the RGB
+sum by `3*(1-threshold/255)`. Each X/Y pair uses the nine ordered weights
+`(1,2,3,4,5,4,3,2,1)/25`; its selected normalized radius scales by 512 in X
+and by `2*256` in Y. Only Y applies that round's gain. Every intermediate
+store clamps and converts half-up to UNORM8. The final bilinear glow is
+multiplied by RGB tint and combined with the preserved display as
+`glow + original - smooth*glow*original`, followed by the same UNORM8 store.
+Letterbox pixels are unchanged by this post. This current numeric contract
+does not assert historical PS2 partial-precision, sampler or framebuffer parity.
+
+The bounded dispatch counts are `2*width*height+6*512*256` invocations before
+thread-group padding; downsample and four blur stages take at most
+`45*512*256` bilinear samples, and the final pass takes one per active-rectangle
+pixel. Stages remain ordered because each reads its predecessor's stored
+bytes. Ordinary source/package verification receives the complete shader
+inventory, resource layout, barriers, global clock and stage order. The
+point-light/fracture role receivers keep their separate scene-only claims.

@@ -212,8 +212,26 @@ class StudioApplication:
     # -- editing ----------------------------------------------------------
     def set_parameter(self, node_id: str, name: str, value: Any) -> EditResult:
         node = self.session.node(node_id)
+        if node.operator_id == "nw.film.compose" and name == "glare":
+            if node.version != "2.0.0":
+                raise EditorError("glare requires an explicit nw.film.compose@2.0.0 node")
+            from film_glare_wire import parse
+            from nw20_composition import authored_duration
+
+            tokens=[value] if isinstance(value,str) else value
+            try:
+                if not isinstance(tokens,(tuple,list)) or len(tokens)!=1 or not isinstance(tokens[0],str):
+                    raise ValueError("glare requires one JSON token")
+                glare=parse(tokens[0])
+                end=authored_duration(self.session.document,primary=True)
+                if end is None or not glare.active_in(0,end):
+                    raise ValueError("glare must intersect the primary linked film")
+            except (KeyError,TypeError,ValueError,ArithmeticError) as exc:
+                raise EditorError(str(exc)) from exc
         if node.operator_id == "nw.shader.film" and name in ("scene","production"):
-            from nw13_film import admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters, film_quad_fracture
+            from nw13_film import (admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters,
+                                   film_ordered_ribbons, film_quad_fracture, film_source_point_lights,
+                                   film_unlit_uv, film_ordered_planar, film_finite_patches)
 
             def selected(tokens):
                 try:
@@ -224,7 +242,9 @@ class StudioApplication:
                     return False
                 casters=options.get(film_point_shadow_casters.KEY)
                 return (any(feature in options for feature in
-                            (film_quad_fracture.KEY,film_camera_optics.KEY,film_finite_receivers.KEY)) or
+                            (film_quad_fracture.KEY,film_camera_optics.KEY,film_finite_receivers.KEY,
+                             film_ordered_ribbons.KEY,film_source_point_lights.KEY,
+                             film_unlit_uv.KEY,film_ordered_planar.KEY,film_finite_patches.KEY)) or
                         (isinstance(casters,dict) and casters.get("version")==2))
 
             tokens = [value] if isinstance(value,str) else value

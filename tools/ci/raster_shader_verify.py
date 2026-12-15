@@ -131,6 +131,23 @@ def role_contract(entry, target, group, family):
                 expected = ("vs_6_0", (1,1,1), surface)
             elif entry in {"RetainedSpatialColorCS", "RetainedSpatialBlurCS", "RetainedSpatialMergeCS", "RetainedSpatialOutputCS"}:
                 expected = ("cs_6_0", (8,8,1), output)
+    if family in retained.V12_FAMILIES:
+        init,surface,output=retained.V12_INIT,retained.V12_SURFACE,retained.V12_OUTPUT
+        expected={
+            "RetainedV12ArgsCS":("cs_6_0",(1,1,1),init),
+            "RetainedV10DotsScatter15CS":("cs_6_0",(1,1,1),init),
+            "RetainedV12FramePoseCS":("cs_6_0",(1,1,1),output),
+            **{name:("cs_6_0",(64,1,1),init) for name in (
+                "RetainedAttenuationCS","RetainedV12ProceduralGeometryCS","RetainedV12OutwardEmitCS",
+                "RetainedV10ShellSeedCS","RetainedV10ShellStep1CS","RetainedV10ShellStep2CS","RetainedV10ShellStep3CS",
+                "RetainedV10ShellEmitCS","RetainedV10DotsClear15CS","RetainedImageStore15CS","RetainedImageMip15CS",
+                *(f"RetainedImageProgram{stage}CS" for stage in ("Glow","Seed","Fade","Copy","Affine","Store","Mip")))},
+            **{name:("cs_6_0",(8,8,1),output) for name in (
+                "RetainedSpatialColorCS","RetainedSpatialBlurCS","RetainedSpatialMergeCS","RetainedSpatialOutputCS")},
+            **{name:("vs_6_0",(1,1,1),surface) for name in ("RetainedV12CameraVS","RetainedV12ShadowVS")},
+            **{name:("ps_6_0",(1,1,1),surface) for name in (
+                "RetainedShadowPS","RetainedV12BasePS","RetainedV12LightPS","RetainedV12PostPS","RetainedV12AdditivePS")},
+        }.get(entry)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

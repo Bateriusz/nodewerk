@@ -61,8 +61,9 @@ def parse(raw, object_ids, light_ids=()):
 
 
 def compile_options(*, optimization, target="cs_6_0", feature=KEY):
-    if optimization != "O2" or target != "cs_6_0":
-        raise ValueError(f"{feature}: requires Common cs_6_0 with O2 optimization")
+    allowed = ("O2", "O3") if feature in ("unlit_uv", "ordered_planar_layers", "finite_patches") else ("O2",)
+    if optimization not in allowed or target != "cs_6_0":
+        raise ValueError(f"{feature}: requires Common cs_6_0 with {'/'.join(allowed)} optimization")
 
 
 def common_profile(profile_id, requirements_digest, *, feature=KEY):
@@ -188,10 +189,19 @@ def require_shader(shader, optimization):
 def require_common_shader(shader, optimization):
     from film_camera_optics import KEY as OPTICS, PRIMARY_MARKER, PREPARE_MARKER
     from film_finite_receivers import KEY as RECEIVER, MARKER as RECEIVER_MARKER
+    import film_source_point_lights as lights
+    import film_ordered_ribbons as ribbons
+    import film_unlit_uv as unlit
+    import film_ordered_planar as planar
+    import film_finite_patches as patches
 
     require_shader(shader,optimization)
     for marker,feature,entry in ((RECEIVER_MARKER,RECEIVER,"CSMain"),(PRIMARY_MARKER,OPTICS,"CSMain"),
-                                 (PREPARE_MARKER,OPTICS,"FilmPrepare")):
+                                 (PREPARE_MARKER,OPTICS,"FilmPrepare"),(lights.PRIMARY_MARKER,lights.KEY,"CSMain"),
+                                 (lights.PREPARE_MARKER,lights.KEY,"FilmPrepare"),
+                                 (ribbons.PRIMARY_MARKER,ribbons.KEY,"CSMain"),(ribbons.PREPARE_MARKER,ribbons.KEY,"FilmPrepare"),
+                                 (unlit.MARKER,unlit.KEY,"CSMain"),(planar.MARKER,planar.KEY,"CSMain"),
+                                 (patches.MARKER,patches.KEY,"CSMain")):
         if marker not in shader.hlsl:
             continue
         compile_options(optimization=optimization,target=shader.target,feature=feature)

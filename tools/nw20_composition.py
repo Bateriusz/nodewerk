@@ -13,6 +13,7 @@ from hashlib import sha256
 import math
 from pathlib import Path
 import re
+from film_glare_wire import Glare, parse as parse_glare
 import zlib
 
 import audio_song
@@ -41,16 +42,27 @@ def is_composition(document):
     return any(node.operator_id.startswith(PREFIX) for node in document.nodes.values())
 
 
-def authored_duration(document):
+def _require_root_contract(root):
+    # Direct edited documents and metadata callers need the same boundary as
+    # the parser, before opening or preparing any referenced source.
+    require(root.version in compiler.FILM_COMPOSE_VERSIONS,
+            f"unknown composition root version '{root.version}'")
+    errors = compiler._validate_film_composition_params(root)
+    if errors:
+        raise ValueError(errors[0]["message"])
+
+
+def authored_duration(document, *, primary=False):
     """Read the UI timeline extent without opening referenced assets."""
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     if len(roots) != 1:
         return None
     root = roots[0]
     try:
+        _require_root_contract(root)
         node = document.nodes[root.inputs["clips"][0]]
         coda = document.nodes[root.inputs["coda"][0]] if "coda" in root.inputs else None
-        end = int(_param(coda, "duration", 2*RATE)) if coda else 0
+        end = int(_param(coda, "duration", 2*RATE)) if coda and not primary else 0
         seen = set()
         while node.node_id not in seen:
             seen.add(node.node_id)
@@ -70,6 +82,7 @@ def release_sample_end(document):
     roots=[n for n in document.nodes.values() if n.operator_id==PREFIX+"compose"]
     require(len(roots)==1,"release sample requires one composition")
     root=roots[0]
+    _require_root_contract(root)
     require("coda" not in root.inputs,"release sample cannot have a silent coda")
     require(document.profile_id==nwp.COMMON_PROFILE_ID
             and document.requirements_digest==nwp.COMMON_REQUIREMENTS_DIGEST,
@@ -276,20 +289,32 @@ class Composition:
     score_end: int
     end: int
     credit: str | None
+    glare: Glare | None = None
 
 
-def read(document, *, observe_source=None):
+def read(document, *, observe_source=None, observe_budget=None):
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     require(len(roots) == 1 and all(node.operator_id.startswith(PREFIX) for node in document.nodes.values()),
             "composition requires exactly one root and only typed film composition nodes")
+    _require_root_contract(roots[0])
     require(document.profile_id == nwp.COMMON_PROFILE_ID
             and document.requirements_digest == nwp.COMMON_REQUIREMENTS_DIGEST,
             "composition currently lowers only to the Common film profile")
     folder = _source_folder(document)
     used = set()
+    inspected_sources = {}
+
+    def inspect_peer(name, suffix):
+        key = name, suffix
+        if key not in inspected_sources:
+            inspected_sources[key] = _file(folder, name, suffix)
+        return inspected_sources[key]
 
     def read_peer(name, suffix, *, max_bytes=None):
-        data = _file(folder, name, suffix, max_bytes=max_bytes)
+        key = name, suffix
+        data = (inspected_sources[key] if key in inspected_sources
+                else _file(folder, name, suffix, max_bytes=max_bytes))
+        require(max_bytes is None or len(data) <= max_bytes, f"oversized composition source: {name}")
         if observe_source is not None:
             observe_source(SourceDependency(name, suffix, len(data), sha256(data).hexdigest()))
         return data
@@ -322,9 +347,20 @@ def read(document, *, observe_source=None):
         ("rate", "width", "height"), (RATE, *CANVAS), strict=True))
     require(rate == RATE and (width, height) == CANVAS,
             "composition requires Common 48 kHz and Full HD")
+    clip_nodes = tuple(lane(root, "clips", "clip"))
+    glare = parse_glare(_param(root, "glare")) if "glare" in root.params else None
+    # This boundary precedes _source_graph -> _linked_graph -> raster.read,
+    # which can already refine meshes during ordinary composition admission.
+    # The scan never calls a raster reader, imports a production scene or emits
+    # HLSL. Non-RPT7 catalogs receive no new source quota.
+    from nw06_raster_hierarchy_catalog import scan_sources
+    source_plan = scan_sources((_param(node, "production") for node in clip_nodes),
+                               inspect_peer, (width, height), glare=glare)
+    if source_plan is not None and observe_budget is not None:
+        observe_budget(source_plan.receipt())
     clips, cursor, subgraphs = [], 0, {}
     labels = set()
-    for node in lane(root, "clips", "clip"):
+    for node in clip_nodes:
         label, name = (_param(node,k) for k in ("label","production"))
         require(label not in labels and 1 <= len(label) <= 96 and label.isascii()
                 and all(0x20 <= ord(c) <= 0x7E for c in label), f"invalid or repeated clip label: {label}")
@@ -384,8 +420,10 @@ def read(document, *, observe_source=None):
         credit = _param(coda, "text")
         require(cursor < end <= END_MAX and 1 <= len(credit) <= 160 and credit.isprintable(),
                 "invalid silent coda duration or text")
+    if glare is not None:
+        require(glare.active_in(0,cursor),"glare must intersect the primary linked film")
     require(len(used) == len(document.nodes), "composition contains disconnected nodes")
-    return Composition(document.semantic_digest(),rate,width,height,tuple(clips),tuple(titles),score,cursor,end,credit)
+    return Composition(document.semantic_digest(),rate,width,height,tuple(clips),tuple(titles),score,cursor,end,credit,glare)
 
 
 def _decode_mask(layer, *, max_width=2048, max_height=1024):

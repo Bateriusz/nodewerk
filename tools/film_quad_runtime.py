@@ -4,6 +4,7 @@ import math
 
 from film_convex_runtime import _add as add, _div as div, _mul as mul, _sub as sub, f32
 from film_quad_fracture import DOMAIN, HIT_PAD, MAX_REACH, NONE
+from film_quad_source import TAU, sincos as source_sincos
 from nw06_retained_geometry_wire import GRADIENTS, permutation
 
 
@@ -63,6 +64,8 @@ def point(placement, packed):
     q = tuple(sub(div(v,n),.5) for v,n in zip(coordinates,tess,strict=True))
     if not bits&1:
         q = q[0],0.,q[2]
+    if placement[10] == 1:
+        q = sub(.5,div(tess[0]-coordinates[0],tess[0])),q[1],q[2]
     p = affine(before,q)
     if any(amplitude) and all(abs(v)<=h for v,h in zip(vsub(p,center),half,strict=True)):
         distorted = noise(tuple(mul(a,b) for a,b in zip(p,frequency,strict=True)))
@@ -159,17 +162,28 @@ def prepare(recipe, action):
         ba,bb = face(back[2],back[1],back[0]),face(back[3],back[2],back[0])
         fn,bn = tuple((unit(vadd(a,b),(1.,0.,0.)),a,unit(vadd(a,b),(1.,0.,0.)),b) for a,b in ((fa,fb),(ba,bb)))
         speed_x,speed_y,speed_z,delay_draw,rz,ry,rx = draws(seed,row[1])
-        separation = vsub(center,motion[4:7])
-        delay = add(add(motion[10],mul(motion[7],math.pow(dot(separation,separation),motion[8]))),mul(motion[9],delay_draw))
         time = add(motion[0],mul(motion[1],div(action,ticks)))
-        elapsed = max(0.,sub(time,delay))
-        rates = tuple(mul(mul(mul(sub(mul(2,r),1),v),elapsed),math.tau)
-                      for r,v in zip((rx,ry,rz),motion[11:14],strict=True))
+        angular = tuple(mul(sub(mul(2,r),1),v) for r,v in zip((rx,ry,rz),motion[11:14],strict=True))
+        if recipe.releases:
+            scene_time=add(mul(time,motion[7]),motion[8])
+            time=add(mul(scene_time,motion[9]),motion[10])
+            enabled,offset = recipe.releases[rank]
+            elapsed = max(0.,add(time,offset)) if enabled else 0.
+            rates = tuple(mul(mul(rate,TAU),elapsed) for rate in angular)
+            s,c = zip(*(source_sincos(rate) for rate in rates),strict=True)
+            gravity = mul(motion[18],mul(elapsed,elapsed))
+        else:
+            separation = vsub(center,motion[4:7])
+            delay = add(add(motion[10],mul(motion[7],math.pow(dot(separation,separation),motion[8]))),
+                        mul(motion[9],delay_draw))
+            elapsed = max(0.,sub(time,delay))
+            rates = tuple(mul(mul(rate,elapsed),math.tau) for rate in angular)
+            s,c = tuple(f32(math.sin(a)) for a in rates),tuple(f32(math.cos(a)) for a in rates)
+            gravity = mul(mul(motion[18],elapsed),elapsed)
         velocity = vadd(tuple(mul(sub(mul(2,r),1),v) for r,v in zip((speed_x,speed_y,speed_z),motion[14:17],strict=True)),
                         scale(fa,motion[17]))
         pose = vadd(center,scale(velocity,elapsed))
-        pose = pose[0],add(pose[1],mul(mul(motion[18],elapsed),elapsed)),pose[2]
-        s,c = tuple(f32(math.sin(a)) for a in rates),tuple(f32(math.cos(a)) for a in rates)
+        pose = pose[0],add(pose[1],gravity),pose[2]
         outer = pl[120:132]
         def transform_point(p):
             return affine(outer,vadd(pose,euler(vsub(p,center),s,c)))

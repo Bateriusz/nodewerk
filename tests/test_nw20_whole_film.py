@@ -160,6 +160,28 @@ def test_linked_raster_profiles_preserve_authority_and_exact_canvas(render_exten
     assert film==original_film
 
 
+def test_linked_procedural_table_is_checked_before_shader_cache(monkeypatch, tmp_path):
+    """The compiler must recognize and validate the typed table before any DXC work."""
+    from types import SimpleNamespace
+    import nw06_retained_layout as abi
+    from nwp_raster import RasterError
+
+    # Exercise just the fingerprint boundary. A malformed RDL12 record after a
+    # scalar must reach the real table reader before creating a shader cache.
+    parameters = [whole.param(1, "time", "uint", bytes(4), "frame"),
+                  whole.param(10, "nw.buffer.init.10", abi.V12_TABLE_TYPE, bytes(4))]
+    document = SimpleNamespace(source_name="neutral.nwgraph",
+                               semantic_identity=lambda: SimpleNamespace(digest="fixture", is_test=False))
+    film = SimpleNamespace(clips=(), score=b"")
+    monkeypatch.setattr(whole, "lower_program", lambda *a, **kw: ([], parameters, [], [], (), [], 0))
+    monkeypatch.setattr(compiler, "resolve_dxc", lambda _: "fixture")
+    monkeypatch.setattr(compiler, "query_dxc_version", lambda _: "fixture")
+    monkeypatch.setattr(compiler, "ShaderCache", lambda _: pytest.fail("unvalidated table reached shader cache"))
+    with pytest.raises(RasterError, match="RDL12 table byte capacity"):
+        whole.compile_whole(document, film, b"", dxc=None, cache_dir=None, optimization="O2",
+                            allow_unpinned_dxc=True, stage=tmp_path)
+
+
 def test_linked_raster_rejects_unsupported_output_profiles_before_dxc(monkeypatch,tmp_path):
     document,film,_=_bunt_program()
     def forbidden(*args,**kwargs):

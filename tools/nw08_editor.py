@@ -741,7 +741,7 @@ class GraphEditorSession:
 
     def parameter_names(self, node_id: str) -> tuple[str, ...]:
         node = self.node(node_id)
-        names = set(nw03_compiler.PARAM_RULES.get(node.operator_id, {}))
+        names = set(nw03_compiler.parameter_rules(node))
         names.update(name for name in node.params if name != "__seed__")
         return tuple(sorted(names))
 

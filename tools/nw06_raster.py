@@ -478,6 +478,10 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
+    if any(n.operator_id == "nw.render.raster_passes" and n.version == contract.HIERARCHY_SCENE_VERSION
+           for n in nodes.values()):
+        from nw06_raster_hierarchy_scene import read_scene
+        return read_scene(document)
     if any(n.operator_id == "nw.render.raster_passes" and n.version == contract.SOURCE_SCENE_VERSION
            for n in nodes.values()):
         from nw06_raster_source_scene import read_source_scene
@@ -605,7 +609,7 @@ def read(document):
     return scene
 
 
-def _material_chain(render, port, source, values, duration, revised, *, source_material=False):
+def _material_chain(render, port, source, values, duration, revised, *, source_material=False, hierarchy=False):
     version = "3.0.0" if source_material else "2.0.0" if revised else "1.0.0"
     chain=[];current=source(render,port,"nw.material.raster_pass",version)
     while True:
@@ -620,8 +624,12 @@ def _material_chain(render, port, source, values, duration, revised, *, source_m
         tex=source(tg,"texture","nw.texture.layered", None if source_material else version)
         texture = strict_json(values[tex.node_id]["recipe"], tex.node_id)
         if revised:
-            from nw06_raster_noise import source_texture_recipe, texture_recipe as gradient_recipe
-            if source_material and tex.version == "3.0.0":
+            from nw06_raster_noise import absolute_texture_recipe, source_texture_recipe, texture_recipe as gradient_recipe
+            if hierarchy and tex.version == "4.0.0":
+                textures.append(absolute_texture_recipe(texture, tex.node_id))
+            elif hierarchy and tex.version == "1.0.0":
+                textures.append(texture_recipe(texture, tex.node_id))
+            elif source_material and tex.version == "3.0.0":
                 textures.append(source_texture_recipe(texture, tex.node_id))
             elif tex.version == "2.0.0":
                 textures.append(gradient_recipe(texture, tex.node_id))
@@ -704,6 +712,10 @@ def lower_program(document, extent=None):
     import nwp_package as nwp
     from nw06_export import _root_signature
     scene=read(document)
+    from nw06_raster_hierarchy_scene import HierarchyScene
+    if isinstance(scene, HierarchyScene):
+        from nw06_raster_hierarchy_program import lower
+        return lower(scene, document, extent)
     from nw06_raster_source_scene import SourceScene, lower_source_scene
 
     if isinstance(scene, SourceScene):

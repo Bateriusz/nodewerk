@@ -7,7 +7,8 @@
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
 `greet-lines-04.nwgraph`, `fade-black.nwgraph`, `hund-street.nwgraph` and
 `hund-lookout.nwgraph`, `hund-breakout.nwgraph`, `breakout-wall.nwgraph`,
-`retained-facades.nwgraph` and `bridge-under.nwgraph` are ordinary editable Common
+`retained-facades.nwgraph`, `bridge-under.nwgraph`, `tumble-source.nwgraph`
+and `hund-source.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
 cameras and viewport. Keep the master, linked scenes and score together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
@@ -1052,9 +1053,110 @@ geometry and BoneTrain, road markings, Glare and the original soundtrack
 remain open. The linked study preserves those scope boundaries for the
 following tumble and Hund return.
 
+## Tumble and Hund return: complete selected source occurrences
+
+`tumble-source.nwgraph` and `hund-source.nwgraph` append the two source
+viewports at beats [1216,1232) and [1232,1248). Their master intervals are
+**[6,345,875,6,580,907)** and **[6,580,907,6,815,940)**. The
+[source ownership map](tumble-hund-source-map.json) identifies every one
+of the 135 and 103 scheduled mesh occurrences, their ordered source poses,
+selected parts, material/pass/caster owners and shared geometry. Every
+geometry, finite face, material, motion and rendering declaration is editable
+in its child graph; the ownership map is explanatory evidence and is not a
+runtime input. The original source is the same pinned
+[CC BY 3.0 Farbrausch author project](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k).
+
+| Actual admitted quantity | Tumble | Hund return |
+| --- | ---: | ---: |
+| Scheduled source mesh occurrences | 135 | 103 |
+| Ordinary source parts | 37,017 | 26,493 |
+| Additional modern word strokes / sky shell | 0 / 0 | 24 / 1 |
+| Ordered fracture ranks | 1,168 | 1,280 |
+| Total logical scene objects | 38,185 | 27,798 |
+| Distinct ordinary fields / materials | 1,956 / 102 | 1,747 / 98 |
+| Finite prototypes / support faces | 1,955 / 8,701 | 1,727 / 7,633 |
+| Registered ordinary casters | 2,614 | 1,385 |
+| Immutable scene bytes | 7,997,404 | 5,884,436 |
+| Prepared bytes | 7,185,088 | 5,567,632 |
+| Conservative pixel work / local allowance | 270,941,061 / 271,581,184 | 134,811,539 / 135,266,304 |
+
+The reusable [finite-patch consumer](../../docs/finite-patches.md) retains
+the received source-oriented exterior faces and open sheets. It does not
+close a sheet into a volume or insert interior CSG partition faces. Primary
+queries keep each selected front or two-sided support; registered point
+shadow queries use the explicitly finite, two-sided segment contract.
+Original reversed Cylinder21592 faces remain reversed. Collapsed source
+fan triangles have no area and stay documented in the source intake.
+The source material and registered caster remain attached to each part.
+
+The two unlit noise cubes keep the ordinary box route. Their complete
+source-camera eye hulls, packed lens and actual static floor placements prove
+that every primary near origin lies above the support, with clearances
+greater than 0.058446 and 0.051934 chart units after numerical reserves.
+Both boxes are noncasters. Their local X reflection preserves the source
+six-face Cube UV mapping; the box field is also reused as NQF2's logical
+selector, with separate fracture material and instance ownership.
+
+Explode3812 is one source owner with two ordered grid placements and one
+continuous seed-1 stream. Its 1,168 bitmap release words match the received
+wrapped Gradient3796 words. Explode8908 retains all 1,280 Towards words
+and its positive-Y source face selection. Both use literal extrusion
+0.375/32 and back shrink 0.125. Tumble's action clock is the rounded
+`.75*v + .04999999701976776`. Hund preserves the two distinct rounded
+stages `s=1.5*v`, then `a=2*s+.25`, with viewport `v=.25+.75*progress`.
+These are source-order arithmetic controls, not arbitrary precomputed
+fragment tables.
+
+The 3408 bridge has one real visible parent with source X translation and
+X rotation; its 1,571 static children inherit that ordinary animation.
+Hund's modern `hund.` capsule strokes remove the older study's .35 chart
+and exact Spline8845 eye `(32.5,1.75,-12)` before using the current 1/32
+chart and Transform8921's scoped `-40*s` translation. The source Font3D
+outlines remain outside this modern stroke representation.
+
+Both cameras use the received Hermite keys and two ordered local shaker
+layers, the source 2:1 aperture, and FHD content rectangle 1920×960 at y=60.
+Two point lights per cut keep source placement/range; Hund lights and
+noise material5532 share Scene8882's clock. Only light8902 casts Hund
+shadows. All 25 actual ChainLine draws retain 800 centers and 1,550 ordered
+triangles per cut; the separate null-material line remains a no-draw.
+
+Hund adds the typed latitude-sky translation and all three cloud placements:
+two instances of Grid10763 and one of Grid10764. Their received world
+charts already include Transform8859, including the second plane's small
+affine skew. The modern cloud order is add, add, subtract with a Q8 store
+between layers. One global Glare10441 owner spans
+**[6,345,875,7,756,069)**; its active part in this master covers both new
+cuts through 6,815,940. It runs after each selected scene, before the
+ordinary title/presentation pass. The older retained cue does not overlap
+that post interval.
+
+The sequence explicitly selects `nw.film.compose@2.0.0` for this authored
+control. Its Glare recipe remains version 1 and its linked package remains
+NWP 1.3. Existing compositions without this control keep the original
+`compose@1.0.0` schema and identity; Studio does not upgrade them implicitly.
+
+The ordinary full-scene admissions and three source roles per cut passed
+without raising geometry, per-scene, prepared or shader limits. Tumble's
+primary source is 3,414,144 bytes; Hund's is 3,024,842 bytes. The measured
+scene delta is 124 and 28 bytes below the selected design reservation:
+one fewer NQF group and reuse of the existing box field. The projected
+complete linked PARM is 20,247,127 bytes under the explicit NWP1.3 linked
+24 MiB extension. This is a source and cost result; compiled whole-film,
+independent reader, native image and playback qualification remain later
+gates. It does not measure frame rate.
+
+Named ordinary materials are modern opaque translations of the 101 received
+source owners. Original textures, alpha holes, multilayer raster ordering,
+normal/environment mapping, shadow volumes, x87/driver pixels and original
+audio remain outside this increment. The unlit noise, latitude sky, cloud
+pattern and Glare have the explicit modern numeric contracts documented
+by their reusable consumers. Complete selected source occurrence coverage
+does not establish complete visual fidelity or completion of the demo.
+
 ## Remaining source groups and a production route
 
-The connected study runs from beat 784 through the bridge-under cut at beat 1216, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+The connected study runs from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -1073,7 +1175,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [1088,1136) | Source-remapped base camera, all four ordered radial wall/stair assemblies and 640 tapered ground fragments. Other branches, original materials, post effects and matched captures remain open. |
 | [1136,1184) | Actual retained red and clothing producers with 1,208 fragment receivers in the retained child with sampled material 15704; other assemblies, camera shake, original material appearance and matched native reference comparison remain open. |
 | [1184,1216) | Bridge-under slab, four street charts, ordered deck breakup and optical shake. The remaining bridge geometry, original materials, train and effects are open. |
-| [1216,1248) | Tumble, Hund return and the other active source groups. |
+| [1216,1248) | All 135/103 selected Tumble/Hund occurrences, finite source faces, ordered fractures, complete source motion/light clocks, ribbons, modern UV/sky/cloud appearance and shared Glare are authored. Original material/audio/driver fidelity and matched native reference comparison remain open. |
 | [1248,1425) | Sunset and long descent, then explicit fade [1408,1424); verify the 1424–1425 tail from actual master rather than calling it another shot. |
 
 Verify the greeting, display-domain fade and black plateau against reference playback before a fidelity decision; current claims concern only the stock renderer's compositing boundary. Introduce only
@@ -1085,10 +1187,10 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all eighteen linked graphs and the silent 48 kHz score.
+declares all twenty linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`1df4795499e625f37aedfde01bad337916844bc2458c3ceaa3483ab627e6c06f`.
-The connected clip duration and source score endpoint are both **6,345,875 ticks** (132.205729 seconds). The bridge-under addition preserves the preceding seventeen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
+`f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b`.
+The connected clip duration and source score endpoint are both **6,815,940 ticks** (141.998750 seconds). The Tumble/Hund addition preserves the preceding eighteen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the

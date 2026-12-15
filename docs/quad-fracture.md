@@ -34,11 +34,52 @@ procedurally. `inverted`, `outer` and `reflect_x` select ordered winding and
 the uniform-scale world chart. Attach the recipe to a graph with an ordinary
 stock field to retain ordinary film field and material ownership.
 
+## Source-ordered releases
+
+Version 2 keeps the ordinary preparation and hit ABI. Its groups declare
+one `release` object, and the `motion` omits the radial `delay` field.
+
+| Release kind | Fields | Source topology |
+| --- | --- | --- |
+| `bitmap_gradient` | `extent` is a power of two from 128 to 1024, `colors` are two ordered byte endpoints and `distance` scales the signed release offset | MinMesh grid in Z-major/X-major authored order, selected side mask 1 |
+| `towards` | `target`, `distance`, `radius`, with the axis beginning at `motion.center` | GenMesh grid in original face order, selected positive-Y side mask 2 |
+
+Bitmap release projects the placed source position through the ordered
+`uv` SRT stages. Set `uv_position` to 1 and supply the projection and any
+later UV controls as ordered SRT arrays. The compiler wraps the converted
+Q16 coordinates and models the original signed gradient low-word filter.
+A zero sampled low word leaves that rank stationary. Towards release uses
+the projected face-center distance and the selected radius's inside/outside
+branches in the authored chart. The disabled bitmap bit never removes a
+rank or changes a neighbor's random draws. Each active rank adds its signed
+offset to the authored clock before clamping elapsed to zero.
+
+Source-ordered release accepts grids with a single lattice plane, one
+declared side, explicit placements and a bounded ordered source transform.
+The author derives all release data from the closed recipe. Common
+evaluates the rounded source Euler polynomial and the selected kinetic
+multiplication order on this path. These declarations do not expose
+arbitrary rank arrays or shader text.
+
+NFS version 5 accepts the strictly tagged NQF2 extension. Its directory
+has magic `0x3246514e`, version 2 and prepared layout 1. The group final
+word identifies the release kind, and placement word 10 names that group's
+matching source topology. The old radial delay lanes at group byte
+offsets 44, 48, 52 and 56 become the two closed clock scale/bias pairs.
+Following the canonical rank rows is one
+little-endian uint32 enabled word and one signed binary32 offset per
+physical rank. The standard fixed table follows the release records. A
+disabled bitmap row requires a canonical zero offset. Towards rows are
+enabled. Both readers check exact span, profile/side/corner ownership,
+offset domain, disabled encoding and the immutable swept interval with
+the maximum positive enabled offset. NQF1 continues to use its original
+layout, no release table, and the previous Common initializer.
+
 Composed placement controls must fit the packed coefficient domain of
 65,536 in magnitude. The check runs on the rounded composed matrices,
 including each selected UV sequence, during admission and Studio preflight.
 
-NFS version 5 owns an NQF1 tail of group, placement and rank spans. Each
+An NFS version 5 fracture tail owns group, placement and rank spans. Each
 prepared rank has 24 position, normal and UV slots. Preparation computes
 its padded world extrema from those same positions. Refit reduces the
 prepared leaves along the existing balanced preorder tree. The immutable
