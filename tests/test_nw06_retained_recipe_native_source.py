@@ -56,7 +56,8 @@ def test_recipe_renderer_native_registry_and_source_identity(native_helper, tmp_
 
 
 @pytest.mark.parametrize("before,after,code", [
-    (RENDERER + "@8.0.0", RENDERER + "@14.0.0", "unknown_operator_version"),
+    (RENDERER + "@8.0.0", RENDERER + "@999.0.0", "unknown_operator_version"),
+    (RENDERER + "@8.0.0", RENDERER + "@14.0.0", "unknown_parameter"),
     ("nw.mesh.assembly@2.0.0", "nw.mesh.assembly@8.0.0", "unknown_operator_version"),
     ("nw.mesh.assembly@2.0.0", "nw.mesh.assembly@1.0.0", "port_type_mismatch"),
     ("nw.mesh.fragments@2.0.0", "nw.mesh.fragments@1.0.0", "port_type_mismatch"),
@@ -67,7 +68,7 @@ def test_recipe_renderer_native_registry_and_source_identity(native_helper, tmp_
     ("input mesh_aux fragments_aux.out", "input mesh_aux fragments.out", "port_type_mismatch"),
     ("input texture_aux retained_aux.out", "input texture_aux retained.out", "port_type_mismatch"),
     ("  input mesh_aux fragments_aux.out\n", "", "port_type_mismatch"),
-], ids=["reserved-version", "foreign-version", "legacy-assembly", "legacy-fragments", "legacy-producer",
+], ids=["reserved-version", "foreign-renderer-contract", "foreign-version", "legacy-assembly", "legacy-fragments", "legacy-producer",
         "foreign-mesh", "foreign-port", "shared-assembly", "shared-fragments", "shared-producer", "incomplete-pair"])
 def test_recipe_renderer_native_rejects_source_role_mutations(native_helper, tmp_path, before, after, code):
     source = marked_source()
