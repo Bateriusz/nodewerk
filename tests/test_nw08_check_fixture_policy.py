@@ -450,6 +450,41 @@ class FixturePolicyTests(unittest.TestCase):
                 self.assertIs(result.verified, expected)
                 self.assertIs(result.first_fault, Fault.CANCELLED if expected else Fault.INVALID_EVENT)
 
+    def test_fixed_descendant_cancel_requires_owned_terminate_before_either_stream_eof(self):
+        ticket = plan(Arm.DESCENDANT_CANCEL)
+        rows = trace(ticket)
+        cancel = next(i for i, row in enumerate(rows) if row.kind is EventKind.CANCEL)
+        terminate = next(i for i, row in enumerate(rows) if row.kind is EventKind.TERMINATE)
+        first_exit = next(i for i, row in enumerate(rows) if row.kind is EventKind.EXIT)
+        for which in Stream:
+            for position, tick, first, secondary in (
+                (cancel, 145, Fault.INVALID_EVENT, None),
+                (terminate, 155, Fault.CANCELLED, Fault.INVALID_EVENT),
+                (first_exit, 166, Fault.CANCELLED, None),
+            ):
+                with self.subTest(which=which, position=position):
+                    premature = event(ticket, tick, EventKind.EOF, stream(which))
+                    prefix = rows[:position] + (premature,)
+                    observed = check_arm(ticket, prefix)
+                    self.assertIs(observed.first_fault, first)
+                    self.assertIs(observed.secondary, secondary)
+                    moved = prefix + tuple(row for row in rows[position:] if (
+                        row.kind is not EventKind.EOF or row.fact.stream is not which
+                    ))
+                    result = check_arm(ticket, moved)
+                    self.assertIs(result.verified, position == first_exit)
+                    if result.verified:
+                        self.assertTrue(result.retirement_confirmed)
+        # A mere termination attempt without the admitted owner fact changes
+        # neither the live-writer rule nor the original cancellation cause.
+        not_admitted = change(rows, EventKind.TERMINATE, lambda f: replace(f, confirmed=False))
+        tail = (event(ticket, 166, EventKind.EOF, stream(Stream.OUT)),
+                event(ticket, 167, EventKind.EOF, stream(Stream.ERR)))
+        result = check_arm(ticket, not_admitted[:first_exit] + tail)
+        self.assertIs(result.first_fault, Fault.CANCELLED)
+        self.assertIs(result.secondary, Fault.INVALID_EVENT)
+        self.assertFalse(result.retirement_confirmed)
+
 
 if __name__ == "__main__":
     unittest.main()

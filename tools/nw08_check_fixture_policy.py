@@ -473,9 +473,14 @@ class _ArmProof:
                 return Fault.INVALID_EVENT
             self.zero = True
         elif kind in (EventKind.EOF, EventKind.PUMP_RETIRED):
-            if (not self._stream(fact)
-                    or (kind is EventKind.EOF and not (self.resumed or self.terminated))):
+            if not self._stream(fact):
                 return Fault.INVALID_EVENT
+            if kind is EventKind.EOF and not self.terminated:
+                # The fixed cancellation literals retain both inherited
+                # writers through the live cancellation witness. A Cancel
+                # intent is not an observed Job termination request.
+                if not self.resumed or self.ticket.arm in (Arm.CANCEL_BEFORE_RESUME, Arm.DESCENDANT_CANCEL):
+                    return Fault.INVALID_EVENT
             done = self.eof if kind is EventKind.EOF else self.pumps
             if fact.stream in done or (kind is EventKind.PUMP_RETIRED and fact.stream not in self.eof):
                 return Fault.INVALID_EVENT
