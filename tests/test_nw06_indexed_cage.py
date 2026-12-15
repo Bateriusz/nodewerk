@@ -173,6 +173,65 @@ def test_source_ordered_fans_preserve_vertices_and_change_only_triangle_order():
         baked(raw)
 
 
+def test_post_position_scale_preserves_normal_uv_and_ordered_index_words():
+    source = ordered_recipe(neutral(1, hard=True))
+    before = cage.bake(json.dumps(source), version=2)
+    identity = {**source, "version": 3, "post_scale_q16": [65536] * 3}
+    assert cage.bake(json.dumps(identity), version=3) == before
+    # One negative axis reverses handedness; no winding or normal repair is allowed.
+    scale = [-98303, 32769, 65537]
+    after = cage.bake(json.dumps({**identity, "post_scale_q16": scale}), version=3)
+    assert after.index_bytes == before.index_bytes and after.uv_radius == before.uv_radius
+    assert after.vertices == before.vertices and after.index_count == before.index_count
+    for offset in range(0, len(before.vertex_bytes), 32):
+        assert after.vertex_bytes[offset + 12:offset + 32] == before.vertex_bytes[offset + 12:offset + 32]
+        old = struct.unpack_from("<3f", before.vertex_bytes, offset)
+        # 24-bit significand × <=23-bit scale is exact in binary64; division is a
+        # power of two. Packing independently supplies the single binary32 RNE.
+        expected = struct.pack("<3f", *(x * s / 65536 for x, s in zip(old, scale, strict=True)))
+        assert after.vertex_bytes[offset:offset + 12] == expected
+        stored = struct.unpack("<3f", expected)
+        square = sum(Fraction(x)**2 for x in stored)
+        assert Fraction(after.radius**2, cage.Q**2) >= square
+
+
+def test_post_position_scale_rounds_final_bits_without_q40_requantization():
+    scale = cage._scale_position_word
+    assert scale(0x3f800001, 98304) == 0x3fc00002  # tie goes to the even upper code
+    assert scale(0x3f800003, 98304) == 0x3fc00004  # tie goes to the even lower code
+    assert scale(0x3f800001, -98304) == 0xbfc00002
+    assert scale(0x80000000, -1) == 0
+    tiny = cage.binary32(1)
+    actual = scale(tiny, 32769)
+    assert actual == struct.unpack("<I", struct.pack("<f", 2**-40 * 32769 / 65536))[0]
+    assert actual != cage.binary32(cage.round_ratio(32769, 65536))
+    assert cage._position_upper_fixed(struct.unpack("<f", struct.pack("<I", actual))[0]) == 1
+    for word, amount, error in (
+            (0x42800000, 65537, "signed 64-unit"),
+            (0x00800000, 1, "finite normal"),
+            (0x7f7fffff, 64 * 65536, "finite normal"),
+            (0x7f800000, 65536, "finite normal"),
+            (1, 65536, "finite normal")):
+        with pytest.raises(ValueError, match=error):
+            scale(word, amount)
+
+
+def test_post_position_scale_has_closed_versioned_recipe_domain():
+    raw = {**ordered_recipe(neutral(1)), "version": 3, "post_scale_q16": [65536] * 3}
+    for scale in ([0, 65536, 65536], [1, 2], [1, 2, 3, 4], [True, 1, 1],
+                  [1.0, 1, 1], [64 * 65536 + 1, 1, 1], [-64 * 65536 - 1, 1, 1]):
+        with pytest.raises(ValueError):
+            cage.read(json.dumps({**raw, "post_scale_q16": scale}), version=3)
+    for edit in ({"subdivisions": 0}, {"normal_mode": "zero"}, {"version": 2}):
+        with pytest.raises(ValueError):
+            cage.read(json.dumps({**raw, **edit}), version=3)
+    missing = {key: value for key, value in raw.items() if key != "post_scale_q16"}
+    with pytest.raises(ValueError, match="unexpected recipe fields"):
+        cage.read(json.dumps(missing), version=3)
+    with pytest.raises(ValueError, match="unexpected recipe fields"):
+        cage.read(json.dumps(raw), version=2)
+
+
 def paired_face_recipe(positions, rings, twins, subdivisions):
     return {"version": 1, "subdivisions": subdivisions, "positions": positions, "uv0": [[0, 0]],
             "faces": [[[position, 0] for position in face] for face in rings],

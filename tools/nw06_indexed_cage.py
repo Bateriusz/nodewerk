@@ -147,6 +147,7 @@ class Cage:
     topology: Topology
     passes: int
     source_order: SourceOrder | None = None
+    post_scale_q16: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -192,13 +193,21 @@ def read(text, *, version=1):
     except (RecursionError, ArithmeticError, ValueError) as error:
         raise ValueError(f"indexed cage: invalid recipe: {error}") from error
     fields = {"version", "subdivisions", "positions", "uv0", "faces", "twins", "creases"}
-    if version == 2:
+    if version >= 2:
         fields.add("source_halfedges")
+    if version == 3:
+        fields.add("post_scale_q16")
     require(type(raw) is dict and set(raw) == fields,
             "unexpected recipe fields")
-    integer(version, 1, 2)
+    integer(version, 1, 3)
     integer(raw["version"], version, version)
-    passes = integer(raw["subdivisions"], int(version == 2), 2)
+    passes = integer(raw["subdivisions"], int(version >= 2), 2)
+    post_scale = None
+    if version == 3:
+        values = raw["post_scale_q16"]
+        require(type(values) is list and len(values) == 3, "post scale requires three signed Q16 integers")
+        post_scale = tuple(integer(value, -64 * 65536, 64 * 65536) for value in values)
+        require(all(post_scale), "post scale must not contain zero")
     positions = _rows(raw["positions"], MAX_POSITIONS, 3, 64)
     uv = _rows(raw["uv0"], MAX_CORNERS, 2, 32)
     require(type(raw["faces"]) is list and 1 <= len(raw["faces"]) <= MAX_CORNERS // 3, "invalid face table size")
@@ -232,7 +241,7 @@ def read(text, *, version=1):
         runs = max(1, sum(fan != fans[i - 1] for i, fan in enumerate(fans)))
         require(runs == len(set(fans)), f"face {face_id} repeats a topological fan in disjoint cyclic runs")
     source_order = None
-    if version == 2:
+    if version >= 2:
         ranks = raw["source_halfedges"]
         require(type(ranks) is list and len(ranks) == count, "source half-edge rank count differs from the cage")
         halfedges = tuple(integer(value, 0, count - 1) for value in ranks)
@@ -240,7 +249,7 @@ def read(text, *, version=1):
         require(all(halfedges[other] == (halfedges[h] ^ 1) for h, other in enumerate(twin)),
                 "source half-edge ranks disagree with the reciprocal cage twins")
         source_order = SourceOrder(halfedges, tuple(range(len(faces))))
-    return Cage(positions, uv, topology, passes, source_order)
+    return Cage(positions, uv, topology, passes, source_order, post_scale)
 
 
 def _refine_channel(topology, records, lane, bit):
@@ -324,7 +333,8 @@ def _subdivide(cage):
         twins.extend((4 * old.next[old.twin[h]] + 3, 4 * old.next[h] + 2, 4 * before + 1, 4 * old.twin[before]))
         creases.extend((old.crease[h], 0, 0, old.crease[before]))
     order = _refine_source_order(old, cage.source_order) if cage.source_order else None
-    return Cage(pos, uv, Topology.from_faces(faces, twins, creases), cage.passes - 1, order)
+    return Cage(pos, uv, Topology.from_faces(faces, twins, creases), cage.passes - 1, order,
+                cage.post_scale_q16)
 
 
 def _turn(point, after, before):
@@ -346,6 +356,39 @@ def _normal(terms):
         return Q, 0, 0
     length = length_nearest(square)
     return tuple(round_ratio(value * Q, length) for value in summed)
+
+
+def _scale_position_word(word, scale_q16):
+    """One exact binary32-position × signed-Q16 product, rounded once to binary32.
+
+    Multiplication is on the already emitted bits, not on a re-quantized Q40
+    position. Normals, UVs and index order never enter this operation.
+    """
+    integer(word, 0, 0xffffffff)
+    integer(scale_q16, -64 * 65536, 64 * 65536)
+    require(scale_q16 != 0, "post scale must not contain zero")
+    if word & 0x7fffffff == 0:
+        return 0
+    exponent = (word >> 23) & 255
+    require(0 < exponent < 255, "post scale input must be finite normal binary32")
+    product = ((word & 0x7fffff) | (1 << 23)) * abs(scale_q16)
+    width = product.bit_length()
+    shift = max(width - 24, 0)
+    significand = round_ratio(product, 1 << shift) << max(24 - width, 0)
+    result_exponent = exponent - 127 - 23 - 16 + width - 1
+    if significand == 1 << 24:
+        significand >>= 1
+        result_exponent += 1
+    require(-126 <= result_exponent <= 127, "post scale result must be finite normal binary32")
+    magnitude = ((result_exponent + 127) << 23) | (significand & 0x7fffff)
+    require(magnitude <= 0x42800000, "post scale position exceeds the signed 64-unit domain")
+    return (((word >> 31) ^ (scale_q16 < 0)) << 31) | magnitude
+
+
+def _position_upper_fixed(value):
+    """Outward Q40 component bound from the final stored binary32 value."""
+    numerator, denominator = value.as_integer_ratio()
+    return (abs(numerator) * Q + denominator - 1) // denominator
 
 
 @lru_cache(maxsize=4)
@@ -371,10 +414,17 @@ def bake(text, *, version=1):
             if index * VERTEX_STRIDE == len(vertices):
                 uv = cage.uv[topology.corners[h][1]]
                 values = points[h] + normals[key[2]] + uv
-                packed = struct.pack("<8I", *(binary32(x) for x in values))
+                words = [binary32(x) for x in values]
+                if cage.post_scale_q16 is not None:
+                    words[:3] = (_scale_position_word(word, scale)
+                                 for word, scale in zip(words[:3], cage.post_scale_q16, strict=True))
+                packed = struct.pack("<8I", *words)
                 vertices.extend(packed)
-                encoded = tuple(float_fixed(x) for x in struct.unpack("<8f", packed))
-                radius = max(radius, length_upper(encoded[:3]))
+                stored = struct.unpack("<8f", packed)
+                encoded = tuple(float_fixed(x) for x in stored)
+                position_bound = (tuple(_position_upper_fixed(x) for x in stored[:3])
+                                  if cage.post_scale_q16 is not None else encoded[:3])
+                radius = max(radius, length_upper(position_bound))
                 uv_radius = max(uv_radius, length_upper(encoded[6:]))
             ring.append(index)
         rings.append(ring)
