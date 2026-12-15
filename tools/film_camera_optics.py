@@ -112,8 +112,8 @@ def _layered(raw, aspect, offset, span, duration, shot, reach):
         if fp32(shot.fov_degrees) != fp32(math.degrees(2*math.atan(1/fp32(shot.aspect)))):
             _fail("zoom requires a unit horizontal half-angle tangent")
         pieces = segments(tuple(keys))
-        bounds = certify_zoom(keys, pieces, shot, reach)
-        return ZoomOptics(aspect, offset, span, duration, pieces, tuple(chosen), bounds)
+        certificate = certify_zoom(keys, pieces, chosen, shot, reach)
+        return ZoomOptics(aspect, offset, span, duration, pieces, tuple(chosen), certificate)
     optics=LayeredOptics(aspect,offset,span,duration,segments(tuple(keys)),tuple(chosen))
     for segment in optics.segments:
         for (lo,hi),bound in zip(segment.bounds(),(128.,128.,128.,4.,4.,4.),strict=True):

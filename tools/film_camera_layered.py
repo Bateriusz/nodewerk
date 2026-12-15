@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 from math import atan, degrees, hypot, sin
 
+from film_camera_envelope import Certificate, checked_sine
 from film_quad_source import PI, TAU, sincos
 from film_wire_numeric import fp32
 from nw06_retained_geometry_wire import GRADIENTS, permutation
@@ -210,15 +211,22 @@ class ZoomLayer(Layer):
         else:
             # The first store follows the double sine AND its two double
             # products. Only the second gain has two binary32 products.
-            vector = tuple(fp32(sin(multiply(x, TAU))*a*ramp)
-                           for x, a in zip(coordinate, self.amplitude, strict=True))
+            def first_gain(x, amplitude):
+                angle = multiply(x, TAU)
+                return fp32(checked_sine(x, angle, sin(angle))*amplitude*ramp)
+
+            vector = tuple(first_gain(x, a) for x, a in zip(coordinate, self.amplitude, strict=True))
         return tuple(multiply(multiply(x, a), ramp)
                      for x, a in zip(vector, self.amplitude, strict=True))
 
 
 @dataclass(frozen=True)
 class ZoomOptics(LayeredOptics):
-    enclosure: tuple
+    certificate: Certificate
+
+    @property
+    def enclosure(self):
+        return self.certificate.channels
 
     @property
     def prepare_work(self):

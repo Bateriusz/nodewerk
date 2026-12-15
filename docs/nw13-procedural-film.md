@@ -853,33 +853,68 @@ reduces that argument by the nearest integer cycle split into 6.28125 and
 the residual of 2π. The high product is exact through 323 periods. The
 residual argument has magnitude below 3.143, within the [DXIL Sin
 domain](https://github.com/microsoft/DirectXShaderCompiler/blob/main/docs/DXIL.rst#sin).
-At equal input x, budget (.0008 + |reduced − (x − 2πk)|) × gain² plus
-product and flush errors. Across phases also include the rate times phase
-spread, multiplication rounding and ramp spread. The safety proof covers
-every rotation in the domain independently of phase agreement.
+For k rounded periods the high difference stays below 4 in magnitude.
+The residual product is below .626. Including literal rounding, product and
+the two subtractions costs less than (4 + 2×.626 + 4) × 2⁻²⁴ + 4×2⁻¹²⁶,
+below 2⁻²⁰. Bound the sine difference by the rounded input spread plus
+2⁻²⁰ for reduction, .0008 for the intrinsic and 2⁻²⁰ for the host. Check
+each actual host result against an independently reduced degree-19 odd
+Taylor polynomial within 2⁻²¹ before the first gain. At 3.143 the remainder
+is below 10⁻⁹. Reduction and binary64 arithmetic each contribute less than
+10⁻¹⁰ at these magnitudes.
 
-* Each vector-noise coordinate uses a saturated fraction. The quintic is
-  monotone from 0 to 1. Its binary32 evaluation stays within .0001 of
-  that interval by summing product and addition errors at intermediate
-  magnitudes below 32. Three interpolations of gradients in [−1,1] thus
-  stay inside ±1.001. Both local rotations remain inside ±.251 radians.
-* The source Euler polynomial on a folded quadrant differs from sine by
-  under .001. On [0,1.571] the three coefficient deviations from the
-  seventh-degree Taylor polynomial and the ninth-order remainder sum to
-  under .0007. Folding up to four turns, quadrant endpoints and polynomial
-  rounding consume less than .0001 more. A two-axis plane rotation
-  therefore differs from an orthogonal matrix by at most .002 in Frobenius
-  norm. Nine such factors give (1.002)⁹−1 < .019. The short matrix products
-  and packed eye + forward subtraction at |eye| ≤ 128 leave the row error
-  under .02. The identity shortcut satisfies the same bound independently,
-  even across the threshold. Both row lengths exceed .98 and their absolute
-  dot is below .041, leaving the normalized cross products well conditioned.
-* Reconstruct forward, right and up with normalization and two crosses.
-  At unit scale a three-term dot or cross accumulates below 2⁻²⁰ absolute
-  arithmetic error per component. With reciprocal-square-root relative
-  error ≤2⁻²¹, reserve 2⁻¹⁶ relative on ray length and 2⁻¹⁶ absolute on
-  its forward projection, including the final normalized dot. Refuse a
-  nonpositive lower projection or a corner outside the reach.
+The certificate uses u = 2⁻²⁴, division reserve r = 2⁻²², normal floor
+F = 2⁻¹²⁶ and phase spread P = u+r. A channel can differ by twice its
+largest evaluation error plus P times its largest phase derivative.
+For axis frequency f the coordinate spread is f(L+2u)+4F with L = P
+or P+2u+2F after reversal. Include the same phase allowances for varying
+ramps. The sine argument includes the packed tau multiplication on both
+paths. Apply the sine gain twice and the Perlin gain once, allowing
+32u per output for products and flushing. When comparing orientations
+include both outcomes of the base Euler shortcut and the absolute layer
+angle spreads. The resulting row spread describes numerical disagreement.
+Conditioning is required separately for every individual pose.
+
+* Perlin's exact quintic derivative is at most 15/8. Signed unit gradients
+  give a continuous lattice with component slope at most 15/4 along each
+  axis. A rounded cell decision and clamped subtraction displace one
+  coordinate by at most u(f+1.5)+2F. On [0,1] the seven weight operations
+  cost less than 256u. Each lerp level adds at most 2.001×256u+16u and
+  amplifies prior error by at most 1+512u. Three levels cost less than
+  2⁻¹². Both waves stay within ±1.001 and local angles within ±.251.
+* On [0,1.571] the three coefficient deviations from the seventh-degree
+  Taylor polynomial and the ninth-order remainder sum to under .0007.
+  Folding through four turns, including the negative integral-turn rule,
+  uses at most five periods. Near a wrap allow either truncation within
+  10⁻⁵ radians. Folding, quadrant boundaries and polynomial arithmetic
+  together consume less than .0003 more. Each plane rotation differs
+  from an orthogonal matrix by at most .002 in Frobenius norm. Each of
+  three Euler evaluations and two matrix products adds at most 2⁻¹⁴.
+  Packed target reconstruction at |eye| ≤ 128 adds at most 2⁻¹⁵.
+  The combined row error B = (1.002)⁹(1+2⁻¹⁴)⁵−1+2⁻¹⁵ is below .02.
+  Both rows have length 1±B and cross norm at least 1−2B−B².
+* Let E = 2⁻¹⁶. For lengths .8 through 2¹⁹ a three-square sum has
+  relative error below 2⁻²⁰. With [reciprocal square root relative error
+  ≤ 2⁻²¹](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+  normalization stays within E in vector norm. E also bounds unit-scale
+  cross and dot errors. Both crosses have length above .9 before rounding.
+  A normalized cross differs from the exact unit normal of its inputs by
+  at most E + 2E/.9 < 4E. Reconstructed axes thus have lengths 1±E and
+  pairwise absolute dots ≤ 5E. The Gram matrix row error is at most 13E.
+* For minimum zoom z and packed aspect a, set T = (1+r)/(az(1−u)).
+  The jittered pixel fraction, doubled shift and slope products fit an
+  additional factor 1+E. Round C = √(1 + ((1+E)T)²(1+a²)) upward.
+  At actual coefficient norm c ≤ C, the ordered ray sum adds at most E c
+  arithmetic error. Its length lies within (1±14E)c. Its forward dot is
+  at least 1−2E−10E c. The final normalization and dot cost at most 3E.
+  Use projection bounds p = ((1−2E)/C−10E)/(1+14E)−3E and q = 1+4E.
+  Require C < 2¹⁸ and p ≥ 2F.
+* Near and far divide by the same positive projection. Require packed
+  near × (1−r) ≥ 2F q, near × (1+r) < far × (1−r), and
+  far × (1+r) < p × reach. This keeps both distances normal, strictly
+  ordered after division and inside the primary interval. For example,
+  at projection F32(.8) the permitted reciprocal 1.25 sends adjacent
+  planes 1.75+2⁻²³ and 1.75+2×2⁻²³ to the same binary32 distance.
 
 Only the matched `FilmPrepare` and `CSMain` exchange the vertical tangent
 1/(aspect × zoom) at byte 36 of the transient header. Both cached and

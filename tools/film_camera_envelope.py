@@ -1,9 +1,11 @@
 """Outward certificate for nonuniform camera channels, independent of tick count."""
 
+from dataclasses import dataclass
 from fractions import Fraction as Q
 import math
 
-from film_wire_numeric import fp32
+from film_quad_source import TAU
+from film_wire_numeric import fp32, valid_lens
 
 
 # D3D FP rules §3.1.3. Basic operations allow half an ulp, division
@@ -13,6 +15,40 @@ BASIC = Q(1, 2**24)
 DIVISION = Q(1, 2**22)
 FLUSH = Q(1, 2**126)
 PHASE = BASIC + DIVISION
+VECTOR = Q(1, 2**16)
+HOST_SINE = Q(1, 2**20)
+
+
+@dataclass(frozen=True)
+class Certificate:
+    channels: tuple[tuple[float, float], ...]
+    channel_spread: tuple[float, ...]
+    layer_spread: tuple[tuple[float, ...], ...]
+    row_spread: float
+    projection: tuple[float, float]
+
+
+def _upper(value):
+    return math.nextafter(float(value), math.inf)
+
+
+def _lower(value):
+    return math.nextafter(float(value), -math.inf)
+
+
+def checked_sine(coordinate, angle, actual):
+    """Check the live binary64 sine before its first gain, preserving its value."""
+    # The nearest cycle leaves |x| < 3.143, including packed tau error.
+    # The degree-19 odd Taylor remainder is < 3.143**21/21! < 1e-9.
+    # Cycle reduction and Horner arithmetic each cost < 1e-10 here.
+    x = angle - round(coordinate) * math.tau
+    square = x*x
+    weight = 1.
+    for degree in range(19, 1, -2):
+        weight = 1. - square*weight/(degree*(degree-1))
+    if not (abs(x) < 3.143 and abs(actual - x*weight) <= float(HOST_SINE)/2):
+        raise ValueError("camera_optics: unresolved host sine")
+    return actual
 
 
 def _extrema(a, b, c, d):
@@ -110,31 +146,109 @@ def enclose(keys, rows):
             for w, v in zip(weights[1:], coeffs[1:], strict=True):
                 value = _add(value, _mul(w, v))
             channel.append((low, high, slope/h, value[1]))
-    result = []
+    boxes, spread = [], []
     for channel in channels:
         low, high, slope, error = zip(*channel, strict=True)
-        margin = max(error) + PHASE*max(slope)
-        result.append((math.nextafter(float(min(low)-margin), -math.inf),
-                       math.nextafter(float(max(high)+margin), math.inf)))
-    return tuple(result)
+        displacement = PHASE*max(slope)
+        margin = max(error) + displacement
+        boxes.append((_lower(min(low)-margin), _upper(max(high)+margin)))
+        spread.append(2*max(error) + displacement)
+    return tuple(boxes), tuple(spread)
 
 
-def certify(keys, rows, shot, reach):
-    bounds = enclose(keys, rows)
+def _angles(layers, spread):
+    """Bound CPU-to-shader angle differences, separately from conditioning."""
+    if tuple(item.mode for item in layers) not in ((35, 1), (32, 3)):
+        raise ValueError("camera_optics: unresolved layer order")
+    tau = Q(TAU)
+    reverse = PHASE + 2*BASIC + 2*FLUSH
+    # Compare both sides of the base Euler shortcut with the full rotation.
+    shortcut = 2*tau*Q(fp32(1e-6))
+    base = sum(tau*(error + 8*BASIC) + shortcut + 2*FLUSH for error in spread[3:6])
+    errors = []
+    for layer in layers:
+        ramp = {35: 0, 32: reverse, 1: PHASE, 3: 0}[layer.mode]
+        local = reverse if layer.mode == 1 else PHASE
+        rates = tuple(map(Q, layer.frequency))
+        coordinates = tuple(f*(local + 2*BASIC) + 4*FLUSH for f in rates)
+        if layer.mode & 32:
+            # The exact continuous lattice has slope <= 2 * 15/8 per
+            # coordinate. Include both projections onto the rounded cell,
+            # the clamped fraction, quintic and all three lerp levels.
+            drift = sum(w + 2*BASIC*(f + Q(3, 2)) + 4*FLUSH
+                        for f, w in zip(rates, coordinates, strict=True))
+            wave = Q(15, 4)*drift + Q(2, 2**12)
+            waves, power = (wave,)*3, 1
+        else:
+            # nearest k <= 323. k*6.28125 is exact. The two differences
+            # and residual literal/product cost < (4+4+2*.626)*u + 4F.
+            reduction = Q(1, 2**20)
+            waves = tuple(tau*(w + 2*BASIC*f) + 2*FLUSH + reduction + Q(8, 10000) + HOST_SINE
+                          for f, w in zip(rates, coordinates, strict=True))
+            power = 2
+        axes = []
+        for f, a, wave in zip(rates, layer.amplitude, waves, strict=True):
+            gain = abs(Q(a))**power
+            # Both waves are inside ±1.001. Budget at most four rounded
+            # products per path, including any flushed amplitude or result.
+            if not (0 <= f <= 323 and gain*Q(1001, 1000) + 32*BASIC <= Q(251, 1000)):
+                raise ValueError("camera_optics: unresolved local angle")
+            axes.append(gain*(wave + power*Q(1001, 1000)*ramp) + 32*BASIC)
+        errors.append(tuple(axes))
+    # Ideal rotation differences telescope, with norm at most two.
+    return tuple(errors), min(2, base + sum(map(sum, errors)))
+
+
+def _conditioning():
+    # The folded sine polynomial has < .001 absolute error on the admitted
+    # angles (see nw13-procedural-film). Each two-axis factor costs .002
+    # in Frobenius norm. Include three Euler evaluations, two products
+    # and packed target reconstruction for eyes in [-128,128].
+    error = (1 + Q(2, 1000))**9 * (1 + Q(1, 2**14))**5 - 1 + Q(1, 2**15)
+    cross = 1 - 2*error - error**2
+    first = cross/(1+error) - VECTOR*(1+error)
+    # Both computed normalized crosses are within 4E of the unit normal
+    # to their actual inputs, hence pairwise absolute dots <= 5E.
+    second = (1-VECTOR)**2 - 5*VECTOR
+    if not (error < Q(2, 100) and min(first, second) > Q(9, 10)
+            and VECTOR + 2*VECTOR/min(first, second) < 4*VECTOR
+            and 4*VECTOR*(1+VECTOR) < 5*VECTOR):
+        raise ValueError("camera_optics: unresolved prepared basis")
+    return error
+
+
+def _projection(shot, minimum, reach):
+    fov, aspect, near, far, reach = (Q(fp32(x)) for x in
+                                     (shot.fov_degrees, shot.aspect, shot.near, shot.far, reach))
+    if not valid_lens(*map(float, (fov, aspect, near, far))):
+        raise ValueError("camera_optics: zoom requires normal ordered clip planes")
+    tangent = (1+DIVISION)/(aspect*Q(minimum)*(1-BASIC))
+    squared = 1 + ((1+VECTOR)*tangent)**2*(1+aspect**2)
+    scale = 2**64
+    corner = Q(math.isqrt(squared.numerator*scale**2 // squared.denominator) + 1, scale)
+    # Gram row error <= 13E plus E on the ordered ray sum. A 3E reserve
+    # covers normalization of that sum and the final rounded forward dot.
+    low = ((1-2*VECTOR)/corner - 10*VECTOR)/(1+14*VECTOR) - 3*VECTOR
+    high = 1 + 4*VECTOR
+    if corner >= 2**18 or low < 2*FLUSH or far*(1+DIVISION) >= low*reach:
+        raise ValueError("camera_optics: continuous zoom far corners exceed primary reach")
+    # Both distances divide by the same positive normal projection. It
+    # cancels from the strict separation test, even for adjacent inputs.
+    if near*(1-DIVISION) < 2*FLUSH*high or near*(1+DIVISION) >= far*(1-DIVISION):
+        raise ValueError("camera_optics: zoom requires separated normal clip distances")
+    return _lower(low), _upper(high)
+
+
+def certify(keys, rows, layers, shot, reach):
+    bounds, spread = enclose(keys, rows)
     for (low, high), limit in zip(bounds[:6], (128, 128, 128, 4, 4, 4), strict=True):
         if max(abs(low), abs(high)) > limit:
             raise ValueError("camera_optics: continuous Hermite eye or Euler bound exceeded")
     minimum, maximum = bounds[6]
     if not .5 <= minimum <= maximum <= 16:
         raise ValueError("camera_optics: continuous zoom must stay within [0.5, 16]")
-    # Bound packed aspect*zoom and reciprocal, then ray coefficients. The
-    # normalized basis is reconstructed from the packed target by two cross
-    # products. Reserve an absolute projection error as well as a relative
-    # corner margin so a very wide aperture cannot amplify a near-zero dot.
-    aspect = fp32(shot.aspect)
-    tangent = (1 + float(DIVISION)) / (aspect * minimum * (1 - float(BASIC)))
-    corner = math.nextafter(math.hypot(1., tangent, tangent*aspect), math.inf)
-    projection = (1 - 2**-16)/corner - 2**-16
-    if not projection > 0 or not fp32(shot.far) < projection*fp32(reach):
-        raise ValueError("camera_optics: continuous zoom far corners exceed primary reach")
-    return bounds
+    layer_spread, orientation = _angles(layers, spread)
+    row_spread = orientation + 2*_conditioning()
+    return Certificate(bounds, tuple(map(_upper, spread)),
+                       tuple(tuple(map(_upper, axes)) for axes in layer_spread),
+                       _upper(row_spread), _projection(shot, minimum, reach))

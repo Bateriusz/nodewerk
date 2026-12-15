@@ -802,6 +802,22 @@ def test_layered_zoom_camera_certifies_interior_reach_and_order(tmp_path, monkey
                       for a, f in zip((.1875, -.125, .25), (323, 7.25, .25), strict=True))
         assert optics.layers[0].angles(phase) == parent
         assert optics.layers[1].angles(phase) == outer
+        certificate = optics.certificate
+        slower = zoom_document(modes)
+        def reduce_rate(settings):
+            for layer in settings["camera_optics"]["layers"]:
+                layer["frequency"] = [0, 0, 0]
+        edit(slower, reduce_rate)
+        slow = admit(slower)[0][3].film_camera_optics.certificate
+        assert len(certificate.channel_spread) == 7
+        assert 0 < slow.row_spread < certificate.row_spread < 1
+        for index, layer in enumerate(optics.layers):
+            assert 0 < slow.layer_spread[index][0] < certificate.layer_spread[index][0]
+            for t in (1/323, .25, 1-2**-24):
+                other = min(1-2**-24, t+2**-22)
+                for x, y, error in zip(layer.angles(t), layer.angles(other),
+                                       certificate.layer_spread[index], strict=True):
+                    assert abs(x-y) <= error
         orientation = optics.pose(600)[1]
         for j, row in enumerate(((1, 0, 0), (0, 1, 0), (0, 0, 1))):
             expected = rotate(rotate(rotate(row, outer), parent), (0, math.pi, math.pi/8))
@@ -822,6 +838,56 @@ def test_layered_zoom_camera_certifies_interior_reach_and_order(tmp_path, monkey
                 else:
                     assert long.layers[1].angles(1-2**-24)[2] == pytest.approx(.0625)
                     assert math.dist(long.pose(duration-1)[1][1], long.pose(duration)[1][1]) > .04
+
+    # Exercise the live host guard rather than accepting a library result
+    # merely because it has the correct range.
+    import film_camera_layered
+    with monkeypatch.context() as patch:
+        patch.setattr(film_camera_layered, "sin", lambda x: 0.)
+        with pytest.raises(ValueError, match="unresolved host sine"):
+            optics.pose(600)
+
+    def planes(near, far, turn=0):
+        camera = zoom_document(far=far)
+        camera.settings.update(nw05_output_width="60", nw05_output_height="15")
+        root = camera.nodes["film"]
+        table = json.loads(root.params["scene"][0])
+        table["cameras"][0]["shots"][0]["projection"].update(
+            near=near, aspect=4, fov_degrees=math.degrees(2*math.atan(.25)))
+        root.params["scene"] = [json.dumps(table)]
+
+        def controls(p):
+            p["rendering"].update(width=60, height=15)
+            p["camera_optics"].update(content_aspect=[4, 1])
+            for key in p["camera_optics"]["keys"]:
+                key[2], key[3] = [0, 0, turn], 1
+        edit(camera, controls)
+        return admit(camera)[0][3].film_camera_optics
+
+    # Pixel (52,7) has slope (.75,0). A legal shared reciprocal collapses
+    # the two distinct packed distances even with a perfect identity basis.
+    x, y = 2*52.5/60-1, 1-2*7.5/15
+    projection = fp32(1/math.hypot(1, x, y))
+    reciprocal = fp32(1/projection)
+    near, far = 1.75+2**-23, 1.75+2*2**-23
+    assert (x, y, projection, reciprocal) == (.75, 0, fp32(.8), 1.25)
+    assert fp32(near) < fp32(far)
+    assert fp32(near*reciprocal) == fp32(far*reciprocal) == 2.1875+2**-22
+    with pytest.raises(ValueError, match="separated normal clip distances"):
+        planes(near, far)
+    with pytest.raises(ValueError, match="normal ordered clip planes"):
+        planes(2**-149, far)
+    with pytest.raises(ValueError, match="separated normal clip distances"):
+        planes(2**-126, far)
+    separated = planes(near, near + 2**-19)
+    low, high = separated.certificate.projection
+    assert 0 < low < projection < 1 < high
+    identity = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+    assert separated.pose(0)[1] == identity
+    before = planes(near, 2, fp32(1e-6)-2**-43)
+    after = planes(near, 2, fp32(1e-6))
+    assert before.pose(0)[1] == identity != after.pose(0)[1]
+    assert math.dist(before.pose(0)[1][0], after.pose(0)[1][0]) < after.certificate.row_spread
 
     for tick in (-.5, -math.inf, math.inf, math.nan, True):
         with pytest.raises(ValueError, match="finite integer presentation tick"):
