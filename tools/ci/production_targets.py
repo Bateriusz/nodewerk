@@ -1,8 +1,11 @@
 """Resolve an authored runnable and all of its declared source identities from a single Git tree."""
+from collections import OrderedDict
 import json
+import os
 import re
 from pathlib import Path, PurePosixPath
 import subprocess
+from threading import Lock
 
 ROOT=Path(__file__).resolve().parents[2]
 REGISTRY="ci/production-targets.v1.json"
@@ -10,6 +13,40 @@ REGISTRY="ci/production-targets.v1.json"
 CUBE_EXTENTS={"1080p":(1920,1080),"1440p":(2560,1440),"2160p":(3840,2160)}
 CUBE_PROFILE_GUIDE="docs/nw20/native-resolution-profiles.md"
 WHOLE_FILM_FIXTURE_DOC="fixtures/whole_film/README.md"
+_SNAPSHOT_ENTRIES = 4
+_SNAPSHOT_BYTES = 1 << 20
+_snapshots = OrderedDict()
+_snapshot_lock = Lock()
+
+
+def _literal_git(root, *args):
+    return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=root)
+
+
+def _snapshot_eligible(root):
+    # A replacement-aware caller retains its original uncached Git view.
+    # Do not cache this observation or change the process-wide environment.
+    if "GIT_REPLACE_REF_BASE" in os.environ:
+        return False
+    try:
+        result = subprocess.run(
+            ["git", "--no-replace-objects", "for-each-ref", "--count=1",
+             "--format=%(objectname)", "refs/replace/"], cwd=root,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            check=False)
+    except OSError:
+        return False
+    return result.returncode == 0 and result.stdout == b"" and result.stderr == b""
+
+
+def _snapshot_value(result):
+    targets, inputs, cube = result
+    return json.dumps([targets, sorted(inputs), cube], separators=(",", ":")).encode("utf-8")
+
+
+def _snapshot_result(value):
+    targets, inputs, cube = json.loads(value)
+    return targets, set(inputs), cube
 
 def safe(p):
     if not isinstance(p,str) or not p or any(x in p for x in ("\\",":","\0")) or p!=PurePosixPath(p).as_posix() or p.startswith("/") or ".." in PurePosixPath(p).parts:
@@ -17,8 +54,42 @@ def safe(p):
     return p
 
 def resolve(paths, root=ROOT, rev="HEAD"):
+    # Only the empty-selection catalog callers share immutable work. Path
+    # selection and delegated sample ownership retain their original route.
+    if type(paths) is not list or paths or not isinstance(rev, str) or ":" in rev:
+        return _resolve(paths, root, rev)
+    original_root = root
+    root = Path(root).resolve()
+    if not _snapshot_eligible(root):
+        return _resolve(paths, original_root, rev)
+    tree = _literal_git(root, "rev-parse", "--verify", rev + "^{tree}").decode("ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", tree):
+        return _resolve(paths, original_root, rev)
+    key = json.dumps([str(root), tree], separators=(",", ":")).encode("utf-8")
+    if len(key) > _SNAPSHOT_BYTES:
+        return _resolve(paths, root, tree, literal=True)
+    with _snapshot_lock:
+        value = _snapshots.pop(key, None)
+        if value is not None:
+            _snapshots[key] = value
+    if value is not None:
+        return _snapshot_result(value)
+    # Every contributing read is literal: a replacement added after the
+    # eligibility query cannot enter this content-addressed snapshot.
+    result = _resolve(paths, root, tree, literal=True)
+    value = _snapshot_value(result)
+    if len(key) + len(value) <= _SNAPSHOT_BYTES:
+        with _snapshot_lock:
+            _snapshots.pop(key, None)
+            _snapshots[key] = value
+            while len(_snapshots) > _SNAPSHOT_ENTRIES:
+                _snapshots.popitem(last=False)
+    return result
+
+
+def _resolve(paths, root, rev, *, literal=False):
     def git(*args):
-        return subprocess.check_output(["git",*args],cwd=root)
+        return subprocess.check_output(["git", *(["--no-replace-objects"] if literal else []), *args], cwd=root)
     index={}
     for row in git("ls-tree","-rz",rev).split(b"\0"):
         if row:
