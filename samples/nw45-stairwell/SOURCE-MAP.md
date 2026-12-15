@@ -725,3 +725,11 @@ and glow/cylinder caps remain separate. The source-derived numeric model
 evaluates original finite vertices; it does not claim retail x87 or
 historical GPU bit identity. [Approved source design and implementation
 scope](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7719700153).
+
+The gallery explicitly selects a 16,777,216-unit geometry work budget for
+the complete host arithmetic proof. The measured candidate requires
+9,430,438 directed units; the ordinary geometry DAG has 1,702 evaluation
+units. Aggregate proof storage uses the bounded host policy described in
+[selected convex fields](../../docs/convex-fields.md). Runtime pixel work,
+scene/blob sizes and package allocation retain their existing limits.
+[Approved host-proof budget adjustment](https://github.com/Bateriusz/nodewerk/pull/279#issuecomment-7720030931).
