@@ -9,12 +9,13 @@ import math
 import struct
 
 import nw06_retained_layout as abi
+import nwp_retained_spatial as spatial
 from nw06_retained_aperture import Aperture
 
 VERSION, MAGIC, TABLE_TYPE = 8, 0x384c4452, 'retained_draws_v8'
 INIT, SURFACE, OUTPUT = (name + '.v8' for name in (abi.INIT, abi.SURFACE, abi.OUTPUT))
 FAMILIES = frozenset((INIT, SURFACE, OUTPUT))
-TABLE_TYPES = frozenset((TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE))
+TABLE_TYPES = frozenset((TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE, abi.V11_TABLE_TYPE))
 HEADER_WORDS = 32
 TABLE_SLOT, RECIPE_SLOT = 8, 14
 GEOMETRY, BATCH, MATERIAL_ORDINAL = 27, 29, 30
@@ -71,17 +72,22 @@ class TablePlan:
 
     @property
     def families(self):
-        if self.version == 10:
+        if self.version in (10,11):
             return abi.V10_INIT, abi.V10_SURFACE, abi.V10_OUTPUT
         return (abi.V9_INIT, abi.V9_SURFACE, abi.V9_OUTPUT) if self.version == 9 else (INIT, SURFACE, OUTPUT)
 
     @property
     def aperture(self):
-        return Aperture(self.header[24:26], self.header[26:28], self.header[28:30]) if self.version in (9,10) else None
+        return Aperture(self.header[24:26], self.header[26:28], self.header[28:30]) if self.version in (9,10,11) else None
 
     def with_aperture(self, aperture):
         magic,version = (abi.V10_DRAW_MAGIC,10) if self.version == 10 else (abi.V9_DRAW_MAGIC,9)
         return replace(self, header=(magic, version, *self.header[2:24], *aperture.header_words()))
+
+    def with_spatial_post(self):
+        if self.version != 10 or self.aperture is None:
+            raise ValueError('RDLB spatial post requires the retained v10 aperture and draw layout')
+        return replace(self, header=(abi.V11_DRAW_MAGIC, 11, *self.header[2:30], spatial.RESOURCE, 0))
 
     def encode(self):
         words = (*self.header, *(v for rows in (self.geometries, self.images, self.materials,
@@ -283,7 +289,7 @@ def plan(geometries, dimensions, materials, batches, model_count, light_count, s
                      tuple(batch_rows), tuple(palette), tuple(rows))
 
 
-def roots(table):
+def roots(table, post=None):
     lights, shadow, casters = table.header[11:14]
     init, surface, output = table.families
     result = [
@@ -317,12 +323,22 @@ def roots(table):
             bindings+=(('ordered_dots_recipe','srv',0,dots_recipe_id(i)),)
         result.extend((abi.RootRole(60+i, init, bindings),
             abi.RootRole(90+i, surface, (*tick_table, ('image','srv',1,image)), True)))
-    result.append(abi.RootRole(99, output, (('time','cbv',0,abi.CLOCK),
-                  ('color','srv',0,abi.COLOR), ('output','uav',0,abi.PRESENTED))))
+    present = ('color','srv',0,abi.COLOR)
+    if post is not None:
+        scene = ('scene','srv',0,abi.COLOR)
+        filtered = ('filtered','srv',1,0)
+        target = ('destination','uav',1,0)
+        bank = (spatial.RESOURCE_NAME,'srv',spatial.SLOT,spatial.RESOURCE)
+        result.extend((abi.RootRole(spatial.COLOR_ROOT,output,(scene,target)),
+                       abi.RootRole(spatial.BLUR_ROOT,output,(filtered,bank,target)),
+                       abi.RootRole(spatial.MERGE_ROOT,output,(scene,filtered,target))))
+        present = ('color','srv',1,post.final_merge)
+    result.append(abi.RootRole(99, output, (('time','cbv',0,abi.CLOCK), present,
+                                           ('output','uav',0,abi.PRESENTED))))
     return tuple(result)
 
 
-def computes(table, chains, extent):
+def computes(table, chains, extent, post=None):
     if len(chains) != len(table.images):
         raise ValueError('RDL8 live image chain count')
     prefix = f'RetainedV{table.version}'
@@ -358,7 +374,28 @@ def computes(table, chains, extent):
             resources=(image+1,image+2,image)+((dots_recipe_id(i),) if dots else ())
             result.append(abi.ComputeRole(700+32*i+j,60+i,stage.entry,'init',(group,1,1),
                 ((stage.threads+group-1)//group,1,1), resources, 'chain', i, j))
-    w, h = extent
-    result.append(abi.ComputeRole(900,99,prefix+'OutputCS','frame',(8,8,1),
-        ((w+7)//8,(h+7)//8,1), (abi.CLOCK,abi.COLOR,abi.PRESENTED), 'output'))
+    return (*result, *frame_computes(table.version, extent, post))
+
+
+def frame_computes(version, extent, post=None):
+    def dispatch(ident, root, entry, shape, resources, role, index=0):
+        w, h = shape
+        return abi.ComputeRole(ident,root,entry,'frame',(8,8,1),((w+7)//8,(h+7)//8,1),resources,role,index)
+
+    result = []
+    source = abi.COLOR
+    entry = f'RetainedV{version}OutputCS'
+    if post is not None:
+        result.append(dispatch(880,spatial.COLOR_ROOT,'RetainedSpatialColorCS',post.storage,
+                               (abi.COLOR,spatial.WORK_A),'spatial_color'))
+        source, target = spatial.WORK_A, spatial.WORK_B
+        for index in range(len(post.stages)):
+            result.append(dispatch(881+index,spatial.BLUR_ROOT,'RetainedSpatialBlurCS',post.storage,
+                                   (source,spatial.RESOURCE,target),'spatial_blur',index))
+            source, target = target, source
+        result.append(dispatch(889,spatial.MERGE_ROOT,'RetainedSpatialMergeCS',post.active,
+                               (abi.COLOR,source,target),'spatial_merge'))
+        source = target
+        entry = 'RetainedSpatialOutputCS'
+    result.append(dispatch(900,99,entry,extent,(abi.CLOCK,source,abi.PRESENTED),'output'))
     return tuple(result)

@@ -129,6 +129,8 @@ def role_contract(entry, target, group, family):
                 expected = ("cs_6_0", (1,1,1), init)
             elif entry == "RetainedV10ShellCameraVS":
                 expected = ("vs_6_0", (1,1,1), surface)
+            elif entry in {"RetainedSpatialColorCS", "RetainedSpatialBlurCS", "RetainedSpatialMergeCS", "RetainedSpatialOutputCS"}:
+                expected = ("cs_6_0", (8,8,1), output)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

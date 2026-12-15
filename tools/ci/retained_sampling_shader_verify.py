@@ -92,11 +92,11 @@ def demands(document, film, model, lowered, extent):
     selected = {}
     for cue, child in whole.raster_inputs(film).items():
         consumers = [n for n in child.nodes.values() if n.operator_id == "nw.render.retained_passes"
-                     and n.version in ("9.0.0", "12.0.0", "13.0.0", "14.0.0")]
+                     and n.version in ("9.0.0", "12.0.0", "13.0.0", "14.0.0", "15.0.0")]
         if consumers:
             require(len(consumers) == 1, "multiple retained replay consumers")
             source = film.clips[cue].graph
-            version = {"9.0.0": 4, "12.0.0": 8, "13.0.0": 9, "14.0.0": 10}[consumers[0].version]
+            version = {"9.0.0": 4, "12.0.0": 8, "13.0.0": 9, "14.0.0": 10, "15.0.0": 11}[consumers[0].version]
             selected.setdefault(source, (child, [], version))[1].append(cue)
     if not selected:
         return []
@@ -105,7 +105,7 @@ def demands(document, film, model, lowered, extent):
               if p.type in nwp_retained.RECIPE_TYPES}
     owners.update(struct.unpack_from("<I", p.value, 8)[0] for p in model.parameters
                   if p.type in nwp_retained.SHELL_IMAGE_TYPES)
-    banks = {b.table:b for b in nwp_retained.parse_ownership(model).banks if b.version in (4,8,9,10) and b.table in owners}
+    banks = {b.table:b for b in nwp_retained.parse_ownership(model).banks if b.version in (4,8,9,10,11) and b.table in owners}
     require(len(banks) == len(selected), "source-selected retained bank count differs from the source")
     result = []
     for source, (doc, cues, version) in selected.items():

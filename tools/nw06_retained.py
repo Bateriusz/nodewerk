@@ -27,7 +27,7 @@ def node_values(node):
     if node.operator_id not in specs:
         fail(node.node_id, "unsupported retained operator version")
     output, residency, _, spec = specs[node.operator_id]
-    optional = (contract.V12_OPTIONAL_PARAMETERS if node.version in (contract.V12, contract.V13, contract.V14) else
+    optional = (contract.V12_OPTIONAL_PARAMETERS if node.version in contract.COMPOSITION_VERSIONS else
                 contract.V10_OPTIONAL_PARAMETERS if node.version == contract.V10 else frozenset())
     object_exact(node.params, tuple(key for key in spec if key not in optional or key in node.params), node.node_id)
     if node.residency != residency: fail(node.node_id, "incorrect typed residency")
@@ -42,7 +42,7 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10, contract.V11, contract.V12, contract.V13, contract.V14):
+        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10, contract.V11, contract.V12, contract.V13, contract.V14, contract.V15):
             # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
@@ -373,7 +373,7 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
-    if render_node.version in (contract.V12, contract.V13, contract.V14):
+    if render_node.version in contract.COMPOSITION_VERSIONS:
         import nw06_retained_composition
         return nw06_retained_composition.read(document)
     if render_node.version == contract.V10:
@@ -768,7 +768,7 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     if any(p.type == nwp.nwp_retained.PROTOTYPE_TYPE for p in leaf.parameters):
         from nw06_retained_surface_program import fingerprint_entries
         fingerprint["retained_prototypes_v1"] = fingerprint_entries(leaf.parameters, leaf.roots, leaf.initialization)
-    if any(p.type in ("retained_draws_v8", "retained_draws_v9", "retained_draws_v10") for p in leaf.parameters):
+    if any(p.type in ("retained_draws_v8", "retained_draws_v9", "retained_draws_v10", "retained_draws_v11") for p in leaf.parameters):
         from nw06_retained_composition_program import fingerprint_entries, FINGERPRINT_KEY
         fingerprint[FINGERPRINT_KEY] = fingerprint_entries(leaf.parameters)
     cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),

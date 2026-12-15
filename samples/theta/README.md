@@ -159,7 +159,7 @@ are retained at the exact qualification revisions linked from PR 242; future
 requalification uses the existing explicit focused route with reviewed
 current-source proofs.
 
-## Grid Cascade: foreground and procedural sky
+## Grid Cascade foreground, sky and spatial post
 
 At beats `[64,80)`, `grid_cascade.nwgraph` contains the source-derived
 foreground, moving camera and model curves, three shadowed point lights,
@@ -198,11 +198,16 @@ same clock. The incoming `[64,66)` and outgoing `[78,80)` subtractive fades
 are unchanged. The other children, all 11 master cue clocks, the two titles,
 marker score and 6,010,435-sample endpoint are unchanged.
 
-The adopted graph is 30,248 bytes with SHA-256
-`b545649546fa14c121bd5eb821aa97c508f185dbf51497b7ccd4157dd7ef17af`.
-It adds the reviewed Stage B recipes to the preserved Stage A foreground
-and camera source. `timeline.json` records its pinned original project and
-Event 53/1530 provenance under `grid_cascade_source`.
+The editable v15 `spatial_post` follows Select512's direct and filtered
+routes in the pinned original. Color513 uses RGB tint 96 and MUL4 gain 64.
+Blur519 uses the source radius and amplification words `410e6666` and
+`40800000` and a four-stage limit. The resulting diamond passes use weights
+64, 64, 64 and 255. Merge523 smooths the preserved direct branch and the
+filtered branch with gain 64. Its active output feeds the existing aperture,
+grade and screen fade. The selected 1024×512 working extent adds two RGBA8
+planes and a canonical RSP1 axis bank. `timeline.json` records the graph and
+its original Event 53/1530 provenance under `grid_cascade_source`.
+[Stage C design](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7720574789)
 
 [PR 265](https://github.com/Bateriusz/nodewerk/pull/265) and the
 [Stage A adoption note](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002)
@@ -210,9 +215,11 @@ retain the earlier foreground qualification. [PR 272](https://github.com/Bateriu
 tracks Stage B source/package qualification and the scoped Windows WARP
 shell/Dots observations. The successful [native attempt](https://github.com/Bateriusz/nodewerk/actions/runs/49421266697)
 checks initialized mesh/texture bytes and frozen compact pixel, depth,
-culling and lifetime controls. It does not establish complete Grid playback,
-original-player pixel identity or physical GPU acceptance. The preserved
-failed attempts and their diagnosed repairs remain part of that record.
+culling and lifetime controls. A complete raw ordinary Grid pre-post texture
+and a Stage C merged texture require separate native qualification. Whole-cue
+playback, original-player pixel identity and physical GPU acceptance also
+remain open. The preserved failed attempts and their diagnosed repairs remain
+part of the Stage B record.
 [Issue 112](https://github.com/Bateriusz/nodewerk/issues/112) remains open for
 post effects and complete reconstruction.
 
