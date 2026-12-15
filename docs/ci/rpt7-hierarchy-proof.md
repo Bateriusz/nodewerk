@@ -30,7 +30,35 @@ texture-seed comparison could not identify these seven uploads. Resource 1,
 retained recipes and texture seeds retain their original rules. Dirty resources,
 INIT dispatch signatures and complete-bank checks still govern replay.
 The 29 reused resources and 0 executed / 31 skipped INIT dispatches remain
-native acceptance conditions. No native run has qualified this change yet.
+native acceptance conditions. The received observation below satisfies this
+neutral contract at its recorded source.
+
+## Received observation on 2026-12-15
+
+[Windows run 49565430712, attempt 1](https://github.com/Bateriusz/nodewerk/actions/runs/49565430712/job/152616217871)
+passed on source `7e3eca396a69d49c7cc406b34ab650ec5db4ea2c`, tree
+`9326d40942804ca10b94c1d7214e5e82fb42d088`, base
+`af2e180cbdb9c71997dd54e19a8f1911b75c248b`. Original artifact
+16893575085 is 1,964,881 bytes with SHA-256
+`448b546769243883e9ede0f8aa6336b42198db8246f5caa3b84f1889fc084e38`.
+Its 70-member payload index is
+`a6e2372effb1e8eb46feb2988aaf44bca135f2578b5ecdf0749f46ac9a4f07c5`.
+
+The ordinary WARP reader captured all four frames. B hot and cold outputs
+match byte for byte and differ from A. All 29 resources and 32 roots were
+reused; the reload executed zero and skipped 31 INIT dispatches without
+device recreation. The original owner records confirm safe process and output
+retirement. The independent Linux receiver decoded all three packages,
+regenerated their source identities and checked all frame, allocation and
+negative-control predicates. Its original result SHA-256 is
+`e33da22ae98a160a4c00d07cd01787dbcc9664bd9f21ae2976aa566e6fa6231a`;
+its four-member result seal is
+`3a6f16b7635f6c1056409b46ed2046149485bdbc9724a8bae84b452ae13864df`.
+[The coordinator reception record](https://github.com/Bateriusz/nodewerk/pull/288#issuecomment-7738925094)
+binds the original attempt and separate Linux reception release. Linux performed
+no shader compilation or native rendering. Prior failed attempts remain recorded
+as failures; this observation does not establish full Candytron fidelity,
+physical RTX acceptance or a later head's integration qualification.
 
 ## What the proof receives
 
