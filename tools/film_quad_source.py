@@ -70,13 +70,6 @@ def transform_point(point, rows):
     return tuple(_add(_dot(row[:3], point), row[3]) for row in rows)
 
 
-def minmesh_cells(width, length):
-    """The source MinMesh Grid face order and negative-Y fan."""
-    for z in range(length):
-        for x in range(width, 0, -1):
-            yield ((x, 0, z), (x, 0, z + 1), (x - 1, 0, z + 1), (x - 1, 0, z))
-
-
 def genmesh_grid(width, length):
     """The ordinary face order with the original Ring and F32 Lin4 positions."""
     radius = fp32(sqrt(2) / 2)
@@ -145,7 +138,8 @@ class BitmapGradient:
         blue = max(0, ((value + 32768) & 65535) - 32768)
         if not blue:
             return False, 0.
-        return True, _multiply(-self.distance, _add(1., -fp32(blue / 32767.)))
+        offset = _multiply(-self.distance, _add(1., -fp32(blue / 32767.)))
+        return True, offset if offset else 0.
 
 
 @dataclass(frozen=True)
@@ -175,4 +169,5 @@ class Towards:
                            / fp32(sqrt(axis_squared)))
             projection = _add(projection, -advance)
             outside = 0.
-        return True, _add(-_multiply(self.distance, outside), -projection)
+        offset = _add(-_multiply(self.distance, outside), -projection)
+        return True, offset if offset else 0.

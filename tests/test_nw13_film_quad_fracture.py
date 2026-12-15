@@ -450,6 +450,8 @@ def test_source_release_roundtrips_and_rejects_foreign_topology_or_rank(profile,
         ranks=placement+quad.PLACEMENT.size
         release=ranks+len(recipe.ranks)*quad.RANK.size
         for offset,value in ((tail+4,1),(group+92,3-side),(placement+40,3-side),
+                             (placement+180,0x80000000),(placement+184,0x80000000),
+                             (placement+188,0x80000000),
                              (ranks+16,0xffffffff),(release,2),(release+4,0x7fc00000)):
             assert not film.scene_table.validate(word(wire,offset,value))
         assert not film.scene_table.validate(wire[:-quad.RELEASE.size])
@@ -482,6 +484,11 @@ def test_source_black_release_preserves_the_grid_as_static_geometry():
     tail=header[28]+4*header[29]
     release=tail+quad.HEADER.size+quad.GROUP.size+quad.PLACEMENT.size+len(recipe.ranks)*quad.RANK.size
     assert not film.scene_table.validate(word(wire,release+4,0x80000000))
+    edit(doc,lambda raw:raw[quad.KEY]["groups"][0]["release"].update(colors=[255,255],distance=0))
+    active,active_wire,_=unpack(doc)
+    assert active.film_quad_fracture.releases==((True,0.),)*len(recipe.ranks)
+    assert active_wire[release:release+8]==struct.pack("<II",1,0)
+    assert film.scene_table.validate(active_wire)
 
 
 def test_layered_source_camera_uses_pose_aperture_and_closed_order():

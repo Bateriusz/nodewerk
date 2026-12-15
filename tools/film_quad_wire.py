@@ -1,4 +1,4 @@
-"""Source-free NQF1 validation and swept bounds shared with ordinary authoring."""
+"""Source-free fracture validation and swept bounds shared with ordinary authoring."""
 from collections import defaultdict
 import math
 import struct
@@ -52,10 +52,10 @@ def affine_interval(matrix, low, high, *, pad=2**-10):
 
 def _topology(kind, tess, sides, inverted, *, cache_grid=True, source_topology=0):
     if source_topology == 1:
-        from film_quad_source import minmesh_cells
-
-        for corners in minmesh_cells(tess[0], tess[2]):
-            yield 0, corners
+        # MinMesh Grid uses descending X within each Z row and a negative-Y fan.
+        for z in range(tess[2]):
+            for x in range(tess[0], 0, -1):
+                yield 0, ((x, 0, z), (x, 0, z+1), (x-1, 0, z+1), (x-1, 0, z))
         return
     make_grid = grid if cache_grid else grid.__wrapped__
     mesh = make_grid(tess[0],tess[2]) if kind == 0 else box(tess)
@@ -222,13 +222,14 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
         prior_shape = None
         for pi,row in enumerate(placement_rows):
             gi,rank,count,bits,x,y,z,sides,flags,material,source_topology,unused,*controls = row
+            amplitude_words = struct.unpack_from("<3I",data,placements+pi*PLACEMENT.size+180)
             if (gi>=gcount or pi!=next_placement or rank!=next_rank or not count or count>rcount-rank
                     or bits>15 or min(x,y,z)<1 or max(x,y,z)>1023 or not sides
                     or sides>(63 if bits&1 else 3) or (not bits&1 and (y!=1 or flags))
                     or flags&~14 or material>=materials or unused
                     or (source_version and (source_topology not in (1,2) or sides != source_topology
                                             or bits&3 or (source_topology==1 and not bits&4)
-                                            or any(controls[33:36])))
+                                            or any(amplitude_words)))
                     or (not source_version and source_topology)
                     or not _valid_placement_controls(controls)
                     or not _valid_wire_chart(controls,bool(bits&8))
