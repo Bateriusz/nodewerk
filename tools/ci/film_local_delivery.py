@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -331,8 +332,10 @@ def candidate_call(owner, name, family, args, *, env, end, phase="build"):
     need(left > 0, "candidate stage deadline before operation admission")
     clipped = runner_budget.OwnedBuilds(left, left, left, owner.cleanup, clock=owner.clock,
         hard_end=min(owner.hard_end, end + owner.cleanup))
-    # (end + cleanup) - cleanup can round above end. Keep the original operand.
-    clipped.work_end = min(clipped.work_end, end)
+    # Cleanup addition/subtraction can round in either direction. Admission
+    # already checked the original owner cutoff; retain that exact operand.
+    clipped.work_end = end
+    clipped.hard_end = min(owner.hard_end, end + owner.cleanup)
     try:
         return clipped.call(name, family, args, cwd=ROOT, env=env, phase=phase)
     except runner_budget.BoundedCommandFailure as exc:
@@ -346,30 +349,83 @@ def candidate_call(owner, name, family, args, *, env, end, phase="build"):
                 if line.startswith(prefix) and len(line) <= 1024:
                     row = shared.json_object(line[len(prefix):])
                     if row.get("request") == expected and row.get("mode") == args[3]:
-                        print("LAST observed " + line.decode("ascii"), flush=True)
+                        _candidate_metadata_print("LAST observed " + line.decode("ascii"))
                         break
         except Exception:
-            print("Candidate metadata failure summary unavailable; original fault retained", flush=True)
+            _candidate_metadata_print("Candidate metadata failure summary unavailable; original fault retained")
         raise
 
 
+def _candidate_metadata_print(message):
+    try:
+        print(message, flush=True)
+        return True
+    except Exception:
+        return False  # Diagnostics cannot replace the original command outcome.
+
+
 def _candidate_metadata_emit(trace, event, *, final=False):
-    now = time.monotonic()
-    row = dict(event=event, mode=trace["mode"], target=trace["target"], request=trace["request"],
-               stage=trace["stage"], seconds=round(now - trace["began"], 6), commands=trace["commands"])
-    if trace["last"] is not None:
-        row["last_started_command"] = dict(trace["last"],
-            seconds_ago=round(max(0, now - trace["last_at"]), 6))
-    raw = METADATA_TRACE_PREFIX + json.dumps(row, sort_keys=True, separators=(",", ":"))
-    size = len(raw.encode("ascii")) + 1
-    need(size <= 1024, "candidate metadata diagnostic record bound")
-    if final:
-        need(trace["failures"] < 2, "candidate metadata failure record bound")
-        trace["failures"] += 1
-    else:
-        need(trace["bytes"] + size <= METADATA_TRACE_BYTES, "candidate metadata diagnostic byte bound")
-        trace["bytes"] += size
-    print(raw, flush=True)
+    try:
+        now = time.monotonic()
+        row = dict(event=event, mode=trace["mode"], target=trace["target"], request=trace["request"],
+                   stage=trace["stage"], seconds=round(now - trace["began"], 6), commands=trace["commands"],
+                   truncated=trace["truncated"])
+        if trace["last"] is not None:
+            row["last_started_command"] = dict(trace["last"],
+                seconds_ago=round(max(0, now - trace["last_at"]), 6))
+        raw = METADATA_TRACE_PREFIX + json.dumps(row, sort_keys=True, separators=(",", ":"))
+        size = len(raw.encode("ascii")) + 1
+        if size > 1024 or (final and trace["terminal"] >= 2) or (
+                not final and trace["bytes"] + size > METADATA_TRACE_BYTES):
+            trace["truncated"] = True
+            return
+        if final:
+            trace["terminal"] += 1
+        else:
+            trace["bytes"] += size
+        if not _candidate_metadata_print(raw):
+            trace["truncated"] = True
+    except Exception:
+        trace["truncated"] = True  # Never veto a child because telemetry failed.
+
+
+def _candidate_metadata_command(args):
+    """Closed diagnostic projection; never expose or execute the audit operands."""
+    argv = args[1]
+    form = "argv" if isinstance(argv, (list, tuple)) else "command-line" if isinstance(argv, str) else "other"
+    if isinstance(argv, str):
+        # Windows reports the serialized command line, often with executable=None.
+        # Recognize only a bounded, roundtrippable list2cmdline spelling. Other
+        # spellings still launch normally and receive an unknown diagnostic.
+        if len(argv) > CHECKOUT_HASH_ARG_UNITS:
+            argv = ()
+        else:
+            try:
+                words = [word[1:-1] if word.startswith('"') and word.endswith('"') else word
+                         for word in shlex.split(argv, posix=False)]
+                argv = words if subprocess.list2cmdline(words) == argv else ()
+            except ValueError:
+                argv = ()
+    if not isinstance(argv, (list, tuple)):
+        argv = ()
+    executable = args[0] if isinstance(args[0], str) else argv[0] if argv else None
+    program = executable.replace("\\", "/").rsplit("/", 1)[-1].lower() if isinstance(executable, str) else ""
+    verb, index = "other", 1
+    verbs = {"rev-parse", "ls-tree", "cat-file", "hash-object", "merge-base", "rev-list", "show", "diff", "status"}
+    if program in {"git", "git.exe"}:
+        while index < min(len(argv), 32):
+            word = argv[index]
+            if not isinstance(word, str):
+                break
+            if word in {"-c", "-C", "--git-dir", "--work-tree"}:
+                index += 2
+            elif word in {"--no-pager", "--literal-pathspecs"}:
+                index += 1
+            else:
+                verb = word if word in verbs else "other"
+                break
+    return dict(program="git" if program in {"git", "git.exe"} else "other", verb=verb,
+                argc=len(argv) if argv else None, form=form)
 
 
 @contextmanager
@@ -378,7 +434,7 @@ def candidate_metadata_stage(stage):
     if trace is None:
         yield
         return
-    need(re.fullmatch(r"[a-z][a-z-]{0,31}", stage) is not None, "invalid metadata diagnostic stage")
+    stage = stage if stage in {"plan", "ancestry", "catalog", "checkout", "source-roster"} else "other"
     previous = trace["stage"]
     trace["stage"] = stage
     try:
@@ -402,28 +458,31 @@ def candidate_metadata_diagnostics(mode, request):
          and request.parent.name in {"candidate-authority", *local.SLUGS}, "invalid metadata diagnostic owner")
     trace = dict(mode=mode, target=request.parent.name,
                  request=worker_record_sha(request.parent, request.name), began=time.monotonic(),
-                 stage=None, commands=0, bytes=0, failures=0, last=None, last_at=0)
+                 stage=None, commands=0, bytes=0, terminal=0, truncated=False, last=None, last_at=0)
     token = _METADATA_TRACE.set(trace)
 
     def observe(event, args):
         if event != "subprocess.Popen" or _METADATA_TRACE.get() is not trace or trace["stage"] is None:
             return
-        need(trace["commands"] < METADATA_TRACE_COMMANDS, "candidate metadata command bound")
-        argv = args[1]
-        need(isinstance(argv, (list, tuple)), "metadata subprocess must use explicit argv")
-        program = str(args[0]).replace("\\", "/").rsplit("/", 1)[-1].lower()
-        verbs = {"rev-parse", "ls-tree", "cat-file", "hash-object", "merge-base", "rev-list", "show", "diff", "status"}
-        trace["commands"] += 1
-        trace["last"] = dict(stage=trace["stage"], program="git" if program in {"git", "git.exe"} else "other",
-                             verb=next((v for v in argv[1:] if v in verbs), "other"), argc=len(argv))
-        trace["last_at"] = time.monotonic()
-        _candidate_metadata_emit(trace, "command-start")  # Flushed before the actual child starts.
+        try:
+            if trace["commands"] >= METADATA_TRACE_COMMANDS:
+                trace["truncated"], trace["last"] = True, None
+                return  # The bound limits observations, never permitted commands.
+            trace["commands"] += 1
+            trace["last"] = dict(stage=trace["stage"], **_candidate_metadata_command(args))
+            trace["last_at"] = time.monotonic()
+            _candidate_metadata_emit(trace, "command-start")  # Before the actual child starts.
+        except Exception:
+            trace["truncated"], trace["last"] = True, None
 
     try:
-        sys.addaudithook(observe)
+        try:
+            sys.addaudithook(observe)
+        except Exception:
+            trace["truncated"] = True
         _candidate_metadata_emit(trace, "worker-start")
         yield
-        _candidate_metadata_emit(trace, "worker-end")
+        _candidate_metadata_emit(trace, "worker-end", final=True)
     except BaseException:
         try:
             _candidate_metadata_emit(trace, "worker-failed", final=True)
@@ -1585,7 +1644,7 @@ def dispatch(mode):
             print(f"{key}={value}",file=file)
 
 
-if __name__=="__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("inputs", "candidate-films", "build", "receive", "candidate-authority",
                                         "prepare-candidate", "receive-prepared", "link-candidate", "receive-link", "verify-candidate"))
@@ -1608,5 +1667,13 @@ if __name__=="__main__":
         else:
             dispatch(mode)
     except Exception:
-        print("FAIL film-local",mode,flush=True)
+        _candidate_metadata_print("FAIL film-local " + mode)
         raise
+
+
+if __name__ == "__main__":
+    # The ordinary linker imports ci.film_local_delivery for prepared-input
+    # admission. Dispatch through that same module so nested gates share the
+    # worker's scoped trace instead of a separate __main__ ContextVar.
+    from ci.film_local_delivery import main
+    main()

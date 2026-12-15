@@ -1054,25 +1054,26 @@ def test_candidate_checkout_batch_refuses_bad_roster_and_output_before_use(tmp_p
 
 
 def test_candidate_call_preserves_fractional_absolute_cutoff(monkeypatch):
-    end = 238.937872606  # The exact hosted fractional counterexample.
-    assert (end + 20) - 20 > end
-    owner = delivery.runner_budget.OwnedBuilds(1000, 900, 900, 20, clock=lambda: 200.0)
-    # Let time advance between the remaining-time read and child-owner
-    # construction, so only the absolute hard-end reconstruction can clip it.
-    owner.clock = iter((200.0, 200.001, 200.002, 200.003)).__next__
-    seen = []
+    # The observed upward rounding and its neighboring downward-rounding case.
+    ends = (238.937872606, 238.93787260600007)
+    assert (ends[0] + 20) - 20 > ends[0]
+    assert (ends[1] + 20) - 20 < ends[1]
+    for end in ends:
+        owner = delivery.runner_budget.OwnedBuilds(1000, 900, 900, 20, clock=lambda: 200.0)
+        owner.clock = iter((200.0, 200.001, 200.002, 200.003)).__next__
+        seen = []
 
-    def run(name, args, *, cwd, env, family, window):
-        seen.append(window)
-        return _retired()
-    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
-    delivery.candidate_call(owner, "fractional-cutoff", owner.family(), ["unused"], env={}, end=end)
-    assert len(seen) == 1 and seen[0].work_end == end
-    assert seen[0].hard_end == end + 20 and seen[0].owner_hard_end <= owner.hard_end
-    owner.clock = lambda: end
-    with pytest.raises(ValueError, match="deadline before operation admission"):
-        delivery.candidate_call(owner, "expired-cutoff", owner.family(), ["unused"], env={}, end=end)
-    assert len(seen) == 1
+        def run(name, args, *, cwd, env, family, window):
+            seen.append(window)
+            return _retired()
+        monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+        delivery.candidate_call(owner, "fractional-cutoff", owner.family(), ["unused"], env={}, end=end)
+        assert len(seen) == 1 and seen[0].work_end == end
+        assert seen[0].hard_end == end + 20 and seen[0].owner_hard_end <= owner.hard_end
+        owner.clock = lambda: end
+        with pytest.raises(ValueError, match="deadline before operation admission"):
+            delivery.candidate_call(owner, "expired-cutoff", owner.family(), ["unused"], env={}, end=end)
+        assert len(seen) == 1
 
 
 def test_candidate_metadata_diagnostics_preserve_failure_stage_and_command(tmp_path, monkeypatch, capsys):
@@ -1111,19 +1112,85 @@ def test_candidate_metadata_diagnostics_preserve_failure_stage_and_command(tmp_p
     assert "must-not-appear" not in logged and str(repo) not in logged
     assert delivery._METADATA_TRACE.get() is None
 
-    # A real second child is refused by the audit observation before Popen
-    # launches it; the first command remains the causal diagnostic operand.
-    with monkeypatch.context() as patch:
-        patch.setattr(delivery, "METADATA_TRACE_COMMANDS", 1)
-        with pytest.raises(ValueError, match="candidate metadata command bound"):
+    # Both telemetry limits truncate observations without vetoing real children.
+    for limit in ("METADATA_TRACE_COMMANDS", "METADATA_TRACE_BYTES"):
+        with monkeypatch.context() as patch:
+            patch.setattr(delivery, limit, 1)
             with delivery.candidate_metadata_diagnostics("candidate-authority", request):
                 with delivery.candidate_metadata_stage("source-roster"):
-                    delivery.candidate_git_stream(["rev-parse", "--show-toplevel"], ceiling=4096,
-                        deadline=time.monotonic() + 10, sink=lambda chunk: None)
-                    delivery.candidate_git_stream(["rev-parse", "--show-toplevel"], ceiling=4096,
-                        deadline=time.monotonic() + 10, sink=lambda chunk: None)
-    capsys.readouterr()
+                    for _ in range(2):
+                        actual = bytearray()
+                        delivery.candidate_git_stream(["rev-parse", "--show-toplevel"], ceiling=4096,
+                            deadline=time.monotonic() + 10, sink=actual.extend)
+                        assert Path(actual.decode().strip()) == repo
+            limited = capsys.readouterr().out
+            rows = [json.loads(line[len(delivery.METADATA_TRACE_PREFIX):]) for line in limited.splitlines()
+                    if line.startswith(delivery.METADATA_TRACE_PREFIX)]
+            assert rows[-1]["event"] == "worker-end" and rows[-1]["truncated"]
+            assert len(limited.encode()) <= delivery.METADATA_TRACE_BYTES + 2048
+            if limit == "METADATA_TRACE_COMMANDS":
+                assert rows[-1]["commands"] == 1 and "last_started_command" not in rows[-1]
     assert delivery._METADATA_TRACE.get() is None
+
+    # CPython Windows supplies a serialized line, and executable may be None.
+    # Never echo the full line, environment, paths, or unknown operand values.
+    secret = "must-not-appear-in-the-metadata-log"
+    line = subprocess.list2cmdline([r"C:\Program Files\Git\bin\git.exe", "-c", "token=" + secret,
+                                   "-C", r"C:\private source", "cat-file", "blob", secret])
+    with delivery.candidate_metadata_diagnostics("candidate-authority", request):
+        with delivery.candidate_metadata_stage("source-roster"):
+            for executable in (None, "git"):
+                sys.audit("subprocess.Popen", executable, line, None, {"secret": secret})
+            sys.audit("subprocess.Popen", secret, {"foreign": secret}, None, {})
+    windows = capsys.readouterr().out
+    rows = [json.loads(row[len(delivery.METADATA_TRACE_PREFIX):]) for row in windows.splitlines()
+            if row.startswith(delivery.METADATA_TRACE_PREFIX)]
+    commands = [row["last_started_command"] for row in rows if row["event"] == "command-start"]
+    assert len(commands) == 3
+    assert all(row["program"] == "git" and row["verb"] == "cat-file"
+               and row["form"] == "command-line" for row in commands[:2])
+    assert commands[-1]["program"] == commands[-1]["verb"] == commands[-1]["form"] == "other"
+    assert secret not in windows and "private source" not in windows
+
+    # Cross the real filename entry point into the module imported by the
+    # ordinary linker. Only the neutral worker body is substituted; no export.
+    import runpy
+    linked = tmp_path / local.SLUGS[0]
+    linked.mkdir()
+    link_request = linked / "request.json"
+    delivery.save(link_request, {"neutral": True})
+    def imported_gate(request):
+        from ci.film_local_delivery import candidate_metadata_stage, candidate_git_stream
+        assert request == link_request
+        with candidate_metadata_stage("source-roster"):
+            candidate_git_stream(["cat-file", "blob", "0" * 40], ceiling=64,
+                                 deadline=time.monotonic() + 10, sink=lambda chunk: None)
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "link_candidate_worker", imported_gate)
+        patch.setattr(sys, "argv", delivery.worker_command("link-candidate", link_request)[2:])
+        patch.setattr(sys, "path", list(sys.path))
+        patch.delenv("GH_TOKEN", raising=False)
+        patch.delenv("GITHUB_TOKEN", raising=False)
+        with pytest.raises(ValueError, match="candidate Git transfer failed"):
+            runpy.run_path(delivery.__file__, run_name="__main__")
+    scripted = capsys.readouterr().out
+    rows = [json.loads(row[len(delivery.METADATA_TRACE_PREFIX):]) for row in scripted.splitlines()
+            if row.startswith(delivery.METADATA_TRACE_PREFIX)]
+    assert rows[-1]["event"] == "worker-failed" and rows[-1]["commands"] == 1
+    assert rows[-1]["last_started_command"]["verb"] == "cat-file"
+    assert rows[-1]["last_started_command"]["stage"] == "source-roster"
+    assert all(row["request"] == delivery.worker_record_sha(linked, link_request.name) for row in rows)
+    assert delivery._METADATA_TRACE.get() is None
+
+    def output_failure(*args, **kwargs):
+        raise OSError("diagnostic output unavailable")
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "print", output_failure, raising=False)
+        with pytest.raises(ValueError, match="candidate Git transfer failed"):
+            with delivery.candidate_metadata_diagnostics("candidate-authority", request):
+                with delivery.candidate_metadata_stage("source-roster"):
+                    delivery.candidate_git_stream(["cat-file", "blob", "0" * 40], ceiling=64,
+                        deadline=time.monotonic() + 10, sink=lambda chunk: None)
 
     # Receive that actual worker diagnostic through the existing owner's
     # failure boundary without replacing its result, first fault or retirement.
@@ -1145,6 +1212,12 @@ def test_candidate_metadata_diagnostics_preserve_failure_stage_and_command(tmp_p
     assert "LAST observed " + delivery.METADATA_TRACE_PREFIX in received
     assert '"verb":"cat-file"' in received and '"stage":"source-roster"' in received
     assert "must-not-appear" not in received
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "print", output_failure, raising=False)
+        family = owner.family()  # A separate failing operation has its own first-fault family.
+        with pytest.raises(delivery.runner_budget.BoundedCommandFailure) as caught:
+            delivery.candidate_call(owner, "neutral-metadata", family, args, env={}, end=owner.work_end)
+        assert caught.value.result is observed["result"] and family.first_fault is observed["fault"]
 
 
 def test_candidate_prepared_gate_binds_exact_identity_paths_options_and_members(tmp_path, monkeypatch):
