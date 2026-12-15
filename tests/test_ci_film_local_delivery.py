@@ -282,6 +282,7 @@ def test_owned_film_local_deadline_and_retirement_scratch(tmp_path, monkeypatch)
 
 def _candidate_control(tmp_path, monkeypatch, *, slots=3):
     """Tiny synthetic transfer members; no production graph/compiler/native work."""
+    from contextvars import ContextVar
     import independent_builds
     import product_plan as pp
     import release_sample_delivery
@@ -290,8 +291,8 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
     tmp_path.mkdir(exist_ok=True)
     inputs, scratch = tmp_path / "inputs", tmp_path / "scratch"
     inputs.mkdir(); scratch.mkdir()
-    selection = {"pr": "228", "source_ref": "refs/heads/topic"}
-    candidate = dict(selection, role=delivery.service.LOCAL_PR_ROLE, base="b" * 40)
+    selection = {"pr": "228", "source_ref": "refs/heads/topic", "targets": ["sample." + slug for slug in local.SLUGS]}
+    candidate = dict(pr=selection["pr"], source_ref=selection["source_ref"], role=delivery.service.LOCAL_PR_ROLE, base="b" * 40)
     plan = dict(revision=CTX["source"], tree=CTX["tree"], id="a" * 64,
                 delivery="film-local", film_local=selection)
     for key, value in dict(GITHUB_REPOSITORY=delivery.REPOSITORY, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1",
@@ -308,20 +309,35 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
         blobs[oid] = raw
         targets.append(dict(id="sample." + slug, slug=slug, kind="sample", shipping_role=delivery.production.FILM_ROLE,
             variant_roles=["common"], end=12000, score_sha256=delivery.shared.digest(b"neutral compiled score"),
-            inputs={"fixture/" + slug + ".nwgraph": {"name": slug + ".nwgraph", "role": "graph", "blob": oid}}))
+            inputs={"samples/" + slug + "/" + slug + ".nwgraph": {"name": slug + ".nwgraph", "role": "graph", "blob": oid}}))
     dxc = tmp_path / "dxc.exe"
     dxc.write_bytes(b"bounded unexecuted tool identity")
     cfg = {"fixture": "pinned setup identity"}
     facts = {"tools": {"NW_DXC_EXECUTABLE": delivery.sha(dxc)}, "effective": {"fixture": "release"}}
     predecessor, authenticated = [], []
+    worker = ContextVar("candidate-control-worker", default=None)
+    strict = {"owned": False}
+
+    def command_boundary():
+        if strict["owned"]:
+            assert worker.get() is not None, "command-bearing authority reached in the parent"
+
+    def owned(function, *args, env):
+        token = worker.set(env)
+        try:
+            return function(*args)
+        finally:
+            worker.reset(token)
 
     def check_plan(actual):
         # The existing product_plan tests own independent runner-event/Git
         # reconstruction. Here it is a bounded fixture authority, never a flag.
+        command_boundary()
         assert actual == plan
         authenticated.append(actual["id"])
 
     def git(root, *args):
+        command_boundary()
         assert root == ROOT
         if args[:2] == ("merge-base", "--is-ancestor"):
             delivery.need(args == ("merge-base", "--is-ancestor", candidate["base"], ctx["source"]),
@@ -329,6 +345,46 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
             return b""
         assert args[:2] == ("cat-file", "blob")
         return blobs[args[2]]
+
+    def transfer(args, *, ceiling, deadline, sink):
+        command_boundary()
+        delivery.worker_deadline(deadline)
+        if args[:2] == ["ls-tree", "-rlz"]:
+            delivery.need(args[2] == ctx["source"], "foreign metadata source")
+            data = b"".join(f"100644 blob {entry['blob']} {len(blobs[entry['blob']])}\t{path}\0".encode()
+                for target in targets for path, entry in target["inputs"].items()
+                if any(path.startswith(prefix + "/") for prefix in args[4:]))
+        else:
+            assert args[:2] == ["cat-file", "blob"]
+            data = blobs[args[2]]
+        count = 0
+        for offset in range(0, len(data), 1 << 20):
+            chunk = data[offset:offset + (1 << 20)]
+            delivery.need(count + len(chunk) <= ceiling, "candidate Git transfer exceeds byte bound")
+            sink(chunk); count += len(chunk)
+        return count
+
+    original_environment = delivery.candidate_worker_environment
+    def environment(folder, row):
+        env = worker.get()
+        if env is None:
+            return original_environment(folder, row)
+        assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == env["CTEST_PARALLEL_LEVEL"] == str(row["slots"])
+        assert env["TMP"] == env["TEMP"] == env["TMPDIR"] == str(folder / "tmp")
+        assert env["NW_CI_SHARED_DIGEST_SOURCE"] == row["context"]["source"]
+        assert env["NW_CI_SHARED_DIGEST_SHA256"] == row["helper_sha256"]
+
+    def registered(ctx, slugs=local.SLUGS):
+        command_boundary()
+        return [next(t for t in targets if t["slug"] == slug) for slug in slugs]
+
+    def toolchain(*unused):
+        command_boundary()
+        return cfg
+
+    def verify_facts(value, *unused):
+        command_boundary()
+        delivery.need(value == facts, "wrong facts")
 
     def helper(root, bounds, source, *, parent):
         assert root == scratch and bounds == (120, 20) and source == ctx["source"]
@@ -344,19 +400,22 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
     monkeypatch.setattr(delivery.sys, "platform", "win32")
     monkeypatch.setattr(pp, "check", check_plan)
     monkeypatch.setattr(delivery.production, "git", git)
-    monkeypatch.setattr(delivery, "candidate_targets", lambda ctx, slugs=local.SLUGS:
-                        [next(t for t in targets if t["slug"] == slug) for slug in slugs])
+    monkeypatch.setattr(delivery, "candidate_git_stream", transfer)
+    monkeypatch.setattr(delivery, "candidate_worker_environment", environment)
+    monkeypatch.setattr(delivery, "candidate_targets", registered)
     monkeypatch.setattr(delivery.shutil, "which", lambda _: str(dxc))
-    monkeypatch.setattr(release_sample_delivery, "toolchain", lambda *_: cfg)
+    monkeypatch.setattr(release_sample_delivery, "toolchain", toolchain)
     monkeypatch.setattr(release_inputs, "configuration", lambda _: facts)
-    monkeypatch.setattr(delivery.production, "verify_build_facts", lambda value, *_: delivery.need(value == facts, "wrong facts"))
+    monkeypatch.setattr(delivery.production, "verify_build_facts", verify_facts)
     monkeypatch.setattr(delivery.production, "pe_imports", lambda _: ["kernel32.dll"])
-    monkeypatch.setattr(delivery, "demo_row", lambda out, slug, target: {"target": target["id"], "slug": slug})
+    monkeypatch.setattr(delivery, "demo_row", lambda out, slug, target:
+                        {"target": target["id"], "slug": slug, "receipt": delivery.sha(out / "receipt.json")})
     monkeypatch.setattr(delivery.runner_budget, "hosted_build_slots", lambda: slots)
     monkeypatch.setattr(independent_builds, "prepare_shared_digest_for_checkout", helper)
     return SimpleNamespace(inputs=inputs, scratch=scratch, ctx=ctx, candidate=candidate, selection=selection,
                            original=original, targets=targets, blobs=blobs, helper=helper, predecessor=predecessor,
-                           authenticated=authenticated, facts=facts, dxc=dxc)
+                           authenticated=authenticated, facts=facts, dxc=dxc, owned=owned, worker=worker, strict=strict,
+                           transfer=transfer)
 
 
 def _candidate_prepared(state, request):
@@ -365,7 +424,8 @@ def _candidate_prepared(state, request):
     target = next(t for t in state.targets if t["id"] == row["target"])
     out = state.inputs / "production" / folder.name
     out.mkdir(parents=True)
-    delivery.production.stage_sources(ROOT, target, out)
+    roster = delivery.candidate_source_roster(state.ctx, (folder.name,), row["deadline"])[folder.name]
+    delivery.stage_candidate_sources(target, out, roster, row["deadline"])
     prepared = folder / "prepared"
     prepared.mkdir()
     package = b"synthetic transfer bytes for " + folder.name.encode()
@@ -397,7 +457,7 @@ def _candidate_linked(state, request):
                                                "player": delivery.sha(player)})
 
 
-def _candidate_sealed(state, monkeypatch):
+def _candidate_requested(state, monkeypatch):
     env = state.helper(state.scratch, (120, 20), state.ctx["source"], parent=None)
     folder = state.scratch / local.SLUGS[0]
     folder.mkdir()
@@ -409,14 +469,20 @@ def _candidate_sealed(state, monkeypatch):
                deadline=time.monotonic() + 60, prepare_deadline=time.monotonic() + 40)
     request = folder / "request.json"
     delivery.save(request, row)
+    for key, value in dict(env, NW_CI_CPU_SLOTS="1", CMAKE_BUILD_PARALLEL_LEVEL="1", CTEST_PARALLEL_LEVEL="1",
+                           TMP=str(folder / "tmp"), TEMP=str(folder / "tmp"), TMPDIR=str(folder / "tmp")).items():
+        monkeypatch.setenv(key, value)
+    return request
+
+
+def _candidate_sealed(state, monkeypatch):
+    request = _candidate_requested(state, monkeypatch)
+    folder, row = request.parent, delivery.read(request)
     record = _candidate_prepared(state, request)
     delivery.save(folder / "prepared-receipt.json", dict(state="owned-preparation-retired", preparation=record))
     link = folder / "link-request.json"
     delivery.save(link, dict(preparation=delivery.sha(request), receipt=delivery.sha(folder / "prepared-receipt.json"),
                              deadline=row["deadline"]))
-    for key, value in dict(env, NW_CI_CPU_SLOTS="1", CMAKE_BUILD_PARALLEL_LEVEL="1", CTEST_PARALLEL_LEVEL="1",
-                           TMP=str(folder / "tmp"), TEMP=str(folder / "tmp"), TMPDIR=str(folder / "tmp")).items():
-        monkeypatch.setenv(key, value)
     return link, record
 
 
@@ -430,6 +496,16 @@ def _candidate_gate_args(state, request):
 
 def _retired():
     return delivery.runner_budget.bounded_build.Result("succeeded", 0, None, (), True, True, b"")
+
+
+def _candidate_job(state, args, env):
+    """Run the actual worker boundary inside the bounded-command adapter."""
+    handlers = {"candidate-authority": delivery.candidate_authority_worker,
+                "prepare-candidate": lambda request: _candidate_prepared(state, request),
+                "receive-prepared": delivery.receive_prepared_worker,
+                "link-candidate": lambda request: _candidate_linked(state, request),
+                "receive-link": delivery.receive_link_worker}
+    state.owned(handlers[args[3]], Path(args[-1]), env=env)
 
 
 class _ObservedLease:
@@ -450,6 +526,7 @@ class _ObservedLease:
 
 def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, monkeypatch):
     state = _candidate_control(tmp_path, monkeypatch)
+    state.strict["owned"] = True
     lease = _ObservedLease()
     monkeypatch.setattr(delivery, "Lock", lambda: lease)
     second_preparing, first_link, second_prepared = Event(), Event(), Event()
@@ -463,6 +540,11 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
         assert window.cleanup_reserve == 20 and window.effective_hard_end <= end
         request = Path(args[-1]); slug = request.parent.name
         assert args[1:3] == ["-u", str(Path(delivery.__file__))]
+        if name == "film-local/candidate-authority":
+            assert args[3] == "candidate-authority" and not state.predecessor
+            assert 0 < window.work_end - time.monotonic() <= delivery.AUTHORITY_SECONDS
+            _candidate_job(state, args, env)
+            return _retired()
         assert env["NW_CI_CPU_SLOTS"] == env["CMAKE_BUILD_PARALLEL_LEVEL"] == env["CTEST_PARALLEL_LEVEL"] == "1"
         assert env["TMP"] == env["TEMP"] == env["TMPDIR"] == str(request.parent / "tmp")
         assert (request.parent / "shader-cache").is_dir()
@@ -481,10 +563,13 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
                     assert first_link.wait(2)  # No global preparation barrier.
                 else:
                     assert first_link.wait(2)
-                _candidate_prepared(state, request)
+                _candidate_job(state, args, env)
                 if slug == local.SLUGS[1]:
                     second_prepared.set()
-            else:
+            elif name.endswith("/receive-prepared"):
+                assert window.work_end == delivery.read(request)["prepare_deadline"]
+                _candidate_job(state, args, env)
+            elif name.endswith("/link"):
                 assert args[3] == "link-candidate" and lease.lock.locked()
                 assert all(not n.endswith("/link") for n in active if n != name)
                 if not links:
@@ -494,7 +579,11 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
                 else:
                     assert len(received) == len(links)
                 links.append(slug)
-                _candidate_linked(state, request)
+                _candidate_job(state, args, env)
+            else:
+                assert name.endswith("/receive-link") and lease.lock.locked()
+                assert window.work_end == delivery.read(request)["deadline"]
+                _candidate_job(state, args, env)
             return _retired()
         finally:
             with guard:
@@ -523,6 +612,7 @@ def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path,
     for mode in ("receiving", "post-link-mutation", "unretired-link"):
         with monkeypatch.context() as patch:
             state = _candidate_control(tmp_path / mode, patch, slots=2)
+            state.strict["owned"] = True
             lease = _ObservedLease()
             patch.setattr(delivery, "Lock", lambda: lease)
             first_link, peer_prepared = Event(), Event()
@@ -537,21 +627,28 @@ def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path,
 
             def run(name, args, *, cwd, env, family, window):
                 request = Path(args[-1]); slug = request.parent.name
+                if name == "film-local/candidate-authority":
+                    _candidate_job(state, args, env)
+                    return _retired()
                 family_seen.append(family)
                 if name.endswith("/prepare"):
                     if slug != local.SLUGS[0]:
                         assert first_link.wait(2)
-                    _candidate_prepared(state, request)
+                    _candidate_job(state, args, env)
                     if slug != local.SLUGS[0]:
                         peer_prepared.set()
                     return _retired()
+                if name.endswith(("/receive-prepared", "/receive-link")):
+                    _candidate_job(state, args, env)
+                    return _retired()
+                assert name.endswith("/link") and lease.lock.locked()
                 calls.append(slug)
                 first_link.set()
                 assert peer_prepared.wait(2) and lease.queued.wait(2)
                 if mode == "unretired-link":
                     fault = family.fail(name, "descendants-after-exit", "live descendant after exit zero")
                     return delivery.runner_budget.bounded_build.Result("failed", 0, fault, (), False, True, b"")
-                _candidate_linked(state, request)
+                _candidate_job(state, args, env)
                 if mode == "post-link-mutation":
                     (request.parent / "prepared/film_assets.h").write_bytes(b"changed after link child exit")
                 return _retired()
@@ -577,6 +674,7 @@ def test_candidate_pool_prepare_failure_and_lease_deadline_never_publish(tmp_pat
     for mode in ("prepare-failure", "unretired-prepare", "lease-deadline"):
         with monkeypatch.context() as patch:
             state = _candidate_control(tmp_path / mode, patch, slots=1)
+            state.strict["owned"] = True
             seen, owners = [], []
             original_owner = delivery.native_owner
             def owner(end):
@@ -595,10 +693,13 @@ def test_candidate_pool_prepare_failure_and_lease_deadline_never_publish(tmp_pat
                 patch.setattr(delivery, "Lock", Busy)
 
             def run(name, args, *, cwd, env, family, window):
+                if name == "film-local/candidate-authority" or name.endswith("/receive-prepared"):
+                    _candidate_job(state, args, env)
+                    return _retired()
                 seen.append(name)
                 assert name.endswith("/prepare")
                 request = Path(args[-1])
-                _candidate_prepared(state, request)
+                _candidate_job(state, args, env)
                 if mode != "lease-deadline":
                     fault = family.fail(name, "prepare", mode)
                     return delivery.runner_budget.bounded_build.Result("failed", 0 if mode == "unretired-prepare" else 2,
@@ -611,6 +712,182 @@ def test_candidate_pool_prepare_failure_and_lease_deadline_never_publish(tmp_pat
             assert len(seen) == 1 and delivery.read(state.inputs / "inputs.json") == state.original
             if mode != "lease-deadline":
                 assert not any(state.scratch.glob("*/prepared-receipt.json"))
+
+
+def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    for retired in (True, False):
+        with monkeypatch.context() as patch:
+            state = _candidate_control(tmp_path / str(retired), patch, slots=2)
+            state.strict["owned"] = True
+            lease = _ObservedLease()
+            patch.setattr(delivery, "Lock", lambda: lease)
+            first_link, peer_prepared, retirement_observed = Event(), Event(), Event()
+            writers, faults, releases, receivers = [], [], [], []
+            patch.setenv("GH_TOKEN", "test-token-must-not-reach-child")
+            patch.setenv("GITHUB_TOKEN", "test-token-must-not-reach-child")
+
+            @contextmanager
+            def scratch(owns_children):
+                assert owns_children
+                yield state.scratch
+            patch.setattr(delivery, "handoff_scratch", scratch)
+
+            def run(name, args, *, cwd, env, family, window):
+                assert "GH_TOKEN" not in env and "GITHUB_TOKEN" not in env
+                request = Path(args[-1]); slug = request.parent.name
+                assert window.cleanup_reserve == delivery.NATIVE_RETIRE_SECONDS
+                if name == "film-local/candidate-authority":
+                    assert not state.predecessor and window.work_end == delivery.read(request)["deadline"]
+                elif name.endswith("/prepare"):
+                    if slug != local.SLUGS[0]:
+                        assert first_link.wait(2)
+                    _candidate_job(state, args, env)
+                    if slug != local.SLUGS[0]:
+                        peer_prepared.set()
+                    return _retired()
+                elif name.endswith("/link"):
+                    assert lease.lock.locked()
+                    writers.append(slug)
+                    first_link.set()
+                    assert peer_prepared.wait(2) and lease.queued.wait(2)
+                elif name.endswith("/receive-link"):
+                    # The actual parent routes reception through its ordinary
+                    # owned-command boundary, with the original absolute end.
+                    assert lease.lock.locked() and lease.queued.is_set()
+                    assert args[3] == "receive-link" and window.work_end == delivery.read(request)["deadline"]
+                    assert 0 < window.work_end - time.monotonic() <= delivery.LINK_SECONDS
+                    receivers.append(name)
+                    fault = family.fail(name, "deadline", "receiving operation work deadline")
+                    faults.append(fault)
+                    retirement_observed.set()
+                    # Model both retired timeout and unresolved retirement.
+                    # This is not a claim about a Windows Job execution.
+                    return delivery.runner_budget.bounded_build.Result("failed", None, fault, (), retired, True, b"")
+                else:
+                    assert name.endswith("/receive-prepared")
+                _candidate_job(state, args, env)
+                return _retired()
+
+            def release():
+                assert lease.lock.locked() and lease.queued.is_set() and retirement_observed.is_set()
+                assert faults and faults[0].phase == "deadline"
+                releases.append(faults[0])
+            lease.on_release = release
+            patch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+            with pytest.raises(RuntimeError, match="receiving operation work deadline"):
+                delivery.dispatch("candidate-films")
+            assert writers == [local.SLUGS[0]] and len(receivers) == 1 and releases
+            assert all(fault is faults[0] for fault in releases)
+            assert delivery.read(state.inputs / "inputs.json") == state.original
+            assert not any((state.inputs / "production" / slug / "receipt.json").exists() for slug in local.SLUGS)
+
+
+def test_candidate_source_preflight_refuses_count_and_size_before_transfer(tmp_path, monkeypatch):
+    import nw05_export
+
+    for mode in ("oversize", "count", "type", "roster"):
+        with monkeypatch.context() as patch:
+            state = _candidate_control(tmp_path / mode, patch)
+            request = _candidate_requested(state, patch)
+            target = state.targets[0]
+            path, entry = next(iter(target["inputs"].items()))
+            size = len(state.blobs[entry["blob"]])
+            rows = [(path, "100644", "blob", size)]
+            if mode == "oversize":
+                rows[0] = (path, "100644", "blob", delivery.SOURCE_MEMBER_LIMIT + 1)
+            elif mode == "count":
+                target["inputs"] = {f"samples/{request.parent.name}/member-{i}":
+                    dict(entry, name=f"member-{i}") for i in range(delivery.SOURCE_MEMBER_COUNT + 1)}
+                rows = [(name, "100644", "blob", size) for name in target["inputs"]]
+            elif mode == "type":
+                rows[0] = (path, "040000", "tree", 0)
+            else:
+                rows[0] = (f"samples/{request.parent.name}/unclassified", "100644", "blob", size)
+            observed = []
+
+            def metadata(args, *, ceiling, deadline, sink):
+                assert args[:2] == ["ls-tree", "-rlz"], "payload transfer must not start"
+                observed.append("metadata")
+                raw = b"".join(f"{kind_mode} {kind} {entry['blob']} {length}\t{name}\0".encode()
+                    for name, kind_mode, kind, length in rows)
+                assert len(raw) <= ceiling
+                sink(raw)
+                return len(raw)
+
+            def forbidden(*args, **kwargs):
+                pytest.fail("rejected source metadata reached staging/export")
+            patch.setattr(delivery, "candidate_git_stream", metadata)
+            patch.setattr(delivery, "stage_candidate_sources", forbidden)
+            patch.setattr(nw05_export, "export_film_composition", forbidden)
+            with pytest.raises(ValueError, match="before transfer|member count|source object|source roster"):
+                delivery.prepare_candidate_worker(request)
+            assert observed == ["metadata"]
+            assert not (state.inputs / "production" / request.parent.name).exists()
+            assert not (request.parent / "prepared").exists()
+            assert not (request.parent / "prepared-result.json").exists()
+            if mode != "roster":
+                assert not state.authenticated  # Even catalog/PLAN reads follow this cap.
+
+
+def test_candidate_blob_transfer_is_streamed_exact_and_accepts_empty_sources(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    repo = tmp_path / "repository"
+    repo.mkdir()
+    slug = local.SLUGS[0]
+    source = repo / "samples" / slug
+    source.mkdir(parents=True)
+    payload = b"bounded neutral source\n" * ((1 << 20) // 23) + b"tail"
+    # Cross the one-MiB chunk boundary without an oversized fixture.
+    payload += b"x" * ((1 << 20) + 17 - len(payload))
+    (source / "neutral.nwgraph").write_bytes(payload)
+    (source / ".gitignore").write_bytes(b"")
+
+    def git(*args):
+        tls = ["-c", "http.sslCAInfo=" + os.environ.get("SSL_CERT_FILE", "")]
+        return subprocess.check_output(["git", *tls, "-C", str(repo), *args], timeout=10,
+                                       stderr=subprocess.PIPE).strip()
+    git("init", "--quiet")
+    git("add", "--", "samples")
+    tree = git("write-tree").decode()
+    monkeypatch.setattr(delivery, "ROOT", repo)
+    end = time.monotonic() + 10
+    roster = delivery.candidate_source_roster({"source": tree}, (slug,), end)[slug]
+    target = {"inputs": {path: {"name": Path(path).name, "blob": row["blob"], "role": "docs"}
+                         for path, row in roster.items()}}
+    out = tmp_path / "received"
+    out.mkdir()
+    stream = delivery.candidate_git_stream
+    chunks = []
+
+    def observed(args, *, ceiling, deadline, sink):
+        def receive(chunk):
+            chunks.append(len(chunk))
+            sink(chunk)
+        return stream(args, ceiling=ceiling, deadline=deadline, sink=receive)
+    monkeypatch.setattr(delivery, "candidate_git_stream", observed)
+    delivery.stage_candidate_sources(target, out, roster, end)
+    assert (out / "source/neutral.nwgraph").read_bytes() == payload
+    assert (out / "source/.gitignore").read_bytes() == b""
+    assert chunks == [1 << 20, 17]
+    received = delivery.bounded_members(out / "source",
+        {entry["name"]: delivery.SOURCE_MEMBER_LIMIT for entry in target["inputs"].values()}, git_blobs=True)
+    assert received[".gitignore"]["bytes"] == 0
+    assert all(received[entry["name"]]["blob"] == entry["blob"] for entry in target["inputs"].values())
+    bad = deepcopy(roster)
+    path = f"samples/{slug}/neutral.nwgraph"
+    bad[path]["bytes"] -= 1
+    rejected = tmp_path / "rejected"
+    rejected.mkdir()
+    chunks.clear()
+    with pytest.raises(ValueError, match="transfer exceeds byte bound"):
+        delivery.stage_candidate_sources(target, rejected, bad, end)
+    assert chunks == [1 << 20]  # The surplus-containing chunk never reaches the file sink.
+    assert (rejected / "source/neutral.nwgraph").stat().st_size == 1 << 20
+    assert (source / "neutral.nwgraph").read_bytes() == payload
 
 
 def test_owned_export_child_validates_actual_editable_film_before_export(tmp_path, monkeypatch):
@@ -632,7 +909,7 @@ def test_owned_export_child_validates_actual_editable_film_before_export(tmp_pat
                                  ("orb.nwgraph", "orb.nwgraph", "children"), ("step.song.json", "step.song.json", "score")):
         raw = (fixture / original).read_bytes(); oid = delivery.production.blob(raw)
         state.blobs[oid] = raw
-        target["inputs"]["fixture/" + name] = {"name": name, "role": role, "blob": oid}
+        target["inputs"]["samples/" + folder.name + "/" + name] = {"name": name, "role": role, "blob": oid}
     target["score_sha256"] = "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e"
     delivery.shutil.rmtree(state.inputs / "production" / folder.name)
     delivery.shutil.rmtree(folder / "prepared")
