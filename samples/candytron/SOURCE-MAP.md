@@ -13,6 +13,7 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `start003.nwgraph`, clips 03/09 | Source-selected room, fixed 4:3 camera, editable key-3 actor cage, Label 43/Spline 6 motion, two source point lamps, Spline 8 projected X and Spline 7 late color | Editable grouped raster v6 through the ordinary compiler. Original-driver image fidelity remains open |
 | `start01.nwgraph`, clips 04/07/10 | Source-selected room, fixed 4:3 view, editable key-4 actor cage, Label 44/Spline 3 rotation, two directional lamps, Spline 5 projected X and Spline 4 late color | Editable grouped raster v8 with three independent cue origins. Original-driver image fidelity remains open |
 | `rotate_josie_fx.nwgraph`, beats 152–179.4375 | Key-7 Babe, seed-123 extruded pillow, shared rotating light bank, independent Euler eye/view and RGB filter | Editable ordered raster source with original half-open cut, source material and original-driver comparison boundaries below |
+| `blau_raum_fx8.nwgraph`, `blau_raum_fx8_2.nwgraph`, beats 184–216 | Exact selected key-5 Babe cage, pillow and signed position-scaled room; hierarchical source TCB transforms, D,D,P lights, five image owners, radial post and late layers | Editable Render11/RPT7 revision-2 pair; exact font coverage and compiled/native comparison remain open |
 | `start02.nwgraph`, clips 05/12 | Source-selected room, fixed 4:3 view, editable key-5 actor cage, Label 45/Spline 0 translation, two source point lamps, Spline 2 projected X, Spline 1 late color and the initial FXColor addition | Editable grouped raster v7 through the ordinary compiler. Original-driver image fidelity remains open |
 | `start.nwgraph`, clip 06 | Editable room and two independently translated copies of the shared 72-placement carrier bank, three ordered lights, look-at camera, RGB pre-add and the Spline 17 late layer | Grouped raster v9 uses the ordinary package and link path. Original-driver appearance remains open |
 | Other eight clips and eight children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
@@ -455,3 +456,97 @@ editable glyph-outline approximation. The source-owned predictions concern
 geometry, controls, ordered source-color equations and stock consumers.
 Original raster-driver precision, full-frame native image comparison and
 physical playback remain open. [Final design and normal-state binding](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7715285790)
+
+## Paired blue-room source schedule
+
+The paired adoption is bound to the accepted [High R2](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7722525406),
+the required [RPT7 aspect correction R2.1](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7722674809),
+and [coordinator readiness](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7722776628).
+The original project remains the pinned Farbrausch Candytron source above.
+Its source data are CC BY 3.0; the Babe mesh and animation are credited to
+**gizmo**. The GenThree procedural equations retain their separate BSD
+attribution in `tools/nw06_raster_mesh.py`.
+
+| Editable child | Master ticks, half-open | Source beats | View and late layers |
+| --- | --- | --- | --- |
+| `blau_raum_fx8.nwgraph` | `[4014455,4363538)` | `[184,200)` | Eye callback 86, transform callbacks 82–84, smooth Merge, add callback 85 |
+| `blau_raum_fx8_2.nwgraph` | `[4363538,4712621)` | `[200,216)` | Fixed eye/Euler view, transform callbacks 67–69, add Merge, add 70 then multiply 71 |
+
+Both children start at local tick zero and have duration 349,083 ticks.
+They derive source sample as `floor(master_tick*147/160)`, then beat Q16 as
+`floor(sample*65536/20045)`. Phase is the quantized position in the authored
+sixteen-beat cut. Curves retain their explicit source tension and continuity,
+including the nonzero values in callbacks 83–86. Modern evaluation has
+defined binary32 rounding and signed Q16 callback results; it does not claim
+the original x87 execution's pixel identity.
+
+The actor is the actual packed-offset-15487 Babe with fixed keys `[5,5]`
+and two subdivisions. The selected RNG state is `6e4a5c0c`, with 1,593 draws
+and exit `b9514556`. It is distinct from Rotate Josie's key-7 actor and the
+other later key-5 selection. The pillow reuses the already received seed-123
+source cage. The room uses the received seed-120, ratio-151, two-subdivision
+extrusion of the 2-by-2-by-2 source cube. Its post-emission position scale
+is signed Q16 `[-65281,-41943,-65281]`; its normal, UV and index channels
+remain unchanged. The source CalcNormals wrapper computes smooth normals
+regardless of the ignored argument; it does not produce zero normals.
+
+| Prototype | Final vertices | Final indices | Attribute contract |
+| --- | ---: | ---: | --- |
+| Actor | 14,840 | 89,040 | Source-order Cage2; actor second material preserves normal magnitude |
+| Pillow | 674 | 4,032 | Source-order Cage2; five placements share the mesh and two-pass material |
+| Room | 1,346 | 8,064 | Cage3 scales stored positions once; retained normals are normalized by the material |
+
+Four placement groups produce seven placement slices and fourteen ordered
+draws. Actor and pillows inherit Label 26, with the four repeated pillows
+using powers one through four of their local translation bank. The room
+retains its inner and Label 28 outer transforms. A common translation is
+their parent. Lights are ordered directional, directional, point in world
+space and do not inherit either animated parent or the pillow bank.
+
+`GenLight::Set` maps source B,G,R divided by 256 before amplitude. The
+authored pair follows that wrapper, while MatLight keeps source R,G,B
+divided by 256. Untouched material defaults remain exactly white and mask
+65535; explicitly written masks are 1, and all three lights use mask 1.
+The earlier assumption that source RGB text could be passed unchanged to
+every light is superseded. Earlier Rotate graph bytes and observations are
+preserved; their asymmetric-channel authoring correction is separate work.
+
+There are five explicit 256-square image owners, each with nine mip levels.
+Actor and pillow pass zero share their common flat/GlowRect producer. Their
+second passes retain their different sine-noise recipes. Room pass zero
+uses cubic noise and two ordered `farb`/`rausch` glyph layers. Room pass one
+uses absolute noise per octave with amplitude 7.09375 and gamma one.
+Winning MatTexTrans writes are assigned by their actual pass argument:
+room pass zero scale is `10516/65536`; pass one scale is `2656/65536`.
+
+The eight lowercase polygon outlines are fresh approximations. The source
+Bitmap_Text wrapper supplies the second size operand as GDI font width and
+the first as height; the authored text preserves that order and the integer
+pixel origins. Exact Arial metrics and antialiased GDI coverage remain
+unreceived. No font binary or precomputed texture is embedded.
+
+The scene remains 1024 square. The 128-by-64 post branch performs seed,
+quarter X, quarter Y, four radial Crashzoom passes and tint. Presentation
+Merge samples the centered 4:3 viewport selected by the original screen
+target; no extra 1024-square Merge plane is allocated. Merge and each
+covered Layer2D operation have separate logical Q8 stores. Add and multiply
+retain their order. The source Merge alpha is not repurposed as an RGB gain.
+RPT7 revision 2 stores canonical aspect words `(4,3)` in its 144-byte header;
+both independent readers and emitted output derive the same viewport and
+checked reduced bilinear denominator.
+
+Each prepared leaf has 29 resources, 32 roots, 93 shader roles and a
+2,128-byte RPT7 table. CPU preparation received the complete new pair in
+11.50 seconds with peak process RSS 74,980 KiB, under one CPU. Actor payload
+bytes equal the received stock result. An independent binary64 product
+rounded to binary32 verifies every room position and retains the other
+channels. The first expectation incorrectly retained negative zero in three
+coordinates; the corrected expectation follows Cage3's canonical positive
+zero rule. Both results are preserved. An outward interval certificate
+admits every placement and its point-light distance over the entire cut.
+This evidence does not compile shaders, execute a device or qualify the
+complete linked film. Full catalog and compiled/native checks remain open.
+
+The pair raises this draft to 15 source-derived raster intervals of 20.
+Five current environment-study intervals, nine later original intervals,
+the original score and final audiovisual acceptance remain open.

@@ -110,13 +110,20 @@ the earlier exact-float/TCB/wire helpers and neutral controls.
 
 The already received original-source cages, material, TCB, camera, D,D,P,
 post and catalog receipts are retained; they are not rerun merely for custody.
-Subsequent increments adopt the two editable source cues and enforce the
-complete linked-catalog forecast and actual preparation ledger.
+The two editable source cues now use the full hierarchy, source curves,
+world D,D,P lights and presentation-domain post. A single bounded CPU
+preparation received both actual leaves: 29 resources, 32 roots and 93 roles
+each. Actor payload bytes match the sealed source adapter result; the room's
+three position channels pass an independent rounded product comparison,
+with unchanged normal/UV/index bytes. The first comparison's negative-zero
+expectation and its correction are preserved separately. Both complete
+point-distance interval certificates pass. The complete linked-catalog
+forecast and actual preparation ledger remain the next integration gate.
 Every added helper joins the existing export/runtime dependency lists when
 introduced. General package-version and linked PARM-limit work belongs to the
 parallel Debris author; RPT7-specific hooks have this task's single writer.
 
 Actual complete-source/compiled/driver budgets, independent final code review,
 Ready synthetic-merge CI and later qualification remain required. This
-increment does not claim complete cue adoption or rendered native output. Physical
+increment does not claim compiled or rendered native output. Physical
 RTX validation remains deferred under the owner decision.
