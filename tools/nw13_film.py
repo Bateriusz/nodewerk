@@ -431,7 +431,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
                 scene.film_portable_transforms,
                 native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
-        if layered:
+        if layered or (scene.film_finite_patches and settings.get("effects")):
             import film_solid_postlight_proof
             rounded_bounds=film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
             if rounded_bounds:

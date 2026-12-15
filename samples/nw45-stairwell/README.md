@@ -57,8 +57,8 @@ The first two gallery shots now travel through all 96 timber members of
 the source `sc.es06` assembly. The editable graph uses 144 finite stock
 solid cells: 72 single bodies and three cells for each of 24 tapered
 profiles. The source treads replace the earlier 23 staging treads and
-their 23 edge strips. The gallery contains 550 objects and six lights after
-the architectural adoption below.
+their 23 edge strips. The gallery contains 605 objects and six lights after
+the architectural and lamp adoptions below.
 
 The shared camera boundary at local tick `416000` moves down with its
 target to pass beneath the source crosspiece. Other keys and the
@@ -77,13 +77,37 @@ The original longitudinal stations and finite openings remain; the caps use
 the source's eight-sided boundary. The camera, six lights, three gallery
 windows, peer scenes and score are unchanged by this addition.
 
-Together with the timber, this represents 111 of the root's 175 source
-owners. The remaining 64 lamp bodies and the original bitmap, bump and
-material-pass appearance remain separate work. The new architectural bodies
+Together with the timber, this increment represents 111 of the root's 175 source
+owners; the lamp adoption below supplies the remaining 64. The original bitmap,
+bump and material-pass appearance remain separate work. The architectural bodies
 use the existing wood, brick and porcelain surface fields. All are source
 noncasters, while retaining their ordinary primary and applicable secondary
 ray participation. See the [architecture mapping](SOURCE-MAP.md#adjacent-es06-architecture)
 for the finite source geometry, material assignments and measured budgets.
+
+## Adjacent stair lamps
+
+The gallery now contains all 64 source lamp owners from `sc.es06`, completing
+the geometry mapping of its 175 drawable owners at the documented numeric
+boundary. Their 24 shared finite exterior prototypes store 368 original
+triangles and instantiate 896 triangles. Every nonplanar quad retains the
+source's first-corner diagonal. Each lamp has one ordinary object, material
+and caster identity; no internal cell caps or extra surface thickness are
+introduced.
+
+The source's 16 casting and 48 noncasting owners keep that distinction through
+the existing point-shadow policy. All remain primary-visible. Timber and
+vault-wood bodies use the existing stationary color/bump fields; porcelain,
+the ordinary brick postlight material, bloom and Reinhard chain remain in
+place. Nine earlier es06 housing/core/grille placeholders retire while the
+es07 fixtures, camera route, lights, peer scenes and score stay unchanged.
+
+The gallery explicitly allows 8,388,608 pixel-work units through its existing
+local resource setting. Host proof memory, geometry work, source size and
+player resource limits retain their prior bounds. See the [lamp source map](SOURCE-MAP.md#adjacent-es06-lamps)
+for source masks, finite-edge semantics and qualification scope. This geometry
+coverage does not claim original bitmap appearance, historical stencil pixels,
+GameCam motion or complete demo reproduction.
 
 ## Inspect the terminal vault
 

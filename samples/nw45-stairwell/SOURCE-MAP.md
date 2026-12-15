@@ -703,7 +703,7 @@ recipes and library links retire with them. The other 284 gallery objects
 remained at this timber increment, including the terminal timber, shared
 masonry closure and all 34 terminal vault cells. That increment produced
 428 objects with the same six lights; the architectural adoption below
-brings the current gallery to 550 objects.
+produced 550 objects before the later lamp increment.
 
 Source material families `mat.wood.00` and `mat.wood.drrty01b0` use the
 existing authored analytic `timber` field. Source shadow policy has
@@ -723,7 +723,7 @@ authored cinematic camera, not a reconstruction of historical GameCam.
 
 The original root has 175 drawable owners. This timber increment covers its
 complete 96-owner timber family. The architectural increment below adds
-15 owners; the 64 lamp solids remain separate. The source-derived numeric model
+15 owners and the later lamp increment adds the remaining 64. The source-derived numeric model
 evaluates original finite vertices; it does not claim retail x87 or
 historical GPU bit identity. [Approved source design and implementation
 scope](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7719700153).
@@ -805,7 +805,7 @@ and two library links retire. Shared rib and banding recipes remain for
 the other consumers. All 414 other objects, existing camera keys and lenses,
 six lights, scene bounds, 624,000-tick gallery duration, three master windows,
 gallery-to-side cut at 2,256,000, peer sources and score are unchanged.
-The resulting gallery has 550 objects and 314 selected finite roots.
+This architectural increment produced 550 objects and 314 selected convex roots.
 
 The graph declares 33,554,432 units through the existing authored geometry
 budget. The actual ordinary full-gallery proof uses 23,749,894 units and
@@ -827,10 +827,133 @@ masonry. The other sampled ticks have no new-source first hit. This is
 limited visibility evidence, not full-frame, whole-film or physical
 appearance acceptance.
 
-Root `17112` now has 111 of 175 drawable owners represented by adopted
-source geometry. The remaining 64 lamp bodies have received ordered source
-faces, original quad diagonals and material/caster ancestry. A 576-cell
-stock alternative has finite source coverage but is not an admitted lamp
-graph or a minimum-cell claim. Its combined cost and internal-interface ray
-behavior still require reception. Original surface appearance, historical
-GameCam and full film fidelity remain separate work under the open parent.
+The architectural increment brought root `17112` to 111 of 175 drawable
+owners represented by adopted source geometry. The following lamp increment
+supplies the remaining 64. Its rejected stock-cell alternative had exterior
+coverage but introduced false internal ray hits; it did not qualify a lamp
+reconstruction. Original surface appearance, historical GameCam and full film
+fidelity remain separate work under the open parent.
+
+## Adjacent es06 lamps
+
+The source remains `kkrieger3383.k` SHA256
+`85be9d4da4a14be8090cc21d23a220ad81dbde218eaaf52c47ba0491d0ee71fb`
+at the original revision linked above. The retained root `17112` evaluation
+includes the final Bend `17102` after the repeated lamp placements, in the
+same local `(X+80,Y−25,Z)` gallery chart. The source boundary is nominal finite
+vertices from exact authored binary32 controls with host binary64 transforms;
+it is not retail x87 or historical GPU bit identity.
+[Approved complete finite adoption](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7725491895).
+
+| Primitive family | Source owners | Exact shared prototypes | Authored material | Casting owners |
+| --- | ---: | ---: | --- | ---: |
+| 14689 | 8 | 4 | timber | 8 |
+| 14664 | 8 | 5 | timber | 8 |
+| 14661 | 32 | 8 | vault_wood | 0 |
+| 14662 | 16 | 7 | porcelain | 0 |
+
+The 64 `es06_source_lamp_XXX` IDs preserve the original drawable ordinal.
+Their 24 `es06_lamp_exterior_XXX` geometry selectors share exact local source
+pieces and use ordinary translation-only instances. Owners 31/39 are an exact
+positive sharing control. Owners 127/135 remain distinct because their source
+coordinates differ by a retained `2^-47` residual; rounded shape hashes are
+not used to merge them. All 576 source vertices,448 original faces and192
+nonplanar quads remain accounted for. The original Engine first-corner fan
+produces 896 instanced triangles, with 368 triangles stored in the shared bank.
+No source VM, invented cap, sheet extrusion or artificial cell decomposition
+is part of this adoption.
+
+All original faces are active. MatLink uses `(0,0)`, UV channel 5-to5 edits do
+not select geometry, and the retained render pass is 0. Material base flags
+768 (`0x300`) contain depth read/write and neither double-sided nor inverse
+culling bits. Source material multipass bit `0x04` supplies the shadow pass;
+the separate owner ShadowEnable state determines the 16/48 caster split.
+Primary support is front-only with original winding. Registered point-shadow
+queries use the documented modern two-sided finite segment translation;
+this is not a claim of original stencil-shadow pixels.
+
+Each lamp keeps one material and one whole-owner exclusion identity. A primary
+ray starting inside an outward face rejects the outgoing back face; it may
+later enter another front-facing part of a concave exterior. Nearest hits use
+the finite kernel's separate binary32 operations. Ties use computed distance,
+ordinary object ordinal, then authored prototype face order. The source join
+retains the original triangle ordinal for every instance;31 owners permute
+that order when sharing a prototype. This does not claim historical raster
+edge ownership or native image parity.
+
+Admission retains the finite basis/Gram, plane, complete canonical-corner,
+winding, enclosure and packed-transform checks. The received construction
+boundary allows at most `2^-20` component error against the nominal world
+corners. The source table contains 119 shared prototype vertices with multiple
+rounded corner spellings, with maximum gap `2^-22`; these are preserved and
+are not described as an exactly welded or watertight mesh. The finite scalar
+edge rules remain the explicit boundary. Original UV bitmaps, glow and bump
+appearance are still translated to the existing authored materials.
+
+The nine retired staging objects are `lamp_housing_0`, `lamp_core_0`,
+`lamp_grille_0`, and their `_1` and `_2` counterparts. This is the approved
+editorial replacement of three es06 placeholder assemblies by the complete
+source family, not a one-to-one geometric equivalence claim. Shared recipes
+and es07 fixtures 3–5 remain. All 541 other objects, 314 convex selectors,
+original layout records, three gallery camera shots, six lights, scene bounds,
+624,000-tick duration, three master windows, peer sources and score are
+unchanged. The resulting gallery has 605 objects and 388 used fields.
+
+Finite timber and vault-wood objects retain stationary `solid_surface` color
+and bump. Their geometric normal and hit depth remain independent of the
+shading normal. The existing rounded brick postlight material stays on
+ordinary disjoint peers; selected finite postlight is refused. The existing
+bloom radius 1/intensity 0.17/threshold 1.2 and Reinhard exposure 1.35/gamma 2.2
+remain unchanged. The shared complete conditional radiance/effects proof runs
+once and keeps its existing static-receiver and normalization premises.
+The gallery already declares the explicit point-shadow policy required by
+the newly admitted finite material/effects combination.
+
+The gallery's existing local resource setting now declares 8,388,608 pixel-work
+units. This finite allowance was reviewed from the complete prospective upper
+6,232,603 before the first necessary admission; no deliberate failed 4 Mi
+materialization was used to justify it. The 64 MiB aggregate host proof ceiling,
+33,554,432 geometry-work allowance, 8 MiB source/blob limit and all other player
+limits remain unchanged.
+
+Both first complete ordinary and portable admissions pass. They report
+6,223,195 pixel-work units, 25,282,403 directed geometry-proof units and
+52,927,877 charged peak proof bytes. The finite construction charge is
+1,615,628 bytes; ordinary DAG preparation is 2,411,315 bytes. Each packed scene
+has 136,116 bytes, with distinct ordinary/portable transform encodings. These
+are accounting quantities, not measured GPU time or process RSS.
+
+Both admitted states receive all 896 instance-triangle source joins and
+896 isolated-owner ray controls. Maximum canonical world-corner error is
+4.818437986386925e-7, maximum controlled ray-depth error is
+4.7452747706927534e-7, and minimum controlled normal dot is 0.9999999340208046.
+All ten packed camera segments remain outside the padded lamp enclosures;
+minimum clearance after the conservative near-corner sphere is
+2.161946876853107. These are bounded source/geometry controls, not a rendered
+film or an all-ray error theorem.
+
+Actual ordinary linked source generation produces a 1,910,906-byte primary
+and a 1,810,224-byte shared Prepare/Refit translation unit. All three entry
+keys changed; the 2,186-byte ordinary linked compositor retains its previous
+source. Exact-source DXIL/IR checks and one child/master original export with
+both readers remain separate prerequisites before final integration. No old
+package or uncompiled source is presented as new native qualification.
+
+The rejected 576-cell alternative is retained as a semantic control, not a
+minimum-cell impossibility claim. At its received interior witness, separate
+cells hit an invented interface at 0.110664673 and ordinary minimum-union stock
+hits at 0.103785234, while the actual two-sided source exterior is 1.493776809
+away. Its synthetic interior-light witness also distinguishes per-cell from
+whole-owner exclusion. The new actual finite consumer rejects that outgoing
+primary exit, reports the two-sided exterior at 1.4937769174575806, misses the
+short interior-light segment and honors whole-owner exclusion on the longer
+segment. These are synthetic owner queries, not observed historical shadows.
+Raising the host cap would not repair the stock cells' artificial surfaces.
+The selected finite route keeps the original oriented exterior and the
+existing material/effects/owner contracts instead.
+
+Together with timber and architecture, this increment maps geometry for all
+175 source owners of `sc.es06` at the stated boundary. It does not close
+parent 114: original material/bitmap appearance, other assemblies including
+es07, source animation/camera and complete visual/audio fidelity remain
+separate obligations. No physical RTX acceptance is claimed.
