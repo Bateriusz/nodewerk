@@ -14,7 +14,7 @@ import pytest
 from test_nw06_raster_package import encode_invalid, op, with_capability
 from test_nw03_package_contract import make_dxil_container
 from test_nw06_retained_lowering import two_producers, node, clothing_graph
-from test_nw06_retained_film import FOLDER, mixed_program, structural_program
+from test_nw06_retained_film import FOLDER, mixed_parent, mixed_program, mixed_score, structural_program
 
 import nw03_compiler as compiler
 import nw05_schedule as schedule
@@ -538,7 +538,7 @@ def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypat
     film = SimpleNamespace(
         clips=(composition.Clip("retained", "retained", source.name, 0, 12000, 0,
                                 source.read_text(encoding="utf-8"), {}),),
-        credit=None, titles=(), width=160, height=90, score_end=12000, end=12000,
+        credit=None, titles=(), glare=None, width=160, height=90, score_end=12000, end=12000,
         score=nw13_audio.compile_to_nwas(score))
     document = compiler.load_graph(FOLDER / "debris-village-study.nwgraph")
     cases = []
@@ -660,7 +660,7 @@ def static_mixed_program(tmp_path):
     from copy import deepcopy
     from hashlib import sha256
     import nw13_audio
-    source=compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
+    source=mixed_parent()
     template=source.nodes["shot"]
     source.nodes={key:node for key,node in source.nodes.items() if node.operator_id!="nw.film.clip"}
     child=static_document();child.nodes["render"].params["duration_ticks"]=["1000"]
@@ -673,7 +673,7 @@ def static_mixed_program(tmp_path):
         clip.params={"duration":["1000"],"local_start":["0"],"label":[name],"production":[target]}
         clip.inputs={"previous":(previous,"out")};source.nodes[name]=clip;previous=name
     source.nodes["sequence"].inputs["clips"]=(previous,"out")
-    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=3000
+    song=mixed_score(3000)
     score=nw13_audio.compile_to_nwas(song)
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song),encoding="utf-8")
     source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]

@@ -38,7 +38,11 @@ ROLE = product_plan.BOUNDED_LOFT_ROLE
 CASES = legacy.EDGE_TICKS
 COMMAND_SECONDS = 600
 FRAME_SECONDS = 30
-COMPILE_SECONDS = 120
+# Four cold positive compiles on the four-slot runner reached the prior
+# 120-second limit together. Allow for shared-runner variation in each
+# positive case within the existing aggregate deadline.
+COMPILE_SECONDS = 150
+NEGATIVE_COMPILE_SECONDS = 120
 sha = legacy.SHA
 require = legacy.require
 
@@ -202,7 +206,7 @@ def build(out,reader,dxc,plan):
         child=parent.parent/legacy.CONTROL.name
         denied=work/"denied.nwp"
         result=subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"compile-package",str(child),str(denied),
-                               "--dxc",str(dxc)],cwd=ROOT,capture_output=True,timeout=remaining(COMPILE_SECONDS))
+                               "--dxc",str(dxc)],cwd=ROOT,capture_output=True,timeout=remaining(NEGATIVE_COMPILE_SECONDS))
         require(result.returncode!=0 and not denied.exists() and
                 b"section precision exceeds" in result.stdout+result.stderr,"invalid section precision admitted")
         receipt["negative"]=rejected

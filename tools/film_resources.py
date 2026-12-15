@@ -13,9 +13,9 @@ GROUP_CACHE_TARGET = 8192
 MAX_GROUPS = 65535
 
 def group_cache_plan(radius, object_count, light_count, largest_emitter,
-                     frame_setup_work, candidate_work):
+                     frame_setup_work, candidate_work, *, extra_shared=0):
     tile_slots = (8 + 2 * radius) ** 2
-    shared = tile_slots * (20 if largest_emitter else 16)
+    shared = tile_slots * (20 if largest_emitter else 16) + extra_shared
     # Each lane owns its tile and coverage slots; no shared append list.
     # Conservative aligned record sizes, including optional shared state.
     plan = {"cache_camera": False, "cache_frames": False, "cache_bvh": False,
@@ -180,7 +180,9 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                             for o in objects),reach)
                 if convex else field_weight*(rendering["max_steps"]+6))
     fracture=scene.film_quad_fracture
+    ribbons=scene.film_ordered_ribbons
     receivers=scene.film_finite_receivers
+    patches=scene.film_finite_patches
     optics=scene.film_camera_optics
     if fracture:
         from film_quad_fracture import CANDIDATE_WORK, SELECTOR_WORK
@@ -197,6 +199,29 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         field_work=sum(candidate_weights) if fracture else cohort(boxes,candidate_weights,reach)
         if fracture:
             field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
+    patch_work={}
+    if patches:
+        stock=objects[:fracture.first_object] if fracture else objects
+        def candidate(obj):
+            if obj.geometry in patches.prototypes:
+                return patches.prototypes[obj.geometry].work
+            # The direct field lookup is also visited by disjoint stock peers.
+            if obj.id in receivers:
+                return 8+receiver_work+RECEIVER_WORK
+            base=(convex[obj.geometry].candidate_work(fields[obj.geometry]) if obj.geometry in convex else
+                  fields[obj.geometry]*(rendering["max_steps"]+6))
+            return 8+base+(receiver_work if receivers else 0)
+        weights=tuple(candidate(obj) for obj in stock)
+        field_work=sum(weights) if fracture else cohort(boxes,weights,reach)
+        if fracture:
+            field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
+        patch_work=dict(finite_patch_prototypes=len(patches.prototypes),finite_patch_faces=patches.face_count,
+                        finite_patch_objects=sum(o.geometry in patches.prototypes for o in stock),
+                        finite_patch_candidate_tests=sum(len(patches.prototypes[o.geometry].faces)
+                            for o in stock if o.geometry in patches.prototypes),
+                        finite_patch_candidate_work=field_work,
+                        finite_patch_construction_bytes=patches.construction_bytes,
+                        finite_patch_construction_work=patches.construction_work)
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
@@ -244,9 +269,13 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     if fracture:
         frame_cohort=sum(cost.values())
     frame_limit=max(cost.values())
+    unlit=scene.film_unlit_uv
+    planes=scene.film_ordered_planar
+    uv_shared=8*len(unlit.animated) if unlit else 0
+    plane_shared=4*(8+2*radius)**2 if planes else 0
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
                            max((e.count for e in emitters),default=0),
-                           sum(cost.values()),frame_cohort)
+                           sum(cost.values()),frame_cohort,extra_shared=uv_shared+plane_shared)
     require("group shared bytes",cache["group_shared_bytes"],TGSM,
             "reduce bloom halo/active tile particles or split the pass")
     # Keep the existing per-ray work envelope conservative even when frames
@@ -257,7 +286,8 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     from film_scene_table import prepared_layout,refit_groups
     prepared_bytes,prepared_groups=prepared_layout(len(objects),len(scene.lights),bool(history),
                                                    particle_count=total_particles,
-                                                   fracture_count=len(fracture.ranks) if fracture else 0)
+                                                   fracture_count=len(fracture.ranks) if fracture else 0,
+                                                   ribbon_count=len(ribbons.lines) if ribbons else 0)
     refit_grid=refit_groups(len(objects),bool(history))
     # Count actual internal subtree scans, including original leaf slots.
     # The authored median-split tree bounds this sum by O(N log N).
@@ -292,12 +322,54 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     optics_work={}
     optics_prepare=0
     if optics:
-        from film_camera_optics import APERTURE_WORK, PREPARE_WORK
+        from film_camera_optics import APERTURE_WORK
         steps+=rendering["samples"]*APERTURE_WORK
-        optics_prepare=PREPARE_WORK
+        optics_prepare=optics.prepare_work
         optics_work=dict(aperture_pixel_work=rendering["samples"]*APERTURE_WORK,
                          camera_optics_prepare_work=optics_prepare,
                          camera_content_rectangle=optics.rectangle(*dispatch.extent))
+    source_lights=scene.film_source_point_lights
+    source_light_prepare=0
+    source_light_work={}
+    if source_lights is not None:
+        from film_source_point_lights import PREPARE_WORK, RESPONSE_WORK
+        # Both traversal routes can visit every authored light. Charge every
+        # receiver predicate and selected-pair comparison without assuming culling.
+        pairs=sum(map(len,source_lights.receivers.values()))
+        response=rendering["samples"]*(len(source_lights.receivers)
+                                      +len(scene.lights)*(pairs+RESPONSE_WORK))
+        source_light_prepare=len(scene.lights)*len(source_lights.movement)+PREPARE_WORK*len(source_lights.movement)
+        steps+=response
+        source_light_work=dict(source_point_light_pixel_work=response,source_point_light_prepare_work=source_light_prepare)
+    ribbon_prepare=0
+    ribbon_work={}
+    if ribbons:
+        from film_ordered_ribbons import BOUND_WORK, PIXEL_WORK, PREPARE_WORK, TRIANGLE_WORK
+        from film_ribbon_wire import POINTS, TRIANGLES
+        count=len(ribbons.lines)
+        triangles=count*TRIANGLES
+        ribbon_pixel=PIXEL_WORK+count*BOUND_WORK+triangles*TRIANGLE_WORK
+        ribbon_prepare=count*PREPARE_WORK
+        steps+=ribbon_pixel
+        ribbon_work=dict(ordered_ribbon_count=count,ordered_ribbon_candidate_triangles=triangles,
+                         ordered_ribbon_centers=count*POINTS,ordered_ribbon_pixel_work=ribbon_pixel,
+                         ordered_ribbon_prepare_work=ribbon_prepare)
+    material_work={}
+    if unlit:
+        from film_unlit_uv import PHASE_WORK
+        response=rendering["samples"]*unlit.work
+        phase_work=PHASE_WORK*len(unlit.animated)
+        steps+=response
+        material_work.update(unlit_uv_materials=len(unlit.materials),unlit_uv_objects=len(unlit.ordinals),
+                             unlit_uv_pixel_work=response,unlit_uv_phase_group_work=phase_work,
+                             unlit_uv_phase_shared_bytes=uv_shared,
+                             unlit_uv_dispatch_work=passes*(report["scene_samples_per_pass"]*response
+                                                           +math.prod(dispatch.groups)*phase_work))
+    if planes:
+        steps+=planes.work
+        material_work.update(ordered_planar_count=len(planes.planes),ordered_planar_pixel_work=planes.work,
+                             ordered_planar_tag_shared_bytes=plane_shared,
+                             ordered_planar_dispatch_work=passes*dispatch.width*dispatch.height*planes.work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
     media=scene.film_media
@@ -339,6 +411,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     if partition: size+=partition.table_bytes
     if media is not None: size+=media.size
     if fracture: size+=fracture.size
+    if ribbons: size+=ribbons.size
     available=min(policy_["max_scene_bytes"],nwp.MAX_BLOB_BYTES)
     schedule,indices,tests=film_effects.emitter_schedule(emitters,enabled,available-size)
     scene.film_emitter_schedule=schedule,indices
@@ -372,12 +445,13 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_bvh_refit_branch_visits=passes*refit_visits,
                 max_bvh_refit_reduction_pairs=passes*(len(objects)-1)*63,
                 refit_group_shared_bytes=2*64*12,
-                max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work+optics_prepare)+len(scene.film_resets).bit_length(),
-                **optics_work,
+                max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work+optics_prepare
+                                                        +source_light_prepare+ribbon_prepare)+len(scene.film_resets).bit_length(),
+                **optics_work,**source_light_work,**ribbon_work,**material_work,
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
-                dispatch_shading_samples=samples,**cache,**media_work,
+                dispatch_shading_samples=samples,**cache,**media_work,**patch_work,
                 **(dict(fracture.frame_counts(),quad_fracture_slab_work=node_work,
                         quad_fracture_ray_candidates=len(objects)) if fracture else {}),
                 **({"convex_field_candidate_work":field_work,

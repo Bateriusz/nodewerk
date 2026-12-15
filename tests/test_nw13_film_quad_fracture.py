@@ -416,3 +416,329 @@ def test_camera_optics_preserves_roll_black_aperture_and_role_ownership(tmp_path
     edit(doc,lambda p:p["camera_optics"].update(phase=[0,.9,2399]))
     with pytest.raises(ValueError,match="exact binary32 tick domain"):
         admit(doc)
+
+
+@pytest.mark.parametrize("profile,side", [
+    ({"kind":"bitmap_gradient","extent":512,"colors":[0,255],"distance":1},1),
+    ({"kind":"towards","target":[0,0,-1],"distance":.125,"radius":.25},2),
+])
+def test_source_release_roundtrips_and_rejects_foreign_topology_or_rank(profile,side):
+    doc=compiler.load_graph(FIXTURE)
+    def use_source(raw):
+        recipe=raw[quad.KEY]
+        recipe["version"]=2
+        group=recipe["groups"][0]
+        del group["motion"]["delay"]
+        group["motion"]["center"]=[0,0,1]
+        group["motion"]["clock"]=[.25,.75,2400]
+        group["motion"]["clock_stages"]=[[.75,.05]] if side==1 else [[1.5,0],[2,.25]]
+        group["release"]=profile
+        group["placements"]=[dict(kind="grid",tessellation=[2,1,2],sides=side,material="solid",
+                                  uv_position=1,uv=[[1,1,1,0,0,0,0,0,0]])]
+    edit(doc,use_source)
+
+    for portable in (False,True):
+        scene,wire,_=unpack(doc,portable=portable)
+        assert film.scene_table.validate(wire)
+        recipe=scene.film_quad_fracture
+        assert len(recipe.releases)==len(recipe.ranks)==4
+        assert [release[0] for release in recipe.releases]==[True]*4
+        header=film.scene_table.HEADER.unpack_from(wire)
+        tail=header[28]+4*header[29]
+        group=tail+quad.HEADER.size
+        placement=group+quad.GROUP.size
+        ranks=placement+quad.PLACEMENT.size
+        release=ranks+len(recipe.ranks)*quad.RANK.size
+        for offset,value in ((tail+4,1),(group+92,3-side),(placement+40,3-side),
+                             (placement+180,0x80000000),(placement+184,0x80000000),
+                             (placement+188,0x80000000),
+                             (ranks+16,0xffffffff),(release,2),(release+4,0x7fc00000)):
+            assert not film.scene_table.validate(word(wire,offset,value))
+        assert not film.scene_table.validate(wire[:-quad.RELEASE.size])
+        start=runtime.prepare(recipe,0)
+        start_time=.23750001192092896 if side==1 else 1.
+        assert [rank.elapsed for rank in start]==[max(0.,runtime.add(start_time,offset))
+                                                 for _,offset in recipe.releases]
+        source=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+        assert "fractureSourceSinCos" in source
+        assert "max(0.0,time+asfloat(word(release+4u)))" in source
+
+
+def test_source_black_release_preserves_the_grid_as_static_geometry():
+    doc=compiler.load_graph(FIXTURE)
+    def use_source(raw):
+        raw[quad.KEY]["version"]=2
+        group=raw[quad.KEY]["groups"][0]
+        del group["motion"]["delay"]
+        group["motion"]["clock"]=[0,1,2400]
+        group["release"]=dict(kind="bitmap_gradient",extent=512,colors=[0,0],distance=1)
+        for placement in group["placements"]:
+            placement.pop("noise")
+            placement.update(uv_position=1,uv=[[1,1,1,0,0,0,0,0,0]])
+    edit(doc,use_source)
+    scene,wire,_=unpack(doc)
+    recipe=scene.film_quad_fracture
+    assert recipe.releases==((False,0.),)*len(recipe.ranks)
+    assert runtime.prepare(recipe,0)==runtime.prepare(recipe,recipe.duration)
+    header=film.scene_table.HEADER.unpack_from(wire)
+    tail=header[28]+4*header[29]
+    release=tail+quad.HEADER.size+quad.GROUP.size+quad.PLACEMENT.size+len(recipe.ranks)*quad.RANK.size
+    assert not film.scene_table.validate(word(wire,release+4,0x80000000))
+    edit(doc,lambda raw:raw[quad.KEY]["groups"][0]["release"].update(colors=[255,255],distance=0))
+    active,active_wire,_=unpack(doc)
+    assert active.film_quad_fracture.releases==((True,0.),)*len(recipe.ranks)
+    assert active_wire[release:release+8]==struct.pack("<II",1,0)
+    assert film.scene_table.validate(active_wire)
+
+
+def source_point_document():
+    from film_source_point_lights import KEY
+
+    doc=compiler.load_graph(STOCK)
+    root=doc.nodes["film"]
+    scene=json.loads(root.params["scene"][0])
+    scene["materials"][0]["specular"]=0
+    point=scene["lights"][0]
+    point.update(position=[0,0,3],intensity=1,range=4)
+    scene["lights"].append(dict(point,id="fill",position=[0,0,2]))
+    root.params["scene"]=[json.dumps(scene)]
+    edit(doc,lambda raw:raw.update({KEY:{"version":1,"viewport":[.25,.75,2400],"scene_scale":1.5,
+        "ambient":[.125,.25,.5],"receivers":{"receiver":["lamp","fill"]},"movement":{
+            "lamp":{"rate":[0,0,-1.25],"outer":[0,0,.5],"gain":[64,1.0099999904632568,.25,1]},
+            "fill":{"rate":[0,0,-1.25],"outer":[0,0,.5],"gain":[64,.5,.5,1]},
+        }}}))
+    return doc
+
+
+def test_source_point_lights_scoped_gain_spatial_transport_and_range_response(monkeypatch):
+    import film_source_point_lights as source
+
+    doc=source_point_document()
+    root=doc.nodes["film"]
+    edit(doc,lambda raw:raw.update(point_shadow_casters={"version":2,"exclude":["excluded"],"lights":["fill"]}))
+    (_,_,_,scene,_,_),dispatch,report=admit(doc)
+    profile=scene.film_source_point_lights
+    time=profile.scene_time(240)
+    positions=[]
+    for (name,light),want,wrong in zip(scene.lights.items(),("fcc0be3f","21dedc3f"),("d8e2813f","b443463f"),strict=True):
+        move=profile.movement[name]
+        assert struct.pack("<f",move.intensity(1,time)).hex()==want
+        assert struct.pack("<f",move.intensity(1,time/1.5)).hex()==wrong
+        positions.append(move.position(light.position,time))
+    assert report["source_point_light_prepare_work"]>0 and report["source_point_light_pixel_work"]>0
+    for portable in (False,True):
+        actual,table,_=unpack(doc,portable=portable)
+        assert film.scene_table.validate(table)
+        for (low,high),pos in zip(film.scene_table.influence_boxes(actual),positions,strict=True):
+            assert all(a<c-4<c+4<b for a,b,c in zip(low,high,pos,strict=True))
+    renderer=film.FrameOracle(doc,root).renderer
+    renderer.presentation_tick=240
+    ray=SimpleNamespace(material="receiver",normal=(0,0,1),position=(0,0,0),object_id="wall")
+    seen=[]
+    monkeypatch.setattr(renderer,"_shadowed",lambda point,at,owner: seen.append(at) or True)
+    color=renderer._direct(ray,(0,0,-1))
+    assert seen==[positions[1]]
+    distance=positions[0][2]
+    weight=profile.movement["lamp"].intensity(1,time)*(1-(distance/4)**2)
+    assert color==pytest.approx([channel*(ambient+weight) for channel,ambient in zip(
+        (.7,.6,.5),(.125,.25,.5),strict=True)])
+    assert source.response(4,2,1,2,4,2)==source.response(4,2,1,2/32,4/32,2)==1
+    assert source.response(.25,0,1,2,4,1)==source.response(.25,0,1,2/32,4/32,1)==.1875
+    base=film.emit(doc,root,entry_point="CSMain",point_shadow_primary=False)
+    primary=film.specialize_common_role(base,scene,"CSMain",dispatch.extent)
+    prepare=film.specialize_common_role(base,scene,"FilmPrepare",dispatch.extent)
+    assert source.PRIMARY_MARKER in primary and source.PREPARE_MARKER not in primary
+    assert source.PREPARE_MARKER in prepare and source.PRIMARY_MARKER not in prepare
+    assert "1-saturate(ratio*ratio)" in primary and "sourceTime=viewport*1.5" in prepare
+    assert film.specialize_common_role(base,scene,"FilmRefit",dispatch.extent)==base
+    edit(doc,lambda p:p["rendering"].update(resource_budget={"max_pixel_iterations":report["work_units"]}))
+    assert admit(doc)[2]["work_units"]==report["work_units"]
+    edit(doc,lambda p:p["rendering"]["resource_budget"].update(max_pixel_iterations=report["work_units"]-1))
+    with pytest.raises(ValueError,match="pixel traversal|point-shadow"):
+        admit(doc)
+
+
+def test_source_point_lights_closed_edit_and_rollback_without_other_opt_in(tmp_path):
+    from film_source_point_lights import KEY
+
+    doc=source_point_document()
+    editable=tmp_path/"source-point-lights.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(doc),encoding="utf-8")
+    session=editor.GraphEditorSession.open(editable)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior=session.semantic_digest
+    old=session.parameter("film","production")[0]
+    for change,message in (
+            (lambda x:x.update(version=True),"version 1"),
+            (lambda x:x.update(viewport=[.25,.75,2399]),"exact normalized child tick domain"),
+            (lambda x:x.update(receivers={"absent":["lamp"]}),"receiver material"),
+            (lambda x:x.update(receivers={"receiver":["virtual"]}),"existing point owners"),
+            (lambda x:x["movement"]["lamp"].update(gain=[64,0,1,0]),"nonnegative"),
+            (lambda x:x["movement"]["lamp"].update(rate=[0,0,10**400]),"binary32 scalar")):
+        values=json.loads(old)
+        change(values[KEY])
+        with pytest.raises(editor.EditorError,match=message):
+            application.set_parameter("film","production",[json.dumps(values)])
+        assert session.parameter("film","production")[0]==old
+        assert session.semantic_digest==prior and not session.undo_available
+    with pytest.raises(editor.EditorError,match="normal binary32 number or zero"):
+        application.set_parameter("film","production",[old.replace('"scene_scale":1.5','"scene_scale":1e-400')])
+    production=json.loads(old)
+    production[KEY]["movement"]["lamp"]["outer"]=[0,0,.625]
+    assert application.set_parameter("film","production",[json.dumps(production)]).valid
+    saved=session.save(tmp_path/"source-point-lights-edited.nwgraph")
+    assert editor.GraphEditorSession.open(saved).semantic_digest==session.semantic_digest
+    assert session.undo().valid and session.semantic_digest==prior
+
+
+def ribbon_controls():
+    marker=[[1,0,0,0],[0,1,0,0],[0,0,1,0]]
+    return {"version":1,"material":15936,"markers":[marker,marker],"lines":[
+        {"owner":101+i,"enqueue":i,"markers":[0,1],"a":[-1,0,z],"b":[1,0,z],"length":1,"width":.25}
+        for i,z in enumerate((0,.5))],"texture":{"flat":[64,64,64],"glows":[
+            {"center":[.5,.5],"radius":[.25,.375],"plateau":[.5,.125],"color":[0,0,0],"alpha":0,"power":.5},
+            {"center":[.5,.4],"radius":[.25,.125],"plateau":[.5,0],"color":[144,160,144],"alpha":0,"power":1.5},
+        ]}}
+
+
+def test_ordered_ribbon_wire_preparation_depth_and_single_shared_edge():
+    import film_ordered_ribbons as ribbons
+    import film_ribbon_wire as wire
+    from nw13_scene import camera_state
+
+    doc=compiler.load_graph(STOCK)
+    def configure(raw):
+        raw[ribbons.KEY]=ribbon_controls()
+        raw["rendering"]["max_distance"]=32
+    edit(doc,configure)
+    root=doc.nodes["film"]
+    (_,_,_,scene,_,_),dispatch,report=admit(doc)
+    profile=scene.film_ordered_ribbons
+    assert [line.owner for line in profile.lines]==[102,101]
+    assert report["ordered_ribbon_candidate_triangles"]==124 and report["ordered_ribbon_centers"]==64
+    extent=(65,49)
+    rect=(0,0,*extent)
+    camera=camera_state(scene,0)
+    for opaque,want in ((3.25,191),(3.5,96),(float("inf"),48),(4,48)):
+        image=[191/255]*3+[1.]
+        depth=[opaque]
+        got=ribbons.apply_crop(profile,image,depth,(32,24,33,25),extent,camera,rect)
+        assert got==[want/255]*3+[1.] and depth==[opaque]
+    for portable in (False,True):
+        _,blob,_=unpack(doc,portable=portable)
+        assert film.scene_table.validate(blob)
+        assert film.scene_table.prepared_layout_from_blob(blob,False)[0]==report["prepared_scene_bytes"]
+        with pytest.raises(ValueError,match="ordinary refit"):
+            film.scene_table.prepared_layout_from_blob(blob,True)
+        header=film.scene_table.HEADER.unpack_from(blob)
+        at=header[28]+4*header[29]
+        first,marker,line,texture,count=wire.layout(blob,at)
+        assert header[1]==wire.SCENE_VERSION and first==marker and count==2
+        for offset,value in ((at+8,2),(at+12,4),(line+wire.LINE.size,102),(line+4,32),(line+8,1),
+                             (line+48,0x7fc00000),(texture+64*64*4,0xffffffff)):
+            assert not film.scene_table.validate(word(blob,offset,value))
+        assert not film.scene_table.validate(blob[:-1])
+    base=film.emit(doc,root,entry_point="CSMain",point_shadow_primary=False)
+    primary=film.specialize_common_role(base,scene,"CSMain",dispatch.extent)
+    prepare=film.specialize_common_role(base,scene,"FilmPrepare",dispatch.extent)
+    assert ribbons.PRIMARY_MARKER in primary and ribbons.PREPARE_MARKER in prepare
+    assert "ribbonDepth(z,lens)>depth" in primary and "ribbonCamera=c" in prepare
+    assert film.specialize_common_role(base,scene,"FilmRefit",dispatch.extent)==base
+    edit(doc,lambda p:p["rendering"].update(resource_budget={"max_pixel_iterations":report["work_units"]}))
+    assert admit(doc)[2]["work_units"]==report["work_units"]
+    edit(doc,lambda p:p["rendering"]["resource_budget"].update(max_pixel_iterations=report["work_units"]-1))
+    with pytest.raises(ValueError,match="pixel traversal"):
+        admit(doc)
+
+
+def test_ordered_ribbons_textured_overlap_and_studio_rollback(tmp_path):
+    from dataclasses import replace
+    import film_ordered_ribbons as ribbons
+    from nw13_scene import camera_state
+
+    doc=compiler.load_graph(STOCK)
+    profile=ribbon_controls()
+    profile["texture"]["flat"]=[224]*3
+    profile["texture"]["glows"][0].update(center=[.5,.25],radius=[.25,.05],plateau=[.5,.08],color=[64]*3,alpha=1)
+    for line,y in zip(profile["lines"],(.44,.56),strict=True):
+        line["a"][1]=line["b"][1]=y
+    edit(doc,lambda p:(p.update(ordered_ribbons=profile),p["rendering"].update(max_distance=32)))
+
+    def image(extent,opaque):
+        scene,_,_=unpack(doc)
+        actual=scene.film_ordered_ribbons
+        cam=replace(camera_state(scene,0),position=(0,.5,4),target=(0,.5,0))
+        x,y=extent[0]//2,extent[1]//2
+        result=ribbons.apply_crop(actual,[191/255]*3+[1.],[opaque],(x,y,x+1,y+1),extent,cam,(0,0,*extent))
+        assert ribbons.texture_at(actual,(.25,.25),((0,0),(0,0)))==ribbons.texture_at(actual,(1.25,-.75),((0,0),(0,0)))
+        return tuple(round(v*255) for v in result)
+
+    assert image((1025,769),4)==(128,128,128,255)
+    assert image((1025,769),3.5)==(255,255,255,255)
+    # At this lower raster extent the same source site minifies the dark band.
+    assert image((65,49),4)==(255,255,255,255)
+    profile["lines"].reverse()
+    for index,row in enumerate(profile["lines"]):
+        row["enqueue"]=index
+    edit(doc,lambda p:p.update(ordered_ribbons=profile))
+    assert image((1025,769),4)==(169,169,169,255)
+
+    editable=tmp_path/"ribbons.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(doc),encoding="utf-8")
+    session=editor.GraphEditorSession.open(editable)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior=session.semantic_digest
+    token=session.parameter("film","production")[0]
+    for change,reason in (
+            (lambda p:p["lines"][1].update(owner=p["lines"][0]["owner"]),"must be unique"),
+            (lambda p:p["lines"][0].update(markers=[1,0]),"ordered marker references"),
+            (lambda p:p["lines"][0].update(width=0),"binary32 number"),
+            (lambda p:p["lines"][0].update(a=[0,99,2]),"scene domain"),
+            (lambda p:p["texture"]["glows"].pop(),"two ordered circular GlowRect")):
+        body=json.loads(token)
+        change(body["ordered_ribbons"])
+        with pytest.raises(editor.EditorError,match=reason):
+            application.set_parameter("film","production",[json.dumps(body)])
+        assert session.parameter("film","production")[0]==token
+        assert session.semantic_digest==prior and not session.undo_available
+    body=json.loads(token)
+    body["ordered_ribbons"]["lines"][0]["width"]=.3125
+    assert application.set_parameter("film","production",[json.dumps(body)]).valid
+    assert editor.GraphEditorSession.open(session.save(tmp_path/"ribbons-edited.nwgraph")).semantic_digest==session.semantic_digest
+    assert session.undo().valid and session.semantic_digest==prior
+
+
+def test_layered_source_camera_uses_pose_aperture_and_closed_order():
+    from film_camera_layered import basis
+    from nw13_scene import camera_state
+
+    doc=compiler.load_graph(FIXTURE)
+    def optics(raw):
+        raw["rendering"]["max_distance"]=32
+        raw["camera_optics"]={
+            "version":2,"mode":"layered_source","content_aspect":[4,3],"phase":[0,1,2400],
+            "keys":[[0,[0,0,4],[0,.5,0]],[.5,[.25,0,4],[0,.5,.125]],[1,[0,.25,4],[0,.5,0]]],
+            "layers":[{"mode":2,"amplitude":[.125,.125,0],"frequency":[5,7,0]},
+                      {"mode":34,"amplitude":[.25,.125,.125],"frequency":[1.5,2.5,3.5]}],
+        }
+    edit(doc,optics)
+    scene,packed,report=unpack(doc)
+    assert film.scene_table.validate(packed)
+    camera=scene.film_camera_optics
+    assert camera.rectangle(64,48)==(0,0,64,48)
+    assert report["camera_optics_prepare_work"]==camera.prepare_work>192
+    start=camera_state(scene,0)
+    moving=camera_state(scene,783)
+    eye_track,basis_track=camera.pose(783)
+    assert start.position==(0.,0.,4.) and eye_track==moving.position
+    assert abs(sum(x*y for x,y in zip(moving.up,moving.forward,strict=True)))<.002
+    assert basis_track!=basis((0.,3.141593,.487))
+    assert moving.position!=start.position and moving.up!=start.up
+    source=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+    assert "NW_CAMERA_APERTURE_V1" in source
+    from dataclasses import replace
+    reordered=replace(camera,layers=tuple(reversed(camera.layers)))
+    assert reordered.pose(783)!=camera.pose(783)
+    edit(doc,lambda raw:raw["camera_optics"]["layers"].reverse())
+    with pytest.raises(ValueError,match="closed ordered layer modes"):
+        admit(doc)

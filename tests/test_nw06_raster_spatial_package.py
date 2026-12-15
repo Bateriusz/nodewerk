@@ -70,7 +70,7 @@ def source_model(name="neutral-filter-a", *, pool=None):
         frame=[*leaf.frame_body, op("frame.present", ("resource_ref", 2))], shaders=shaders, flags=0))
 
 
-def linked_model(directory, extent, *, children=None):
+def linked_model(directory, extent, *, children=None, local_starts=(0, 0, 0)):
     """Author a complete temporary A/B/A film, including its score and CFA1 tail."""
     import nw13_audio
     import nw20_composition as composition
@@ -95,19 +95,19 @@ node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 node first nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "a.nwgraph"
   param label "First spatial bank"
-  param local_start 0
+  param local_start {local_starts[0]}
   param duration 4800
   input previous clips.out
 node second nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "b.nwgraph"
   param label "Second spatial bank"
-  param local_start 0
+  param local_start {local_starts[1]}
   param duration 4800
   input previous first.out
 node again nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production "{final}.nwgraph"
   param label "Original spatial bank again"
-  param local_start 0
+  param local_start {local_starts[2]}
   param duration 4800
   input previous second.out
 node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical

@@ -120,6 +120,7 @@ NW56_PRIVATE_INPUTS = {
         "tools/nw06_retained.py", "tools/nw06_retained_*.py",
         "tools/nw06_static_retained.py", "tools/nw06_sampled_retained.py",
         "tools/nw06_raster.py", "tools/nw06_raster_*.py", "tools/nw06_export.py",
+        "tools/nw06_source_tcb.py", "tools/nw06_exact_float.py",
         "tools/nw06_multipart.py", "tools/nw06_multipart_images.py", "tools/nw06_multipart_layout.py",
         "tools/nw06_timeline.py", "schemas/nw06-operator-contracts*.json",
     ),

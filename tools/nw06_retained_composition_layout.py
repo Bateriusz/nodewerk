@@ -72,13 +72,16 @@ class TablePlan:
 
     @property
     def families(self):
+        if self.version == 12:
+            from nw06_retained_composition_v12_layout import INIT as v12_init, SURFACE as v12_surface, OUTPUT as v12_output
+            return v12_init, v12_surface, v12_output
         if self.version in (10,11):
             return abi.V10_INIT, abi.V10_SURFACE, abi.V10_OUTPUT
         return (abi.V9_INIT, abi.V9_SURFACE, abi.V9_OUTPUT) if self.version == 9 else (INIT, SURFACE, OUTPUT)
 
     @property
     def aperture(self):
-        return Aperture(self.header[24:26], self.header[26:28], self.header[28:30]) if self.version in (9,10,11) else None
+        return Aperture(self.header[24:26], self.header[26:28], self.header[28:30]) if self.version in (9,10,11,12) else None
 
     def with_aperture(self, aperture):
         magic,version = (abi.V10_DRAW_MAGIC,10) if self.version == 10 else (abi.V9_DRAW_MAGIC,9)
@@ -93,7 +96,11 @@ class TablePlan:
         words = (*self.header, *(v for rows in (self.geometries, self.images, self.materials,
                  self.batches) for row in rows for v in row), *self.instances,
                  *(v for row in self.draws for v in row))
-        if len(words) != self.header[2] or len(words) > MAX_WORDS:
+        limit = MAX_WORDS
+        if self.version == 12:
+            from nw06_retained_composition_v12_layout import MAX_WORDS as v12_limit
+            limit = v12_limit
+        if len(words) != self.header[2] or len(words) > limit:
             raise ValueError('RDL8 canonical table word count')
         return struct.pack('<' + 'I'*len(words), *words)
 

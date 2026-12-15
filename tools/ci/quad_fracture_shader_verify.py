@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 import film_quad_fracture as fracture
-from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block
+from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block, split_global_glare
 
 ENTRIES = frozenset(("CSMain","FilmPrepare","FilmRefit"))
 
@@ -20,7 +20,7 @@ def source_demands(film, frame, shaders):
             continue
         options = nw13_film.parse_production(roots[0].params["production"][0])
         if fracture.KEY in options:
-            cue, = authored_cues(SimpleNamespace(clips=[clip]))
+            cue, = authored_cues(SimpleNamespace(clips=[clip],glare=getattr(film,"glare",None)))
             selected[ordinal] = cue
     demands = []
     actual_slots = set()
@@ -31,7 +31,8 @@ def source_demands(film, frame, shaders):
         for ordinal,cue in selected.items():
             first = starts[ordinal]
             limit = starts[ordinal+1] if ordinal+1<len(starts) else len(frame)
-            rows,slots,_ = resolve_scene_block(ordinal,cue,frame[first:limit],shaders,
+            body,_ = split_global_glare(ordinal,cue,frame[first:limit],shaders,known_markers=known_material_markers())
+            rows,slots,_ = resolve_scene_block(ordinal,cue,body,shaders,
                                                known_markers=known_material_markers())
             require(not (slots&actual_slots) and {row.entry for row in rows}==ENTRIES,
                     "quad fracture requires exclusive sample, prepare and refit roles")

@@ -285,35 +285,40 @@ def _skip(m, h, count):
     return h
 
 
-def _multi_split(m, e, splits):
+def _multi_split(m, e, splits, interpolate=None):
     a = m.positions[m.get(e, "v")]
     b = m.positions[m.get(m.get(e, "n"), "v")]
     for i in range(splits):
         v = len(m.positions); t = (i+1)/(splits+1)
-        m.positions.append(add(a, mul(sub(b, a), t)))
+        m.positions.append(add(a, mul(sub(b, a), t)) if interpolate is None else interpolate(a, b, t))
         m._bridge(m.next_vertex(e ^ 1), m.previous_vertex(e ^ 1), v)
         e = m.get(e, "n"); m.edges[e//2]["selected"] = True
 
 
-def _quad_split(m, e, splits, offs, offt):
+def _quad_split(m, e, splits, offs, offt, interpolate=None):
     if not splits: return
     e1 = _skip(m, e, offs); e2 = _skip(m, e1, 2)
     for q in (e1, e2):
         if not m.edges[q//2].get("selected", False):
-            m.edges[q//2]["selected"] = True; _multi_split(m, q, splits)
+            m.edges[q//2]["selected"] = True
+            if interpolate is None:
+                _multi_split(m, q, splits)
+            else:
+                _multi_split(m, q, splits, interpolate)
     for _ in range(splits):
         e2 = _skip(m, e, offt+1)
         m._split(e2, _skip(m, e2, -3)); e = _skip(m, e2, -offt)
 
 
 @lru_cache(maxsize=64)
-def grid(u, v):
+def grid(u, v, *, corners=None, interpolate=None):
     """Old GenMesh Grid face/Face.Edge order, both sides before deletion."""
     m = QuadMesh()
-    m.positions = [(x, 0., y) for x, y, _ in m.positions]
-    _quad_split(m, m.faces[0]["e"], v-1, 0, 0)
-    _quad_split(m, m.faces[1]["e"], v-1, 0, 2)
+    m.positions = [(x, 0., y) for x, y, _ in m.positions] if corners is None else list(corners)
+    _quad_split(m, m.faces[0]["e"], v-1, 0, 0, interpolate)
+    _quad_split(m, m.faces[1]["e"], v-1, 0, 2, interpolate)
     for e in m.edges: e["selected"] = False
-    for i in range(v*2): _quad_split(m, m.faces[i]["e"], u-1, -1, 1)
+    for i in range(v*2):
+        _quad_split(m, m.faces[i]["e"], u-1, -1, 1, interpolate)
     m.verify()
     return m

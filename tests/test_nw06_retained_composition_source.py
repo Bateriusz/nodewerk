@@ -111,7 +111,10 @@ def test_source12_rejects_outside_the_closed_contract(case):
 
 def test_source_version_only_extends_the_renderer_and_preserves_legacy_maps():
     assert set(contract.V12_OPERATORS) == {"nw.render.retained_passes"}
-    assert "nw.mesh.assembly" not in contract.V6_OPERATORS
+    assert contract.V6_OPERATORS == {
+        "nw.render.retained_passes": contract.V5_OPERATORS["nw.render.retained_passes"],
+        "nw.mesh.assembly": contract.OPERATORS["nw.mesh.assembly"],
+    }
     assert contract.V6_OPERATORS["nw.render.retained_passes"] == contract.V5_OPERATORS["nw.render.retained_passes"]
     assert set(contract.V12_OPTIONAL_INPUTS["nw.render.retained_passes"]) == (
         set(contract.V12_OPERATORS["nw.render.retained_passes"][2]) - {"geometry_0", "image_0", "model_0"})

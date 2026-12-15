@@ -9,10 +9,13 @@ from types import SimpleNamespace
 import film_point_shadow_casters as casters
 import film_camera_optics as optics
 import film_finite_receivers as receiver
-from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block
+import film_unlit_uv as unlit
+import film_ordered_planar as planar
+import film_finite_patches as patches
+from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block, split_global_glare
 
 
-SELECTED_MARKERS = (casters.MARKER,casters.MARKER_V2,receiver.MARKER,optics.MARKER)
+SELECTED_MARKERS = (casters.MARKER,casters.MARKER_V2,receiver.MARKER,optics.MARKER,unlit.MARKER,planar.MARKER,patches.MARKER)
 
 
 def source_demands(film, frame, shaders):
@@ -31,7 +34,7 @@ def source_demands(film, frame, shaders):
             continue
         settings = nw13_film.parse_production(roots[0].params["production"][0])
         if any(feature in settings for feature in nw13_film.COMMON_SOURCE_KEYS):
-            cue, = authored_cues(SimpleNamespace(clips=[clip]))
+            cue, = authored_cues(SimpleNamespace(clips=[clip],glare=getattr(film,"glare",None)))
             selected[ordinal] = cue
     demands = []
     compositor = None
@@ -43,7 +46,8 @@ def source_demands(film, frame, shaders):
         for ordinal, cue in selected.items():
             first = starts[ordinal]
             end = starts[ordinal + 1] if ordinal + 1 < len(starts) else len(frame)
-            rows, slots, overlay = resolve_scene_block(ordinal, cue, frame[first:end], shaders,
+            body,_ = split_global_glare(ordinal,cue,frame[first:end],shaders,known_markers=known_material_markers())
+            rows, slots, overlay = resolve_scene_block(ordinal, cue, body, shaders,
                                                        known_markers=known_material_markers())
             require(not used.intersection(slots) and (compositor is None or compositor == overlay),
                     "caster cues share a scene role or disagree on the compositor")

@@ -174,8 +174,12 @@ def test_extracted_reader_accepts_legacy_and_recipe_packages(tmp_path, owner, mo
     script = """import importlib.util, pathlib, sys
 root = pathlib.Path.cwd()
 sys.path.insert(0, str(root / 'tools'))
-for name in ('nw03_compiler', 'nw06_raster', 'nw06_retained_mesh', 'nw06_retained_geometry_recipe'):
+for name in ('nw03_compiler', 'nw06_raster_shaders', 'nw06_multipart_images', 'nw06_retained_composition_v12'):
     assert importlib.util.find_spec(name) is None
+shared = ('nw06_raster', 'nw06_retained_mesh', 'nw06_retained_geometry_recipe')
+for name in shared:
+    assert pathlib.Path(importlib.util.find_spec(name).origin).resolve() == root/'tools'/(name+'.py')
+    assert name not in sys.modules
 import nwp_package, nwp_retained, nw06_retained_geometry_wire, nwp_retained_geometry_recipe
 for module in (nwp_package, nwp_retained, nw06_retained_geometry_wire, nwp_retained_geometry_recipe):
     assert pathlib.Path(module.__file__).resolve().is_relative_to(root)
@@ -190,6 +194,7 @@ for name, version, recipe_ids in (('literal.nwp', 2, []), ('recipe.nwp', 2, [150
     assert set(recipe_ids) <= bank.resources
 for name in ("wrong-family.nwp", "missing.nwp"):
     assert not nwp_package.validate_package_bytes((root / name).read_bytes())[0]
+assert all(name not in sys.modules for name in shared)
 """
     command = [sys.executable, "-I", "-B", "-S", "-c", script]
     result = subprocess.run(command, cwd=extracted, capture_output=True, text=True, timeout=30)

@@ -198,14 +198,17 @@ def test_both_readers_bind_the_storage_and_presentation_in_direct_and_relocated_
     script = '''import importlib.util, pathlib, sys
 root = pathlib.Path.cwd()
 sys.path.insert(0,str(root/'tools'))
-for name in ('nw03_compiler','nw06_retained_motion','nw06_retained_scalar_curve'):
+for name in ('nw03_compiler','nw06_retained_motion'):
     assert importlib.util.find_spec(name) is None
+assert pathlib.Path(importlib.util.find_spec('nw06_retained_scalar_curve').origin).resolve() == root/'tools/nw06_retained_scalar_curve.py'
+assert 'nw06_retained_scalar_curve' not in sys.modules
 import nwp_package,nwp_retained
 for path,count in ((root/'direct.nwp',1),(root/'linked.nwp',2)):
     raw=path.read_bytes()
     model=nwp_package.decode_package(raw,allow_dev=True)
     assert nwp_package.encode_package(model)==raw
     assert [row.version for row in nwp_retained.parse_ownership(model).banks]==[9]*count
+assert 'nw06_retained_scalar_curve' not in sys.modules
 '''
     for owner,modules in (('nw11',TOOL_FILES),('nw13',HELPERS)):
         extracted = tmp_path/owner

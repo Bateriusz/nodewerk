@@ -4,6 +4,7 @@ import math
 import struct
 
 from film_wire_numeric import fp32
+from film_camera_layered import Layer, LayeredOptics, segments
 
 
 KEY = "camera_optics"
@@ -24,12 +25,20 @@ class Optics:
     amplitude: tuple[float, float, float]
     frequency: tuple[float, float, float]
 
+    @property
+    def prepare_work(self):
+        return PREPARE_WORK
+
     def rectangle(self, width, height):
-        a,b = self.aspect
-        w,h = min(width, height*a//b), min(height, width*b//a)
-        if w < 1 or h < 1:
-            _fail("content aperture does not fit the selected output")
-        return (width-w)//2, (height-h)//2, w, h
+        return content_rectangle(self.aspect,width,height)
+
+
+def content_rectangle(aspect,width,height):
+    a,b = aspect
+    w,h = min(width,height*a//b),min(height,width*b//a)
+    if min(w,h)<1:
+        _fail("content aperture does not fit the selected output")
+    return (width-w)//2,(height-h)//2,w,h
 
 
 def _fail(reason):
@@ -48,15 +57,56 @@ def _triple(value, low, high):
     return tuple(_number(x,low,high) for x in value)
 
 
+def _layered(raw, aspect, offset, span, duration, shot, reach):
+    rows=raw["keys"]
+    if type(rows) is not list or not 2<=len(rows)<=8:
+        _fail("layered optics requires two to eight bounded Hermite keys")
+    keys=[]
+    for row in rows:
+        if type(row) is not list or len(row)!=3:
+            _fail("each Hermite key requires phase, chart eye and Euler turns")
+        key=(_number(row[0],0,1),*_triple(row[1],-128,128),*_triple(row[2],-4,4))
+        if keys and key[0]-keys[-1][0]<2**-12:
+            _fail("Hermite phases must be increasing with a finite minimum span")
+        keys.append(key)
+    if keys[0][0]!=0. or keys[-1][0]!=1.:
+        _fail("Hermite keys must span the complete normalized phase")
+    layers=raw["layers"]
+    if type(layers) is not list or len(layers)!=2:
+        _fail("layered optics requires one sine then one Perlin layer")
+    chosen=[]
+    for row,modes in zip(layers,((1,2),(33,34)),strict=True):
+        if (type(row) is not dict or set(row)!={"mode","amplitude","frequency"}
+                or type(row["mode"]) is not int or row["mode"] not in modes):
+            _fail("layered optics requires the closed ordered layer modes and fields")
+        chosen.append(Layer(row["mode"],_triple(row["amplitude"],-.25,.25),
+                            _triple(row["frequency"],0,160)))
+    optics=LayeredOptics(aspect,offset,span,duration,segments(tuple(keys)),tuple(chosen))
+    for segment in optics.segments:
+        for (lo,hi),bound in zip(segment.bounds(),(128.,128.,128.,4.,4.,4.),strict=True):
+            if max(abs(lo),abs(hi))>bound:
+                _fail("continuous Hermite eye or Euler bound exceeds the position/turn domain")
+    tangent=math.tan(math.radians(fp32(shot.fov_degrees))*.5)
+    corner=math.hypot(1.,tangent,tangent*shot.aspect)
+    if not fp32(shot.far)*corner*(1+2**-16)<fp32(reach):
+        _fail("layered source camera far corners exceed the finite primary reach")
+    return optics
+
+
+
 def admit(settings, scene, dispatch, feedback, emitter, graph_settings):
     if KEY not in settings:
         return None
     from film_point_shadow_casters import compile_options
 
     raw = settings[KEY]
-    if (type(raw) is not dict or set(raw) != {"version", "mode", "content_aspect", "phase", "amplitude", "frequency"}
-            or type(raw["version"]) is not int or raw["version"] != 1 or raw["mode"] != "reverse_sine_squared"):
-        _fail("expected version 1 reverse_sine_squared optics and its closed controls")
+    base={"version","mode","content_aspect","phase"}
+    variants={1:("reverse_sine_squared",base|{"amplitude","frequency"}),
+              2:("layered_source",base|{"keys","layers"})}
+    version=raw.get("version") if type(raw) is dict else None
+    if (type(version) is not int or version not in variants
+            or set(raw)!=variants[version][1] or raw["mode"]!=variants[version][0]):
+        _fail("expected a supported version and the corresponding closed optic controls")
     if (dispatch.profile != "production-v1" or feedback is not None or emitter is not None or
             settings.get("effects") or settings["rendering"]["reflection_bounces"] or
             any(key in settings for key in ("analytic_surfaces", "solid_surface", "projected_surface",
@@ -82,10 +132,14 @@ def admit(settings, scene, dispatch, feedback, emitter, graph_settings):
     if (shot.start_tick != 0 or shot.end_tick != duration or shot.position_track is not None or
             shot.target_track is not None or shot.transition != "cut" or shot.transition_ticks):
         _fail("base shot must be fixed, unblended and agree with the phase interval")
-    optics = Optics(tuple(aspect),offset,span,duration,_triple(raw["amplitude"],-.125,.125),
-                    _triple(raw["frequency"],0,160))
+    reach=settings["rendering"]["max_distance"]
+    _camera_domain(shot,reach,aspect[0]/aspect[1])
+    if version==2:
+        optics=_layered(raw,tuple(aspect),offset,span,duration,shot,reach)
+    else:
+        optics=Optics(tuple(aspect),offset,span,duration,_triple(raw["amplitude"],-.125,.125),
+                      _triple(raw["frequency"],0,160))
     optics.rectangle(*dispatch.extent)
-    _camera_domain(shot,settings["rendering"]["max_distance"],aspect[0]/aspect[1])
     return optics
 
 
@@ -118,9 +172,10 @@ def _camera_domain(shot, reach, content_aspect):
 
 
 def certify(scene, swept, reach):
-    eye = tuple(map(fp32,scene.shots[0].position))
+    controls=scene.film_camera_optics
+    eye=controls.eye_bounds if isinstance(controls,LayeredOptics) else tuple((fp32(v),fp32(v)) for v in scene.shots[0].position)
     for (low,high), name in zip(swept,scene.objects,strict=True):
-        distance = math.hypot(*(max(abs(a-x),abs(b-x)) for a,b,x in zip(low,high,eye,strict=True)))
+        distance=math.hypot(*(max(abs(a-y),abs(b-x)) for a,b,(x,y) in zip(low,high,eye,strict=True)))
         if not distance*(1+2**-16) < fp32(reach):
             _fail(f"{name}: candidate cannot fit the off-axis primary reach for the entire shot")
 
@@ -141,6 +196,8 @@ def euler(controls, tick):
 def camera_at(controls, camera, tick):
     if controls is None:
         return camera
+    if isinstance(controls,LayeredOptics):
+        return controls.camera(camera,tick)
     from nw13_scene import _cross, _dot, _normalize, _sub
 
     rx,ry,rz = euler(controls,tick)
@@ -168,11 +225,18 @@ def specialize(source, optics, entry, extent, shaders):
     from nwp_package import MAX_BLOB_BYTES
 
     if entry == "FilmPrepare":
-        helper = (shaders/"film_camera_optics.hlsl").read_text(encoding="utf-8")
         declarations = (MARKER + "\n" + PREPARE_MARKER + f"\n#define NW_OPTICS_PHASE float3({_literal(optics.offset)},"
-                        f"{_literal(optics.span)},{_literal(optics.duration)})\n"
-                        f"#define NW_OPTICS_AMPLITUDE {_literal(optics.amplitude)}\n"
-                        f"#define NW_OPTICS_FREQUENCY {_literal(optics.frequency)}\n")
+                        f"{_literal(optics.span)},{_literal(optics.duration)})\n")
+        if isinstance(optics,LayeredOptics):
+            from film_camera_layered import shader_data
+
+            helper = ((shaders/"film_quad_source_motion.hlsl").read_text(encoding="utf-8")+"\n"
+                      +(shaders/"film_camera_layered.hlsl").read_text(encoding="utf-8"))
+            declarations += shader_data(optics,_literal)
+        else:
+            helper = (shaders/"film_camera_optics.hlsl").read_text(encoding="utf-8")
+            declarations += (f"#define NW_OPTICS_AMPLITUDE {_literal(optics.amplitude)}\n"
+                             f"#define NW_OPTICS_FREQUENCY {_literal(optics.frequency)}\n")
         anchor = "[numthreads(GROUP_X,GROUP_Y,1)]\nvoid FilmPrepare"
         source = _specialize_once(source,anchor,declarations+helper+"\n"+anchor)
         source = _specialize_once(source,"Camera c=cameraAt(t);","Camera c=applyCameraOptics(cameraAt(t),t);")
