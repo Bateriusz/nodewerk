@@ -175,7 +175,7 @@ def _group_recipes(p, recipes, ranges):
 
 
 def _image_chain(cursor, init, shaders, version, bank, width, height, branches):
-    if version in (8, 9):
+    if version in (8, 9, 10):
         image, root = 100+3*bank, 60+bank
     elif version == 7:
         import nw06_retained_surface_layout as surface
@@ -201,7 +201,7 @@ def _image_chain(cursor, init, shaders, version, bank, width, height, branches):
     def stage(entry, count):
         nonlocal ordinal
         require(ordinal < 29, f"RDL{version} image stage capacity")
-        shader = 700+32*bank+ordinal if version in (8, 9) else 100+40*bank+ordinal
+        shader = 700+32*bank+ordinal if version in (8, 9, 10) else 100+40*bank+ordinal
         role = abi.ComputeRole(shader, root, entry, "init", (64,1,1),
                                ((count+63)//64,1,1), (image+1,image+2,image), "image", ordinal)
         cursor.dispatch(role)

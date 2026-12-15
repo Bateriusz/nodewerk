@@ -61,7 +61,7 @@ class CompositionScene:
 
     @property
     def aperture(self):
-        return Aperture(self.camera['storage'], (self.width, self.height), self.aspect) if self.version == 9 else None
+        return Aperture(self.camera['storage'], (self.width, self.height), self.aspect) if self.version in (9,10) else None
 
 
 def _program_json(text):
@@ -163,8 +163,9 @@ def read(document):
         reached.add(node.node_id)
         return node
 
-    render = upstream(present, "image", "nw.render.retained_passes", ("12.0.0", "13.0.0"), "image", "gpu")
-    source_aperture = render.version == "13.0.0"
+    render = upstream(present, "image", "nw.render.retained_passes", ("12.0.0", "13.0.0", "14.0.0"), "image", "gpu")
+    source_aperture = render.version in ("13.0.0","14.0.0")
+    shell_enabled = render.version == "14.0.0"
     ports = {}
     for prefix, maximum in (("geometry", 4), ("image", 4), ("model", 8)):
         selected = tuple(f"{prefix}_{i}" for i in range(maximum) if f"{prefix}_{i}" in render.inputs)
@@ -181,12 +182,26 @@ def read(document):
     duration = integer(values["duration_ticks"], 1, 0xfffffffe, "duration")
     geometries = []
     for port in ports["geometry"]:
-        node = upstream(render, port, "nw.mesh.assembly", ("3.0.0", "5.0.0"))
-        geometries.append(group.parse_assembly(retained.node_values(node)["recipe"], port,
-                                               deformed=node.version == "5.0.0"))
+        edge=render.inputs[port]
+        candidate=nodes.get(edge[0]) if len(edge)==2 else None
+        if shell_enabled and candidate is not None and candidate.operator_id == 'nw.mesh.subdivided_shell':
+            import nw06_retained_shell as shell
+            node=upstream(render,port,'nw.mesh.subdivided_shell',('1.0.0',))
+            geometries.append(shell.recipe(strict_json(retained.node_values(node)['recipe'],port)))
+        else:
+            node = upstream(render, port, "nw.mesh.assembly", ("3.0.0", "5.0.0"))
+            geometries.append(group.parse_assembly(retained.node_values(node)["recipe"], port,
+                                                   deformed=node.version == "5.0.0"))
     geometries = tuple(geometries)
-    images = tuple(image_recipe(strict_json(node_values(upstream(render, port, "nw.texture.channels15", ("2.0.0",)))["recipe"], port),
-                                "2.0.0") for port in ports["image"])
+    images=[]
+    for port in ports['image']:
+        node=upstream(render,port,'nw.texture.channels15',('2.0.0','3.0.0') if shell_enabled else ('2.0.0',))
+        raw=strict_json(node_values(node)['recipe'],port)
+        if node.version=='3.0.0':
+            import nw06_retained_dots as dots
+            images.append(dots.recipe(raw))
+        else:images.append(image_recipe(raw,'2.0.0'))
+    images=tuple(images)
     affine = {}
     for port in (*ports["model"], "scene_translation"):
         if port not in render.inputs:
@@ -201,6 +216,9 @@ def read(document):
     if reached != set(nodes):
         retained.fail("composition closure", "dead source or foreign dependency")
     models = tuple(affine[port] for port in ports["model"])
+    if shell_enabled and any(stage['scale']!=(1.,1.,1.) or stage['rotation_turns']!=(0.,0.,0.) or
+            stage['translation']!=(0.,0.,0.) or stage['terms'] for stage in models[0]['stages']):
+        retained.fail('shell model','model_0 must be a literal identity without animated terms')
     if any(track["clock"] != models[0]["clock"] for track in affine.values()):
         retained.fail("composition clocks", "all live model and common clocks must agree")
     stages = [stage for track in affine.values() for stage in track["stages"]]
@@ -215,18 +233,21 @@ def read(document):
     lights = surfaces.lights(strict_json(values["lights"], "lights"))
     shadow_mask = sum(1 << i for i, row in enumerate(lights["rows"]) if row["shadow"])
     plan = layout.plan(tuple(layout.Geometry(g["triangles"], g["material"], g["source_pass"],
-                       len(g["prototypes"]), len(g["placements"]), 2 if g.get("deformed") else 1) for g in geometries),
-                       tuple((image["width"], image["height"], len(image["branches"])) for image in images),
-                       materials, batches, len(models), len(lights["rows"]), shadow_mask)
+                       1 if g.get('shell') else len(g["prototypes"]), 1 if g.get('shell') else len(g["placements"]),
+                       3 if g.get('shell') else (2 if g.get("deformed") else 1)) for g in geometries),
+                       tuple((image["width"], image["height"],
+                              (2 if image.get('version')=='3.0.0' else 1) if shell_enabled else len(image['branches'])) for image in images),
+                       materials, batches, len(models), len(lights["rows"]), shadow_mask,version=10 if shell_enabled else 8)
     if source_aperture:
         camera = motion.scalar_camera(motion.scalar_json(values["camera"], "camera"))
         if scalar_curve.LANE_WORK * sum(scalar_work(models, camera, plan)) > scalar_curve.MAX_WORK:
             retained.fail('composition motion', 'additional scalar evaluation exceeds the admitted work budget')
     # Count/work gates precede expensive exact finite geometry evaluation.
-    radii = tuple(group.checked_radius(g) for g in geometries)
+    radii = tuple(None if g.get('shell') else group.checked_radius(g) for g in geometries)
     for batch in batches:
         for model in set(batch.models):
-            motion.check_radius(models[model], radii[batch.geometry])
+            if radii[batch.geometry] is not None:
+                motion.check_radius(models[model], radii[batch.geometry])
     if not source_aperture:
         camera = retained.camera(strict_json(values["camera"], "camera"))
         motion._camera_bound(camera)
@@ -249,7 +270,9 @@ def read(document):
             retained.fail("screen_layers", "one full-frame linear same-channel subtract v2 layer required")
     scene = CompositionScene(render.node_id, tuple(sorted(nodes)), width, height, duration, aspect, geometries, images,
                              models, common, materials, batches, camera, lights, grade, plan, layers,
-                             version=9 if source_aperture else 8)
+                             version=10 if shell_enabled else (9 if source_aperture else 8))
     if source_aperture:
         Aperture(camera['storage'], (width, height), aspect)
+    if shell_enabled:
+        shell.certify(next(g for g in geometries if g.get('shell')),camera,common,scene.viewport)
     return scene

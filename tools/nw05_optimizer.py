@@ -1401,9 +1401,10 @@ def _build_ir_nodes(
     aliases: dict[str, str] = {}
     for node_id in order:
         node = document.nodes[node_id]
+        source_directional = (node.operator_id, node.version) == ("nw.light.directional", "4.0.0")
         params = (
             {name: tuple(value) for name, value in node.params.items()}
-            if node.operator_id in {"nw.shader.film","nw.geom.section_loft"} | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS
+            if source_directional or node.operator_id in {"nw.shader.film","nw.geom.section_loft"} | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS
             else _normalised_params(node.params)
         )
         inputs: list[IRInput] = []
@@ -1450,6 +1451,7 @@ def _build_ir_nodes(
         )
         if (
             node.operator_id in PURE_OPERATORS
+            and not source_directional
             and node_id not in constants
             and node.frequency != "history"
             and node.history is None

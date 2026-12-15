@@ -1870,7 +1870,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type))) continue;
 #endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -2339,7 +2339,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type))) continue;
 #endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1" ||
                     parameter.type == "film_glare_v1") continue;
@@ -4791,7 +4791,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const bool grouped_raster = explicit_state && std::any_of(package_.root_signatures.begin(), package_.root_signatures.end(),
                 [&](const auto& record) {
                     return record.root_signature_id == instruction.operands[2].u32 &&
-                        record.convention == "graphics.nw06.raster_surface.v3";
+                        (record.convention == "graphics.nw06.raster_surface.v3" ||
+                         record.convention == package::kRasterSourceSurface);
                 });
             if (explicit_state) {
                 if (instruction.operands[3].type != package::OperandType::ResourceRef ||
@@ -4885,7 +4886,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 color_descriptor->pass_family == package::kRetainedSurfaceV7 &&
                 raster_state == static_cast<std::uint32_t>(package::RetainedState::Additive);
             const bool composition_retained = explicit_state && color_descriptor != nullptr &&
-                (color_descriptor->pass_family == package::kRetainedSurfaceV8 || color_descriptor->pass_family == package::kRetainedSurfaceV9) &&
+                (color_descriptor->pass_family == package::kRetainedSurfaceV8 || color_descriptor->pass_family == package::kRetainedSurfaceV9 || color_descriptor->pass_family == package::kRetainedSurfaceV10) &&
                 package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family);
             if (composition_retained) {
                 using State = package::RetainedState;
@@ -5073,7 +5074,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type))) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (parameter.type == "film_overlay_v1" || parameter.type == "film_glare_v1") continue;
@@ -5479,6 +5480,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const bool retained_table = package::IsRetainedInitFamily(upload_target.pass_family) && upload_target.usage == "srv";
             const bool geometry_recipe = package::IsRetainedGeometryRecipeResource(upload_target);
             const bool prototype_recipe = package::IsRetainedPrototypeRecipeResource(upload_target);
+            const auto shell_image_type=package::RetainedShellImagePayloadType(upload_target);
             const auto cage_type = package::RasterCagePayloadType(upload_target);
             if (raster_table || !cage_type.empty() || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -5489,13 +5491,16 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 const auto found = std::find_if(package_.parameters.begin(), package_.parameters.end(),
                     [&](const auto& p) {
                         if (p.name != name) return false;
+                        if(!shell_image_type.empty())return p.type==shell_image_type && p.parameter_id==resource_id &&
+                            p.phase=="initialization" && p.component_count==upload_bytes/4u;
                         if (prototype_recipe) return p.type == package::kRetainedPrototypeRecipeType && p.parameter_id == resource_id;
                         if (geometry_recipe) return package::IsRetainedGeometryRecipeType(p.type) &&
                             p.parameter_id == resource_id;
                         if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if (raster_table) return package::IsRasterPartsType(p.type);
-                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV9
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV10
+                            ? package::kRetainedDrawsTypeV10 : upload_target.pass_family == package::kRetainedInitV9
                             ? package::kRetainedDrawsTypeV9 : upload_target.pass_family == package::kRetainedInitV8
                             ? package::kRetainedDrawsTypeV8 : upload_target.pass_family == package::kRetainedInitV7
                             ? package::kRetainedDrawsTypeV7 : upload_target.pass_family == package::kRetainedInitV6
@@ -5657,7 +5662,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (package::IsRasterInitializationType(parameter.type) ||
                             package::IsRetainedDrawsType(parameter.type) ||
                             (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type))) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                         if (parameter.type == "film_overlay_v1" || parameter.type == "film_glare_v1") continue;
@@ -8650,9 +8655,9 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
                         [](const auto& p) { return p.type == package::kRasterCagePartsType ||
-                            p.type == package::kRasterGeneratedPartsType ||
+                            p.type == package::kRasterGeneratedPartsType || p.type == package::kRasterSourcePartsType ||
                             p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8 ||
-                            p.type == package::kRetainedDrawsTypeV9; })) {
+                            p.type == package::kRetainedDrawsTypeV9 || p.type == package::kRetainedDrawsTypeV10; })) {
             // Charge the actual aligned ring in every frame slot. A linked
             // peer or a history reset may be larger than either IA upload.
             upload_ring = MaximumInitialUploadBytes(package_);

@@ -68,6 +68,17 @@ def camera_vertex(scene, batch):
                   f"RetainedV{scene.version}CameraVS(RetainedVertex input,uint instance:SV_InstanceID)", "camera entry")
 
 
+def shell_camera_vertex(scene):
+    if scene.version!=10:
+        raise ValueError('RDL10 shell camera requires its explicit consumer')
+    source=surface._bounded_euler(motion.camera_vertex(scene))
+    source=_once(source,motion._recipe_hlsl(scene.model_transform,'Model'),'','identity shell model')
+    source=_once(source,'Model(u,input.position,input.normal,world,normal);',
+                 'world=input.position;normal=input.normal;','static shell position')
+    return _once(source,'RetainedCameraVS(RetainedVertex input)',
+                 'RetainedV10ShellCameraVS(RetainedVertex input)','shell camera entry')
+
+
 def shadow_vertex(scene, batch, light, face):
     source = _model_source(motion.shadow_vertex(scene, light, face), scene, batch)
     return _once(source, "RetainedShadowVS(RetainedVertex input)",

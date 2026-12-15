@@ -660,6 +660,177 @@ The full gallery and side camera screens found no first-hit vault surface
 on the bounded held-shot samples. The separate [editable inspection pose](README.md#inspect-the-terminal-vault)
 looks above those occluders. It keeps all gallery objects, materials and
 lights. The master keeps its camera rails, ship lenses, cuts, other child
-sources, and 2,976,000-tick score. Adjacent `17112` geometry, nonplanar
-lamp bodies, cylinder caps, original UV, bitmap and bump behavior,
-collision and historical GameCam remain independent work.
+sources, and 2,976,000-tick score. The adjacent timber increment below
+extends source root `17112`; the architectural increment below also receives
+its roof, masonry, fixtures and cylinder caps. Nonplanar lamp bodies,
+original UV, bitmap and bump behavior, collision and historical GameCam
+remain independent work.
+
+## Adjacent es06 timber
+
+The gallery now represents the complete timber family under source mesh
+root `17112` (`sc.es06`). The original editable project and CC BY 3.0
+attribution at the top of this map apply to this changed solid
+representation. The root follows `17112 ← 17106 ← Mesh_Bend 17102 ←
+placement 17096 ← 17092`, including both copies of the 17077 assembly.
+The chart from the evaluated source vertices to gallery coordinates is
+`(X,Y,Z) → (X+80,Y−25,Z)`.
+
+| Source primitive | Source owners | Editable stock cells |
+|---|---:|---:|
+| 16952 | 24 | 24 |
+| 15901 | 24 | 24 |
+| 15907 | 22 | 22 |
+| 16958 | 2 | 2 |
+| 15889 | 24 | 72 |
+| Total | 96 | 144 |
+
+The `es06_source_owner_XXX_cell_YY` names preserve the drawable ordinal
+within source root 17112 and the finite strip within that owner. The
+outer Bend has fixed interval [-1,95], its authored axis and mode-5
+quartic weight `16 t²(1−t)²`. It acts on the source vertex lattice before
+the finite faces are constructed. Each 15889 profile uses its four
+original X stations and three six-plane cells. The profile's whole
+surface is nonconvex; a single enclosing hull would change its shape.
+The 48 internal interfaces use a shared dyadic coordinate vocabulary.
+The other 72 bodies have one six-plane boundary each. Existing boxes,
+translates, axis rotations and intersections supply the finite stock
+composition selected through `convex_fields` version 1.
+
+The 22 source tread bodies replace all 23 `es06_tread_XX` staging
+instances and their 23 `es06_edge_XX` strips. Their two exclusive box
+recipes and library links retire with them. The other 284 gallery objects
+remained at this timber increment, including the terminal timber, shared
+masonry closure and all 34 terminal vault cells. That increment produced
+428 objects with the same six lights; the architectural adoption below
+brings the current gallery to 550 objects.
+
+Source material families `mat.wood.00` and `mat.wood.drrty01b0` use the
+existing authored analytic `timber` field. Source shadow policy has
+84 noncasting and 12 casting logical owners. After finite decomposition,
+124 cell IDs join the existing point-shadow exclusion and 20 remain
+eligible. Every cell still participates in primary rays. The original
+UV coordinates, bitmap layers and bump appearance are not represented
+by that material substitution.
+
+Source owner 97 occupies the former camera boundary at gallery tick
+416000. Both adjoining shots now use eye `(-13.9,1.9,0.51)` and target
+`(-20.32,3.2,0.67)` at that shared key, a paired Y shift of −1.15.
+The direction at the key is preserved. Other keys, lenses, the first
+and last gallery poses, the three master references, gallery-to-side
+cut at 2256000, peer child sources and score are unchanged. This is the
+authored cinematic camera, not a reconstruction of historical GameCam.
+
+The original root has 175 drawable owners. This timber increment covers its
+complete 96-owner timber family. The architectural increment below adds
+15 owners; the 64 lamp solids remain separate. The source-derived numeric model
+evaluates original finite vertices; it does not claim retail x87 or
+historical GPU bit identity. [Approved source design and implementation
+scope](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7719700153).
+
+The timber increment selected a 16,777,216-unit geometry work budget for
+the complete host arithmetic proof. Its measured candidate required
+9,430,438 directed units; the ordinary geometry DAG has 1,702 evaluation
+units. Aggregate proof storage uses the bounded host policy described in
+[selected convex fields](../../docs/convex-fields.md). Runtime pixel work,
+scene/blob sizes and package allocation retain their existing limits.
+[Approved host-proof budget adjustment](https://github.com/Bateriusz/nodewerk/pull/279#issuecomment-7720030931).
+
+## Adjacent es06 architecture
+
+The gallery adopts the complete 15-owner architectural family at drawable
+ordinals 160–174 under source root `17112`. The source carrier, pin and
+CC BY 3.0 attribution at the top of this map apply. The path and coordinate
+chart are the same as the adjacent timber: `17112 ← 17106 ← Mesh_Bend 17102
+← placement 17096 ← 17092`, including the two 17077 copies, followed by
+`(X,Y,Z) → (X+80,Y−25,Z)`. The fixed-interval quartic Bend acts on the original
+finite source vertices before the stock boundaries are constructed.
+[Approved source design and implementation scope](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7721494015).
+
+| Source family | Owner ordinals | Owners | Editable stock cells |
+|---|---|---:|---:|
+| 15852 roof plates | 161, 162, 165, 166 | 4 | 16 |
+| 15875 roof plates | 160, 164 | 2 | 12 |
+| 17014 posts | 163, 167 | 2 | 2 |
+| 9323 roof halfpipe | 168 | 1 | 64 |
+| 17037 masonry | 169, 170 | 2 | 8 |
+| 17027 circular fixtures | 171, 173 | 2 | 32 |
+| 17039 octagonal caps | 172, 174 | 2 | 2 |
+| Total | 160–174 | 15 | 136 |
+
+The `es06_source_owner_XXX_cell_YY` IDs retain the source drawable ordinal
+and finite cell. All original X stations remain. Masonry's coplanar Y
+subdivisions coalesce; the halfpipe retains the original 1×8×8 lattice.
+Each circular fixture retains 16 finite strips, including the coincident
+end interface. Each Cylinder source has 18 vertices, including both cap
+centers. Its ordered cap fans remain in constant-Z planes after the full
+source chain, so one ten-plane convex body represents each octagonal cap.
+Existing boxes, translates, axis rotations and intersections supply these
+finite boundaries through selected `convex_fields` version 1.
+
+The source receipt contains all 592 ordered faces of these 15 owners.
+Their original first-corner fans produce 1,152 source triangles in total,
+including eight on coincident fixture interfaces. These are distinct from
+the 824 stock cell facets: 480 exterior facets and 172 opposing interface
+pairs. Independent source-bound reception checked winding, area, finite
+face support and the source cap centers. The canonical interface pairs use
+the existing shared dyadic vocabulary. Source geometry equivalence is at
+the declared finite numeric boundary, not historical x87 or GPU bit parity.
+
+All relevant MatLink operations select all source faces at pass 0. UV-only
+masks do not delete position faces; the admitted Cube flags add no
+collision-only replacement, and Cylinder mode 0 retains both caps. Every
+new owner is a noncaster under its actual ShadowEnable ancestry. All 136
+IDs join the existing point-shadow exclusion. They retain ordinary primary
+and applicable secondary-ray participation; exclusion does not make an
+internal interface invisible to those rays.
+
+| Source material | Existing gallery material | Remaining appearance work |
+|---|---|---|
+| `mat.wood.00`, `mat.wood.00b` | `vault_wood` | Original UV, bitmap and bump composition |
+| `mat.bricks.big02` | `brick` | Original UV course and layered bitmap functions |
+| `mat.glow.opaque.01c` | `porcelain` | Original environment and depth-equal material pass |
+
+The source flags are `0x20f` for wood/masonry and `0x8117` for opaque glow;
+the `0x0400` alpha gate is absent. Material shadow-pass availability and
+per-face ShadowEnable are separate source controls. The material mapping
+preserves the source assignment but retains the existing authored analytic
+appearance. Source normal interpolation, vertex colors and late material
+passes are outside this geometry increment.
+
+The 14 retired instances are `outer_es06_shell`, `gallery_rib_00` through
+`gallery_rib_06`, `north_stair_wall_1`, `south_stair_wall_1`, and north/south
+`walk_banding_1` and `walk_banding_2`. Their exclusive shell and wall recipes
+and two library links retire. Shared rib and banding recipes remain for
+the other consumers. All 414 other objects, existing camera keys and lenses,
+six lights, scene bounds, 624,000-tick gallery duration, three master windows,
+gallery-to-side cut at 2,256,000, peer sources and score are unchanged.
+The resulting gallery has 550 objects and 314 selected finite roots.
+
+The graph declares 33,554,432 units through the existing authored geometry
+budget. The actual ordinary full-gallery proof uses 23,749,894 units and
+51,191,909 charged peak bytes, below the unchanged 67,108,864-byte host
+ceiling. Runtime work is 2,810,296 of the unchanged 4,194,304-unit limit;
+the packed scene is 124,224 bytes. Global defaults, scene/blob policy and
+player resource limits are unchanged. This authored work envelope is
+separate from the proof of finite geometry equivalence.
+
+The ordinary candidate receipt checks all 824 cell-face controls, 272 finite
+misses and 172 interfaces. The maximum measured controlled depth error is
+2.400e−6 and minimum controlled normal dot is 0.999999905. All ten current
+camera path segments remain outside the new cell union, with a packed
+near-sphere clearance of at least 5.721815. This domain result applies to
+the current authored camera; it does not qualify every edited camera or ray.
+A bounded 382-ray sample at four held ticks finds eight new-source first
+hits at tick 130000, covering the halfpipe, both roof-plate families and
+masonry. The other sampled ticks have no new-source first hit. This is
+limited visibility evidence, not full-frame, whole-film or physical
+appearance acceptance.
+
+Root `17112` now has 111 of 175 drawable owners represented by adopted
+source geometry. The remaining 64 lamp bodies have received ordered source
+faces, original quad diagonals and material/caster ancestry. A 576-cell
+stock alternative has finite source coverage but is not an admitted lamp
+graph or a minimum-cell claim. Its combined cost and internal-interface ray
+behavior still require reception. Original surface appearance, historical
+GameCam and full film fidelity remain separate work under the open parent.

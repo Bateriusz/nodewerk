@@ -12,6 +12,7 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `start004.nwgraph`, clips 02/08/11 | Source-selected subdivision and three room SRT stages, fixed camera, two ordered materials, point/directional lights and rational-clock projected X; finite v3 RGB branch added before the retained Spline 11 step layer | Ordinary editable source under the existing child name; actor/material, complete effects, original-driver and font fidelity remain open |
 | `start003.nwgraph`, clips 03/09 | Source-selected room, fixed 4:3 camera, editable key-3 actor cage, Label 43/Spline 6 motion, two source point lamps, Spline 8 projected X and Spline 7 late color | Editable grouped raster v6 through the ordinary compiler. Original-driver image fidelity remains open |
 | `start01.nwgraph`, clips 04/07/10 | Source-selected room, fixed 4:3 view, editable key-4 actor cage, Label 44/Spline 3 rotation, two directional lamps, Spline 5 projected X and Spline 4 late color | Editable grouped raster v8 with three independent cue origins. Original-driver image fidelity remains open |
+| `rotate_josie_fx.nwgraph`, beats 152–179.4375 | Key-7 Babe, seed-123 extruded pillow, shared rotating light bank, independent Euler eye/view and RGB filter | Editable ordered raster source with original half-open cut, source material and original-driver comparison boundaries below |
 | `start02.nwgraph`, clips 05/12 | Source-selected room, fixed 4:3 view, editable key-5 actor cage, Label 45/Spline 0 translation, two source point lamps, Spline 2 projected X, Spline 1 late color and the initial FXColor addition | Editable grouped raster v7 through the ordinary compiler. Original-driver image fidelity remains open |
 | `start.nwgraph`, clip 06 | Editable room and two independently translated copies of the shared 72-placement carrier bank, three ordered lights, look-at camera, RGB pre-add and the Spline 17 late layer | Grouped raster v9 uses the ordinary package and link path. Original-driver appearance remains open |
 | Other eight clips and eight children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
@@ -422,3 +423,35 @@ subtracts `(200,101,159)`, and adds the gained result to centered 4:3 content
 before the late multiply. The four callback curves and late-color conversion
 model original fixed-point operation order. Historical x87 rounding, Arial
 glyph shape, legacy rendering and original playback remain separate comparisons.
+
+
+## Rotate Josie source schedule
+
+The source scene interval is `[3,316,289, 3,914,912)` at 48 kHz. The renderer
+uses local `[0, 598,623)` with the original 147/160 sample clock, 20,045
+samples per beat and beat origin 152. Spline 32 owns the shared rotor, 33 the
+room rotation, 34 the eye, 35 the independent Euler radians, 36 the late
+multiply, and 37/38 the two private carrier translations. Read the original
+spline lanes at signed Q16 before adding each callback base. Positions and
+near/far use quarter-world units and one consistent X reflection; source
+linear scales remain dimensionless. [Original graph](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1990-L2084) · [Original callbacks](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4265-L4276)
+
+`actor_cage` carries the one-level key-7 controls. `pillow_cage` carries the
+44 pre-subdivision controls and 42 oriented quads from seed 123, selected
+face 5 and nine extrusion steps. Both retain editable UVs and reciprocal
+source half-edge ranks, with subdivision and finite normal generation in the
+ordinary cage evaluator. The 16 draw rows submit each actor and pillow's
+passes in their original three-pair order, then the two `daten` draws and the
+room. Both `daten` draws share their generated prototype, material and
+72-placement bank. The five frame draw owners retain nine private argument
+slices. The actor second pass preserves source normal magnitude. The pillow
+second pass explicitly normalizes. [Mesh and pass design](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7715024246)
+
+The 1024-square scene leaves material blending in the original order, then
+seeds a 256-square pool, runs three fixed tap rows and stores RGB8 tint before
+bilinear recombination and the late multiply. Two independent material
+recipes retain the source sine-noise transfer. `030` uses the existing
+editable glyph-outline approximation. The source-owned predictions concern
+geometry, controls, ordered source-color equations and stock consumers.
+Original raster-driver precision, full-frame native image comparison and
+physical playback remain open. [Final design and normal-state binding](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7715285790)

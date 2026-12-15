@@ -90,6 +90,20 @@ retire in time. Authored direct and linked image comparisons, native
 playback and physical performance remain open under the
 [R3 evidence disposition](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7699841646).
 
+## Rotate Josie, beats 152–179.4375
+
+Open `rotate_josie_fx.nwgraph` to edit the original one-level key-7 Babe cage,
+the two-level pillow cage, the two `daten` transforms, or the creased room.
+The actor and pillow retain their source triangle order. The two carriers
+share one editable 72-placement bank, box and material. Their translation
+curves remain independent. The viewport uses independent Euler and eye
+curves, and the shared rotor moves all six ordered directional light rows.
+The scene renders into the source 1024 × 1024 target and combines the
+256 × 256 tinted RGB branch before the late multiply. The linked cut and
+marker score keep their existing timing. The glyph-outline approximation,
+original driver precision and authored native frame comparison remain
+explicit boundaries. [Rotate Josie source mapping](SOURCE-MAP.md#rotate-josie-source-schedule)
+
 ## Opening cue: procedural Bunt raster, beats 0–8
 
 The first child, `bunt.nwgraph`, is byte-identical to the editable leaf in
@@ -383,9 +397,9 @@ physical timing or `#146` projection capability is implied.
 
 ## Known gaps
 
-- Apart from the first raster cue, the existing children contain bounded
-  environment geometry, camera/light roles and timing. The five following
-  opening environment children use the centered
+- The remaining environment-study children contain bounded environment
+  geometry, camera/light roles and timing. The five opening environment
+  children use the centered
   unit-extents rule from
   [GenThree Cube](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4320-L4329):
   tessellation counts are not dimensions. The cage correction changes no
@@ -401,11 +415,10 @@ physical timing or `#146` projection capability is implied.
   The existing neutral geometry and lights are reused; the tracks use linear
   interpolation between source knots (not a qualified legacy spline evaluator).
   The two Layer2D passes, Crashzoom, textures and character remain absent.
-- Held-up-vector windows approximate continuous camera roll; marker
-  geometry and finite point proxies are not the original geometry or
-  directional lighting. Projected material sampling, actor and pose,
-  the remaining Layer2D passes, original post effects and original music are not
-  delivered for the later scenes. The first raster cue now represents its
+- The remaining held-up-vector studies approximate continuous camera roll
+  and use bounded marker geometry and light proxies. Source actors,
+  projected materials and post effects are covered by the specific raster
+  cues documented above. The first raster cue represents its
   camera-normal GlowRect material and second camera-position/glyph pass;
   its fresh glyph contours, numerical compatibility and rendered appearance
   remain explicit comparison boundaries.

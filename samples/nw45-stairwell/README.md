@@ -51,6 +51,40 @@ not a reconstruction of the original music or use of source recordings.
 See [source coverage and material limits](SOURCE-MAP.md) for what is actually
 mapped and where native/reference evidence is still required.
 
+## Adjacent stair timber
+
+The first two gallery shots now travel through all 96 timber members of
+the source `sc.es06` assembly. The editable graph uses 144 finite stock
+solid cells: 72 single bodies and three cells for each of 24 tapered
+profiles. The source treads replace the earlier 23 staging treads and
+their 23 edge strips. The gallery contains 550 objects and six lights after
+the architectural adoption below.
+
+The shared camera boundary at local tick `416000` moves down with its
+target to pass beneath the source crosspiece. Other keys and the
+gallery-to-side cut remain in place. The source shadow flags distinguish
+the upper casting members from the noncasting assembly; the existing
+analytic timber surface is still an interpretation of the original
+material. See the [complete es06 timber mapping](SOURCE-MAP.md#adjacent-es06-timber)
+for the source lattice, finite cells and remaining appearance work.
+
+## Adjacent stair architecture
+
+The gallery also carries all 15 remaining architectural owners of `sc.es06`:
+roof plates and posts, the halfpipe, masonry, circular fixtures and their
+octagonal caps. Their 136 editable stock cells replace 14 staging objects.
+The original longitudinal stations and finite openings remain; the caps use
+the source's eight-sided boundary. The camera, six lights, three gallery
+windows, peer scenes and score are unchanged by this addition.
+
+Together with the timber, this represents 111 of the root's 175 source
+owners. The remaining 64 lamp bodies and the original bitmap, bump and
+material-pass appearance remain separate work. The new architectural bodies
+use the existing wood, brick and porcelain surface fields. All are source
+noncasters, while retaining their ordinary primary and applicable secondary
+ray participation. See the [architecture mapping](SOURCE-MAP.md#adjacent-es06-architecture)
+for the finite source geometry, material assignments and measured budgets.
+
 ## Inspect the terminal vault
 
 The gallery contains 34 editable stock solid cells for the terminal vault,

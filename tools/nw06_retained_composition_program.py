@@ -16,6 +16,9 @@ def lower(document, scene, extent=None):
     import nw06_retained_shaders as inherited
     import nw06_multipart_images as images
     import nw06_retained_geometry_wire as geometry
+    import nw06_retained_shell_wire as shell
+    import nw06_retained_shell_shaders as shell_shaders
+    import nw06_retained_dots as dots
     import nw06_static_group as group
     import nwp_package as nwp
     from nw06_export import _root_signature
@@ -33,9 +36,22 @@ def lower(document, scene, extent=None):
     prefix = f"RetainedV{plan.version}"
     rows, table = plan.draws, plan.encode()
     dimensions = tuple((image["width"], image["height"], len(image["branches"])) for image in scene.image)
-    chains = tuple(tuple(images.source15_stages(image)) for image in scene.image)
+    chains = tuple(tuple(dots.stages(image) if image.get('version')=='3.0.0' else images.source15_stages(image)) for image in scene.image)
     computes, rootspec = layout.computes(plan, chains, (w, h)), layout.roots(plan)
-    recipes = {layout.recipe_id(i): group.payload(g, i, abi.TABLE) for i, g in enumerate(scene.assembly)}
+    recipe_specs=[]
+    for i,g in enumerate(scene.assembly):
+        rid=layout.recipe_id(i)
+        if g.get('shell'):
+            data=shell.payload(g['levels'],g['material'],g['position_scale'],abi.TABLE,i)
+            recipe_specs.append((rid,shell.TYPE,shell.SLOT,shell.RESOURCE_NAME,data))
+        else:
+            data=group.payload(g,i,abi.TABLE)
+            recipe_specs.append((rid,geometry.DEFORMED_TYPE if g.get('deformed') else geometry.TYPE,
+                                 geometry.SLOT,geometry.RESOURCE_NAME,data))
+    for i,image in enumerate(scene.image):
+        if image.get('version')=='3.0.0':
+            recipe_specs.append((layout.dots_recipe_id(i),dots.TYPE,dots.SLOT,dots.RESOURCE_NAME,dots.payload(image,abi.TABLE,i)))
+    recipes={rid:data for rid,_,_,_,data in recipe_specs}
     vertices = 3*plan.header[14]
 
     def ins(op, *args):
@@ -63,8 +79,12 @@ def lower(document, scene, extent=None):
         texels = sum(x*y for _, x, y in abi.static_mip_layout(iw, ih))
         resources.extend((buffer(image, 4, 4*texels), buffer(image+1, 5, 8*iw*ih*branches),
                           buffer(image+2, 6, 8*iw*ih*branches)))
-    resources.extend(nwp.ResourceDescriptor(rid, geometry.RESOURCE_NAME, "buffer", abi.UINT, "srv", init_family,
-        geometry.SLOT, 0, size_bytes=len(data)) for rid, data in recipes.items())
+    resources.extend(nwp.ResourceDescriptor(rid,name,'buffer',abi.UINT,'srv',init_family,slot,0,size_bytes=len(data))
+                     for rid,_,slot,name,data in recipe_specs)
+    if plan.version==10:
+        _,aliases=layout.shell_shape(next(row for row in plan.geometries if row[2]==3))
+        resources.extend(nwp.ResourceDescriptor(rid,name,'buffer',abi.FLOAT4,'uav',init_family,slot,0,size_bytes=32*aliases)
+                         for rid,slot,name in ((shell.WORK_A,shell.WORK_A_SLOT,'shell_work_a'),(shell.WORK_B,shell.WORK_B_SLOT,'shell_work_b')))
     depths = layout.shadow_depths(scene.shadow_mask)
     storage = aperture.storage if aperture is not None else (w, h)
     resources.extend((target(abi.COLOR, 0, *storage), target(abi.DEPTH, 1, *storage)))
@@ -81,12 +101,11 @@ def lower(document, scene, extent=None):
                 ("nw06.timeline.stateless_scene", 1, "frame"))
     parameters = [nwp.ParameterRecord(i+1, name, "uint", phase, 1, struct.pack("<I", value))
                   for i, (name, value, phase) in enumerate(metadata)]
-    table_type = abi.V9_TABLE_TYPE if aperture is not None else layout.TABLE_TYPE
+    table_type = abi.V10_TABLE_TYPE if plan.version==10 else (abi.V9_TABLE_TYPE if aperture is not None else layout.TABLE_TYPE)
     parameters.append(nwp.ParameterRecord(abi.TABLE, f"nw.buffer.init.{abi.TABLE}", table_type,
                                           "initialization", len(table)//4, table))
-    parameters.extend(nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}",
-        geometry.DEFORMED_TYPE if scene.assembly[i].get("deformed") else geometry.TYPE,
-        "initialization", len(data)//4, data) for i, (rid, data) in enumerate(recipes.items()))
+    parameters.extend(nwp.ParameterRecord(rid,f'nw.buffer.init.{rid}',kind,'initialization',len(data)//4,data)
+                      for rid,kind,_,_,data in recipe_specs)
     nwp.check_geometry_recipe_parameter_budget(parameters)
     roots = tuple(_root_signature(root.id, root.family,
         tuple((name, access, slot, 0, i) for i, (name, access, slot, _) in enumerate(root.bindings)),
@@ -105,19 +124,23 @@ def lower(document, scene, extent=None):
             "arguments": lambda: shaders.arguments(rows[spec.index], plan.version),
             "attenuation": inherited.attenuation,
             "group": lambda: shaders.geometry_kernel(plan.geometries[spec.index][2] == 2, plan.version),
+            "shell_seed": lambda: shell_shaders.source(spec.role),
+            "shell_step": lambda: shell_shaders.source(spec.role,spec.level),
+            "shell_emit": lambda: shell_shaders.source(spec.role),
             "chain": lambda: chains[spec.index][spec.level].source,
             "output": lambda: shaders.output(scene),
         }[spec.role]()
         role(spec.id, spec.root, spec.entry, "cs_6_0", init_family if spec.phase == "init" else output_family,
              source, spec.group)
-    cameras = tuple(shaders.camera_vertex(scene, i) for i in range(len(scene.batches)))
+    cameras = tuple(shaders.shell_camera_vertex(scene) if scene.assembly[batch.geometry].get('shell')
+                    else shaders.camera_vertex(scene,i) for i,batch in enumerate(scene.batches))
     for row in rows:
         kind, batch = row[abi.ROLE], row[layout.BATCH]
         if kind == abi.SHADOW_ROLE:
             vs = shaders.shadow_vertex(scene, batch, row[abi.LIGHT_INDEX]-1, row[abi.FACE])
             ps, ve, pe = inherited.shadow_pixel(), prefix+"ShadowVS", "RetainedShadowPS"
         else:
-            vs, ve = cameras[batch], prefix+"CameraVS"
+            vs, ve = cameras[batch], prefix+("ShellCameraVS" if scene.assembly[scene.batches[batch].geometry].get('shell') else "CameraVS")
             if kind == abi.AMBIENT_ROLE:
                 ps, pe = shaders.base_pixel(batch, plan.version), prefix+"BasePS"
             elif kind == abi.LIGHT_ROLE:
@@ -195,5 +218,20 @@ def lower(document, scene, extent=None):
 
 def fingerprint_entries(parameters):
     """Composition source provenance. Runtime readers still prove owners."""
-    return sorted((dict(owner_table_id=p.parameter_id, table_sha256=hashlib.sha256(p.value).hexdigest())
-                   for p in parameters if p.type in layout.TABLE_TYPES), key=lambda row: row["owner_table_id"])
+    import nw06_retained_shell_wire as shell
+    import nw06_retained_dots as dots
+    entries=[]
+    for p in parameters:
+        if p.type not in layout.TABLE_TYPES:continue
+        entry=dict(owner_table_id=p.parameter_id,table_sha256=hashlib.sha256(p.value).hexdigest())
+        if p.type==abi.V10_TABLE_TYPE:
+            recipes=[]
+            for recipe in parameters:
+                if recipe.type not in (shell.TYPE,dots.TYPE):continue
+                h=(shell.decode_payload if recipe.type==shell.TYPE else dots.decode_payload)(recipe.value)
+                if h[2]==p.parameter_id:
+                    recipes.append(dict(resource_id=recipe.parameter_id,type=recipe.type,owner_table_id=h[2],ordinal=h[3],
+                                        recipe_sha256=hashlib.sha256(recipe.value).hexdigest()))
+            entry['recipes']=sorted(recipes,key=lambda row:row['resource_id'])
+        entries.append(entry)
+    return sorted(entries,key=lambda row:row['owner_table_id'])

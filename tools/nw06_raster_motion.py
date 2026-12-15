@@ -1,7 +1,7 @@
-"""Packed nonuniform position curves and a world-up look-at raster camera."""
+"""Packed nonuniform curves and independently owned raster camera tracks."""
 
 from dataclasses import dataclass
-from math import hypot
+from math import hypot, pi
 
 from nw06_raster_affine import phase_hlsl
 from nw06_raster_projection import Q, read_windows
@@ -111,6 +111,18 @@ class LookAt:
     windows: tuple
 
 
+@dataclass(frozen=True)
+class EulerView:
+    position: PositionCurve
+    angles: PositionCurve
+    clock: object
+    windows: tuple
+
+    @property
+    def eye_radius(self):
+        return _radius(self.position.bounds) / 4
+
+
 def _minimum_abs(low, high):
     return 0 if low <= 0 <= high else min(abs(low), abs(high))
 
@@ -122,6 +134,8 @@ def _radius(bounds, origin=(0, 0, 0)):
 
 def camera_radius(camera):
     track = camera.get("look_at")
+    if "source_euler" in camera:
+        return camera["source_euler"].eye_radius
     return _radius(track.position.bounds) if track is not None else hypot(*camera["position"])
 
 
@@ -160,6 +174,61 @@ def read_camera(raw, duration, label):
     return dict(look_at=LookAt(position, target, clock, windows),
                 projection_scale=vector(raw["projection_scale"], 2, .25, 8, label + ".projection_scale"),
                 near=near, far=far)
+
+
+def read_source_curve(keys, base, label):
+    from nw06_raster import fail, vector
+
+    vector(base, 3, -64, 64, label + ".base")
+    curve = read_curve(keys, label, base=base, fraction_bits=16)
+    if any(not (component * Q).is_integer() for _, point in curve.keys for component in point):
+        fail(label, "source curve keys must lie on the signed Q16 grid")
+    return curve
+
+
+def read_euler_camera(raw, duration, label):
+    from nw06_raster import fail, f32, object_exact, vector
+
+    object_exact(raw, ("clock", "windows", "position", "position_base", "euler_radians", "euler_base",
+                       "projection_scale", "near", "far"), label)
+    clock, windows = read_windows(raw["clock"], raw["windows"], duration, label)
+    if any(row.local_begin != beginning for row, beginning in
+           zip(windows, (0, *(row.local_end for row in windows[:-1])), strict=True)) or windows[-1].local_end != duration:
+        fail(label, "camera clock must cover the visible interval without gaps")
+    position = read_source_curve(raw["position"], raw["position_base"], label + ".position")
+    angles = read_source_curve(raw["euler_radians"], raw["euler_base"], label + ".euler_radians")
+    if any(max(abs(lo), abs(hi)) > 64 for lo, hi in position.bounds):
+        fail(label, "source eye curve exceeds the finite position domain")
+    if any(max(abs(lo), abs(hi)) > 16*pi for lo, hi in angles.bounds):
+        fail(label, "source Euler curve exceeds the finite angular domain")
+    near = f32(raw["near"], .03125, 1, label + ".near")
+    far = f32(raw["far"], 2, 1024, label + ".far")
+    if far < 2 * near:
+        fail(label, "far must be at least twice near")
+    return dict(source_euler=EulerView(position, angles, clock, windows),
+                projection_scale=vector(raw["projection_scale"], 2, .25, 8, label + ".projection_scale"),
+                near=near, far=far)
+
+
+EULER_MATRIX = """float3x3 EulerRasterMatrix(float3 a){
+    precise float3 s=sin(a), c=cos(a);
+    return float3x3(c.y*c.z,c.y*s.z,-s.y,
+        -c.x*s.z+s.x*s.y*c.z,c.x*c.z+s.x*s.y*s.z,s.x*c.y,
+        s.x*s.z+c.x*s.y*c.z,-s.x*c.z+c.x*s.y*s.z,c.x*c.y);
+}
+"""
+
+
+def euler_camera_hlsl(camera, duration):
+    track = camera["source_euler"]
+    functions = phase_hlsl(track.clock, track.windows, "ViewPhaseQ16")
+    functions += curve_hlsl(track.position, "ViewPosition") + curve_hlsl(track.angles, "ViewAngles")
+    basis = f"""uint viewPhase=ViewPhaseQ16(min(Tick,{duration - 1}u));
+    precise float3 eyePosition=ViewPosition(viewPhase)*float3(-.25,.25,.25);
+    precise float3x3 viewBasis=EulerRasterMatrix(ViewAngles(viewPhase));
+    precise float3x3 viewRotation=transpose(float3x3(viewBasis[0]*float3(-1,1,1),
+        viewBasis[1]*float3(-1,1,1),viewBasis[2]*float3(-1,1,1)));"""
+    return functions, basis
 
 
 def curve_hlsl(curve, name):
