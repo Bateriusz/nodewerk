@@ -223,7 +223,7 @@ class DeveloperCheckTests(unittest.TestCase):
         self.assertIs(begin.phase, CheckPhase.CHECK_PENDING)
         self.assertIs(begin.developer_status, DeveloperPreflight.NOT_CHECKED)
         self.assertIs(start(lane, ctx).finding.fault, Fault.CHECK_ALREADY_PENDING)
-        pending = proceed(lane, ctx, begin.ticket, explicit=True)
+        pending = lane.continue_exe(ctx, begin.ticket, explicit=True, sample=point(ctx, 19))
         self.assertIs(pending.finding.fault, Fault.CHECK_REQUIRED)
         checked = finish(lane, ctx, begin.ticket)
         self.assertIs(checked.phase, CheckPhase.CHECK_PASSED)
@@ -689,6 +689,104 @@ class DeveloperCheckTests(unittest.TestCase):
         received = finish(lane, other, old, outcome=CheckOutcome.TIMED_OUT, retired=False)
         self.assertIs(received.first_cause.fault, Fault.TIMED_OUT)
         self.assertFalse(received.retirement_unconfirmed)
+
+    def test_pending_clock_entry_points_share_high_water_and_deadline(self):
+        for entry in ("status", "continue"):
+            for tick, first_fault, callback_fault in (
+                (24, Fault.CHECK_REQUIRED, Fault.INVALID_OBSERVATION),
+                (30, Fault.TIMED_OUT, Fault.TIMED_OUT),
+                (True, Fault.INVALID_OBSERVATION, Fault.INVALID_OBSERVATION),
+            ):
+                with self.subTest(entry=entry, tick=tick):
+                    lane, ctx = DeveloperCheck(), check_context()
+                    ticket = start(lane, ctx).ticket
+                    sample = point(ctx, tick)
+                    decision = (lane.status(ctx, sample=sample) if entry == "status"
+                                else lane.continue_exe(ctx, ticket, explicit=True, sample=sample))
+                    if entry == "status" and tick == 24:
+                        self.assertIs(decision.phase, CheckPhase.CHECK_PENDING)
+                    else:
+                        self.assertIs(decision.finding.fault, first_fault)
+                    arrived = finish(lane, ctx, ticket)
+                    self.assertIs(arrived.phase, CheckPhase.SUPERSEDED)
+                    self.assertIs(arrived.revocation.fault, callback_fault)
+                    self.assertIsNone(arrived.receipt)
+                    self.assertIs(lane.continue_exe(ctx, ticket, explicit=True).finding.fault, Fault.CHECK_REQUIRED)
+                    if arrived.retirement_unconfirmed:
+                        self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+                        lane.confirm_retirement(ticket, confirmed=True)
+                    self.assertIs(start(lane, ctx).phase, CheckPhase.CHECK_PENDING)
+
+    def test_retirement_first_event_transition_table_preserves_diagnostic_without_reactivation(self):
+        for reopened in (False, True):
+            for ordering in (("diagnostic", "retired"), ("retired", "diagnostic"), ("retired", "replacement", "diagnostic")):
+                for source in ("foreign", "expire"):
+                    with self.subTest(reopened=reopened, ordering=ordering, source=source):
+                        lane, ctx = DeveloperCheck(), check_context()
+                        current = replace(ctx, graph_owner_identity="reopened") if reopened else ctx
+                        old = start(lane, ctx).ticket
+                        first = finish(lane, current, old, outcome=CheckOutcome.RETIREMENT_UNCONFIRMED)
+                        wanted_phase = CheckPhase.SUPERSEDED if reopened else CheckPhase.REFUSED
+                        self.assertIs(first.phase, wanted_phase)
+                        self.assertTrue(first.retirement_unconfirmed)
+                        self.assertIsNone(first.first_cause)
+                        self.assertIs(start(lane, current).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+
+                        replacement = None
+                        prior = first
+                        for event in ordering:
+                            if event == "retired":
+                                prior = lane.confirm_retirement(old, confirmed=True)
+                                self.assertFalse(prior.retirement_unconfirmed)
+                            elif event == "replacement":
+                                replacement = start(lane, current)
+                                self.assertIs(replacement.phase, CheckPhase.CHECK_PENDING)
+                            else:
+                                # Missing facts cannot fill the still-current
+                                # diagnostic slot; nor may their stale sample.
+                                empty = lane.complete_check(current, CheckObservation(
+                                    old, ctx, CheckOutcome.OBSERVED, False,
+                                ), sample=point(ctx, 11))
+                                if replacement is None:
+                                    self.assertEqual(empty, prior)
+                                if source == "expire":
+                                    result = lane.expire(old, retirement_confirmed=False)
+                                    expected = Finding(Fault.TIMED_OUT)
+                                else:
+                                    observations = replace(good_facts(), members=change_member(
+                                        Gate.CHECK, GraphKind.SCENE, Subject.LINKER, Evidence.FOREIGN,
+                                    ))
+                                    result = finish(lane, current, old, observations, retired=False)
+                                    expected = Finding(Fault.FOREIGN_FIRST_MATCH, subject=Subject.LINKER)
+                                if replacement is not None:
+                                    self.assertIs(result.finding.fault, Fault.STALE_OPERATION)
+                                    self.assertEqual(lane.status(current, sample=point(current)), replacement)
+                                else:
+                                    self.assertEqual(result.first_cause, expected)
+                                    self.assertIs(result.phase, wanted_phase)
+                                    self.assertEqual(result.revocation, prior.revocation)
+                                    self.assertEqual(result.retirement_unconfirmed, prior.retirement_unconfirmed)
+                                    self.assertIsNone(result.receipt)
+                                    prior = result
+                        if replacement is None:
+                            self.assertIs(lane.continue_exe(current, old, explicit=True).finding.fault,
+                                          Fault.CHECK_REQUIRED)
+                            replacement = start(lane, current)
+                        self.assertIs(finish(lane, current, replacement.ticket).phase, CheckPhase.CHECK_PASSED)
+
+    def test_package_bypasses_pending_continuation_window_and_retirement_only_callback(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        pending = start(lane, ctx)
+        package = replace(ctx, action=ExportAction.PACKAGE, window_identity="", graph_owner_identity="")
+        for result in (
+            lane.status(package, sample=point(ctx, 30)),
+            lane.complete_check(package, observed(pending.ticket, outcome=CheckOutcome.RETIREMENT_UNCONFIRMED),
+                                sample=point(ctx, 30)),
+            lane.continue_exe(package, pending.ticket, explicit=True, sample=point(ctx, 30)),
+        ):
+            self.assertIs(result.phase, CheckPhase.PACKAGE_BYPASS)
+        self.assertEqual(lane.status(ctx, sample=point(ctx)), pending)
+        self.assertIs(finish(lane, ctx, pending.ticket).phase, CheckPhase.CHECK_PASSED)
 
 
 if __name__ == "__main__":

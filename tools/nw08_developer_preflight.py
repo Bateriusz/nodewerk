@@ -416,12 +416,14 @@ def _receipt_inventory(
     return inventory if len(inventory) == len(wanted) else None
 
 
+_LIVE_PHASES = (CheckPhase.CHECK_PENDING, CheckPhase.CHECK_PASSED)
+
+
 class DeveloperCheck:
     """One local in-memory Check lane. Only an explicit caller enters/continues it."""
 
     def __init__(self) -> None:
         self._current = CheckDecision(CheckPhase.NOT_CHECKED)
-        self._quarantined_ticket: CheckTicket | None = None
         self._awaiting_diagnostic = False
         self._last_tick = 0
 
@@ -435,12 +437,12 @@ class DeveloperCheck:
         quarantined: bool = False, receipt: MemberReceipt | None = None,
         awaiting_diagnostic: bool = False,
     ) -> CheckDecision:
-        self._quarantined_ticket = ticket if quarantined else None
         self._awaiting_diagnostic = awaiting_diagnostic
         self._current = CheckDecision(phase, ticket, first, revoke, quarantined, receipt)
         return self._current
 
-    def _context_fault(self, ticket: CheckTicket, context: CheckContext) -> Finding | None:
+    @staticmethod
+    def _context_fault(ticket: CheckTicket, context: CheckContext) -> Finding | None:
         if not _valid_exe_context(context):
             return Finding(Fault.INVALID_OBSERVATION)
         return None if context == ticket.context else Finding(Fault.STALE_OPERATION)
@@ -452,6 +454,11 @@ class DeveloperCheck:
             return Finding(Fault.INVALID_OBSERVATION)
         self._last_tick = sample.tick
         return Finding(Fault.TIMED_OUT) if sample.tick >= ticket.window.deadline else None
+
+    def _freshness_fault(
+        self, ticket: CheckTicket, context: CheckContext, sample: WindowSample | None,
+    ) -> Finding | None:
+        return self._context_fault(ticket, context) or self._sample_fault(ticket, sample)
 
     def _revoke(self, ticket: CheckTicket, reason: Finding) -> CheckDecision:
         pending = self._current.phase is CheckPhase.CHECK_PENDING
@@ -467,7 +474,7 @@ class DeveloperCheck:
             if self._current.ticket.context == context:
                 return self._refuse(Fault.CHECK_ALREADY_PENDING)
             self._revoke(self._current.ticket, Finding(Fault.STALE_OPERATION))
-        if self._quarantined_ticket is not None:
+        if self._current.retirement_unconfirmed:
             return CheckDecision(CheckPhase.REFUSED, retirement_unconfirmed=True)
         self._last_tick = window.opened_at
         return self._finish(CheckPhase.CHECK_PENDING, CheckTicket(context, window))
@@ -480,15 +487,18 @@ class DeveloperCheck:
         current = self._current
         if current.ticket is None:
             return current
-        if context != current.ticket.context:
-            if current.phase in (CheckPhase.CHECK_PENDING, CheckPhase.CHECK_PASSED):
-                self._revoke(current.ticket, Finding(Fault.STALE_OPERATION))
-            return CheckDecision(CheckPhase.NOT_CHECKED)
-        if current.phase in (CheckPhase.CHECK_PENDING, CheckPhase.CHECK_PASSED):
-            fault = self._sample_fault(current.ticket, sample)
+        if current.phase in _LIVE_PHASES:
+            fault = self._freshness_fault(current.ticket, context, sample)
             if fault is not None:
-                return self._revoke(current.ticket, fault)
-        return current
+                revoked = self._revoke(current.ticket, fault)
+                return CheckDecision(CheckPhase.NOT_CHECKED) if fault.fault is Fault.STALE_OPERATION else revoked
+        return current if context == current.ticket.context else CheckDecision(CheckPhase.NOT_CHECKED)
+
+    def _record_diagnostic(self, first: Finding, *, phase: CheckPhase | None = None) -> CheckDecision:
+        """Attach a first cause without importing freshness or retirement into the old result."""
+        current = self._current
+        return self._finish(phase or current.phase, current.ticket, first=first,
+                            revoke=current.revocation, quarantined=current.retirement_unconfirmed)
 
     def complete_check(
         self, context: CheckContext, observation: CheckObservation, *, sample: WindowSample | None = None,
@@ -499,38 +509,34 @@ class DeveloperCheck:
             return self._refuse(Fault.INVALID_OBSERVATION)
         current = self._current
         ticket = current.ticket
-        first_diagnostic_only = current.phase is CheckPhase.SUPERSEDED and self._awaiting_diagnostic
         if (ticket is None or observation.ticket is not ticket
-                or (current.phase is not CheckPhase.CHECK_PENDING and not first_diagnostic_only)):
+                or (current.phase is not CheckPhase.CHECK_PENDING and not self._awaiting_diagnostic)):
             return self._refuse(Fault.STALE_OPERATION)
 
         observed_fault = self._context_fault(ticket, observation.observed_context)
         outcome = observation.outcome
         first = self._observation_cause(ticket, observation) if observed_fault is None else None
-        if first_diagnostic_only:
-            # The prior freshness/retirement decision stands. This exact old
-            # callback may contribute a diagnostic only, never a clock sample,
-            # receipt, READY signal, or change to the worker's retirement.
+        if self._awaiting_diagnostic:
+            # Only an exact, grounded failure can fill the old diagnostic slot.
+            # Missing/invalid facts, success and retirement-only notifications
+            # neither fill the slot nor change the old or active clock.
             if observed_fault is not None or type(outcome) is not CheckOutcome:
                 return self._refuse(Fault.INVALID_OBSERVATION)
-            if outcome is CheckOutcome.RETIREMENT_UNCONFIRMED:
+            if first is None or first.fault is Fault.INVALID_OBSERVATION:
                 return current
-            return self._finish(CheckPhase.SUPERSEDED, ticket, first=first,
-                                revoke=current.revocation, quarantined=current.retirement_unconfirmed)
+            return self._record_diagnostic(first)
 
-        retired = (observed_fault is None and type(outcome) is CheckOutcome
-                   and outcome is not CheckOutcome.RETIREMENT_UNCONFIRMED
-                   and observation.retirement_confirmed is True)
-        revoke = self._context_fault(ticket, context) or observed_fault
-        window_fault = self._sample_fault(ticket, sample)
-        revoke = revoke or window_fault
-        if (observed_fault is None and outcome is CheckOutcome.OBSERVED and first is None
-                and window_fault is None and _receipt_inventory(ticket, sample, observation.receipt) is None):
+        revoke = observed_fault or self._freshness_fault(ticket, context, sample)
+        if observed_fault is not None or outcome is CheckOutcome.RETIREMENT_UNCONFIRMED:
+            return self._finish(CheckPhase.SUPERSEDED if revoke else CheckPhase.REFUSED, ticket,
+                                revoke=revoke, quarantined=True, awaiting_diagnostic=True)
+        retired = type(outcome) is CheckOutcome and observation.retirement_confirmed is True
+        if (outcome is CheckOutcome.OBSERVED and first is None and revoke is None
+                and _receipt_inventory(ticket, sample, observation.receipt) is None):
             first = Finding(Fault.INVALID_OBSERVATION)
         if first is not None or revoke is not None or not retired:
             return self._finish(CheckPhase.SUPERSEDED if revoke else CheckPhase.REFUSED, ticket,
-                                first=first, revoke=revoke, quarantined=not retired,
-                                awaiting_diagnostic=observed_fault is not None)
+                                first=first, revoke=revoke, quarantined=not retired)
         return self._finish(CheckPhase.CHECK_PASSED, ticket, receipt=observation.receipt)
 
     @staticmethod
@@ -546,15 +552,15 @@ class DeveloperCheck:
 
     def _stop(self, ticket: CheckTicket, cause: Fault, retirement_confirmed: bool) -> CheckDecision:
         current = self._current
-        prior_revoke = current.phase is CheckPhase.SUPERSEDED and self._quarantined_ticket is ticket
         if (type(ticket) is not CheckTicket or ticket is not current.ticket
-                or current.first_cause is not None
-                or (current.phase not in (CheckPhase.CHECK_PENDING, CheckPhase.CHECK_PASSED) and not prior_revoke)):
+                or (current.phase not in _LIVE_PHASES and not self._awaiting_diagnostic)):
             return self._refuse(Fault.STALE_OPERATION)
+        first = Finding(cause)
+        if self._awaiting_diagnostic:
+            return self._record_diagnostic(first, phase=CheckPhase.CANCELLED if cause is Fault.CANCELLED else None)
         phase = CheckPhase.CANCELLED if cause is Fault.CANCELLED else CheckPhase.REFUSED
         uncertain = current.phase is CheckPhase.CHECK_PENDING and retirement_confirmed is not True
-        return self._finish(phase, ticket, first=Finding(cause), revoke=current.revocation,
-                            quarantined=prior_revoke or uncertain)
+        return self._finish(phase, ticket, first=first, quarantined=uncertain)
 
     def cancel(self, ticket: CheckTicket, *, retirement_confirmed: bool) -> CheckDecision:
         return self._stop(ticket, Fault.CANCELLED, retirement_confirmed)
@@ -565,9 +571,9 @@ class DeveloperCheck:
 
     def confirm_retirement(self, ticket: CheckTicket, *, confirmed: bool) -> CheckDecision:
         """Accept explicit retirement evidence for the exact quarantined Check."""
-        if type(ticket) is not CheckTicket or ticket is not self._quarantined_ticket:
-            return self._refuse(Fault.STALE_OPERATION)
         current = self._current
+        if type(ticket) is not CheckTicket or ticket is not current.ticket or not current.retirement_unconfirmed:
+            return self._refuse(Fault.STALE_OPERATION)
         if confirmed is not True:
             return current
         return self._finish(current.phase, ticket, first=current.first_cause, revoke=current.revocation,
@@ -583,14 +589,12 @@ class DeveloperCheck:
         current = self._current
         if type(ticket) is not CheckTicket or ticket is not current.ticket:
             return self._refuse(Fault.STALE_OPERATION)
-        fault = self._context_fault(ticket, context)
-        if fault is not None and current.phase in (CheckPhase.CHECK_PENDING, CheckPhase.CHECK_PASSED):
-            return self._revoke(ticket, fault)
+        if current.phase in _LIVE_PHASES:
+            fault = self._freshness_fault(ticket, context, sample)
+            if fault is not None:
+                return self._revoke(ticket, fault)
         if current.phase is not CheckPhase.CHECK_PASSED:
             return self._refuse(Fault.CHECK_REQUIRED)
-        fault = self._sample_fault(ticket, sample)
-        if fault is not None:
-            return self._revoke(ticket, fault)
         if explicit is not True:
             return self._refuse(Fault.EXPLICIT_CONTINUATION_REQUIRED)
         checked = current.receipt
