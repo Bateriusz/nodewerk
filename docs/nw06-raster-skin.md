@@ -42,13 +42,16 @@ from anchored directed rings. They check FIFO reciprocal ranks, cyclic
 fan membership, new face and anchor order, the canonical quad diagonals
 and every ordered normal contribution.
 
-The SKIN root binds the clock at b0, typed recipe at t25, raw scratch at
-u1 and the final raw vertex buffer at u2. The palette, controls, centres,
-edges with evens, and normals execute in that order. Scratch holds 24
+The SKIN root requires serialized Root Signature 1.0. It binds the clock
+at b0, typed recipe at t25, raw scratch at u1 and the final raw vertex
+buffer at u2. The palette, controls, centres, edges with evens, and
+normals execute in that order. Scratch holds 24
 words per bone followed by four words per control and refined vertex. The
 first four control W words preserve Tick, phase, signed callback bits and q.
 The last dispatch writes the complete 32-byte IA rows. Both material passes
 bind that same buffer. The two mutable resources have no upload owners.
+No parameter may use either mutable resource ID or its reserved
+`nw.buffer.init.<id>` name, including ordinary scalar metadata.
 State-4 barriers restore the UAVs each evaluation and order the scratch
 dependencies. Rebinding the indexed mesh selects the final IA states.
 

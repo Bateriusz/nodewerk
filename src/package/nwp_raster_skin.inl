@@ -353,9 +353,9 @@ bool RasterSkinRoot(const RootSignatureRecord& root) {
     std::vector<SerializedRootParameter> parameters;
     std::vector<SerializedDescriptorRange> ranges;
     std::vector<Diagnostic> diagnostics;
-    std::uint32_t flags = 0u;
-    if (!ParseRootSignatureBlob(root.blob,parameters,ranges,diagnostics,&flags) || !diagnostics.empty() ||
-        flags || parameters.size() != 4u || ranges.size() != 3u) return false;
+    std::uint32_t flags = 0u, version = 0u;
+    if (!ParseRootSignatureBlob(root.blob,parameters,ranges,diagnostics,&flags,&version) || !diagnostics.empty() ||
+        version != 1u || flags || parameters.size() != 4u || ranges.size() != 3u) return false;
     constexpr std::array<std::uint32_t,3u> slots{25u,1u,2u};
     std::array<bool,3u> seen{};
     for (std::size_t i = 0u; i < slots.size(); ++i) {

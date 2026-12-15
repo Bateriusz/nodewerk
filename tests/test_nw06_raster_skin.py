@@ -1,6 +1,7 @@
 """Neutral shared actor. The cube's stored ring starts and ranks are hand-traced."""
 
 from dataclasses import replace
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -9,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+TOOLS = Path(__file__).resolve().parents[1] / "tools"
+sys.path[:0] = [str(TOOLS), str(TOOLS / "ci")]
 from nw06_raster_projection import Clock, Window
 import nw06_raster_skin as skin
 import nwp_raster_skin as wire
@@ -192,6 +194,7 @@ def test_skin_frame_owned_direct_and_linked_models(tmp_path):
     import nwp_package as nwp
     import nwp_raster as parser
     import nwp_raster_hierarchy as hierarchy
+    from raster_shader_verify import role_contract
 
     for count, model in enumerate(structural_models(tmp_path), 1):
         assert not nwp.validate_package_model(model)
@@ -208,6 +211,40 @@ def test_skin_frame_owned_direct_and_linked_models(tmp_path):
         roles = [s for s in model.shaders if s.family == parser.SKIN]
         assert tuple(s.entry_point for s in roles) == wire.ENTRIES
         assert tuple(s.shader_id for s in roles) == table.header[39:44]
+        for s in roles:
+            group = (s.thread_group_x, s.thread_group_y, s.thread_group_z)
+            assert role_contract(s.entry_point, s.target, group, s.family) == s.entry_point.encode("ascii")
+        if count == 1:
+            data = nwp.encode_package(with_scalar(model))
+            assert nwp.encode_package(nwp.decode_package(data)) == data
+    for entry, target, group, family in (
+        ("SkinPaletteCS", "cs_6_0", (64,1,1), parser.SKIN),
+        ("SkinControlsCS", "cs_6_0", (1,1,1), parser.SKIN),
+        ("SkinCentresCS", "vs_6_0", (64,1,1), parser.SKIN),
+        ("SkinEdgesEvenCS", "cs_6_0", (64,1,1), parser.INIT),
+        ("SkinOtherCS", "cs_6_0", (64,1,1), parser.SKIN),
+    ):
+        with pytest.raises(ValueError, match="unsupported entry"):
+            role_contract(entry, target, group, family)
+
+
+def with_scalar(model, *, parameter_id=400, name="metadata"):
+    from nwp_package import ParameterRecord
+    scalar = ParameterRecord(parameter_id, name, "uint", "initialization", 1, bytes(4))
+    return replace(model, parameters=[*model.parameters, scalar])
+
+
+def _root_1_1(blob):
+    # Keep the same parameters, but use six-word 1.1 ranges. The flags word
+    # is zero where 1.0 expects the offset. The actual SRV offset is one.
+    assert blob[36:40] == b"RTS0" and struct.unpack_from("<I", blob, 44) == (1,)
+    payload = bytearray(struct.pack("<6I", 2, 4, 24, 0, 180, 0))
+    payload += struct.pack("<12I", 1,0,72, 0,0,84, 0,0,116, 0,0,148)
+    payload += struct.pack("<3I", 0,0,1)
+    for kind, slot, offset in ((0,25,1), (1,1,0), (1,2,0)):
+        payload += struct.pack("<8I", 1, len(payload)+8, kind, 1, slot, 0, 0, offset)
+    return (b"DXBC" + sha256(payload).digest()[:16] + struct.pack("<4I", 1, 44+len(payload), 1, 36)
+            + b"RTS0" + struct.pack("<I", len(payload)) + payload)
 
 
 def bad_models(model):
@@ -222,7 +259,8 @@ def bad_models(model):
                                           for p in model.parameters])
 
     table, = [p for p in model.parameters if p.type == wire.TABLE]
-    h = hierarchy.decode(table.value, skinned=True).header
+    decoded = hierarchy.decode(table.value, skinned=True)
+    h = decoded.header
     skin_data, = [p for p in model.parameters if p.type == wire.RECIPE]
     indices, = [p for p in model.parameters if p.type == wire.INDICES]
     cues = [i for i, row in enumerate(model.frame) if row.opcode == "frame.select_cue"]
@@ -268,6 +306,13 @@ def bad_models(model):
         yield f"missing_{at}", replace(model, frame=model.frame[:at] + model.frame[at+1:])
     wrong = op("frame.set_descriptor_table", ("u32",3), ("string","cbv_srv_uav"), ("resource_ref",60))
     yield "foreign_vertices", replace(model, frame=[*model.frame[:7], wrong, *model.frame[8:]])
+    for label, rid in (("scratch", h[38]), ("vertices", decoded.prototypes[h[36]][1])):
+        yield label+"_id_shadow", with_scalar(model, parameter_id=rid)
+        yield label+"_name_shadow", with_scalar(model, name=f"nw.buffer.init.{rid}")
+    root, = [r for r in model.root_signatures if r.root_signature_id == h[44]]
+    changed = replace(root, blob=_root_1_1(root.blob))
+    yield "skin_root_1_1", replace(model, root_signatures=[
+        changed if r == root else r for r in model.root_signatures])
 
 
 def test_skin_missing_ownership_is_rejected(tmp_path):

@@ -194,9 +194,12 @@ def _root(record, family, bindings, *, version=1):
     import nwp_package as nwp
     diagnostics = []
     flags = []
-    decoded = nwp._decode_root_signature_blob(record.blob, diagnostics, flags)
+    versions = []
+    decoded = nwp._decode_root_signature_blob(record.blob, diagnostics, flags, version_out=versions)
     require(decoded is not None and not diagnostics and decoded[0], "raster root has malformed serialized bindings")
     if family == SKIN:
+        # The fifth range word is the descriptor offset only in Root Signature 1.0.
+        require(versions == [1], "skin requires serialized Root Signature 1.0")
         params, ranges = decoded
         require(flags == [0] and len(params) == 4 and len(ranges) == 3
                 and {p[2] for p in params[1:]} == {0,1,2}, "skin serialized root extent or flags differ")
@@ -260,6 +263,13 @@ def parse_ownership(package, other=None):
     cage_tables = {p.parameter_id for p in package.parameters if p.type == grouped.CAGE_TYPE}
     generated_tables = {p.parameter_id for p in package.parameters if p.type == grouped.GENERATED_TYPE}
     source_tables = {p.parameter_id for p in package.parameters if p.type == source.TYPE}
+    # Skin scratch and vertices are frame outputs. Even a scalar PARM record
+    # must not occupy their ID or reserved initialization name.
+    mutable = {rid for rid in new_resources if resources[rid].pass_family == SKIN}
+    if mutable:
+        reserved = {f"nw.buffer.init.{rid}" for rid in mutable}
+        require(all(p.parameter_id not in mutable and p.name not in reserved for p in package.parameters),
+                "parameter shadows a mutable skin buffer")
     cage_payloads = cage.validate_ids(package.parameters, resources)
     skin_windows = {rid: skin.admission(table, cage_payloads, resources)
                     for rid, table in hierarchy_tables.items() if table.skinned}
