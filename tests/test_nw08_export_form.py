@@ -195,6 +195,7 @@ class _Widget:
         self.options = options
         self.children = []
         self.bindings = {}
+        self.destroy_failure = None
         self.live = True
         self.visible = kind != "window"
         if owner is not None:
@@ -225,40 +226,66 @@ class _Widget:
     def state(self, args):
         self.states = args
 
-    def bind(self, event, callback):
-        self.bindings[event] = callback
+    def bind(self, event, callback, add=None):
+        token = self.world.next_binding
+        self.world.next_binding += 1
+        if not add:
+            self.bindings[event] = []
+        self.bindings.setdefault(event, []).append((token, callback))
+        return token
 
     protocol = bind
 
+    def unbind(self, event, token):
+        self._native()
+        self.bindings[event] = [(tag, fn) for tag, fn in self.bindings[event] if tag != token]
+
     def call(self, kind, event_widget=None):
-        return self.bindings[kind](SimpleNamespace(widget=event_widget or self, width=350))
+        result = None
+        for _tag, callback in tuple(self.bindings.get(kind, ())):
+            result = callback(SimpleNamespace(widget=event_widget or self, width=350))
+            if result == "break":
+                break
+        return result
+
+    def _native(self):
+        if self.world.root_dead:
+            self.world.shutdown_queries += 1
+            raise _TclError("cannot invoke GUI command: application has been destroyed")
 
     def winfo_children(self):
         return [child for child in self.children if child.live]
 
     def winfo_exists(self):
+        self._native()
         return self.live
 
     def winfo_viewable(self):
+        self._native()
         return self.live and self.visible and (self.owner is None or self.owner.winfo_viewable())
 
     def focus_get(self):
+        self._native()
         return self.world.focus
 
     def focus_set(self):
+        self._native()
         if self.world.focus_failure is not None and self.owner is not self.world.parent:
             raise self.world.focus_failure
         self.world.focus = self
         self.world.focus_log.append(self)
 
     def grab_current(self):
+        self._native()
         return self.world.grab
 
     def grab_set(self):
+        self._native()
         self.world.grab = self
         self.world.grab_count += 1
 
     def grab_release(self):
+        self._native()
         self.world.release_count += 1
         self.world.grab = None
 
@@ -272,12 +299,18 @@ class _Widget:
             raise AssertionError("foreign timer")
         self.world.timer = None
 
-    def wait_window(self, dialog):
+    def wait_variable(self, variable):
+        dialog = self.world.find("window")
         self.world.events(self.world, dialog)
-        if dialog.live:
-            raise AssertionError("test script returned with a live modal")
+        self.world.live_when_wait_ended = dialog.live
+        if not variable.get():
+            raise AssertionError("test script returned without an independent completion signal")
 
     def destroy(self):
+        self._native()
+        if self.destroy_failure is not None:
+            self.world.failed_destroy_attempts += 1
+            raise self.destroy_failure
         for child in self.winfo_children():
             child.destroy()
         if self.world.focus is self:
@@ -285,6 +318,20 @@ class _Widget:
         if self.world.grab is self:
             self.world.grab = None  # Tk retires a grab on destruction.
         self.live = False
+        self.call("<Destroy>")
+        if self is self.world.parent:
+            self.world.root_dead = True
+
+    def withdraw(self):
+        self._native()
+        self.visible = False
+        self.world.withdraw_count += 1
+        focused = self.world.focus
+        while focused is not None:
+            if focused is self:
+                self.world.focus = None
+                break
+            focused = focused.owner
 
 
 class _Variable:
@@ -306,6 +353,10 @@ class _TkFixture:
         self.grab = self.timer = None
         self.deadlines = []
         self.grab_count = self.release_count = 0
+        self.root_dead = False
+        self.shutdown_queries = self.failed_destroy_attempts = self.withdraw_count = 0
+        self.live_when_wait_ended = None
+        self.next_binding = 1
         self.browse_calls = []
         self.browse_result = ""
         self.parent = _Widget(self, kind="parent")
@@ -314,7 +365,7 @@ class _TkFixture:
         tk = ModuleType("tkinter")
         self.tk = tk
         tk.TclError = _TclError
-        tk.StringVar = _Variable
+        tk.StringVar = tk.BooleanVar = _Variable
         tk.Toplevel = lambda parent: _Widget(self, parent, "window")
         tk.filedialog = SimpleNamespace(askopenfilename=self.browse)
         tk.ttk = SimpleNamespace(**{
@@ -496,6 +547,74 @@ class ExportSettingsModalTests(unittest.TestCase):
         snapshot = fixture.run(form)
         self.assertEqual(snapshot.executable.player_template, "selected-player.exe")
         self.assertIsNone(form.before.executable)
+        fixture.assert_retired(self)
+
+    def test_root_shutdown_before_map_exits_without_querying_retired_gui_commands(self):
+        def interact(fixture, dialog):
+            self.assertFalse(dialog.visible)
+            self.assertIsNotNone(fixture.timer)
+            fixture.parent.destroy()
+
+        fixture = _TkFixture(interact)
+        self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+        self.assertTrue(fixture.root_dead)
+        self.assertFalse(fixture.live_when_wait_ended)
+        self.assertEqual(fixture.shutdown_queries, 0)
+        self.assertEqual(fixture.grab_count, 0)
+        fixture.assert_retired(self)
+
+    def test_root_shutdown_after_map_retires_focus_grab_and_wait(self):
+        def interact(fixture, dialog):
+            fixture.map(dialog)
+            self.assertIs(fixture.grab, dialog)
+            self.assertIsNot(fixture.focus, fixture.original_focus)
+            fixture.parent.destroy()
+
+        fixture = _TkFixture(interact)
+        self.assertIsNone(fixture.run(settings(GraphKind.COMPOSITION)))
+        self.assertTrue(fixture.root_dead)
+        self.assertEqual(fixture.shutdown_queries, 0)
+        self.assertEqual(fixture.grab_count, 1)
+        self.assertEqual(fixture.release_count, 0)  # Destroy released the native grab.
+        self.assertIsNone(fixture.focus)
+        fixture.assert_retired(self)
+
+    def test_fault_exits_wait_before_destroy_even_when_owned_window_cannot_retire(self):
+        first = _TclError("picker failed first")
+        second = _TclError("destroy could not retire the window")
+
+        def interact(fixture, dialog):
+            fixture.map(dialog)
+            fixture.choose(ExportAction.EXE)
+            fixture.tk.filedialog.askopenfilename = lambda **_: (_ for _ in ()).throw(first)
+            dialog.destroy_failure = second
+            fixture.find("Button", text="Browse…").options["command"]()
+            self.assertTrue(dialog.live)
+            self.assertEqual(fixture.failed_destroy_attempts, 0)
+
+        fixture = _TkFixture(interact)
+        form = settings(GraphKind.SCENE, DeveloperPreflight.READY)
+        with self.assertRaises(_TclError) as raised:
+            fixture.run(form)
+        self.assertIs(raised.exception, first)
+        self.assertTrue(fixture.live_when_wait_ended)
+        self.assertEqual(fixture.failed_destroy_attempts, 1)
+        self.assertEqual(fixture.withdraw_count, 1)
+        self.assertFalse(fixture.find("window").visible)
+        self.assertIsNone(fixture.timer)
+        self.assertIsNone(fixture.grab)
+        self.assertIs(fixture.focus, fixture.original_focus)
+        self.assertIsNone(form.before.executable)
+
+    def test_removing_modal_owner_observer_does_not_remove_existing_bindings(self):
+        def interact(fixture, dialog):
+            fixture.map(dialog)
+            dialog.call("<Escape>")
+
+        fixture = _TkFixture(interact)
+        original = fixture.parent.bind("<Destroy>", lambda _: None)
+        self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+        self.assertEqual([token for token, _ in fixture.parent.bindings["<Destroy>"]], [original])
         fixture.assert_retired(self)
 
     def test_unrelated_browse_error_is_not_treated_as_cancel(self):

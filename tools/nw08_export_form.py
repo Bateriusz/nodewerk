@@ -176,8 +176,12 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
     original_focus = parent.focus_get()
     dialog = tk.Toplevel(parent)
     map_deadline = None
+    owner_binding = None
+    terminal = None
+    completed = False
+    dialog_destroyed = False
+    owner_destroyed = False
     active = False
-    closing = False
     result = None
     callback_error = None
     primary = None
@@ -188,46 +192,74 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
             timer, map_deadline = map_deadline, None
             parent.after_cancel(timer)
 
-    def close() -> str:
-        nonlocal closing
-        if not closing and dialog.winfo_exists():
-            closing = True
-            try:
-                dialog.destroy()
-            except tk.TclError:
-                closing = False
-                raise
+    def complete() -> str:
+        nonlocal completed
+        if not completed:
+            completed = True
+            terminal.set(True)
         return "break"
+
+    def note_dialog_destroyed(event) -> None:
+        nonlocal dialog_destroyed
+        if event.widget is dialog:
+            dialog_destroyed = True
+            complete()
+
+    def note_owner_destroyed(event) -> None:
+        nonlocal owner_destroyed
+        if event.widget is parent:
+            owner_destroyed = True
+            complete()
 
     def guarded(callback):
         def run(*args):
             nonlocal callback_error
+            if completed:
+                return "break"
             try:
                 return callback(*args)
             except Exception as exc:
-                # Tk normally reports callback errors and keeps waiting. Close
-                # this window, then re-raise the original error to its caller.
+                # End the nested wait before attempting GUI cleanup. Destroy
+                # can itself fail; it is not the completion signal.
                 if callback_error is None:
                     callback_error = exc
-                try:
-                    close()
-                except tk.TclError:
-                    exc.add_note("Could not close the settings window in its callback.")
-                return "break"
+                return complete()
 
         return run
 
     def release_owned_grab() -> None:
-        if dialog.winfo_exists() and parent.grab_current() is dialog:
+        if not owner_destroyed and not dialog_destroyed and parent.grab_current() is dialog:
             dialog.grab_release()
 
+    def retire_window() -> None:
+        if owner_destroyed or dialog_destroyed:
+            return
+        try:
+            dialog.destroy()
+        except tk.TclError as exc:
+            # Do not keep a visible modal after a failed destroy. The wait
+            # has already ended, and the original error remains reportable.
+            if not owner_destroyed and not dialog_destroyed:
+                try:
+                    dialog.withdraw()
+                except tk.TclError:
+                    exc.add_note("Could not hide the unretired settings window.")
+            raise
+
+    def unbind_owner() -> None:
+        if owner_binding is not None and not owner_destroyed:
+            parent.unbind("<Destroy>", owner_binding)
+
     def restore_focus() -> None:
-        if (original_focus is not None and parent.winfo_exists() and parent.winfo_viewable()
-                and original_focus.winfo_exists() and original_focus.winfo_viewable()
+        if (not owner_destroyed and original_focus is not None and parent.winfo_exists()
+                and parent.winfo_viewable() and original_focus.winfo_exists() and original_focus.winfo_viewable()
                 and parent.focus_get() is None):
             original_focus.focus_set()
 
     try:
+        terminal = tk.BooleanVar(dialog, value=False)
+        owner_binding = parent.bind("<Destroy>", note_owner_destroyed, add="+")
+        dialog.bind("<Destroy>", note_dialog_destroyed)
         dialog.title("Plan Studio export settings")
         dialog.transient(parent)
         dialog.resizable(True, True)
@@ -263,7 +295,7 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
         def browse(variable: tk.StringVar, field: SettingsField) -> None:
             picked = filedialog.askopenfilename(parent=dialog, title=field.caption,
                                                 filetypes=(field.browse, ("All files", "*")))
-            if picked and dialog.winfo_exists():
+            if picked and not completed:
                 variable.set(picked)
 
         def redraw(_event=None) -> None:
@@ -302,10 +334,10 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
             except ValueError as exc:
                 problem.configure(text=str(exc))
                 return "break"
-            return close()
+            return complete()
 
         def cancel(_event=None) -> str:
-            return close()
+            return complete()
 
         def resize(event) -> None:
             wrap = max(120, event.width - 12)
@@ -314,13 +346,13 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
 
         def activate(event=None) -> None:
             nonlocal active
-            if (event is not None and event.widget is not dialog) or active or not dialog.winfo_exists():
+            if (event is not None and event.widget is not dialog) or active or completed:
                 return
             if not parent.winfo_exists() or not parent.winfo_viewable():
-                close()
+                complete()
             elif dialog.winfo_viewable():
                 if parent.grab_current() is not None:
-                    close()
+                    complete()
                     return
                 dialog.grab_set()
                 active = True
@@ -329,14 +361,14 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
 
         def on_unmap(event) -> None:
             if event.widget is dialog and active:
-                close()
+                complete()
 
         def on_startup_timeout() -> None:
             nonlocal map_deadline
             map_deadline = None
             activate()
             if not active:
-                close()
+                complete()
 
         ttk.Button(buttons, text="Cancel", command=guarded(cancel)).pack(side="left", padx=(0, 6))
         apply_button = ttk.Button(buttons, text="Apply settings", command=guarded(apply))
@@ -352,19 +384,22 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
         redraw()
         map_deadline = parent.after(_MODAL_MAP_TIMEOUT_MS, guarded(on_startup_timeout))
         activate()
-        # The startup timer retires windows that never map. The ordinary wait
-        # after activation is for the user's Apply/Cancel, not a visibility wait.
-        if dialog.winfo_exists():
-            parent.wait_window(dialog)
+        # The timer bounds startup. After activation, any terminal event or
+        # callback fault completes this Tcl variable wait; window retirement is
+        # independent, and root shutdown cannot force later Tk introspection.
+        if not completed:
+            parent.wait_variable(terminal)
         if callback_error is not None:
             raise callback_error
+        if not completed:
+            raise RuntimeError("The settings wait ended without a terminal event.")
         return result
     except BaseException as exc:
         primary = exc
         raise
     finally:
         errors = []
-        for retire in (stop_startup_timer, release_owned_grab, close, restore_focus):
+        for retire in (stop_startup_timer, release_owned_grab, retire_window, unbind_owner, restore_focus):
             try:
                 retire()
             except tk.TclError as exc:
