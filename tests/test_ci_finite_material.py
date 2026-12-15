@@ -3,6 +3,7 @@ from copy import deepcopy
 from pathlib import Path, PureWindowsPath
 import json
 import os
+import stat
 import struct
 import sys
 from types import SimpleNamespace
@@ -140,7 +141,7 @@ def test_owner_clock_and_retirement():
         native.verify_owner(bad)
 
 
-def test_artifact_quota_and_paths(tmp_path):
+def test_artifact_quota_and_paths(tmp_path, monkeypatch):
     stage, out = tmp_path / "source", tmp_path / "destination"
     stage.mkdir()
     out.mkdir()
@@ -164,8 +165,41 @@ def test_artifact_quota_and_paths(tmp_path):
     proof.copy_retired(stage, out)
     assert proof.quota(out) == (1, 2)
 
+    # Exercise the reparse-point branch on every OS. A late refusal after
+    # enumerating the flagged directory must fail this test.
+    blocked = {out, stage / "A", stage / "frame-A"}
+    for folder in blocked - {out}:
+        folder.mkdir()
+    original_info, original_walk = Path.lstat, Path.iterdir
 
-def test_capture_identity_and_statistics(tmp_path):
+    def flagged(path):
+        item = original_info(path)
+        if path in blocked:
+            return SimpleNamespace(st_mode=item.st_mode, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        return item
+
+    def observe(path):
+        assert path not in blocked, "descended before reparse-point validation"
+        return original_walk(path)
+
+    monkeypatch.setattr(Path, "lstat", flagged)
+    monkeypatch.setattr(Path, "iterdir", observe)
+    clean = tmp_path / "retired"
+    clean.mkdir()
+    with pytest.raises(ValueError, match="linked path"):
+        proof.copy_retired(clean, out, if_empty=True)
+    with pytest.raises(ValueError, match="linked path"):
+        proof.arm_files(stage, "A")
+    blocked.remove(stage / "A")
+    with pytest.raises(ValueError, match="linked path"):
+        proof.session(stage, "A", {}, {}, "reader.exe", "scratch")
+    monkeypatch.setattr(native.native, "capture_session", lambda *a, **k: {"events": []})
+    with pytest.raises(ValueError, match="linked path"):
+        native.cold_session(stage, "A", "reader.exe", {}, 100)
+    assert not (stage / "frame-A/events.json").exists()
+
+
+def test_capture_identity_and_statistics(tmp_path, monkeypatch):
     adapter = dict(adapter_vendor_id=0x1414, adapter_device_id=0x8c, adapter_subsystem_id=0,
         adapter_luid_low=1, adapter_luid_high=0, adapter_is_software=True,
         driver_version="1.2.3.4", windows_build_number=26000)
@@ -183,6 +217,24 @@ def test_capture_identity_and_statistics(tmp_path):
         with pytest.raises(ValueError):
             proof.statistics({**stats, field: value}, adapter, "pkg")
     (tmp_path / "A").mkdir()
+    (tmp_path / "frame-A").mkdir()
     (tmp_path / "A/scene.nwp").write_bytes(b"fixture")
     with pytest.raises(ValueError, match="budget"):
         proof.session(tmp_path, "A", {"command": []}, adapter, "reader.exe", str(PureWindowsPath("D:/scratch")))
+
+    failure = RuntimeError("original reader failure")
+
+    def fail_reader(*args, **kwargs):
+        raise failure
+
+    def fail_write(*args):
+        raise OSError("secondary storage failure")
+
+    monkeypatch.setattr(native.native, "capture_session", fail_reader)
+    monkeypatch.setattr(native.native, "save", fail_write)
+    with pytest.raises(RuntimeError, match="original reader failure") as exc:
+        native.cold_session(tmp_path, "A", "reader.exe", {}, 100)
+    assert exc.value is failure and "secondary storage failure" in failure.__notes__[0]
+    monkeypatch.setattr(native.native, "capture_session", lambda *a, **k: {"events": []})
+    with pytest.raises(OSError, match="secondary storage failure"):
+        native.cold_session(tmp_path, "A", "reader.exe", {}, 100)

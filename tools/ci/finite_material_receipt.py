@@ -97,10 +97,13 @@ def quota(root, *, retained=True):
     return files, size
 
 
-def copy_retired(stage, out):
+def copy_retired(stage, out, *, if_empty=False):
     quota(stage)
     quota(out)
-    need(not list(out.iterdir()), "destination must be empty")
+    if any(out.iterdir()):
+        if if_empty:
+            return
+        raise ValueError("finite material: destination must be empty")
     shutil.copytree(stage, out, dirs_exist_ok=True)
     quota(out)
 
@@ -138,6 +141,7 @@ def package(raw):
 
 def arm_files(out, arm, roles=None, record=None):
     folder = out / arm
+    quota(folder)
     need({p.name for p in folder.iterdir()} == {"source.nwgraph", "scene.nwp", "build.json", "roles.json",
          *(entry + ".hlsl" for entry in source.ENTRIES)}, "arm file inventory")
     raw = bounded(folder / "scene.nwp", 4 * MIB)
@@ -190,6 +194,7 @@ def statistics(stats, adapter, package_sha):
 def session(out, arm, record, adapter, reader, scratch):
     """Reconstruct the complete launch and re-read the actual Studio artifacts."""
     folder = out / ("frame-" + arm)
+    quota(folder)
     path = PureWindowsPath(scratch) / "evidence"
     saved = path / folder.name
     package_sha = digest(bounded(out / arm / "scene.nwp", 4 * MIB))

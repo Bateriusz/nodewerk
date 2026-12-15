@@ -72,7 +72,32 @@ def export(stage, arm, tools, work):
     work.call("check package, report and source", proof.arm_files, stage, arm, roles, record)
 
 
+def cold_session(stage, arm, reader, data, limit):
+    folder = stage / ("frame-" + arm)
+    try:
+        session = native.capture_session(Path(reader), stage / arm / "scene.nwp", (0,), folder, data,
+            limit, validation=True, warp_only=True, frame_budget=2, extent=pixels.EXTENT,
+            record_stdout=True, memory_budget_bytes=proof.MEMORY)
+    except BaseException as first:
+        try:
+            quota(stage)
+            native.save(stage / "capture.json", data)
+        except BaseException as secondary:
+            first.add_note("partial capture receipt: " + repr(secondary))
+        raise
+    # The reader created these paths. Validate again after it exits and
+    # before the first receipt write, transcript move or directory scan.
+    quota(stage)
+    native.save(stage / "capture.json", data)
+    quota(folder)
+    native.save(folder / "events.json", session["events"])
+    (folder / "stdout.jsonl").rename(stage / (arm + ".jsonl"))
+    quota(stage)
+    return session
+
+
 def capture(stage, scratch, identity, bound, work):
+    quota(stage)
     active = bound["tools"]
     focused.guard.verify_tools(active, work)
     inputs = stage / "reader-inputs"
@@ -82,6 +107,7 @@ def capture(stage, scratch, identity, bound, work):
         shutil.copyfile(path, inputs / path.name)
     for name in focused.RUNTIME_HEADERS:
         shutil.copyfile(scratch / "runtime/shaders/generated" / name, inputs / name)
+    quota(inputs)
     verify_reader_inputs(inputs, bound)
     arms = {a: proof.arm_files(stage, a) for a in ARMS}
     source.census({a: arms[a][2] for a in ARMS})
@@ -94,17 +120,8 @@ def capture(stage, scratch, identity, bound, work):
         work.remaining("start cold " + arm)
         started = time.monotonic()
         limit = min(started + 50, work.expires)
-        folder = stage / ("frame-" + arm)
         print("START cold finite readback " + arm, flush=True)
-        try:
-            session = native.capture_session(Path(reader), stage / arm / "scene.nwp", (0,), folder, data,
-                limit, validation=True, warp_only=True, frame_budget=2, extent=pixels.EXTENT,
-                record_stdout=True, memory_budget_bytes=proof.MEMORY)
-        finally:
-            native.save(stage / "capture.json", data)
-        native.save(folder / "events.json", session["events"])
-        (folder / "stdout.jsonl").rename(stage / (arm + ".jsonl"))
-        quota(stage)
+        session = cold_session(stage, arm, reader, data, limit)
         points[arm] = proof.session(stage, arm, session, data["adapter"], reader, str(scratch))
         data["seconds"][arm] = time.monotonic() - started
         need(time.monotonic() < limit, "cold readback deadline")
@@ -148,6 +165,7 @@ def windows(name, scratch, cutoff):
             export(stage, name, active, work)
         else:
             need(name == "capture", "unknown producer phase")
+            quota(reader)
             bound, tools = focused.verify_setup(reader, identity, extra_inputs=INPUTS)
             need(prepared["tools"] == tools and all(bound["tools"][k] == v for k, v in active.items()),
                  "runtime predecessor changed")
@@ -258,9 +276,9 @@ def produce():
         safe = all(row["safe_to_release"] for row in records.values())
         receipt.update(status="stopped", first=str(first), phase=phase, quarantine=not safe)
         try:
-            if safe and time.monotonic() < owner.work_end and not list(out.iterdir()):
+            if safe and time.monotonic() < owner.work_end:
                 quota(scratch, retained=False)
-                proof.copy_retired(stage, out)
+                proof.copy_retired(stage, out, if_empty=True)
         except Exception as copy_error:
             receipt["copy_error"] = str(copy_error)
         try:
@@ -317,6 +335,7 @@ def verify_owner(report):
 
 
 def setup(out, identity, report):
+    quota(out)
     need({p.name for p in out.iterdir()} == {
         "reader", "reader-inputs", "capture.json", "runtime.json", "receipt.json", "controls.json",
         payload.FILE, *ARMS, "frame-A", "frame-B", "A.jsonl", "B.jsonl", *(p + ".log" for p in PHASES)},
@@ -430,6 +449,7 @@ def receive_worker(args):
     with authenticated_helper(args, args.scratch):
         programs = work.call("rebind and verify all slots", verify_programs, out, args.scratch, args.archive,
                              args.cutoff, bound, report)
+    quota(out)
     work.call("confirm unchanged sealed evidence", focused.receive, out, args.receipt, ROLE, SELECTOR, args.expected)
     native.save(args.scratch / "result.json", dict(identity=identity, status="passed",
                 helper_receipt=args.receipt_sha256, observation=observed, programs=programs))
