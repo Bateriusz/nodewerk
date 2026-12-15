@@ -1022,3 +1022,52 @@ rebuilds retain their original encoder and reader.
 The private 160×90 observer retains its exact empty 28-byte CFA1 header,
 single untitled SDF cue, zero local start and no coda. It cannot contain mask
 aliases or owned retained/raster banks and is not a shipping render profile.
+
+### Retained spatial post ownership (RDLB and RSP1)
+
+Retained source 15 selects draw-table version 11 (`retained_draws_v11`,
+`RDLB`) with the inherited version-10 draw, geometry, image and aperture ABI.
+Draw-table header word 30 references the required `retained_spatial_post_v1`
+initialization parameter and its immutable typed R32_UINT buffer at t9. Header
+word 31 is zero. Earlier table markers keep their exact reserved-word rules.
+Table ownership and relocated resource IDs are checked independently of local
+canonical IDs. The post buffer uses retained init slot 9 in space 0.
+
+The little-endian `RSP1` header contains sixteen u32 words in order. These
+carry magic, version 1, total bytes, self resource, owner table, physical
+width/height, active width/height, source radius/amplification words, stage
+limit, derived stage count, and three packed RGB24 controls with a zero high
+byte. The controls are Color tint, Color MUL4 gain, and Merge MUL4 gain. For
+each stage, a four-word record carries the derived radius, weight, minimal
+common dyadic exponent and first axis word offset from the buffer start.
+Consecutive top, left, right and bottom streams each contain one row per axis
+pixel. Each row has independently clamped lower/upper tap indices and little-
+endian low/high words of its exact fractional remainder. There is no padding.
+Both readers recompute the rows from the bound original words and extents.
+They reject even in-range differences. Relocation changes only the table's
+post reference and the bank's self/owner resource words.
+
+The source domain admits positive zero or bounded normal binary32 words.
+The radius is at most 100, amplification at most 4, and the declared stage
+limit is 1–16. At most eight stages are reached. Source power-of-two scalings
+and independent nearest-even UV endpoints must yield normal words or exact
+zero. For endpoint words `a` and `b`, the modern interpolation at pixel `i`
+is exactly `E*a+(2*i+1)*(b−a)/2−1/2` for axis extent `E`. The closed precision
+limit is `k≤46` for the shared stage denominator `2^k`. Radius zero still
+executes an ordered stage. The first pair's normalized code is quantized
+before the second pair's code is added and saturated. Color applies tint and
+four-times gain before one RGB8 store. Merge uses the unrounded filtered
+sample in smooth `A(1−B)+B` before gain and one RGB8 store. Color and Merge
+write opaque alpha. A valid partial window clamps to the active source rect.
+
+The Color root reads Scene at t0 and writes working plane A at u1. The Blur
+root reads the previous texture at t1 and the bank at t9, and writes the
+opposite plane at u1. Merge reads preserved Scene at t0 and final blur at t1,
+then writes the expired opposite plane at u1. Presentation reads that merged
+active region at t1 with its existing time and output bindings. The two
+nonaliasing RGBA8 planes use the ordinary typed SRV/UAV transitions and exact
+per-frame write dominance. Independent frame validation binds the ordered
+roles, resources, destination barriers, stage count, extents and dispatches.
+The selected four-stage 1024×512 bank is 196,736 bytes including its header
+and stage records. The cap for any admitted bank is 393,408 bytes. Compatible
+earlier programs preserve underlying source and wire bytes.

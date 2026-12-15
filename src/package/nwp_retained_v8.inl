@@ -32,6 +32,7 @@ bool RetainedCompositionRows(RetainedProgram& p, std::uint32_t table, const std:
     }
     if(shape.version==10u && (!shape.shell_resource || !shape.dots_resource ||
        !ids.Resource(160u+shape.dots_ordinal,shape.dots_resource)))return false;
+    if (shape.spatial_resource && !ids.Resource(166u, shape.spatial_resource)) return false;
     std::uint32_t at = 0u;
     auto row = [&](std::uint32_t batch, std::uint32_t role, std::uint32_t root, std::uint32_t state,
                    std::uint32_t light = 0u, std::uint32_t face = 0u, std::uint32_t depth = 21u) {
@@ -130,6 +131,7 @@ bool RetainedCompositionInit(const Package& package, RetainedProgram& p, std::ui
             creations.resources.at(recipe)<uploads.at(recipe) && uploads.at(recipe)<first &&
             p.Storage(recipe,p.InitFamily(),slot) && p.proof.initialization.insert(uploads.at(recipe)).second;
     };
+    if (shape.spatial_resource && !uploaded(shape.spatial_resource, kRetainedSpatialSlot)) return false;
     for (auto i = 0u; i < shape.geometry_count; ++i) {
         const auto& geometry = shape.geometries[i];
         auto recipe = geometry.recipe;
@@ -251,15 +253,54 @@ bool RetainedCompositionFrame(const std::vector<Instruction>& frame, RetainedPro
     const auto descriptor = p.resources.at(color);
     const auto width = (shape.version == 9u || shape.version == 10u) ? shape.present_width : descriptor->width;
     const auto height = (shape.version == 9u || shape.version == 10u) ? shape.present_height : descriptor->height;
+    auto output_entry = "RetainedV"+std::to_string(shape.version)+"OutputCS";
+    std::uint32_t color_slot = 0u;
+    if (shape.spatial_resource) {
+        std::uint32_t color_root = 0u, blur_root = 0u, merge_root = 0u;
+        std::uint32_t work_a = 0u, work_b = 0u, bank = shape.spatial_resource;
+        const auto family = p.OutputFamily();
+        auto dispatch = [&](std::uint32_t id, std::uint32_t root, std::string_view entry,
+                            std::uint32_t destination, std::uint32_t w, std::uint32_t h) {
+            return cursor.Barrier(4u, destination) &&
+                cursor.Dispatch("frame", family, entry, root, (w+7u)/8u, (h+7u)/8u, 8u, 8u) &&
+                RetainedSurfaceIds::Bind(ids.shaders, id, frame[cursor.pos-1u].operands[3].u32);
+        };
+        if (!cursor.Root("frame", family, false, color_root,
+                {{"scene", "srv", 0u, color}, {"destination", "uav", 1u, work_a}}) ||
+            !dispatch(880u, color_root, "RetainedSpatialColorCS", work_a, shape.storage_width, shape.storage_height)) return false;
+        auto input = work_a;
+        auto destination = work_b;
+        for (auto stage = 0u; stage < shape.spatial_stages; ++stage) {
+            if (!cursor.Root("frame", family, false, blur_root,
+                    {{"filtered", "srv", 1u, input}, {"retained_spatial_post", "srv", kRetainedSpatialSlot, bank},
+                     {"destination", "uav", 1u, destination}}) ||
+                destination == input ||
+                !dispatch(881u+stage, blur_root, "RetainedSpatialBlurCS", destination, shape.storage_width, shape.storage_height)) return false;
+            if (!stage) work_b = destination;
+            std::swap(input, destination);
+        }
+        if (!cursor.Root("frame", family, false, merge_root,
+                {{"scene", "srv", 0u, color}, {"filtered", "srv", 1u, input}, {"destination", "uav", 1u, destination}}) ||
+            !dispatch(889u, merge_root, "RetainedSpatialMergeCS", destination, shape.active_width, shape.active_height) ||
+            !ids.Root(96u, color_root) || !ids.Root(97u, blur_root) || !ids.Root(98u, merge_root) ||
+            !ids.Resource(23u, work_a) || !ids.Resource(24u, work_b)) return false;
+        for (const auto& [id, name] : {std::pair{work_a, "retained_spatial_a"}, std::pair{work_b, "retained_spatial_b"}}) {
+            const auto plane = p.Storage(id, p.SurfaceFamily(), 1u, 4ull * shape.storage_width * shape.storage_height);
+            if (!plane || plane->name != name || plane->width != shape.storage_width || plane->height != shape.storage_height) return false;
+        }
+        color = destination;
+        color_slot = 1u;
+        output_entry = "RetainedSpatialOutputCS";
+    }
     if (!cursor.Root("frame", p.OutputFamily(), false, output_root,
-            {{"time", "cbv", 0u, clock}, {"color", "srv", 0u, color}, {"output", "uav", 0u, output}}) ||
+            {{"time", "cbv", 0u, clock}, {"color", "srv", color_slot, color}, {"output", "uav", 0u, output}}) ||
         !ids.Root(99u, output_root) || !cursor.Barrier(4u, output) ||
-        !cursor.Dispatch("frame", p.OutputFamily(), "RetainedV"+std::to_string(shape.version)+"OutputCS",
+        !cursor.Dispatch("frame", p.OutputFamily(), output_entry,
                          output_root, (width + 7u) / 8u, (height + 7u) / 8u, 8u, 8u) ||
         !RetainedSurfaceIds::Bind(ids.shaders, 900u, frame[cursor.pos - 1u].operands[3].u32) || cursor.pos != end) return false;
-    const auto expected_resources = 6u + (shape.version==10u?3u:0u) + shape.geometry_count + 3u * shape.image_count + shape.draws +
+    const auto expected_resources = 6u + (shape.spatial_resource ? 3u : 0u) + (shape.version==10u?3u:0u) + shape.geometry_count + 3u * shape.image_count + shape.draws +
         (shadow_count ? 1u + shadow_count : 0u);
-    const auto expected_roots = 5u + (shape.version==10u?1u:0u) + 2u * shape.image_count + shadow_lights +
+    const auto expected_roots = 5u + (shape.spatial_resource ? 3u : 0u) + (shape.version==10u?1u:0u) + 2u * shape.image_count + shadow_lights +
         (shape.lights > shadow_lights ? 1u : 0u) + (shape.shadow_mask && shape.caster_mask ? 1u : 0u);
     if (p.proof.resources.size() != expected_resources || ids.resources.size() != expected_resources + 3u ||
         p.proof.roots.size() != expected_roots || ids.roots.size() != expected_roots ||
