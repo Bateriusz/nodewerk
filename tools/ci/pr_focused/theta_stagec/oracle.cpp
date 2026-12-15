@@ -217,7 +217,43 @@ Counts check_presented(const Bytes& raw, const Bytes& source, const char* label,
     return counts;
 }
 
+void repair_neutral() {
+    using namespace nw::player::theta_stagec_proof;
+    using namespace std::chrono_literals;
+    struct Parked { std::uint32_t hresult; };
+    unsigned queries = 0, signals = 0, maps = 0, releases = 0;
+    constexpr std::uint32_t removed = 0x887a0005u;
+    auto first_removal = [&] { ++queries; return removed; };
+    auto submitted_frame = [&] {
+        const auto first = first_removal();
+        QuarantineIfRemoved(first == removed, [=] { throw Parked{first}; });
+        ++queries;
+        ++signals;
+        ++maps;
+        ++releases;
+    };
+    bool parked = false;
+    try {
+        submitted_frame();
+    } catch (const Parked& fault) {
+        parked = true;
+        require(fault.hresult == removed, "first device removal HRESULT");
+    }
+    require(parked && queries == 1 && signals == 0 && maps == 0 && releases == 0,
+            "observed removal resumed native work");
+    QuarantineIfRemoved(false, [] { throw std::runtime_error("healthy frame quarantined"); });
+
+    const Clock::time_point start{};
+    const auto deadline = start + 6500ms;
+    require(FenceMilliseconds(5000, deadline, start) == 5000, "normal fence limit");
+    require(FenceMilliseconds(5000, deadline, start + 4400ms) == 2100, "late fence setup cap");
+    require(FenceMilliseconds(5000, deadline, deadline - 500us) == 0, "submillisecond fence budget");
+    require(FenceMilliseconds(5000, deadline, deadline + 1ms) == 0, "expired fence budget");
+    std::puts("THETA_REPAIR_NEUTRAL PASS first HRESULT retained; zero post-removal operations; fence caps 5000/2100/0/0");
+}
+
 void neutral() {
+    repair_neutral();
     using namespace nw::player::theta_stagec_proof;
     using enum FenceDisposition;
     require(std::fegetround() == FE_TONEAREST, "binary32 rounding mode");
@@ -312,9 +348,10 @@ void axis_bank(const std::filesystem::path& path) {
 int main(int argc, char** argv) {
     try {
         if (argc == 2 && std::string_view(argv[1]) == "--neutral") neutral();
+        else if (argc == 2 && std::string_view(argv[1]) == "--repair-neutral") repair_neutral();
         else if (argc == 3 && std::string_view(argv[1]) == "--axis-bank") axis_bank(argv[2]);
         else if (argc == 3 && std::string_view(argv[1]) == "--receive") receive(argv[2]);
-        else throw std::runtime_error("expected --neutral, --axis-bank PATH or --receive ROOT");
+        else throw std::runtime_error("expected --neutral, --repair-neutral, --axis-bank PATH or --receive ROOT");
         return 0;
     } catch (const std::exception& e) {
         std::fprintf(stderr,"THETA_ORACLE_FAILURE %s\n", e.what());

@@ -22,6 +22,7 @@ SELECTOR = "tests/pr_focused/focused_theta_stagec_native.py::test_theta_stagec_o
 ROLE = "theta-grid-stagec-native-r1.v1"
 MAIN = "1ddd6fe677d798e0b534ffde1fd9342dee2d1b98"
 SHIPPING = "c8f15fe9eab0158d1cb485bac89e160fee8e0e50"
+REVIEWED_PREDECESSOR = "c596552adc8752da47a1cbec8cc2a464faec9387"
 DESIGN = "e94685b79577e50a9b5ae973e84bf992db44ccbf65d352bfe40f5c9bfc980b28"
 INPUTS = {
     "v14": (1322288, "2816911161c2a1d81bf829bb1915c127720982f7eb6575e0a38affd86322bc32",
@@ -72,8 +73,8 @@ def emit_record(record, path):
 def preflight(context):
     need(context["pr_number"] == 280 and context["base_sha"] == MAIN, "wrong PR or actual main")
     git = setup.development.git
-    proof_parent = git(ROOT, "rev-parse", "HEAD^")
-    need(proof_parent == SHIPPING, "proof parent differs from the carried shipping source")
+    lineage = git(ROOT, "rev-parse", "HEAD^", "HEAD^^").splitlines()
+    need(lineage == [REVIEWED_PREDECESSOR, SHIPPING], "proof repair lineage differs from reviewed source")
     paths = [HERE.relative_to(ROOT).as_posix() + "/" + path for path in PROOF_FILES]
     paths.extend(["src/player/package_player.cpp", "src/player/package_player.h", SELECTOR.split("::")[0]])
     changed = git(ROOT, "diff", "--no-renames", "--name-only", SHIPPING, "HEAD").splitlines()
@@ -84,7 +85,8 @@ def preflight(context):
         need(measured["sha256"] == expected, "ordinary operand digest differs " + alias)
         inputs[alias] = {**measured, "terminal_dxil_sha256": terminal}
     need(digest(HERE / "counterexamples.json")["sha256"] == CONTROL, "source counterexamples digest differs")
-    return {"shipping": proof_parent, "current_main": MAIN, "r1_sha256": DESIGN, "tick": 166956,
+    return {"shipping": SHIPPING, "repaired_predecessor": REVIEWED_PREDECESSOR,
+            "current_main": MAIN, "r1_sha256": DESIGN, "tick": 166956,
             "master_tick": 1502609, "operands": inputs,
             "proof_files": {path: digest(ROOT / path) for path in sorted(paths)}}
 
@@ -190,9 +192,12 @@ def admit_completed_arm(result, family, alias):
     return family.first_fault is None
 
 
-def run_owned(alias, argv, family, work, log):
+def run_owned(alias, argv, family, work, log, *, containment):
     setup.command_notice(f"START Theta Stage C {alias} work_seconds={work.work_end - time.monotonic():.2f}")
-    return owned.run_command(alias, argv, cwd=ROOT, env=os.environ.copy(), family=family, window=work, emit=log)
+    containment[alias] = {"status": "retirement_unconfirmed", "safe_to_release": False}
+    result = owned.run_command(alias, argv, cwd=ROOT, env=os.environ.copy(), family=family, window=work, emit=log)
+    containment[alias] = command_status(result)
+    return result
 
 
 def require_finished(result, family, name):
@@ -266,10 +271,11 @@ def finished_capture(alias, directory, allocations, elapsed):
 
 def command_status(result):
     return {"status": result.status, "returncode": result.returncode, "job_empty": result.tree_empty,
-            "pipe_eof": result.output_retired, "cleanup_faults": result.cleanup_faults}
+            "pipe_eof": result.output_retired, "cleanup_faults": result.cleanup_faults,
+            "safe_to_release": result.safe_to_release}
 
 
-def one_arm(alias, executable, out, owner_end, family):
+def one_arm(alias, executable, out, owner_end, family, commands):
     directory = out / alias
     directory.mkdir()
     work = window(owner_end, 75 if alias == "v14" else 85, 15)
@@ -279,7 +285,7 @@ def one_arm(alias, executable, out, owner_end, family):
     thread.start()
     try:
         result = run_owned("capture-" + alias, [executable, alias, HERE / "operands" / (alias + ".nwp"), directory],
-                           family, work, log)
+                           family, work, log, containment=commands)
     finally:
         phases.stopped.set()
         thread.join(timeout=0.1)
@@ -344,12 +350,15 @@ def produce():
     out.mkdir(parents=True)
     family = owned.BuildFamily()
     receipt = {"identity": context, "status": "stopped", "stage": "preflight"}
-    scratch = None
     try:
         receipt["inputs"] = preflight(context)   # Before any gated subprocess is created.
         neutral_protocol()
         build_end = min(start + 240, owner_end)
         scratch = Path(mkdtemp(prefix="theta-grid-r1-", dir=os.environ["RUNNER_TEMP"]))
+        # An unconfirmed Job or pipe may still own this tree. Leave the private
+        # directory to runner teardown on every outcome, outside this controller.
+        commands = {}
+        receipt["scratch_containment"] = {"disposition": "deferred_to_runner_teardown", "commands": commands}
         cmake = shutil.which("cmake")
         need(cmake is not None, "pinned CMake unavailable")
         receipt["stage"] = "disposable build"
@@ -362,7 +371,8 @@ def produce():
             ("axis-bank", [scratch / "proof/nw_theta_stagec_oracle.exe", "--axis-bank", scratch / "axis.bin"], 5),
         ):
             work = window(build_end, cap, 5)
-            require_finished(run_owned(name, argv, family, work, Log(out / (name + ".log"))), family, name)
+            result = run_owned(name, argv, family, work, Log(out / (name + ".log")), containment=commands)
+            require_finished(result, family, name)
         axes = digest(scratch / "axis.bin", AXIS_BYTES)
         need(axes["sha256"] == "003fdf2912355c2e8ca08194ef5ffb811f2e69c366fe56a52193dc5144d519d6", "independent canonical axis bank differs")
         capture = scratch / "proof/nw_theta_stagec_capture.exe"
@@ -371,11 +381,12 @@ def produce():
         receipt["arms"] = {}
         for alias in INPUTS:
             receipt["stage"] = alias
-            receipt["arms"][alias] = one_arm(alias, capture, out, owner_end, family)
+            receipt["arms"][alias] = one_arm(alias, capture, out, owner_end, family, commands)
         need(receipt["arms"]["v14"]["adapter"] == receipt["arms"]["v15"]["adapter"], "native adapter identity differs")
         receipt["stage"] = "oracle"
-        require_finished(run_owned("oracle", [oracle, "--receive", out], family, window(owner_end, 120, 5),
-                                   Log(out / "oracle.log")), family, "oracle")
+        result = run_owned("oracle", [oracle, "--receive", out], family, window(owner_end, 120, 5),
+                           Log(out / "oracle.log"), containment=commands)
+        require_finished(result, family, "oracle")
         line = (out / "oracle.log").read_text(encoding="utf-8").strip()
         need(line.startswith("THETA_ORACLE PASS ") and "\n" not in line, "missing complete arithmetic receipt")
         receipt["oracle"] = dict((k, int(v)) for k, v in (w.split("=") for w in line.split()[2:]))
@@ -393,10 +404,6 @@ def produce():
             "first_owner_fault": asdict(fault) if fault else None,
         })
         raise
-    finally:
-        if scratch is not None:
-            shutil.rmtree(scratch, ignore_errors=True)
-
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--neutral"]:

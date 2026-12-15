@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 
 namespace nw::player::theta_stagec_proof {
 
@@ -15,9 +16,21 @@ inline void BeginPhase(unsigned seconds) noexcept {
     phase_end = Clock::now() + std::chrono::seconds(seconds);
 }
 
-inline unsigned FenceMilliseconds(unsigned normal_limit) noexcept {
-    const auto available = std::chrono::duration_cast<std::chrono::milliseconds>(phase_end - Clock::now()).count();
+constexpr unsigned FenceMilliseconds(unsigned normal_limit, Clock::time_point deadline,
+                                     Clock::time_point now) noexcept {
+    const auto available = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
     return available > 0 ? static_cast<unsigned>(std::min<std::int64_t>(normal_limit, available)) : 0u;
+}
+
+inline unsigned FenceMilliseconds(unsigned normal_limit) noexcept {
+    return FenceMilliseconds(normal_limit, phase_end, Clock::now());
+}
+
+template<class Quarantine>
+void QuarantineIfRemoved(bool removed, Quarantine quarantine) {
+    if (!removed) return;
+    quarantine();
+    std::abort();  // A failed quarantine must never resume submitted-frame work.
 }
 
 // A driver's successful event wait is only a wakeup, not a retirement receipt.

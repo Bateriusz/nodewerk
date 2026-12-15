@@ -1099,8 +1099,7 @@ ExitCode WaitForFenceValue(ID3D12Fence* fence,
         return ExitCode::GpuSubmissionFailed;
     }
 #if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    timeout_ms = static_cast<DWORD>(theta_stagec_proof::FenceMilliseconds(timeout_ms));
-    if (timeout_ms == 0u) return ExitCode::ExecutionFenceTimeout;
+    if (theta_stagec_proof::FenceMilliseconds(timeout_ms) == 0u) return ExitCode::ExecutionFenceTimeout;
 #endif
     const std::uint64_t completed = fence->GetCompletedValue();
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
@@ -1133,6 +1132,10 @@ ExitCode WaitForFenceValue(ID3D12Fence* fence,
 #endif
         return ExitCode::GpuSubmissionFailed;
     }
+#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+    timeout_ms = static_cast<DWORD>(theta_stagec_proof::FenceMilliseconds(timeout_ms));
+    if (timeout_ms == 0u) return ExitCode::ExecutionFenceTimeout;
+#endif
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
     const DWORD wait_result = Nw23WaitFenceEvent(fence_event, timeout_ms, trace);
 #else
@@ -7754,6 +7757,11 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         return ExitCode::Success;
     };
 
+#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+    theta_stagec_proof::QuarantineIfRemoved(CheckDeviceRemoved("renderAtTick"), [this] {
+        ThetaStageCQuarantine("render_device_removed", ExitCode::DeviceRemoved, &diagnostics_.back());
+    });
+#else
     if (CheckDeviceRemoved("renderAtTick")) {
         // The deterministic test seam can report removal while the real device
         // is still operational; retire submitted work in that case so cleanup
@@ -7765,6 +7773,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         }
         return ExitCode::DeviceRemoved;
     }
+#endif
     if (present_requested && state->swapchain != nullptr) {
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
         TraceD3D12ValidationStage(config_.enable_validation,
@@ -8251,13 +8260,14 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
 
 
 #if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-[[noreturn]] void PackagePlayer::ThetaStageCQuarantine(const char* operation, ExitCode code) const noexcept {
-    if (!diagnostics_.empty()) {
-        const auto& first = diagnostics_.front();
+[[noreturn]] void PackagePlayer::ThetaStageCQuarantine(const char* operation, ExitCode code,
+                                                        const PlayerDiagnostic* diagnostic) const noexcept {
+    if (!diagnostic && !diagnostics_.empty()) diagnostic = &diagnostics_.front();
+    if (diagnostic) {
         std::fprintf(stderr, "THETA_STOCK_DIAGNOSTIC %.64s %.64s %.192s\n",
-                     first.stage.c_str(), first.code.c_str(), first.message.c_str());
+                     diagnostic->stage.c_str(), diagnostic->code.c_str(), diagnostic->message.c_str());
     }
-    const auto* detail = diagnostics_.empty() ? "no_stock_diagnostic" : diagnostics_.front().code.c_str();
+    const auto* detail = diagnostic ? diagnostic->code.c_str() : "no_stock_diagnostic";
     std::fprintf(stderr, "THETA_QUARANTINE %s %d %s\n", operation, static_cast<int>(code), detail);
     std::fflush(stderr);
 #if defined(_WIN32)

@@ -458,7 +458,8 @@ private:
 #if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
     theta_stagec_proof::CleanupGate theta_stagec_cleanup_;
     ExitCode ReadbackRgba8ForThetaProof(const RetainedAttachmentRole* role, std::vector<std::uint8_t>* bytes);
-    [[noreturn]] void ThetaStageCQuarantine(const char* operation, ExitCode code) const noexcept;
+    [[noreturn]] void ThetaStageCQuarantine(const char* operation, ExitCode code,
+                                            const PlayerDiagnostic* diagnostic = nullptr) const noexcept;
 #endif
     bool force_device_removed_ = false;
     bool force_root_signature_creation_failure_ = false;
