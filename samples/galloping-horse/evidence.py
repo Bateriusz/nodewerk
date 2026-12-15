@@ -52,7 +52,11 @@ def draw(job):
             **{k: s[k] for k in ("max_steps", "samples", "epsilon", "max_distance",
                                 "shadows", "reflection_bounces", "miss_radiance")})
     renderer = _renderers[w, h]
-    pixels, _ = renderer.render(tick)
+    import film_effects
+    spans = film[3].film_lanes[2] if film[3].film_lanes else {}
+    gain = {name: (1.0 if film_effects.active(spans.get(name), tick) else 0.0)
+            for name in film[3].lights}
+    pixels, _ = renderer.render(tick, light_gain=gain)
     pixels = nw13_production._tone_image(settings, pixels, w, h)
     rgb = bytes(int(min(1.0, max(0.0, pixels[i + channel])) * 255 + .5)
                 for i in range(0, len(pixels), 4) for channel in range(3))

@@ -12,4 +12,4 @@ Render new captures with evidence.py. Full-resolution playback, audio continuity
 |---|---|---|---|
 | ![Opening](evidence/after-rain-start.png) | ![Gallop](evidence/after-rain-gallop.png) | ![Rain](evidence/after-rain-rain.png) | ![End](evidence/after-rain-end.png) |
 
-At 192 × 108 the first and last sample differ in 29 pixels with a maximum channel difference of 3/255. The sampled ticks are 0, 2304000, 9120000 and 11717631. These are CPU previews rendered with evidence.draw.
+At 192 × 108 all 20,736 pixels of the first and last sample differ, with a maximum channel difference of 195/255. The sampled ticks are 0, 2304000, 9120000 and 11717631. These are CPU previews rendered with evidence.draw, which applies the authored tone map, the bounded media haze volume and the flash-gated light windows; bloom stays a production effect of the exported film.

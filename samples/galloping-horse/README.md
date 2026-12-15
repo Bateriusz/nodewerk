@@ -2,7 +2,38 @@
 
 The bay leaves the ridge at sunrise, accelerates across open country, runs through two passages of rain and comes to rest in the opening composition. The 16 shots share the 11,717,632-sample NW-24 clock at 48 kHz. The [master](galloping-horse.nwgraph) links five editable Full HD scenes. [Storyboard](storyboard.json) gives every global cut in samples.
 
-The camera follows the horse. Each leg has separate transforms for four segments and a hoof. World travel is measured relative to the moving plain. The centre of the hoof wall sits 68 mm above ground in stance.
+The camera follows the horse with authored position and target paths for every shot. Each leg has separate transforms for four segments and a hoof. World travel is measured relative to the moving plain. The centre of the hoof wall sits 68 mm above ground in stance.
+
+## Authored visual system
+
+Each child is an ordinary standalone film graph compiled by the stock
+`nw.shader.film` path; no sample-specific renderer code exists. The editable
+geometry library uses the bounded solid operators of the engine:
+
+* The horse combines a fifteen-station barrel, arched crest, twelve-station
+  face, leaf ear, coronet-tapered hoof wall and S-curved switch with smooth
+  unions for limb segments, bent-strand mane, forelock and tail locks, a
+  layered far-side mane, chest, withers, croup, shoulder and thigh masses,
+  blaze, chin, nostril rims, inner ear cups, coronet bands, heel bulbs and
+  near-leg socks.
+* The western valley adds saguaro cacti, a timber windmill with a spinning
+  wheel, a red barn with silo and hay bales, a buckboard wagon, a telegraph
+  pole row, rolling tumbleweeds, and the buttes, bluffs, boulders, sage,
+  cottonwoods, split-rail fence and stubble fields, all from smooth unions and
+  finite box repetitions. A drift root moves ground-attached scenery at the
+  chapter gait speed and resets at the authored cuts; both butterflies keep
+  their flight tracks.
+* Distant ridges, cloud banks, the sun or moon disc and the night star lattice
+  stay world-fixed. Each act uses its own material palette, four point lights
+  (in the rain acts one light is a flash-gated bolt and the night act adds a
+  warm fire glow), Reinhard tone mapping, bloom and bounded media haze.
+* Every shot carries authored camera position and target paths; three entries
+  use smoothstep camera transitions for a sweeping crane move into the first
+  gallop, a storm close-in and the closing night reveal.
+
+The two rain acts keep the water ground, one reflection bounce and falling
+drop tracks. All values remain editable in Studio; the graph carries no
+generated build artifact.
 
 ## Open in Studio
 
