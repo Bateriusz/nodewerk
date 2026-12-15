@@ -117,7 +117,7 @@
       "end": 80,
       "scene": "cp1, roataiont1",
       "start": 64,
-      "status": "The source-derived Grid Cascade foreground uses the retained renderer with displaced UV grids, the box and bent white strip, original camera/model scalar curves, common scene translation and three shadowed point lights. The incoming [64,66) and outgoing [78,80) subtractive fades are unchanged. Stage B star texture/shell and Stage C original Color/Blur/Merge remain absent; full-cue rendered fidelity, playback/audio and physical GPU acceptance remain open."
+      "status": "The source-derived Grid Cascade foreground uses the retained renderer with displaced UV grids, the box and bent white strip, original camera/model scalar curves, common scene translation and three shadowed point lights. The incoming [64,66) and outgoing [78,80) subtractive fades are unchanged. Stage B supplies the seeded star texture and subdivided sky shell. Stage C adds source-derived Color/Blur/Merge. The ordinary non-release FHD packages have a scoped midpoint WARP observation. Full-cue rendered fidelity, playback/audio and physical GPU acceptance remain open."
     },
     {
       "end": 112,
@@ -996,9 +996,13 @@
     ],
     "qualification": "https://github.com/Bateriusz/nodewerk/pull/272",
     "source_adoption": "https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002",
-    "scope": "Stage B supplies scoped Windows WARP shell/Dots initialization and compact pixel/depth/cull/lifetime evidence. Stage C adds source-derived post processing and exact typed ownership. The complete raw Grid pre-post and merged textures still require native qualification.",
+    "scope": "Stage B supplies scoped Windows WARP shell/Dots initialization and compact pixel/depth/cull/lifetime evidence. Stage C adds source-derived post processing and exact typed ownership. At the ordinary non-release FHD midpoint, the v14 and v15 Scene textures matched each other. The full v15 Merge texture and both presented outputs matched the frozen reference.",
+    "stage_c_native_midpoint": {
+      "local_tick": 166956,
+      "master_sample": 1502609,
+      "qualification": "https://github.com/Bateriusz/nodewerk/pull/280#issuecomment-7724059682"
+    },
     "remaining": [
-      "Bounded ordinary Grid v14/v15 pre-post and full merged texture native observation.",
       "Complete-cue rendered fidelity, continuous playback, soundtrack/audio and physical GPU acceptance."
     ],
     "sky_shell": {

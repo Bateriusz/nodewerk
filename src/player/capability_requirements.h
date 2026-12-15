@@ -107,32 +107,18 @@ struct PackageCapabilityEvaluation {
     bool ok() const noexcept { return failures.empty(); }
 };
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-namespace theta_stagec_proof {
-struct OperandIdentity;
-}
-#endif
-
 // Validates the self-contained capability record against the package payload:
 // exact profile identity/digest, exact emitted formats/limits/targets/opcodes,
 // optional-profile identity, runtime requirements, and checked baseline maxima.
 PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
-    const package::Package& package
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    , const theta_stagec_proof::OperandIdentity* bound_operand = nullptr
-#endif
-);
+    const package::Package& package);
 
 // Compares the exact emitted requirements against already-queried adapter
 // capabilities.  This runs after device creation but before any bulk resource
 // allocation.  No adapter metadata influences the result.
 PackageCapabilityEvaluation EvaluatePackageCapabilities(
     const package::Package& package,
-    const QueriedAdapterCapabilities& capabilities
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    , const theta_stagec_proof::OperandIdentity* bound_operand = nullptr
-#endif
-);
+    const QueriedAdapterCapabilities& capabilities);
 
 // Convenience baseline snapshot used by host simulation and tests.  It still
 // goes through the same exact requirement checks as a real adapter query.

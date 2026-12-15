@@ -1,9 +1,5 @@
 #pragma once
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-#include "../../tools/ci/pr_focused/theta_stagec/capture_contract.h"
-#endif
-
 // Minimal package-driven Windows 11 x64 D3D12 player.
 //
 // Public lifetime:
@@ -20,11 +16,6 @@
 #include "package/nwp_format.h"
 #include "player_instrumentation.h"
 #include "resource_plan.h"
-
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF && \
-    (!NW_PLAYER_DIAGNOSTICS || !defined(NW07_CAPTURE_CONTROLS) || !NW07_CAPTURE_CONTROLS || !NW_PACKAGE_AUDIO)
-#error "Theta Stage C proof requires the ordinary development player with readback controls"
-#endif
 
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
 #include "whole_film_dxr.h"
@@ -234,12 +225,6 @@ public:
     // the actual buffer -> texture presentation stage without changing the
     // established frame.present resource contract.
     ExitCode readbackDisplayOutput(std::vector<std::uint8_t>* bytes);
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    ExitCode initializeThetaStageCWitness(int version, const std::uint8_t* bytes, std::size_t size);
-    enum class RetainedAttachmentRole { Scene, Merged };
-    ExitCode readbackRetainedAttachment(RetainedAttachmentRole role, std::vector<std::uint8_t>* bytes);
-    ExitCode retireThetaStageCWitness();
-#endif
     // Explicit transport seeks must not inherit the previous vendor frame.
     void resetReconstructionHistory() noexcept;
     ExitCode resize(std::uint32_t width, std::uint32_t height);
@@ -456,13 +441,6 @@ private:
     bool window_closed_ = false;
     bool resize_in_progress_ = false;
     bool shutting_down_ = false;
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    theta_stagec_proof::CleanupGate theta_stagec_cleanup_;
-    ExitCode InitializePackage(const package::Package& package, const theta_stagec_proof::OperandIdentity* bound_operand);
-    ExitCode ReadbackRgba8ForThetaProof(const RetainedAttachmentRole* role, std::vector<std::uint8_t>* bytes);
-    [[noreturn]] void ThetaStageCQuarantine(const char* operation, ExitCode code,
-                                            const PlayerDiagnostic* diagnostic = nullptr) const noexcept;
-#endif
     bool force_device_removed_ = false;
     bool force_root_signature_creation_failure_ = false;
     bool force_pipeline_creation_failure_ = false;

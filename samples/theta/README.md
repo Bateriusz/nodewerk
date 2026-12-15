@@ -175,10 +175,6 @@ Its editable 1024² Dots recipe uses density 3 and seed 0, with ordered
 last-writer collision behavior and the complete mip chain. Initialization
 generates the geometry and texture from these recipes.
 
-The original Color/Blur/Merge post effects remain Stage C. Complete-cue
-rendered fidelity, continuous playback, soundtrack/audio and physical GPU
-acceptance remain open.
-
 Open these nodes in Studio:
 
 | Editable content | Nodes or parameters |
@@ -215,13 +211,17 @@ retain the earlier foreground qualification. [PR 272](https://github.com/Bateriu
 tracks Stage B source/package qualification and the scoped Windows WARP
 shell/Dots observations. The successful [native attempt](https://github.com/Bateriusz/nodewerk/actions/runs/49421266697)
 checks initialized mesh/texture bytes and frozen compact pixel, depth,
-culling and lifetime controls. A complete raw ordinary Grid pre-post texture
-and a Stage C merged texture require separate native qualification. Whole-cue
-playback, original-player pixel identity and physical GPU acceptance also
-remain open. The preserved failed attempts and their diagnosed repairs remain
-part of the Stage B record.
-[Issue 112](https://github.com/Bateriusz/nodewerk/issues/112) remains open for
-post effects and complete reconstruction.
+culling and lifetime controls. The preserved failed attempts and their
+diagnosed repairs remain part of the Stage B record.
+
+The [Stage C WARP observation](https://github.com/Bateriusz/nodewerk/pull/280#issuecomment-7724059682)
+compares the ordinary non-release FHD v14 and v15 packages at local tick 166956
+(master sample 1502609). The complete 1024×512 Scene textures match byte for
+byte. The v15 Merge texture and both 1920×1080 presented outputs match the
+frozen reference for this observation. Whole-cue rendered fidelity,
+continuous playback, original-player pixel identity, soundtrack/audio and
+physical GPU acceptance remain open. [Issue 112](https://github.com/Bateriusz/nodewerk/issues/112)
+tracks the remaining Theta reconstruction.
 
 ## Attribution and license for this sample and its packaged content
 

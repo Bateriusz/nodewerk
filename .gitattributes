@@ -253,10 +253,3 @@ tools/ci/raster_shader_verify.py text eol=lf
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
 tools/ci/theta_film_native.py text eol=lf
-
-# The disposable Theta Grid witness binds source and operands as raw Git bytes.
-tools/ci/pr_focused/theta_stagec/* text eol=lf
-tools/ci/pr_focused/theta_stagec/operands/*.nwp -text
-tests/pr_focused/focused_theta_stagec_native.py text eol=lf
-src/player/capability_requirements.cpp text eol=lf
-src/player/capability_requirements.h text eol=lf

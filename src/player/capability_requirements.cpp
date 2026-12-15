@@ -2,10 +2,6 @@
 
 #include "exit_codes.h"
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-#include "../../tools/ci/pr_focused/theta_stagec/operand_binding.h"
-#endif
-
 #include <algorithm>
 #include <limits>
 #include <set>
@@ -286,11 +282,7 @@ std::string FormatSupportSummary(const QueriedFormatCapability* format) {
 } // namespace
 
 PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
-    const Package& pkg
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    , const theta_stagec_proof::OperandIdentity* bound_operand
-#endif
-) {
+    const Package& pkg) {
     PackageCapabilityEvaluation result{};
     const CapabilityRecord& capability = pkg.capability;
     result.package_profile_id = capability.profile_id;
@@ -504,21 +496,9 @@ PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
                    "Agility SDK redistribution is not part of the common profile",
                    capability);
     }
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    // The disposable entry proves the immutable bytes before binding this
-    // operand. Use its exact received offline provenance in place of the
-    // Windows release toolchain pin. All other capability checks still run.
-    if (bound_operand && !theta_stagec_proof::HasOperandProvenance(pkg, *bound_operand)) {
-        AddFailure(&result, "theta_operand_provenance", "toolchain_dxc_version",
-                   std::string(theta_stagec_proof::kOperandDxcVersion), capability.toolchain_dxc_version,
-                   "the decoded operand differs from the frozen package provenance", capability);
-    }
-#endif
-    if (
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        !bound_operand &&
-#endif
-        capability.toolchain_dxc_version.find(std::string(package::kPinnedDxcVersion)) == std::string::npos) {
+    if (capability.toolchain_dxc_version.find(
+            std::string(package::kPinnedDxcVersion)) ==
+        std::string::npos) {
         AddFailure(&result, "package_toolchain_identity",
                    "toolchain_dxc_version",
                    std::string(package::kPinnedDxcVersion),
@@ -598,21 +578,13 @@ PackageCapabilityEvaluation ValidateEmittedRequirementsAgainstPackage(
 
 PackageCapabilityEvaluation EvaluatePackageCapabilities(
     const Package& pkg,
-    const QueriedAdapterCapabilities& capabilities
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    , const theta_stagec_proof::OperandIdentity* bound_operand
-#endif
-) {
+    const QueriedAdapterCapabilities& capabilities) {
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
     PackageCapabilityEvaluation result{};
     constexpr bool static_failed = false;
 #else
     PackageCapabilityEvaluation result =
-        ValidateEmittedRequirementsAgainstPackage(pkg
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-                                                  , bound_operand
-#endif
-        );
+        ValidateEmittedRequirementsAgainstPackage(pkg);
     const bool static_failed = !result.failures.empty();
 #endif
     const CapabilityRecord& requirement = pkg.capability;

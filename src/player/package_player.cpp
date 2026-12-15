@@ -1,9 +1,5 @@
 #include "package_player.h"
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-#include "../../tools/ci/pr_focused/theta_stagec/operand_binding.h"
-#endif
-
 #if defined(_WIN32) && defined(NW_ENABLE_DLSS) && NW_ENABLE_DLSS
 #define NW_PLAYER_DLSS 1
 #ifndef NOMINMAX
@@ -25,7 +21,6 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <limits>
@@ -1073,24 +1068,6 @@ void ReportNw23WarpObservation(std::uint64_t target, const Nw23WarpObservation& 
 
 #endif
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-theta_stagec_proof::FenceDisposition ThetaExactFence(ID3D12Device* device, const char* operation,
-                                                     std::uint64_t target, std::uint64_t completed) noexcept {
-    const auto retired = theta_stagec_proof::ExactFence(target, completed);
-    if (retired != theta_stagec_proof::FenceDisposition::Retired) {
-        std::fprintf(stderr, "THETA_FENCE_INCOMPLETE %s %llu %llu\n", operation,
-                     static_cast<unsigned long long>(target), static_cast<unsigned long long>(completed));
-        return retired;
-    }
-    const HRESULT reason = device->GetDeviceRemovedReason();
-    if (FAILED(reason)) {
-        std::fprintf(stderr, "THETA_NATIVE_REMOVED %s %ld\n", operation, static_cast<long>(reason));
-        return theta_stagec_proof::FenceDisposition::Removed;
-    }
-    return retired;
-}
-#endif
-
 ExitCode WaitForFenceValue(ID3D12Fence* fence,
                            std::uint64_t value,
                            HANDLE fence_event,
@@ -1102,9 +1079,6 @@ ExitCode WaitForFenceValue(ID3D12Fence* fence,
     if (fence == nullptr || fence_event == nullptr) {
         return ExitCode::GpuSubmissionFailed;
     }
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    if (theta_stagec_proof::FenceMilliseconds(timeout_ms) == 0u) return ExitCode::ExecutionFenceTimeout;
-#endif
     const std::uint64_t completed = fence->GetCompletedValue();
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
     if (trace) {
@@ -1127,19 +1101,11 @@ ExitCode WaitForFenceValue(ID3D12Fence* fence,
         if (FAILED(eventHr)) trace->outcome = "event_failed";
     }
     if (FAILED(eventHr)) {
-#elif defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    const HRESULT event_hr = fence->SetEventOnCompletion(value, fence_event);
-    if (FAILED(event_hr)) {
-        std::fprintf(stderr, "THETA_NATIVE_FENCE_EVENT %ld\n", static_cast<long>(event_hr));
 #else
     if (FAILED(fence->SetEventOnCompletion(value, fence_event))) {
 #endif
         return ExitCode::GpuSubmissionFailed;
     }
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    timeout_ms = static_cast<DWORD>(theta_stagec_proof::FenceMilliseconds(timeout_ms));
-    if (timeout_ms == 0u) return ExitCode::ExecutionFenceTimeout;
-#endif
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
     const DWORD wait_result = Nw23WaitFenceEvent(fence_event, timeout_ms, trace);
 #else
@@ -1149,19 +1115,8 @@ ExitCode WaitForFenceValue(ID3D12Fence* fence,
         return ExitCode::ExecutionFenceTimeout;
     }
     if (wait_result != WAIT_OBJECT_0) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        std::fprintf(stderr, "THETA_NATIVE_FENCE_WAIT %lu %lu\n", static_cast<unsigned long>(wait_result),
-                     static_cast<unsigned long>(wait_result == WAIT_FAILED ? GetLastError() : 0));
-#endif
         return ExitCode::GpuSubmissionFailed;
     }
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    switch (theta_stagec_proof::ExactFence(value, fence->GetCompletedValue())) {
-        case theta_stagec_proof::FenceDisposition::Removed: return ExitCode::DeviceRemoved;
-        case theta_stagec_proof::FenceDisposition::Incomplete: return ExitCode::ExecutionFenceTimeout;
-        case theta_stagec_proof::FenceDisposition::Retired: break;
-    }
-#endif
     return ExitCode::Success;
 }
 
@@ -7761,11 +7716,6 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         return ExitCode::Success;
     };
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    theta_stagec_proof::QuarantineIfRemoved(CheckDeviceRemoved("renderAtTick"), [this] {
-        ThetaStageCQuarantine("render_device_removed", ExitCode::DeviceRemoved, &diagnostics_.back());
-    });
-#else
     if (CheckDeviceRemoved("renderAtTick")) {
         // The deterministic test seam can report removal while the real device
         // is still operational; retire submitted work in that case so cleanup
@@ -7777,7 +7727,6 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
         }
         return ExitCode::DeviceRemoved;
     }
-#endif
     if (present_requested && state->swapchain != nullptr) {
 #if NW_PACKAGE_PLAYER_D3D12_VALIDATION
         TraceD3D12ValidationStage(config_.enable_validation,
@@ -8093,11 +8042,6 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
             stats_.engine_resource_bytes + stats_.engine_upload_bytes +
             descriptor_bytes + backbuffer_bytes +
             readback_allocation.SizeInBytes;
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        if (state->swapchain || !theta_stagec_proof::Fits(config_.memory_budget_bytes, stats_.engine_resource_bytes,
-                stats_.engine_upload_bytes, descriptor_bytes / 64u, readback_allocation.SizeInBytes))
-            ThetaStageCQuarantine("present_readback_budget", ExitCode::ResourceAllocationFailed);
-#endif
         if (projected > config_.memory_budget_bytes) {
             return Fail(
                 ExitCode::ResourceAllocationFailed, "memory",
@@ -8136,9 +8080,6 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
         // Keep accounting live until the deferred release actually happens.
     };
     if (frame.allocator == nullptr || frame.command_list == nullptr) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("present_allocator_owner", ExitCode::CommandListRecordingFailed);
-#endif
         release_now();
         return Fail(ExitCode::CommandListRecordingFailed, "readback",
                     "readback_command_list_unavailable", "command_list",
@@ -8147,9 +8088,6 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
     }
     if (FAILED(frame.allocator->Reset()) ||
         FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("present_allocator_reset", ExitCode::CommandListRecordingFailed);
-#endif
         release_now();
         return Fail(ExitCode::CommandListRecordingFailed, "readback",
                     "readback_reset_failed", "reset", "succeeded", "failed",
@@ -8169,9 +8107,6 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
     restore.Transition.StateAfter = previous_state;
     frame.command_list->ResourceBarrier(1u, &restore);
     if (FAILED(frame.command_list->Close())) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("present_list_close", ExitCode::CommandListRecordingFailed);
-#endif
         release_now();
         return Fail(ExitCode::CommandListRecordingFailed, "readback",
                     "readback_close_failed", "closed", "closed", "failed",
@@ -8180,12 +8115,7 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
     ID3D12CommandList* lists[] = {frame.command_list};
     state->queue->ExecuteCommandLists(1u, lists);
     const std::uint64_t fence_value = next_fence_value_++;
-    const HRESULT signal = state->queue->Signal(state->fence, fence_value);
-    if (FAILED(signal)) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        std::fprintf(stderr, "THETA_NATIVE_SIGNAL %s %ld\n", "present", static_cast<long>(signal));
-        ThetaStageCQuarantine("present_signal", ExitCode::GpuSubmissionFailed);
-#endif
+    if (FAILED(state->queue->Signal(state->fence, fence_value))) {
         defer_release();
         return Fail(ExitCode::GpuSubmissionFailed, "readback",
                     "readback_signal_failed", "signal", "succeeded", "failed",
@@ -8195,44 +8125,12 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
     const ExitCode wait = WaitForFenceValue(
         state->fence, fence_value, state->fence_event, kFenceTimeoutMs);
     if (wait != ExitCode::Success) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("present_wait", wait);
-#endif
         defer_release();
         return wait;
     }
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    const auto completed = state->fence->GetCompletedValue();
-    if (ThetaExactFence(state->device, "present_pre_map", fence_value, completed) !=
-        theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("present_pre_map", ExitCode::GpuSubmissionFailed);
-    std::printf("THETA_COPY %u 0 0 %llu %llu %llu %llu %llu %llu %u %u 0 %llu %llu %llu %llu 1\n", id,
-        static_cast<unsigned long long>(readback_bytes), static_cast<unsigned long long>(readback_allocation.SizeInBytes),
-        static_cast<unsigned long long>(readback_allocation.Alignment), static_cast<unsigned long long>(previous_state),
-        static_cast<unsigned long long>(fence_value), static_cast<unsigned long long>(completed),
-        width_, height_, static_cast<unsigned long long>(stats_.engine_resource_bytes),
-        static_cast<unsigned long long>(stats_.engine_upload_bytes), static_cast<unsigned long long>(stats_.engine_descriptor_count),
-        static_cast<unsigned long long>(stats_.engine_heap_count));
-    std::fflush(stdout);
-#endif
     void* mapped = nullptr;
     D3D12_RANGE range{0u, static_cast<SIZE_T>(readback_bytes)};
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    HRESULT map_result = E_FAIL;
-    const auto observed = state->fence->GetCompletedValue();
-    if (ThetaExactFence(state->device, "present_map", fence_value, observed) !=
-        theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("present_map", ExitCode::GpuSubmissionFailed);
-    const auto can_map = theta_stagec_proof::OnRetired(fence_value, observed, false,
-        [&] { map_result = readback->Map(0u, &range, &mapped); });
-    if (can_map != theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("present_pre_map", ExitCode::GpuSubmissionFailed);
-    if (FAILED(map_result) || mapped == nullptr) {
-        std::fprintf(stderr, "THETA_NATIVE_MAP %s %ld\n", "present", static_cast<long>(map_result));
-        ThetaStageCQuarantine("present_map", ExitCode::ResourceAllocationFailed);
-#else
     if (FAILED(readback->Map(0u, &range, &mapped)) || mapped == nullptr) {
-#endif
         release_now();
         return Fail(ExitCode::ResourceAllocationFailed, "readback",
                     "readback_map_failed", "mapped", "available", "failed",
@@ -8244,12 +8142,6 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
             readback_bytes);
     D3D12_RANGE empty{0u, 0u};
     readback->Unmap(0u, &empty);
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    if (ThetaExactFence(state->device, "present_pre_release", fence_value, state->fence->GetCompletedValue()) !=
-        theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("present_pre_release", ExitCode::GpuSubmissionFailed);
-    frame.fence_value = 0u;
-#endif
     release_now();
     return ExitCode::Success;
 #else
@@ -8263,67 +8155,8 @@ ExitCode PackagePlayer::ReadbackOutputBuffer(std::uint32_t id, std::uint64_t off
 }
 
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-[[noreturn]] void PackagePlayer::ThetaStageCQuarantine(const char* operation, ExitCode code,
-                                                        const PlayerDiagnostic* diagnostic) const noexcept {
-    if (!diagnostic && !diagnostics_.empty()) diagnostic = &diagnostics_.front();
-    if (diagnostic) {
-        std::fprintf(stderr, "THETA_STOCK_DIAGNOSTIC %.64s %.64s %.192s\n",
-                     diagnostic->stage.c_str(), diagnostic->code.c_str(), diagnostic->message.c_str());
-    }
-    const auto* detail = diagnostic ? diagnostic->code.c_str() : "no_stock_diagnostic";
-    std::fprintf(stderr, "THETA_QUARANTINE %s %d %s\n", operation, static_cast<int>(code), detail);
-    std::fflush(stderr);
-#if defined(_WIN32)
-    // The parent owns the Job. Neither this stack nor the player unwinds.
-    for (;;) Sleep(INFINITE);
-#else
-    std::abort();
-#endif
-}
-
-ExitCode PackagePlayer::retireThetaStageCWitness() {
-#if defined(_WIN32)
-    auto* state = platform_.get();
-    if (!initialized_ || !state || !state->queue || !state->fence || !state->fence_event ||
-        !state->deferred_readbacks.empty() || stats_.frames_rendered != 1u)
-        ThetaStageCQuarantine("final_marker_owner", ExitCode::InvalidArguments);
-    const auto drained = WaitForAllFrames("theta_stagec_final_marker");
-    if (drained != ExitCode::Success) ThetaStageCQuarantine("final_marker_drain", drained);
-    const auto value = next_fence_value_++;
-    const HRESULT signal = state->queue->Signal(state->fence, value);
-    if (FAILED(signal)) {
-        std::fprintf(stderr, "THETA_NATIVE_SIGNAL final_marker %ld\n", static_cast<long>(signal));
-        ThetaStageCQuarantine("final_marker_signal", ExitCode::GpuSubmissionFailed);
-    }
-    const auto wait = WaitForFenceValue(state->fence, value, state->fence_event, kFenceTimeoutMs);
-    if (wait != ExitCode::Success) ThetaStageCQuarantine("final_marker_wait", wait);
-    const auto completed = state->fence->GetCompletedValue();
-    const auto disposition = ThetaExactFence(state->device, "final_marker", value, completed);
-    if (disposition != theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("final_marker_not_retired", ExitCode::GpuSubmissionFailed);
-    theta_stagec_cleanup_.final_marker(disposition, state->deferred_readbacks.empty());
-    std::printf("THETA_FINAL_FENCE %llu %llu\n", static_cast<unsigned long long>(value), static_cast<unsigned long long>(completed));
-    std::fflush(stdout);
-    return ExitCode::Success;
-#else
-    return ExitCode::InvalidArguments;
-#endif
-}
-
-ExitCode PackagePlayer::readbackDisplayOutput(std::vector<std::uint8_t>* bytes) {
-    return ReadbackRgba8ForThetaProof(nullptr, bytes);
-}
-
-ExitCode PackagePlayer::readbackRetainedAttachment(RetainedAttachmentRole role, std::vector<std::uint8_t>* bytes) {
-    return ReadbackRgba8ForThetaProof(&role, bytes);
-}
-
-ExitCode PackagePlayer::ReadbackRgba8ForThetaProof(const RetainedAttachmentRole* role, std::vector<std::uint8_t>* bytes) {
-#else
 ExitCode PackagePlayer::readbackDisplayOutput(
     std::vector<std::uint8_t>* bytes) {
-#endif
     if (bytes == nullptr) {
         return Fail(ExitCode::InvalidArguments, "readback",
                     "display_readback_buffer_missing", "destination",
@@ -8341,12 +8174,7 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     PlatformState* state = platform_.get();
     if (state == nullptr || state->device == nullptr ||
         state->queue == nullptr || state->frames.empty() ||
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        (!role && state->display_texture == nullptr))
-#else
-        state->display_texture == nullptr)
-#endif
-    {
+        state->display_texture == nullptr) {
         return Fail(ExitCode::ResourceAllocationFailed, "readback",
                     "display_readback_platform_unavailable",
                     "display_texture", "available", "unavailable",
@@ -8356,60 +8184,8 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     const ExitCode drained = WaitForAllFrames("readback_display_image");
     if (drained != ExitCode::Success) return drained;
 
-    auto* image = state->display_texture;
-    auto previous_state = state->display_texture_state;
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    std::uint32_t attachment_id = 0u;
-    if (role) {
-        using Type = package::OperandType;
-        const bool merge = *role == RetainedAttachmentRole::Merged;
-        const auto has_table = [&](std::string_view type) {
-            return std::count_if(package_.parameters.begin(), package_.parameters.end(),
-                                 [&](const auto& parameter) { return parameter.type == type; }) == 1;
-        };
-        if (!config_.headless || config_.diagnostic_dispatch_cutoff != UINT32_MAX ||
-            config_.memory_budget_bytes != theta_stagec_proof::kMemoryBudget || !state->cues.empty() ||
-            stats_.frames_rendered != 1u || !state->deferred_readbacks.empty() || present_resource_id_ != 2u ||
-            !(has_table(package::kRetainedDrawsTypeV10) || has_table(package::kRetainedDrawsTypeV11)))
-            return ExitCode::InvalidArguments;
-        const bool spatial = has_table(package::kRetainedDrawsTypeV11);
-        if (package_.frame.size() < 7u ||
-            (spatial && (!has_table(package::kRetainedSpatialType) ||
-                std::count_if(package_.resources.begin(), package_.resources.end(),
-                              package::IsRetainedSpatialResource) != 1)) ||
-            (merge && !spatial))
-            return ExitCode::InvalidArguments;
-        const auto& binding = package_.frame[package_.frame.size() - 5u];
-        const auto& operation = package_.frame[package_.frame.size() - 2u];
-        const auto terminal_source = spatial ? 24u : 20u;
-        if (binding.opcode != "frame.set_descriptor_table" || binding.operands.size() != 3u ||
-            binding.operands[0].type != Type::U32 || binding.operands[0].u32 != 1u ||
-            binding.operands[2].type != Type::ResourceRef || binding.operands[2].u32 != terminal_source ||
-            operation.opcode != "frame.dispatch" || operation.operands.size() != 4u ||
-            operation.operands[3].type != Type::ShaderRef)
-            return ExitCode::InvalidArguments;
-        const auto terminal = std::find_if(package_.shaders.begin(), package_.shaders.end(), [&](const auto& shader) {
-            return shader.shader_id == operation.operands[3].u32 && shader.root_signature_id == 99u &&
-                shader.entry_point == (spatial ? "RetainedSpatialOutputCS" : "RetainedV10OutputCS");
-        });
-        if (terminal == package_.shaders.end()) return ExitCode::InvalidArguments;
-        attachment_id = merge ? terminal_source : 20u;
-        const auto* placement = plan_.Find(attachment_id);
-        if (!placement || placement->aliased || placement->frame_slot_instance != 0u ||
-            placement->descriptor.pass_family != package::kRetainedSurfaceV10 ||
-            placement->descriptor.kind != "texture2d" ||
-            placement->descriptor.name != (merge ? "retained_spatial_b" : "color") ||
-            placement->descriptor.usage != (merge ? "uav_srv" : "rtv_srv"))
-            return ExitCode::InvalidArguments;
-        const auto source = std::find_if(state->resources.begin(), state->resources.end(), [&](const auto& current) {
-            return current.resource_id == attachment_id;
-        });
-        if (source == state->resources.end() || !source->resource) return ExitCode::InvalidArguments;
-        image = source->resource;
-        previous_state = source->state;
-    }
-#endif
-    const D3D12_RESOURCE_DESC texture_desc = image->GetDesc();
+    const D3D12_RESOURCE_DESC texture_desc =
+        state->display_texture->GetDesc();
     if (texture_desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D ||
         texture_desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM ||
         texture_desc.Width == 0u || texture_desc.Height == 0u ||
@@ -8421,10 +8197,6 @@ ExitCode PackagePlayer::readbackDisplayOutput(
                     "display readback requires the canonical player texture");
     }
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    if (role && (texture_desc.Width != 1024u || texture_desc.Height != 512u || texture_desc.SampleDesc.Count != 1u))
-        return ExitCode::InvalidArguments;
-#endif
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
     UINT row_count = 0u;
     UINT64 row_size = 0u;
@@ -8442,16 +8214,6 @@ ExitCode PackagePlayer::readbackDisplayOutput(
                     "display texture has an invalid copyable footprint");
     }
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    if (role && (row_count != texture_desc.Height || row_size != packed_row_bytes ||
-                 footprint.Footprint.Width != texture_desc.Width || footprint.Footprint.Height != texture_desc.Height ||
-                 footprint.Footprint.Format != DXGI_FORMAT_R8G8B8A8_UNORM || footprint.Footprint.Depth != 1u ||
-                 footprint.Footprint.RowPitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT != 0u ||
-                 footprint.Offset % D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT != 0u ||
-                 footprint.Offset > total_bytes ||
-                 (row_count - 1ull) * footprint.Footprint.RowPitch + row_size > total_bytes - footprint.Offset))
-        return ExitCode::InvalidArguments;
-#endif
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC readback_desc{};
@@ -8476,15 +8238,6 @@ ExitCode PackagePlayer::readbackDisplayOutput(
                     "could not query display readback allocation");
     }
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    const auto package_descriptors = static_cast<std::uint64_t>(CountCbvSrvUavDescriptors(package_)) +
-        static_cast<std::uint64_t>(CountSamplerDescriptors(package_));
-    if (role && (!theta_stagec_proof::Fits(config_.memory_budget_bytes, stats_.engine_resource_bytes,
-            stats_.engine_upload_bytes, std::max(stats_.engine_descriptor_count, package_descriptors),
-            readback_allocation.SizeInBytes) ||
-            state->swapchain != nullptr))
-        return ExitCode::ResourceAllocationFailed;
-#endif
     ID3D12Resource* readback = nullptr;
     if (FAILED(state->device->CreateCommittedResource(
             &heap, D3D12_HEAP_FLAG_NONE, &readback_desc,
@@ -8513,9 +8266,6 @@ ExitCode PackagePlayer::readbackDisplayOutput(
 
     auto& frame = state->frames[0];
     if (frame.allocator == nullptr || frame.command_list == nullptr) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("rgba8_allocator_owner", ExitCode::CommandListRecordingFailed);
-#endif
         release_now();
         return Fail(ExitCode::CommandListRecordingFailed, "readback",
                     "display_readback_command_list_unavailable",
@@ -8524,9 +8274,6 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     }
     if (FAILED(frame.allocator->Reset()) ||
         FAILED(frame.command_list->Reset(frame.allocator, nullptr))) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("rgba8_allocator_reset", ExitCode::CommandListRecordingFailed);
-#endif
         release_now();
         return Fail(ExitCode::CommandListRecordingFailed, "readback",
                     "display_readback_reset_failed", "reset", "succeeded",
@@ -8534,10 +8281,12 @@ ExitCode PackagePlayer::readbackDisplayOutput(
                     "display readback command list reset failed");
     }
 
+    const D3D12_RESOURCE_STATES previous_state =
+        state->display_texture_state;
     if (previous_state != D3D12_RESOURCE_STATE_COPY_SOURCE) {
         D3D12_RESOURCE_BARRIER to_copy{};
         to_copy.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        to_copy.Transition.pResource = image;
+        to_copy.Transition.pResource = state->display_texture;
         to_copy.Transition.StateBefore = previous_state;
         to_copy.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
         to_copy.Transition.Subresource =
@@ -8550,7 +8299,7 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     destination.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
     destination.PlacedFootprint = footprint;
     D3D12_TEXTURE_COPY_LOCATION source{};
-    source.pResource = image;
+    source.pResource = state->display_texture;
     source.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     source.SubresourceIndex = 0u;
     frame.command_list->CopyTextureRegion(
@@ -8559,7 +8308,7 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     if (previous_state != D3D12_RESOURCE_STATE_COPY_SOURCE) {
         D3D12_RESOURCE_BARRIER restore{};
         restore.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-        restore.Transition.pResource = image;
+        restore.Transition.pResource = state->display_texture;
         restore.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
         restore.Transition.StateAfter = previous_state;
         restore.Transition.Subresource =
@@ -8567,9 +8316,6 @@ ExitCode PackagePlayer::readbackDisplayOutput(
         frame.command_list->ResourceBarrier(1u, &restore);
     }
     if (FAILED(frame.command_list->Close())) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("rgba8_list_close", ExitCode::CommandListRecordingFailed);
-#endif
         release_now();
         return Fail(ExitCode::CommandListRecordingFailed, "readback",
                     "display_readback_close_failed", "closed", "closed",
@@ -8580,12 +8326,7 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     ID3D12CommandList* lists[] = {frame.command_list};
     state->queue->ExecuteCommandLists(1u, lists);
     const std::uint64_t fence_value = next_fence_value_++;
-    const HRESULT signal = state->queue->Signal(state->fence, fence_value);
-    if (FAILED(signal)) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        std::fprintf(stderr, "THETA_NATIVE_SIGNAL %s %ld\n", "rgba8", static_cast<long>(signal));
-        ThetaStageCQuarantine("rgba8_signal", ExitCode::GpuSubmissionFailed);
-#endif
+    if (FAILED(state->queue->Signal(state->fence, fence_value))) {
         defer_release();
         return Fail(ExitCode::GpuSubmissionFailed, "readback",
                     "display_readback_signal_failed", "signal",
@@ -8596,49 +8337,14 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     const ExitCode wait = WaitForFenceValue(
         state->fence, fence_value, state->fence_event, kFenceTimeoutMs);
     if (wait != ExitCode::Success) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("rgba8_wait", wait);
-#endif
         defer_release();
         return wait;
     }
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    const auto completed = state->fence->GetCompletedValue();
-    if (ThetaExactFence(state->device, "rgba8_pre_map", fence_value, completed) !=
-        theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("rgba8_pre_map", ExitCode::GpuSubmissionFailed);
-    if (role) {
-        std::printf("THETA_COPY %u %u %llu %llu %llu %llu %llu %llu %llu %llu %u %llu %llu %llu %llu %llu 1\n", attachment_id,
-            footprint.Footprint.RowPitch, static_cast<unsigned long long>(footprint.Offset),
-            static_cast<unsigned long long>(total_bytes), static_cast<unsigned long long>(readback_allocation.SizeInBytes),
-            static_cast<unsigned long long>(readback_allocation.Alignment), static_cast<unsigned long long>(previous_state),
-            static_cast<unsigned long long>(fence_value), static_cast<unsigned long long>(completed),
-        static_cast<unsigned long long>(texture_desc.Width), row_count, static_cast<unsigned long long>(row_size), static_cast<unsigned long long>(stats_.engine_resource_bytes),
-        static_cast<unsigned long long>(stats_.engine_upload_bytes), static_cast<unsigned long long>(stats_.engine_descriptor_count),
-        static_cast<unsigned long long>(stats_.engine_heap_count));
-        std::fflush(stdout);
-    }
-#endif
     frame.fence_value = 0u;
 
     void* mapped = nullptr;
     D3D12_RANGE range{0u, static_cast<SIZE_T>(total_bytes)};
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    HRESULT map_result = E_FAIL;
-    const auto observed = state->fence->GetCompletedValue();
-    if (ThetaExactFence(state->device, "rgba8_map", fence_value, observed) !=
-        theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("rgba8_map", ExitCode::GpuSubmissionFailed);
-    const auto can_map = theta_stagec_proof::OnRetired(fence_value, observed, false,
-        [&] { map_result = readback->Map(0u, &range, &mapped); });
-    if (can_map != theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("rgba8_pre_map", ExitCode::GpuSubmissionFailed);
-    if (FAILED(map_result) || mapped == nullptr) {
-        std::fprintf(stderr, "THETA_NATIVE_MAP %s %ld\n", "rgba8", static_cast<long>(map_result));
-        ThetaStageCQuarantine("rgba8_map", ExitCode::ResourceAllocationFailed);
-#else
     if (FAILED(readback->Map(0u, &range, &mapped)) || mapped == nullptr) {
-#endif
         release_now();
         return Fail(ExitCode::ResourceAllocationFailed, "readback",
                     "display_readback_map_failed", "mapped", "available",
@@ -8661,11 +8367,6 @@ ExitCode PackagePlayer::readbackDisplayOutput(
     }
     D3D12_RANGE empty{0u, 0u};
     readback->Unmap(0u, &empty);
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    if (ThetaExactFence(state->device, "rgba8_pre_release", fence_value, state->fence->GetCompletedValue()) !=
-        theta_stagec_proof::FenceDisposition::Retired)
-        ThetaStageCQuarantine("rgba8_pre_release", ExitCode::GpuSubmissionFailed);
-#endif
     release_now();
     return ExitCode::Success;
 #else
@@ -8676,39 +8377,7 @@ ExitCode PackagePlayer::readbackDisplayOutput(
 #endif
 }
 
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-ExitCode PackagePlayer::initializeThetaStageCWitness(int version, const std::uint8_t* bytes, std::size_t size) {
-    if (initialized_ || initialization_count_ != 0u || !config_.headless || config_.create_window ||
-        config_.presentation_window || !config_.allow_software_adapter || !config_.diagnostic_software_adapter_only ||
-        !config_.wait_for_gpu_each_frame || !config_.enable_validation || config_.diagnostic_dispatch_cutoff != UINT32_MAX ||
-        config_.memory_budget_bytes != theta_stagec_proof::kMemoryBudget || config_.width != 1920u || config_.height != 1080u) {
-        return Fail(ExitCode::InvalidArguments, "package_validation", "theta_operand_route", "capture_config",
-                    "fresh ordinary headless WARP witness", "invalid", "package_load", "invalid Theta proof route");
-    }
-    package::Package decoded;
-    std::vector<package::Diagnostic> diagnostics;
-    if (!theta_stagec_proof::DecodeOperand(version, bytes, size, decoded, diagnostics)) {
-        const auto* first = diagnostics.empty() ? nullptr : &diagnostics.front();
-        return Fail(ExitCode::PackageValidationFailed, "package_validation",
-                    first ? first->code.c_str() : "theta_operand_invalid", "operand",
-                    "exact bounded ordinary Grid package", "invalid", "package_load",
-                    first ? first->message : "Theta operand rejected");
-    }
-    const auto* operand = theta_stagec_proof::FindOperand(version);
-    const ExitCode code = InitializePackage(decoded, operand);
-    if (code == ExitCode::Success) package_sha256_ = operand->sha256;
-    return code;
-}
-
 ExitCode PackagePlayer::initialize(const package::Package& pkg) {
-    return InitializePackage(pkg, nullptr);
-}
-
-ExitCode PackagePlayer::InitializePackage(const package::Package& pkg,
-                                          const theta_stagec_proof::OperandIdentity* bound_operand) {
-#else
-ExitCode PackagePlayer::initialize(const package::Package& pkg) {
-#endif
     if (initialized_ || initialization_count_ != 0u) {
         return Fail(ExitCode::InvalidArguments, "lifecycle",
                     "initialization_already_performed", "initialization",
@@ -8807,11 +8476,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 #endif
 #endif
-    if ((package_.flags & 1u) == 0u
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        && !(bound_operand && package_.flags == 0u)
-#endif
-    ) {
+    if ((package_.flags & 1u) == 0u) {
         return Fail(ExitCode::PackageValidationFailed, "package_validation",
                     "package_release_flag_required", "release_flag", "1",
                     std::to_string(package_.flags), "package_contract",
@@ -8862,11 +8527,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 
     const PackageCapabilityEvaluation exact =
-        ValidateEmittedRequirementsAgainstPackage(package_
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-                                                  , bound_operand
-#endif
-        );
+        ValidateEmittedRequirementsAgainstPackage(package_);
     if (!exact.ok()) {
         return FailEvaluation(exact, "package_contract");
     }
@@ -8913,11 +8574,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 #endif
     const PackageCapabilityEvaluation capability_result =
-        EvaluatePackageCapabilities(package_, capabilities_
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-                                    , bound_operand
-#endif
-        );
+        EvaluatePackageCapabilities(package_, capabilities_);
     if (!capability_result.ok()) {
         code = FailEvaluation(capability_result, "capability_validation");
         ReleasePlatform();
@@ -9152,9 +8809,6 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
     code = RunInitializationInstructions();
     if (code != ExitCode::Success) {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        ThetaStageCQuarantine("initialize_instructions", code);
-#endif
         ReleasePlatform();
         return code;
     }
@@ -9620,9 +9274,6 @@ ExitCode PackagePlayer::shutdown() {
     ExitCode result = ExitCode::Success;
     if (initialized_) {
         result = WaitForAllFrames("shutdown");
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-        if (result != ExitCode::Success) ThetaStageCQuarantine("shutdown_drain", result);
-#endif
         // Drain validation messages before the info queue and every other
         // device object are released.  A fence/device/validation failure must
         // remain the observable shutdown result even though cleanup continues.
@@ -9631,17 +9282,6 @@ ExitCode PackagePlayer::shutdown() {
             result = last_exit_;
         }
     }
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-#if defined(_WIN32)
-    if (platform_ != nullptr) {
-        if (result != ExitCode::Success) ThetaStageCQuarantine("shutdown_validation", result);
-        const bool idle = platform_->deferred_readbacks.empty() &&
-            std::none_of(platform_->frames.begin(), platform_->frames.end(),
-                         [](const auto& frame) { return frame.fence_value != 0u; });
-        theta_stagec_cleanup_.authorize(true, true, idle);
-    }
-#endif
-#endif
     ReleasePlatform();
     initialized_ = false;
     minimized_ = false;
@@ -9655,10 +9295,6 @@ ExitCode PackagePlayer::shutdown() {
 }
 
 void PackagePlayer::ReleasePlatform() noexcept {
-#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
-    if (platform_ != nullptr && !theta_stagec_cleanup_.consume())
-        ThetaStageCQuarantine("release_interlock", last_exit_ == ExitCode::Success ? ExitCode::GpuSubmissionFailed : last_exit_);
-#endif
 #if defined(NW23_WHOLE_FILM_DXR) && NW23_WHOLE_FILM_DXR
     whole_dxr_ready_=false;whole_dxr_count_=0;
 #endif
