@@ -129,13 +129,18 @@ def test_rdla_linked_relocation_and_source_free_reader_inventories(retained_publ
     from nw13_physical_film import HELPERS
     script = '''import importlib.util,pathlib,sys
 root=pathlib.Path.cwd();sys.path.insert(0,str(root/'tools'))
-for name in ('nw03_compiler','nw06_retained_shell','nw06_retained_shell_shaders'):
+for name in ('nw03_compiler','nw06_retained_shell_shaders','nw06_retained_composition_v12'):
     assert importlib.util.find_spec(name) is None
+shared = ('nw06_retained_shell',)
+for name in shared:
+    assert pathlib.Path(importlib.util.find_spec(name).origin).resolve() == root/'tools'/(name+'.py')
+    assert name not in sys.modules
 import nwp_package,nwp_retained
 raw=(root/'linked.nwp').read_bytes()
 model=nwp_package.decode_package(raw,allow_dev=True)
 assert nwp_package.encode_package(model)==raw
 assert [b.version for b in nwp_retained.parse_ownership(model).banks]==[10,10]
+assert all(name not in sys.modules for name in shared)
 '''
     for owner,modules in (('nw11',TOOL_FILES),('nw13',HELPERS)):
         extracted = tmp_path/owner

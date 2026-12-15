@@ -42,8 +42,10 @@ def test_extracted_shipping_reader_closure_accepts_v3_without_source_compiler(tm
     script = """import importlib.util, json, pathlib, sys
 root = pathlib.Path.cwd()
 sys.path.insert(0, str(root / 'tools'))
-assert importlib.util.find_spec('nw03_compiler') is None
-assert importlib.util.find_spec('nw06_raster') is None
+for name in ('nw03_compiler', 'nw06_raster_shaders', 'nw06_multipart_images'):
+    assert importlib.util.find_spec(name) is None
+assert pathlib.Path(importlib.util.find_spec('nw06_raster').origin).resolve() == root/'tools/nw06_raster.py'
+assert 'nw06_raster' not in sys.modules
 import nwp_package, nwp_raster, nw06_raster_spatial
 for module in (nwp_package, nwp_raster, nw06_raster_spatial):
     assert pathlib.Path(module.__file__).resolve().is_relative_to(root)
@@ -54,6 +56,7 @@ for name in json.loads(sys.argv[1]):
     proof = nwp_raster.parse_ownership(model)
     assert proof.banks
     assert sum(r.pass_family == nwp_raster.SPATIAL for r in model.resources) == 2 * len(proof.banks)
+assert 'nw06_raster' not in sys.modules
 """
     argv = [sys.executable, "-I", "-B", "-S", "-c", script, json.dumps([name for name, _ in models])]
     result = subprocess.run(argv, cwd=extracted, capture_output=True, text=True, timeout=30)

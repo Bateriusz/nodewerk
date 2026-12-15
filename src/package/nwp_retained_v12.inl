@@ -82,10 +82,10 @@ bool ReadRetainedV12Sidecars(const Package& package,RetainedV12Shape& shape,Reta
         if(uses_static!=data.factored[batch.geometry]||(kind!=3u&&radius>128.0))return false;
     }
     const auto value=[&](std::uint32_t at){return double(Float(ReadU32(pose->value.data()+4u*at)));};
-    const auto eye=std::hypot(data.pose.camera[0],data.pose.camera[1],data.pose.camera[2])+1.0;
+    const auto eye=filmwire::VectorNorm3(data.pose.camera[0],data.pose.camera[1],data.pose.camera[2])+1.0;
     const auto zx=value(18u),zy=value(19u),cx=value(20u),cy=value(21u);
-    const auto ray=std::hypot((1.0+std::abs(cx)+1.0/h.active_width)/zx,
-                              (1.0+std::abs(cy)+1.0/h.active_height)/zy,1.0);
+    const auto ray=filmwire::VectorNorm3((1.0+std::abs(cx)+1.0/h.active_width)/zx,
+                                         (1.0+std::abs(cy)+1.0/h.active_height)/zy,1.0);
     const auto offset=std::hypot((1.0+1.0/h.active_width)/zx,(1.0+1.0/h.active_height)/zy)+1.0;
     const auto far=(1.0+0x1p-15)*(129.0+eye)+1.0;
     const auto near=((1.0-0x1p-15)*(inward_support-eye)-offset)/ray;

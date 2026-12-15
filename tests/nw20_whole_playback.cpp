@@ -1,4 +1,5 @@
 #include "cube/whole_playback.h"
+#include "cube/whole_frame_program.h"
 
 #include <algorithm>
 #include <array>
@@ -20,7 +21,108 @@ constexpr auto view = std::span<const Cue>(cues);
 constexpr std::uint32_t end = 40 + cube::kSilentCodaTicks;
 static_assert(cube::ValidTimeline(view, 40, end));
 
+void CheckFramePrograms() {
+    using namespace nw::package;
+    constexpr std::uint32_t atlas = 8, output = 2, compose = 20;
+    auto operand = [](OperandType type, std::uint32_t value = 0u) {
+        InstructionOperand result{};
+        result.type = type;
+        result.u32 = value;
+        return result;
+    };
+    auto build = [&](bool withGlare, bool withCoda) {
+        Package package;
+        ShaderRecord composer;
+        composer.shader_id = compose;
+        composer.entry_point = "FilmCompose";
+        composer.target = "cs_6_0";
+        package.shaders.push_back(composer);
+        if (withGlare) {
+            ParameterRecord controls;
+            controls.name = glarewire::kParameter;
+            controls.type = glarewire::kType;
+            const std::uint32_t words[]{0x31414c47u, 1u, 101u, 31u, 0u, 22u, 26u, 96u, 0xffffffu, 0u,
+                                        0x3d000000u, 0x3c800000u, 0x3f800000u, 0x3f800000u, 0x3f800000u};
+            for (auto value : words) for (unsigned shift = 0; shift < 32u; shift += 8u)
+                controls.value.push_back(static_cast<std::uint8_t>(value >> shift));
+            package.parameters.push_back(controls);
+            for (std::size_t i = 0; i < glarewire::kStages.size(); ++i) {
+                ShaderRecord shader;
+                shader.shader_id = static_cast<std::uint32_t>(i + 1u);
+                shader.entry_point = glarewire::kStages[i];
+                shader.target = "cs_6_0";
+                package.shaders.push_back(shader);
+            }
+        }
+        auto table = [&](std::uint32_t resource) {
+            auto heap = operand(OperandType::String);
+            heap.string_value = "cbv_srv_uav";
+            return Instruction{"frame.set_descriptor_table", {
+                operand(OperandType::U32, 2u), heap, operand(OperandType::ResourceRef, resource)}};
+        };
+        auto dispatch = [&](std::uint32_t shader) {
+            return Instruction{"frame.dispatch", {operand(OperandType::U32, 1u), operand(OperandType::U32, 1u),
+                operand(OperandType::U32, 1u), operand(OperandType::ShaderRef, shader)}};
+        };
+        auto appendCue = [&](std::uint32_t begin, std::uint32_t stop, std::uint32_t local, bool glareActive) {
+            package.frame.push_back({"frame.select_cue", {operand(OperandType::U32, begin),
+                operand(OperandType::U32, stop), operand(OperandType::U32, local)}});
+            package.frame.push_back({"frame.global_clock", {}});
+            if (glareActive) {
+                package.frame.push_back(table(glarewire::kResource));
+                for (std::uint32_t i = 1u; i <= glarewire::kStages.size(); ++i)
+                    package.frame.push_back(dispatch(i));
+            }
+            package.frame.push_back(table(atlas));
+            package.frame.push_back(dispatch(compose));
+            package.frame.push_back({"frame.present", {operand(OperandType::ResourceRef, output)}});
+        };
+        for (const auto& cue : view) appendCue(cue.begin, cue.end, cue.local_begin, withGlare && cue.begin == 20u);
+        if (withCoda) appendCue(40u, end, 0u, false);
+        return package;
+    };
+
+    assert(cube::VerifyFrameProgram<false>(build(false, true), view, 40, end, atlas, output));
+    assert(cube::VerifyFrameProgram<true>(build(false, false), view, 40, 40, atlas, output));
+    const auto linked = build(true, false);
+    auto verify = [&](const Package& package) {
+        return cube::VerifyFrameProgram<true>(package, view, 40, 40, atlas, output);
+    };
+    assert(verify(linked));
+    assert(!cube::VerifyFrameProgram<false>(linked, view, 40, 40, atlas, output));
+    const auto firstStage = std::find_if(linked.frame.begin(), linked.frame.end(), [](const auto& instruction) {
+        return instruction.opcode == "frame.dispatch" && instruction.operands[3].u32 == 1u;
+    }) - linked.frame.begin();
+    const auto finalAtlas = firstStage + glarewire::kStages.size();
+    auto bad = linked;
+    bad.frame[firstStage - 1].operands[2].u32 = atlas;
+    assert(!verify(bad));
+    bad = linked;
+    std::iter_swap(bad.frame.begin() + firstStage, bad.frame.begin() + firstStage + 1);
+    assert(!verify(bad));
+    bad = linked;
+    bad.frame.erase(bad.frame.begin() + firstStage);
+    assert(!verify(bad));
+    bad = linked;
+    bad.frame[finalAtlas].operands[2].u32 = glarewire::kResource;
+    assert(!verify(bad));
+    bad = linked;
+    bad.parameters.clear();
+    assert(!verify(bad));
+    bad = linked;
+    bad.parameters.front().value[20] = 30u;
+    bad.parameters.front().value[24] = 31u;
+    assert(!verify(bad));
+    bad = linked;
+    bad.frame[0].operands[2].u32 = 8u;
+    assert(!verify(bad));
+    bad = linked;
+    bad.frame[finalAtlas + 1].operands[3].u32 = compose + 1u;
+    assert(!verify(bad));
+}
+
 int run() {
+    CheckFramePrograms();
     constexpr cube::Extent fhd{1920,1080}, qhd{2560,1440}, uhd{3840,2160};
     for (auto e : {fhd,qhd,uhd}) {
         const auto bytes = e.w * e.h * 16u;

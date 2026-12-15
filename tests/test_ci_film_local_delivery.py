@@ -1,4 +1,5 @@
 """Portable service and original-byte custody controls for the manual handoff only."""
+from contextvars import ContextVar
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
@@ -500,11 +501,13 @@ def test_owned_film_local_deadline_and_retirement_scratch(tmp_path, monkeypatch)
     with delivery.handoff_scratch(True) as released:
         (released / "complete").touch()
     assert not released.exists()
+    with delivery.handoff_scratch(True, retain_success=True) as candidate:
+        (candidate / "retired").touch()
+    assert (candidate / "retired").is_file()
 
 
 def _candidate_control(tmp_path, monkeypatch, *, slots=3):
     """Tiny synthetic transfer members; no production graph/compiler/native work."""
-    from contextvars import ContextVar
     import independent_builds
     import product_plan as pp
     import release_sample_delivery
@@ -625,6 +628,7 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
                 "NW_CI_SHARED_DIGEST_SOURCE": source}
 
     monkeypatch.setattr(delivery, "INPUT", inputs)
+    monkeypatch.setattr(delivery, "PACKET", tmp_path / "packet")
     monkeypatch.setattr(delivery.sys, "platform", "win32")
     monkeypatch.setattr(pp, "check", check_plan)
     monkeypatch.setattr(delivery.production, "git", git)
@@ -785,6 +789,7 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
         try:
             if name.endswith("/prepare"):
                 assert args[3] == "prepare-candidate"
+                assert window.work_end == delivery.read(request)["prepare_deadline"] - delivery.PREPARE_RECEIVE_SECONDS
                 if slug == local.SLUGS[0]:
                     assert second_preparing.wait(2)
                 elif slug == local.SLUGS[1]:
@@ -796,7 +801,8 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
                 if slug == local.SLUGS[1]:
                     second_prepared.set()
             elif name.endswith("/receive-prepared"):
-                assert window.work_end == delivery.read(request)["prepare_deadline"]
+                assert 0 < window.work_end - time.monotonic() <= delivery.PREPARE_RECEIVE_SECONDS
+                assert window.work_end <= delivery.read(request)["prepare_deadline"]
                 _candidate_job(state, args, env)
             elif name.endswith("/link"):
                 assert args[3] == "link-candidate" and lease.lock.locked()
@@ -811,7 +817,11 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
                 _candidate_job(state, args, env)
             else:
                 assert name.endswith("/receive-link") and lease.lock.locked()
-                assert window.work_end == delivery.read(request)["deadline"]
+                row = delivery.read(request)
+                assert request.name == "receive-link-request.json"
+                assert row["link"] == delivery.sha(request.parent / "link-request.json")
+                assert window.work_end == row["deadline"] <= end - delivery.NATIVE_RETIRE_SECONDS
+                assert 0 < window.work_end - time.monotonic() <= delivery.LINK_RECEIVE_SECONDS
                 _candidate_job(state, args, env)
             return _retired()
         finally:
@@ -837,11 +847,11 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
     assert all((state.inputs / "production" / slug / "receipt.json").is_file() for slug in local.SLUGS)
     grants = [dict(field.split("=", 1) for field in line.split()[3:])
               for line in capsys.readouterr().out.splitlines() if line.startswith("LEASE CI ")]
-    assert [(row["kind"], row["allowance"]) for row in grants] == [("cold", "240s")] + [("warm", "180s")] * 3
+    assert [(row["kind"], row["allowance"]) for row in grants] == [("cold", "300s")] + [("warm", "240s")] * 3
 
 
 def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path, monkeypatch):
-    for mode in ("receiving", "post-link-mutation", "unretired-link"):
+    for mode in ("receiving", "post-link-mutation", "unretired-link", "late-link"):
         with monkeypatch.context() as patch:
             state = _candidate_control(tmp_path / mode, patch, slots=2)
             state.strict["owned"] = True
@@ -850,6 +860,14 @@ def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path,
             first_link, peer_prepared = Event(), Event()
             calls, released, family_seen = [], [], []
             receiver = delivery.receive_candidate_link
+            sampled = ContextVar("native-retirement-clock", default=None)
+            native_owner = delivery.native_owner
+
+            def clock():
+                now = sampled.get()
+                return time.monotonic() if now is None else now
+
+            patch.setattr(delivery, "native_owner", lambda end: native_owner(end, clock=clock))
 
             def receive(request, *args):
                 assert lease.queued.wait(2) and lease.lock.locked()
@@ -883,6 +901,10 @@ def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path,
                 _candidate_job(state, args, env)
                 if mode == "post-link-mutation":
                     (request.parent / "prepared/film_assets.h").write_bytes(b"changed after link child exit")
+                if mode == "late-link":
+                    result = _retire_candidate_child(name, args, cwd, env, family, window, sampled.set, offset=0.25)
+                    assert result.status == "succeeded" and result.safe_to_release
+                    return result
                 return _retired()
 
             def releasing():
@@ -894,7 +916,7 @@ def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path,
             lease.on_release = releasing
             patch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
             patch.setattr(delivery, "receive_candidate_link", receive)
-            with pytest.raises(RuntimeError, match="original post-link|preparation result|live descendant"):
+            with pytest.raises(RuntimeError, match="original post-link|preparation result|live descendant|retirement reached candidate phase deadline"):
                 delivery.build_candidate_films(state.ctx, state.selection, state.scratch, time.monotonic() + 120)
             assert calls == [local.SLUGS[0]] and released and all(f is released[0] for f in released)
             assert len({id(f) for f in family_seen}) == 1
@@ -948,7 +970,7 @@ def test_candidate_pool_prepare_failure_and_lease_deadline_never_publish(tmp_pat
 
 def test_candidate_first_cold_lease_is_once_and_clipped(monkeypatch):
     now = [10.0]
-    owner = SimpleNamespace(work_end=1000.0, clock=lambda: now[0])
+    owner = SimpleNamespace(work_end=2000.0, clock=lambda: now[0])
     faults = []
     family = SimpleNamespace(first_fault=None)
     def fail(name, phase, message):
@@ -968,14 +990,14 @@ def test_candidate_first_cold_lease_is_once_and_clipped(monkeypatch):
             ends.append(end - now[0])
         assert not lock.locked()
         now[0] += 1
-    assert ends == [240, 180, 180, 180] and not faults
+    assert ends == [300, 240, 240, 240] and not faults
     with pytest.raises(StopIteration):
         next(allowances)
     owner.work_end = now[0] + 7
-    allowances = iter((240, 180))
+    allowances = iter((delivery.COLD_LINK_SECONDS, delivery.LINK_SECONDS))
     with delivery.candidate_link_lease(lock, owner, family, "clipped", allowances) as end:
         assert end == owner.work_end
-    assert next(allowances) == 180
+    assert next(allowances) == delivery.LINK_SECONDS
 
 
 def test_candidate_cancelled_wait_and_failed_lease_cannot_grant_cold_again(monkeypatch):
@@ -996,13 +1018,13 @@ def test_candidate_cancelled_wait_and_failed_lease_cannot_grant_cold_again(monke
             return False
         def release(self):
             pytest.fail("cancelled wait never acquired the lock")
-    allowances = iter((240, 180))
+    allowances = iter((delivery.COLD_LINK_SECONDS, delivery.LINK_SECONDS))
     with pytest.raises(ValueError, match="family closed"):
         with delivery.candidate_link_lease(CancelledWait(), owner, family, "waiting", allowances):
             pytest.fail("cancelled waiter entered")
-    assert next(allowances) == 240
+    assert next(allowances) == delivery.COLD_LINK_SECONDS
     family.first_fault = None
-    allowances = iter((240, 180, 180, 180))
+    allowances = iter((delivery.COLD_LINK_SECONDS,) + (delivery.LINK_SECONDS,) * 3)
     lock = Lock()
     first = ValueError("receipt failure")
     with pytest.raises(ValueError) as caught:
@@ -1013,7 +1035,7 @@ def test_candidate_cancelled_wait_and_failed_lease_cannot_grant_cold_again(monke
     with pytest.raises(ValueError, match="family closed"):
         with delivery.candidate_link_lease(lock, owner, family, "next", allowances):
             pytest.fail("failed family granted another lease")
-    assert next(allowances) == 180
+    assert next(allowances) == delivery.LINK_SECONDS
 
 
 def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
@@ -1031,10 +1053,25 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
             patch.setenv("GITHUB_TOKEN", "test-token-must-not-reach-child")
 
             @contextmanager
-            def scratch(owns_children):
-                assert owns_children
+            def scratch(owns_children, *, retain_success=False):
+                assert owns_children and retain_success
                 yield state.scratch
             patch.setattr(delivery, "handoff_scratch", scratch)
+            # Keep the original deliberate late-outer scenario reachable in this fixture.
+            patch.setattr(delivery, "CANDIDATE_HARD_SECONDS", 120)
+            native_owner = delivery.native_owner
+            late_clock = []
+            outer_work_end = []
+
+            def clock():
+                return late_clock[0] if late_clock else time.monotonic()
+
+            def owner(end):
+                result = native_owner(end, clock=clock)
+                outer_work_end.append(result.work_end)
+                return result
+
+            patch.setattr(delivery, "native_owner", owner)
 
             def run(name, args, *, cwd, env, family, window):
                 assert "GH_TOKEN" not in env and "GITHUB_TOKEN" not in env
@@ -1055,11 +1092,10 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
                     first_link.set()
                     assert peer_prepared.wait(2) and lease.queued.wait(2)
                 elif name.endswith("/receive-link"):
-                    # The actual parent routes reception through its ordinary
-                    # owned-command boundary, with the original absolute end.
                     assert lease.lock.locked() and lease.queued.is_set()
                     assert args[3] == "receive-link" and window.work_end == delivery.read(request)["deadline"]
-                    assert 0 < window.work_end - time.monotonic() <= delivery.COLD_LINK_SECONDS
+                    assert window.work_end == outer_work_end[0]
+                    assert window.work_end - clock() == 5
                     receivers.append(name)
                     fault = family.fail(name, "deadline", "receiving operation work deadline")
                     faults.append(fault)
@@ -1070,6 +1106,9 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
                 else:
                     assert name.endswith("/receive-prepared")
                 _candidate_job(state, args, env)
+                if name.endswith("/link"):
+                    # State just after native retirement with five seconds of outer work left.
+                    late_clock.append(outer_work_end[0] - 5)
                 return _retired()
 
             def release():
@@ -1084,6 +1123,104 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
             assert all(fault is faults[0] for fault in releases)
             assert delivery.read(state.inputs / "inputs.json") == state.original
             assert not any((state.inputs / "production" / slug / "receipt.json").exists() for slug in local.SLUGS)
+
+
+def test_candidate_preparation_receipt_and_final_promotion_respect_completed_writes(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    import independent_builds
+
+    modes = ("early", "late-producer", "helper-equal", "prepare-equal", "prepare-late",
+             "binding-equal", "binding-late", "context-equal")
+    for mode in modes:
+        with monkeypatch.context() as patch:
+            state = _candidate_control(tmp_path / mode, patch, slots=1)
+            now = [100.0]
+            clock = lambda: now[0]
+            native_owner = delivery.native_owner
+            owners, calls = [], []
+            receive_ends = {}
+            save = delivery.save
+            write_new = delivery.production.write_new
+
+            def owner(deadline):
+                result = native_owner(deadline, clock=clock)
+                owners.append(result)
+                assert result.hard_end == 3000.0 and result.work_end == 2980.0
+                return result
+
+            @contextmanager
+            def scratch(owns_children, *, retain_success=False):
+                assert owns_children and retain_success
+                yield state.scratch
+                if mode == "context-equal":
+                    now[0] = owners[0].work_end
+
+            def helper(*args, **kwargs):
+                value = state.helper(*args, **kwargs)
+                if mode == "helper-equal":
+                    now[0] += delivery.CANDIDATE_HELPER_SECONDS
+                return value
+
+            def run(name, args, *, cwd, env, family, window):
+                request = Path(args[-1])
+                mode_name = args[3]
+                calls.append(mode_name)
+                _candidate_job(state, args, env)
+                if mode_name == "prepare-candidate":
+                    row = delivery.read(request)
+                    assert window.work_end == row["prepare_deadline"] - 30
+                    if mode == "late-producer" and request.parent.name == local.SLUGS[0]:
+                        assert window.work_end - clock() == 1500
+                        now[0] = window.work_end - 0.25
+                elif mode_name == "receive-prepared":
+                    row = delivery.read(request)
+                    receive_ends[request.parent.name] = window.work_end
+                    assert window.work_end == clock() + 30 <= row["prepare_deadline"]
+                    if mode == "late-producer" and request.parent.name == local.SLUGS[0]:
+                        assert window.work_end == row["prepare_deadline"] - 0.25
+                        now[0] = window.work_end - 0.25
+                        assert now[0] > row["prepare_deadline"] - 30
+                return _retired()
+
+            def write(root, name, raw):
+                write_new(root, name, raw)
+                if name == "prepared-receipt.json" and mode in ("prepare-equal", "prepare-late"):
+                    now[0] = receive_ends[root.name] + (0.25 if mode == "prepare-late" else 0)
+
+            def write_binding(path, value):
+                save(path, value)
+                if path == state.inputs / "inputs.json" and mode in ("binding-equal", "binding-late"):
+                    now[0] = owners[0].work_end + (0.25 if mode == "binding-late" else 0)
+
+            patch.setattr(delivery.time, "monotonic", clock)
+            patch.setattr(delivery, "native_owner", owner)
+            patch.setattr(delivery, "handoff_scratch", scratch)
+            patch.setattr(independent_builds, "prepare_shared_digest_for_checkout", helper)
+            patch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+            patch.setattr(delivery.production, "write_new", write)
+            patch.setattr(delivery, "save", write_binding)
+            if mode in ("early", "late-producer"):
+                delivery.dispatch("candidate-films")
+            elif mode.startswith("prepare-"):
+                with pytest.raises(RuntimeError, match="phase expired"):
+                    delivery.dispatch("candidate-films")
+            else:
+                with pytest.raises(TimeoutError, match="phase expired"):
+                    delivery.dispatch("candidate-films")
+
+            binding = delivery.read(state.inputs / "inputs.json")
+            if mode == "helper-equal":
+                assert calls == ["candidate-authority"] and binding == state.original
+            elif mode.startswith("prepare-"):
+                first = state.scratch / local.SLUGS[0]
+                assert (first / "prepared-receipt.json").is_file()
+                assert not (first / "link-request.json").exists()
+                assert calls == ["candidate-authority", "prepare-candidate", "receive-prepared"]
+                assert binding == state.original
+            else:
+                assert calls.count("receive-link") == 4
+                assert [demo["slug"] for demo in binding["binding"]["demos"]] == list(local.SLUGS)
+            assert not delivery.PACKET.exists()
 
 
 def test_candidate_source_preflight_refuses_count_and_size_before_transfer(tmp_path, monkeypatch):
@@ -1192,7 +1329,7 @@ def test_candidate_blob_transfer_is_streamed_exact_and_accepts_empty_sources(tmp
     assert (source / "neutral.nwgraph").read_bytes() == payload
 
 
-def test_owned_export_child_validates_actual_editable_film_before_export(tmp_path, monkeypatch):
+def test_owned_export_child_validates_actual_editable_film_before_export(tmp_path, monkeypatch, capsys):
     from contextlib import contextmanager
     import nw03_compiler as compiler
     import nw05_export
@@ -1235,8 +1372,16 @@ def test_owned_export_child_validates_actual_editable_film_before_export(tmp_pat
         accepted.append((film, extent))
         raise Validated("ordinary actual read accepted before atlas")
     monkeypatch.setattr(whole, "overlay_atlas", atlas)
-    with pytest.raises(Validated):
+    with pytest.raises(Validated), delivery.candidate_metadata_diagnostics("prepare-candidate", request):
         delivery.prepare_candidate_worker(request)
+    rows = [json.loads(line.removeprefix(delivery.METADATA_TRACE_PREFIX))
+            for line in capsys.readouterr().out.splitlines() if line.startswith(delivery.METADATA_TRACE_PREFIX)]
+    stages = [(row["event"], row["stage"]) for row in rows if row["stage"] in
+              ("source-staging", "ordinary-export", "producer-seal") and row["event"].startswith("stage-")]
+    assert stages == [("stage-start", "source-staging"), ("stage-end", "source-staging"),
+                      ("stage-start", "ordinary-export"), ("stage-failed", "ordinary-export")]
+    assert rows[-1]["event"] == "worker-failed"
+    assert all(row["target"] == folder.name and row["request"] == delivery.sha(request) for row in rows)
     assert len(accepted) == 1 and accepted[0][1] == (1920, 1080)
     delivery.shutil.rmtree(state.inputs / "production" / folder.name)
     target["score_sha256"] = "0" * 64
@@ -1362,7 +1507,7 @@ def test_candidate_call_preserves_fractional_absolute_cutoff(monkeypatch):
     assert (ends[1] + 20) - 20 < ends[1]
     for end in ends:
         owner = delivery.runner_budget.OwnedBuilds(1000, 900, 900, 20, clock=lambda: 200.0)
-        owner.clock = iter((200.0, 200.001, 200.002, 200.003)).__next__
+        owner.clock = iter((200.0, 200.001, 200.002, 200.003, 200.004)).__next__
         seen = []
 
         def run(name, args, *, cwd, env, family, window):
@@ -1376,6 +1521,118 @@ def test_candidate_call_preserves_fractional_absolute_cutoff(monkeypatch):
         with pytest.raises(ValueError, match="deadline before operation admission"):
             delivery.candidate_call(owner, "expired-cutoff", owner.family(), ["unused"], env={}, end=end)
         assert len(seen) == 1
+
+
+def _retire_candidate_child(name, args, cwd, env, family, window, set_clock, *, offset, peer_fault=False):
+    """Run the real owner finalizer with gated stdout and a controlled Job close."""
+    from test_ci_bounded_build import Child, Job
+
+    build = delivery.runner_budget.bounded_build
+    closed = Event()
+
+    class Stream(BytesIO):
+        def read(self, size):
+            assert closed.wait(2), "stdout must drain after its Job closes"
+            return super().read(size)
+
+    class ExitedChild(Child):
+        def poll(self):
+            assert self.released.is_set()
+            set_clock(window.work_end - 0.5)
+            return super().poll()
+
+    class ClosingJob(Job):
+        def close(self):
+            assert self.child.handle_closed and self.active() == 0
+            set_clock(window.work_end + offset)
+            if peer_fault:
+                family.fail("peer", "exit", "earlier peer fault")
+            closed.set()
+
+    child = ExitedChild(code=0, output=Stream(b"retired stdout\n"))
+    return build._run(name, args, cwd, env, family, window, lambda _: None,
+                      job_factory=ClosingJob, child_factory=lambda *_: child)
+
+
+def test_candidate_call_counts_job_and_stream_retirement_inside_phase(monkeypatch):
+    build = delivery.runner_budget.bounded_build
+
+    for phase in ("prepare", "link"):
+        for offset, peer_fault in ((-0.25, False), (0.0, False), (0.25, False), (0.25, True)):
+            now = [100.0]
+            owner = delivery.runner_budget.OwnedBuilds(60, 40, 40, 20, clock=lambda: now[0])
+            family = owner.family()
+            results = []
+
+            def run(name, args, *, cwd, env, family, window):
+                result = _retire_candidate_child(name, args, cwd, env, family, window,
+                                                 lambda at: now.__setitem__(0, at),
+                                                 offset=offset, peer_fault=peer_fault)
+                results.append(result)
+                return result
+
+            monkeypatch.setattr(build, "run_command", run)
+            name = f"film-local/FHD/control/{phase}"
+            if peer_fault:
+                with pytest.raises(delivery.runner_budget.BoundedCommandFailure, match="earlier peer fault"):
+                    delivery.candidate_call(owner, name, family, ["unused"], env={}, end=140.0)
+                assert family.first_fault.command == "peer"
+            elif offset >= 0:
+                with pytest.raises(TimeoutError, match="retirement reached candidate phase deadline"):
+                    delivery.candidate_call(owner, name, family, ["unused"], env={}, end=140.0)
+                assert family.first_fault.phase == "phase-retirement-deadline"
+                assert family.first_fault.command == name
+            else:
+                accepted_at = delivery.candidate_call(owner, name, family, ["unused"], env={}, end=140.0)
+                assert accepted_at == 139.75 and family.first_fault is None
+            result, = results
+            assert result.returncode == 0 and result.safe_to_release and result.tail == b"retired stdout\n"
+            assert result.status == ("cancelled" if peer_fault else "succeeded")
+
+
+def test_candidate_four_slot_budget_counts_retirement_and_reserves_cleanup(monkeypatch):
+    now = [100.0]
+    hard_end = 3000.0
+    owner = delivery.native_owner(hard_end, clock=lambda: now[0])
+    assert (delivery.CANDIDATE_WORK_SECONDS, delivery.CANDIDATE_HARD_SECONDS) == (2880, 2900)
+    assert owner.work_end == 2980.0 and owner.hard_end == hard_end
+    family = owner.family()
+    windows = []
+
+    def run(name, args, *, cwd, env, family, window):
+        windows.append(window)
+        return _retire_candidate_child(name, args, cwd, env, family, window,
+                                       lambda at: now.__setitem__(0, at), offset=-0.25)
+
+    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+    monkeypatch.setattr(delivery, "phase", lambda _: now[0])
+    monkeypatch.setattr(delivery, "stop", lambda *args: None)
+
+    delivery.candidate_call(owner, "authority", family, ["unused"], env={},
+                            end=now[0] + delivery.AUTHORITY_SECONDS, phase="source")
+    now[0] += delivery.CANDIDATE_HELPER_SECONDS - 0.25
+    # In the four-slot envelope these four concurrent chains contribute one maximum.
+    prepare_end = now[0] + delivery.PREPARE_SECONDS + delivery.PREPARE_RECEIVE_SECONDS
+    production = delivery.candidate_call(owner, "prepare", family, ["unused"], env={},
+                                         end=prepare_end - delivery.PREPARE_RECEIVE_SECONDS)
+    receive_end = min(prepare_end, production + delivery.PREPARE_RECEIVE_SECONDS)
+    delivery.candidate_call(owner, "receive-prepared", family, ["unused"], env={}, end=receive_end)
+    assert receive_end - production == 30
+
+    allowances = iter((delivery.COLD_LINK_SECONDS,) + (delivery.LINK_SECONDS,) * 3)
+    lock = Lock()
+    for slug in local.SLUGS:
+        with delivery.candidate_link_lease(lock, owner, family, slug, allowances) as end:
+            linked_at = delivery.candidate_call(owner, slug + "/link", family, ["unused"], env={}, end=end)
+            delivery.candidate_call(owner, slug + "/receive-link", family, ["unused"], env={},
+                                    end=min(owner.work_end, linked_at + delivery.LINK_RECEIVE_SECONDS))
+    assert [item.work_end for item in windows] == [130.0, 1749.5, 1779.25, 2079.0, 2108.75,
+                                                  2348.5, 2378.25, 2618.0, 2647.75, 2887.5, 2917.25]
+    assert all(item.effective_hard_end == item.work_end + 20 for item in windows)
+    assert now[0] + delivery.CANDIDATE_PARENT_SECONDS == owner.work_end - 3
+    now[0] = owner.work_end
+    with pytest.raises(ValueError, match="before operation admission"):
+        delivery.candidate_call(owner, "cleanup-is-not-work", family, ["unused"], env={}, end=owner.work_end)
 
 
 def test_candidate_metadata_diagnostics_preserve_failure_stage_and_command(tmp_path, monkeypatch, capsys):
@@ -1607,6 +1864,67 @@ def test_candidate_prepared_gate_binds_exact_identity_paths_options_and_members(
             patch.setenv(variable, value)
             with pytest.raises(ValueError, match="mutable roots or candidate child quota"):
                 delivery.admit_candidate_prepared(request, **args)
+
+    # Freeze the receipt just after link retirement. A receiver and parent
+    # comparison that crossed the native deadline still use the original link bytes.
+    owner_end = record["request"]["deadline"]
+    link["deadline"] = owner_end - 30
+    delivery.save(request, link)
+    _candidate_linked(state, request)
+    original_link = request.read_bytes()
+    retired_at = link["deadline"] - 2.281
+    receive_request = request.parent / "receive-link-request.json"
+    receive_row = {"link": delivery.sha(request), "deadline": retired_at + delivery.LINK_RECEIVE_SECONDS}
+    now = link["deadline"] + 1
+
+    def remaining(end):
+        if end <= now:
+            raise TimeoutError("phase expired")
+        return end - now
+
+    monkeypatch.setattr(delivery, "remaining", remaining)
+    delivery.save(receive_request, dict(receive_row, deadline=link["deadline"]))
+    with pytest.raises(TimeoutError, match="phase expired"):
+        delivery.receive_link_worker(receive_request)
+    invalid = json.dumps(dict(receive_row, deadline=None)).replace('"deadline": null', '"deadline": 1e999')
+    receive_request.write_text(invalid, encoding="ascii")
+    with pytest.raises(ValueError, match="invalid film-local worker deadline"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, dict(receive_row, deadline=owner_end + 1))
+    with pytest.raises(ValueError, match="cutoff exceeds the candidate owner"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, dict(receive_row, link="0" * 64))
+    with pytest.raises(ValueError, match="foreign original link request"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, receive_row)
+    delivery.save(request, dict(link, deadline=link["deadline"] - 1))
+    with pytest.raises(ValueError, match="foreign original link request"):
+        delivery.receive_link_worker(receive_request)
+    request.write_bytes(original_link)
+    delivery.save(receive_request, dict(receive_row, unexpected=True))
+    with pytest.raises(ValueError, match="invalid candidate link receiver request"):
+        delivery.receive_link_worker(receive_request)
+    delivery.save(receive_request, receive_row)
+    with pytest.raises(ValueError, match="unexpected candidate link receiver request"):
+        delivery.receive_link_worker(request)
+    delivery.receive_link_worker(receive_request)
+    target = record["target"]
+    assert delivery.checked_link(request, link, receive_request, receive_row, record, target)["target"] == target["id"]
+    checked = request.parent / "link-checked.json"
+    returned = delivery.read(checked)
+    for field in ("request", "receive_request"):
+        delivery.save(checked, dict(returned, **{field: "0" * 64}))
+        with pytest.raises(ValueError, match="incomplete owned link reception"):
+            delivery.checked_link(request, link, receive_request, receive_row, record, target)
+    delivery.save(receive_request, dict(receive_row, deadline=receive_row["deadline"] - 1))
+    delivery.save(checked, dict(returned, receive_request=delivery.sha(receive_request)))
+    with pytest.raises(ValueError, match="incomplete owned link reception"):
+        delivery.checked_link(request, link, receive_request, receive_row, record, target)
+    delivery.save(receive_request, receive_row)
+    delivery.save(checked, returned)
+    now = receive_row["deadline"]
+    with pytest.raises(TimeoutError, match="phase expired"):
+        delivery.checked_link(request, link, receive_request, receive_row, record, target)
 
 
 def test_candidate_and_genuine_main_linker_gates_keep_separate_authority(tmp_path, monkeypatch):
