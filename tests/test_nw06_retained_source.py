@@ -508,13 +508,20 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
     assert version11 == ["nw.render.retained_passes"]
     version13 = [row["operator_id"] for row in contracts["operators"] if row["operator_version"] == "13.0.0"]
     assert version13 == ["nw.render.retained_passes"]
-    version14 = [row["operator_id"] for row in contracts["operators"] if row["operator_version"] == "14.0.0"]
-    assert version14 == ["nw.render.retained_passes"]
+    retained14, = [row for row in contracts["operators"] if row["operator_version"] == "14.0.0"]
+    retained15, = [row for row in contracts["operators"] if row["operator_version"] == "15.0.0"]
+    assert retained14["operator_id"] == "nw.render.retained_passes"
+    assert retained15 == {
+        **retained14,
+        "operator_version": "15.0.0",
+        "parameters": [*retained14["parameters"], {"name": "spatial_post", "type": "string", "required": True}],
+    }
     for operator, version in (("nw.mesh.assembly", "6.0.0"), ("nw.texture.render_once", "4.0.0"),
                               ("nw.texture.channels15", "4.0.0"), ("nw.scene.affine", "7.0.0"),
                               ("nw.texture.render_once", "5.0.0"), ("nw.texture.channels15", "5.0.0"),
                               ("nw.mesh.assembly", "10.0.0"), ("nw.render.raster_passes", "11.0.0"),
                               ("nw.render.raster_passes", "13.0.0"), ("nw.render.raster_passes", "14.0.0"),
+                              ("nw.render.raster_passes", "15.0.0"), ("nw.texture.channels15", "15.0.0"),
                               ("nw.mesh.subdivided_shell", "2.0.0")):
         changed=deepcopy(contracts)
         next(row for row in changed["operators"] if row["operator_id"] == operator)["operator_version"]=version

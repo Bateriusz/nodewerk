@@ -76,7 +76,7 @@ bool ReadRetainedSurfaceHeader(const ParameterRecord& parameter, RetainedSurface
 bool ReadRetainedRows(const ParameterRecord& parameter, std::uint32_t& table,
                       std::vector<RetainedRow>& rows, RetainedImageShape* image = nullptr,
                       RetainedSampledShape* sampled = nullptr) {
-    if (parameter.type == kRetainedDrawsTypeV8 || parameter.type == kRetainedDrawsTypeV9 || parameter.type == kRetainedDrawsTypeV10)
+    if (parameter.type == kRetainedDrawsTypeV8 || parameter.type == kRetainedDrawsTypeV9 || parameter.type == kRetainedDrawsTypeV10 || parameter.type == kRetainedDrawsTypeV11)
         return ReadRetainedCompositionRows(parameter, table, rows);
     const auto& value = parameter.value;
     const auto version = parameter.type == kRetainedDrawsTypeV7 ? 7u : parameter.type == kRetainedDrawsTypeV6 ? 6u : parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
@@ -1107,7 +1107,7 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         RetainedSampledShape maps;
         RetainedSurfaceShape surfaces;
         RetainedCompositionShape composition;
-        const auto version = parameter.type == kRetainedDrawsTypeV10 ? 10u : parameter.type == kRetainedDrawsTypeV9 ? 9u : parameter.type == kRetainedDrawsTypeV8 ? 8u : parameter.type == kRetainedDrawsTypeV7 ? 7u : parameter.type == kRetainedDrawsTypeV6 ? 6u : parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
+        const auto version = (parameter.type == kRetainedDrawsTypeV10 || parameter.type == kRetainedDrawsTypeV11) ? 10u : parameter.type == kRetainedDrawsTypeV9 ? 9u : parameter.type == kRetainedDrawsTypeV8 ? 8u : parameter.type == kRetainedDrawsTypeV7 ? 7u : parameter.type == kRetainedDrawsTypeV6 ? 6u : parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
         if (!ReadRetainedRows(parameter, table, rows, &image, &maps) || std::count_if(package.parameters.begin(), package.parameters.end(),
             [&](const auto& p) { return p.name == parameter.name; }) != 1 ||
             (version == 7u && !ReadRetainedSurfaceHeader(parameter, surfaces)) ||
@@ -1122,7 +1122,8 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
     if(!ReadRetainedShellImageBindings(package,shell_owners))return false;
     for(const auto& [owner,shape]:shell_owners) {
         if(!tables.count(owner) || tables.at(owner).version!=10u ||
-           !recipe_ids.insert(shape.shell_resource).second || !recipe_ids.insert(shape.dots_resource).second)return false;
+           !recipe_ids.insert(shape.shell_resource).second || !recipe_ids.insert(shape.dots_resource).second ||
+           (shape.spatial_resource && !recipe_ids.insert(shape.spatial_resource).second))return false;
         tables.at(owner).composition=shape;
     }
     for (const auto& parameter : package.parameters) {

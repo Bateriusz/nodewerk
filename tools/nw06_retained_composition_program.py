@@ -7,6 +7,8 @@ import nw06_retained as retained
 import nw06_retained_layout as abi
 import nw06_retained_composition_layout as layout
 import nw06_retained_composition_shaders as shaders
+import nw06_retained_spatial_shaders as post_shaders
+import nwp_retained_spatial as spatial
 
 FINGERPRINT_KEY = "retained_composition_tables_v1"
 
@@ -34,10 +36,13 @@ def lower(document, scene, extent=None):
     plan = scene.plan.with_aperture(aperture) if aperture is not None else scene.plan
     init_family, surface_family, output_family = plan.families
     prefix = f"RetainedV{plan.version}"
-    rows, table = plan.draws, plan.encode()
+    post = None if scene.spatial_post is None else spatial.Bank.plan(
+        spatial.RESOURCE, abi.TABLE, aperture.storage, aperture.viewport[2:], scene.spatial_post)
+    rows = plan.draws
+    table = (plan if post is None else plan.with_spatial_post()).encode()
     dimensions = tuple((image["width"], image["height"], len(image["branches"])) for image in scene.image)
     chains = tuple(tuple(dots.stages(image) if image.get('version')=='3.0.0' else images.source15_stages(image)) for image in scene.image)
-    computes, rootspec = layout.computes(plan, chains, (w, h)), layout.roots(plan)
+    computes, rootspec = layout.computes(plan, chains, (w, h), post), layout.roots(plan, post)
     recipe_specs=[]
     for i,g in enumerate(scene.assembly):
         rid=layout.recipe_id(i)
@@ -51,6 +56,8 @@ def lower(document, scene, extent=None):
     for i,image in enumerate(scene.image):
         if image.get('version')=='3.0.0':
             recipe_specs.append((layout.dots_recipe_id(i),dots.TYPE,dots.SLOT,dots.RESOURCE_NAME,dots.payload(image,abi.TABLE,i)))
+    if post is not None:
+        recipe_specs.append((spatial.RESOURCE,spatial.TYPE,spatial.SLOT,spatial.RESOURCE_NAME,post.encode()))
     recipes={rid:data for rid,_,_,_,data in recipe_specs}
     vertices = 3*plan.header[14]
 
@@ -88,6 +95,10 @@ def lower(document, scene, extent=None):
     depths = layout.shadow_depths(scene.shadow_mask)
     storage = aperture.storage if aperture is not None else (w, h)
     resources.extend((target(abi.COLOR, 0, *storage), target(abi.DEPTH, 1, *storage)))
+    if post is not None:
+        resources.extend(nwp.ResourceDescriptor(rid,name,'texture2d',abi.RGBA8,'uav_srv',surface_family,1,0,
+                                                width=storage[0],height=storage[1],size_bytes=4*storage[0]*storage[1])
+                         for rid,name in spatial.PLANES)
     if depths:
         resources.append(target(abi.SHADOW_COLOR, 2, 512, 512))
         resources.extend(target(depth, 3, 512, 512) for depth in depths)
@@ -101,7 +112,8 @@ def lower(document, scene, extent=None):
                 ("nw06.timeline.stateless_scene", 1, "frame"))
     parameters = [nwp.ParameterRecord(i+1, name, "uint", phase, 1, struct.pack("<I", value))
                   for i, (name, value, phase) in enumerate(metadata)]
-    table_type = abi.V10_TABLE_TYPE if plan.version==10 else (abi.V9_TABLE_TYPE if aperture is not None else layout.TABLE_TYPE)
+    table_type = (abi.V11_TABLE_TYPE if post is not None else abi.V10_TABLE_TYPE if plan.version == 10
+                  else abi.V9_TABLE_TYPE if aperture is not None else layout.TABLE_TYPE)
     parameters.append(nwp.ParameterRecord(abi.TABLE, f"nw.buffer.init.{abi.TABLE}", table_type,
                                           "initialization", len(table)//4, table))
     parameters.extend(nwp.ParameterRecord(rid,f'nw.buffer.init.{rid}',kind,'initialization',len(data)//4,data)
@@ -128,7 +140,10 @@ def lower(document, scene, extent=None):
             "shell_step": lambda: shell_shaders.source(spec.role,spec.level),
             "shell_emit": lambda: shell_shaders.source(spec.role),
             "chain": lambda: chains[spec.index][spec.level].source,
-            "output": lambda: shaders.output(scene),
+            "output": lambda: shaders.output(scene, spatial_post=post is not None),
+            "spatial_color": lambda: post_shaders.color(post),
+            "spatial_blur": lambda: post_shaders.blur(post, spec.index),
+            "spatial_merge": lambda: post_shaders.merge(post),
         }[spec.role]()
         role(spec.id, spec.root, spec.entry, "cs_6_0", init_family if spec.phase == "init" else output_family,
              source, spec.group)
@@ -174,8 +189,8 @@ def lower(document, scene, extent=None):
 
     def dispatch(spec):
         result = set_root(spec.phase, spec.root, spec.resources)
-        if spec.role == "output":
-            result.append(ins("frame.barrier", ("u32", 4), ("resource_ref", abi.PRESENTED)))
+        if spec.phase == "frame":
+            result.append(ins("frame.barrier", ("u32", 4), ("resource_ref", spec.resources[-1])))
         result.append(ins(spec.phase+".dispatch", *(("u32", x) for x in spec.dispatch), ("shader_ref", spec.id)))
         return result
 
@@ -189,7 +204,9 @@ def lower(document, scene, extent=None):
                 ins("frame.set_graphics_pipeline", ("shader_ref", row[abi.VS])),
                 ins("frame.execute_indirect", ("resource_ref", row[abi.ARGUMENT]), ("u32", 1))]
 
-    for spec in computes[:-1]:
+    for spec in computes:
+        if spec.phase != "init":
+            break
         init.extend(dispatch(spec))
     frame = [ins("frame.set_timeline", ("u32", 1), ("u64", 0)),
              ins("frame.barrier", ("u32", 14), ("resource_ref", abi.TABLE))]
@@ -208,7 +225,9 @@ def lower(document, scene, extent=None):
             frame.append(ins("frame.barrier", ("u32", 8), ("resource_ref", image)))
             sampled.add(image)
         frame.extend(draw(row))
-    frame.extend(dispatch(computes[-1]))
+    for spec in computes:
+        if spec.phase == "frame":
+            frame.extend(dispatch(spec))
     for name, records in (("RES", resources), ("PARM", parameters), ("INIT", init),
                           ("FRAM", (*frame, None)), ("RSIG", roots), ("SHDR", roles)):
         if len(records) > nwp.MAX_RECORD_COUNT:
@@ -224,7 +243,7 @@ def fingerprint_entries(parameters):
     for p in parameters:
         if p.type not in layout.TABLE_TYPES:continue
         entry=dict(owner_table_id=p.parameter_id,table_sha256=hashlib.sha256(p.value).hexdigest())
-        if p.type==abi.V10_TABLE_TYPE:
+        if p.type in (abi.V10_TABLE_TYPE, abi.V11_TABLE_TYPE):
             recipes=[]
             for recipe in parameters:
                 if recipe.type not in (shell.TYPE,dots.TYPE):continue
@@ -233,5 +252,14 @@ def fingerprint_entries(parameters):
                     recipes.append(dict(resource_id=recipe.parameter_id,type=recipe.type,owner_table_id=h[2],ordinal=h[3],
                                         recipe_sha256=hashlib.sha256(recipe.value).hexdigest()))
             entry['recipes']=sorted(recipes,key=lambda row:row['resource_id'])
+        if p.type == abi.V11_TABLE_TYPE:
+            reference, = struct.unpack_from('<I',p.value,30*4)
+            parameter, = (r for r in parameters if r.parameter_id == reference and r.type == spatial.TYPE)
+            bank = spatial.decode(parameter.value)
+            entry['spatial_post'] = dict(resource_id=bank.resource, owner_table_id=bank.owner,
+                bank_sha256=hashlib.sha256(parameter.value).hexdigest(), storage=list(bank.storage), active=list(bank.active),
+                control=dict(vars(bank.control)), frame_budget=bank.frame_budget(), stages=[list(bank.stage_fields(i)) for i in range(len(bank.stages))],
+                ordered_roles=[[spec.id,spec.root,spec.entry,list(spec.resources)] for spec in
+                               layout.frame_computes(10,struct.unpack_from('<2I',p.value,26*4),bank)])
         entries.append(entry)
     return sorted(entries,key=lambda row:row['owner_table_id'])

@@ -455,7 +455,7 @@ def fixture_raster_shader_negatives(model,candidates,replay):
                   "RetainedV9ArgsCS","RetainedV9ShadowVS","RetainedV9CameraVS","RetainedV9LightPS","RetainedV9PostPS",
                   "RetainedV10ArgsCS","RetainedV10ShadowVS","RetainedV10CameraVS","RetainedV10LightPS","RetainedV10PostPS",
                   "RetainedV10ShellSeedCS","RetainedV10ShellEmitCS","RetainedV10ShellCameraVS",
-                  "RetainedV10DotsClear15CS","RetainedV10DotsScatter15CS"):
+                  "RetainedV10DotsClear15CS","RetainedV10DotsScatter15CS","RetainedSpatialBlurCS"):
         selected=[row for row in candidates if row["entry"]==entry]
         if len(selected)<2:continue
         target=selected[0]
