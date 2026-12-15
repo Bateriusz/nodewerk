@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.30)
 project(nodewerk_candytron_stage_a LANGUAGES CXX)
 
 # Standalone opt-in diagnostic. Never add to the normal player/default build.
-if(NOT WIN32 OR NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+if(NOT WIN32 OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "The Stage A probe requires Windows x64 MSVC")
 endif()
 add_executable(candytron_stage_a_probe pso_probe.cpp)

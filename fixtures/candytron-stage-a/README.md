@@ -11,17 +11,19 @@ same Windows GetTickCount64 clock; hexadecimal current adapter LUID high
 and low words, vendor/device/subsystem and DXGI driver QuadPart; then the
 original root and shader paths. The current LUID must be freshly resolved
 in the invocation, not read from a historical log. A validated parent must
-cross-check DXGI, Windows and NVIDIA before starting the process. It binds
+cross-check DXGI, Windows and NVIDIA and derive its target PCI identity from
+the shared hardware-evidence device registry before starting the process. It binds
 the tool binary and actual raw stdout to its independent evidence ledger.
 Tokens/identity strings are opaque to the probe; they do not prove parent
 authentication on their own.
 
 The worker makes no GPU dispatch, renders no frame and creates no fallback
 device. It rejects different source bytes before opening DXGI, then binds
-the explicit RTX 5070 Ti, checks subsystem and driver, and verifies the
+the explicit registry-approved adapter, checks subsystem and driver, and verifies the
 created device's LUID. It makes one stock root call and, on success, one
 stock compute PSO call. It emits bounded flushed JSONL with the original
-loaded-byte hashes and explicit validity bits around both calls. Terminal
+loaded-byte hashes and explicit validity bits around both calls. It flushes each API return
+before making any post-call telemetry query. Terminal
 exit 41 denotes root/API failure, 42 PSO failure; 2–5 indicate input, adapter
 or reporting failure, not a successful observation. A missing/malformed
 terminal record is never an inferred device result. This source alone does

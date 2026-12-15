@@ -9,13 +9,15 @@ from candytron_stage_a_originals import unique_object
 
 MAX_STREAM = 512 * 1024
 MAX_LINE = 4096
-EVENTS = ("root_begin", "root_end", "pso_begin", "pso_end", "health")
+EVENTS = ("root_begin", "root_end", "root_post", "pso_begin", "pso_end", "pso_post", "health")
 COMMON = frozenset({"event", "ms", "process", "session", "token"})
 FIELDS = {
     "root_begin": {"id", "bytes", "sha256", "node", "telemetry"},
-    "root_end": {"hr", "object", "telemetry"},
+    "root_end": {"hr", "object"},
+    "root_post": {"telemetry"},
     "pso_begin": {"id", "root", "bytes", "sha256", "node", "flags", "cached", "telemetry"},
-    "pso_end": {"hr", "object", "telemetry"},
+    "pso_end": {"hr", "object"},
+    "pso_post": {"telemetry"},
     "health": {"removed", "identity_sha256"},
 }
 
@@ -91,7 +93,7 @@ def read_case(session, index, capture, data):
             row = json.loads(line.decode("utf-8"), object_pairs_hook=unique_object)
             need(type(row) is dict, "invalid case event object")
             tag = EVENTS[position]
-            if position == 2 and row.get("event") == "health":
+            if tag == "pso_begin" and row.get("event") == "health":
                 need(first_fault is not None and first_fault["event"] == "root_end" and position == len(lines) - 1,
                      "unexpected early health event")
                 tag = "health"
@@ -101,7 +103,7 @@ def read_case(session, index, capture, data):
                  (capture.process, session.session_id, session.tokens[index]), "foreign case event")
             need(integer(row["ms"], work_end) and previous <= row["ms"], "out-of-window case event")
             previous = row["ms"]
-            if tag != "health":
+            if "telemetry" in FIELDS[tag]:
                 complete_telemetry = valid_telemetry(row["telemetry"]) and complete_telemetry
             if tag in ("root_begin", "pso_begin"):
                 is_root = tag == "root_begin"
@@ -115,7 +117,7 @@ def read_case(session, index, capture, data):
                 need(integer(row["hr"], 0xFFFFFFFF) and type(row["object"]) is bool, "invalid API return")
                 if row["hr"] != 0 or not row["object"]:
                     first_fault = {k: row[k] for k in ("event", "ms", "hr", "object")}
-            else:
+            elif tag == "health":
                 need(row["identity_sha256"] == session.identity_sha256
                      and integer(row["removed"], 0xFFFFFFFF), "foreign or invalid device health")
                 if row["removed"] and first_fault is None:

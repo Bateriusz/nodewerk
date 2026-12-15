@@ -1,4 +1,7 @@
 // One closed, non-rendering D3D12 PSO observation. The parent owns containment.
+#if !defined(_MSC_VER) || defined(__clang__) || !defined(_M_X64) || defined(_M_ARM64EC)
+#error The Stage A probe requires the Microsoft compiler targeting native x64.
+#endif
 #include <windows.h>
 #include <bcrypt.h>
 #include <d3d12.h>
@@ -118,7 +121,7 @@ std::string telemetry(IDXGIAdapter3* a) {
     const bool host = GetPerformanceInfo(&pi, sizeof(pi)) && pi.PageSize != 0
         && pi.CommitTotal <= (std::numeric_limits<std::uint64_t>::max)() / pi.PageSize
         && pi.CommitLimit <= (std::numeric_limits<std::uint64_t>::max)() / pi.PageSize;
-    return ",\"telemetry\":{\"dxgi_local\":" + sample(l == S_OK, local.CurrentUsage, local.Budget)
+    return "\"telemetry\":{\"dxgi_local\":" + sample(l == S_OK, local.CurrentUsage, local.Budget)
         + ",\"dxgi_nonlocal\":" + sample(r == S_OK, other.CurrentUsage, other.Budget)
         + ",\"host_commit\":" + sample(host, host ? pi.CommitTotal * pi.PageSize : 0,
                                          host ? pi.CommitLimit * pi.PageSize : 0) + "}";
@@ -147,8 +150,8 @@ int wmain(int argc, wchar_t** argv) {
     std::uint64_t epoch{}, hi{}, lo{}, expected_vendor{}, expected_device{}, expected_subsys{}, expected_driver{};
     if (!number(argv[6], 10, epoch) || epoch > GetTickCount64()
         || !number(argv[7], 16, hi) || !number(argv[8], 16, lo)
-        || !number(argv[9], 16, expected_vendor) || expected_vendor != 0x10de
-        || !number(argv[10], 16, expected_device) || expected_device != 0x2c05
+        || !number(argv[9], 16, expected_vendor) || (expected_vendor == 0 || expected_vendor > 0xffffu)
+        || !number(argv[10], 16, expected_device) || (expected_device == 0 || expected_device > 0xffffu)
         || !number(argv[11], 16, expected_subsys) || !number(argv[12], 16, expected_driver)
         || hi > 0xffffffffu || lo > 0xffffffffu || expected_subsys > 0xffffffffu
         || expected_driver == 0) return 2;
@@ -178,23 +181,25 @@ int wmain(int argc, wchar_t** argv) {
         || !same(device->GetAdapterLuid(), wanted)) return 4;
 
     if (!trace.event("root_begin", "\"id\":" + std::to_string(pair.root)
-        + ",\"bytes\":148,\"sha256\":\"" + root_digest + "\",\"node\":0" + telemetry(adapter.Get()))) return 5;
+        + ",\"bytes\":148,\"sha256\":\"" + root_digest + "\",\"node\":0" + "," + telemetry(adapter.Get()))) return 5;
     ComPtr<ID3D12RootSignature> root;
     const auto root_hr = device->CreateRootSignature(0, root_bytes.data(), root_bytes.size(),
                                                      IID_PPV_ARGS(root.GetAddressOf()));
-    if (!trace.event("root_end", result(root_hr, root.Get() != nullptr) + telemetry(adapter.Get()))) return 5;
+    if (!trace.event("root_end", result(root_hr, root.Get() != nullptr))) return 5;
+    if (!trace.event("root_post", telemetry(adapter.Get()))) return 5;
     if (root_hr != S_OK || !root) return health(trace, device.Get()) ? 41 : 5;
 
     if (!trace.event("pso_begin", "\"id\":" + std::to_string(pair.shader)
         + ",\"root\":" + std::to_string(pair.root)
         + ",\"bytes\":" + std::to_string(pair.size) + ",\"sha256\":\"" + shader_digest
-        + "\",\"node\":0,\"flags\":0,\"cached\":false" + telemetry(adapter.Get()))) return 5;
+        + "\",\"node\":0,\"flags\":0,\"cached\":false" + "," + telemetry(adapter.Get()))) return 5;
     D3D12_COMPUTE_PIPELINE_STATE_DESC pso_desc{};
     pso_desc.pRootSignature = root.Get();
     pso_desc.CS = {shader_bytes.data(), shader_bytes.size()};
     ComPtr<ID3D12PipelineState> pso;
     const auto pso_hr = device->CreateComputePipelineState(&pso_desc, IID_PPV_ARGS(pso.GetAddressOf()));
-    if (!trace.event("pso_end", result(pso_hr, pso.Get() != nullptr) + telemetry(adapter.Get()))
+    if (!trace.event("pso_end", result(pso_hr, pso.Get() != nullptr))
+        || !trace.event("pso_post", telemetry(adapter.Get()))
         || !health(trace, device.Get())) return 5;
     return pso_hr == S_OK && pso ? 0 : 42;
 }
