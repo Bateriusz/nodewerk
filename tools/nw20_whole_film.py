@@ -711,7 +711,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
 
 def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2",
            allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p",
-           generic_assets=False):
+           generic_assets=False,validate_read=None):
     """Emit one native NWP and its resource build files through ordinary export."""
     started=time.perf_counter()
     require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
@@ -725,6 +725,8 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
     basename = "the_cube" if reference else "film"
     asset_name = "cube_assets" if reference else "film_assets"
     film=composition.read(document, observe_source=observe_source)
+    if validate_read is not None:
+        validate_read(film)  # Validation only; never replace the actual admitted Film.
     atlas=overlay_atlas(film,render_extent)
     out=Path(output_directory)
     require(not out.is_symlink() and not any(c in out.resolve().as_posix() for c in '"\r\n'),

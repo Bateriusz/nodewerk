@@ -242,6 +242,7 @@ tools/ci/joint_material_native.py text eol=lf
 tools/ci/layered_material_native.py text eol=lf
 tools/ci/release_sample_delivery.py text eol=lf
 tools/ci/release_samples.py text eol=lf
+tools/ci/catalog_blobs.py text eol=lf
 tools/nw08_authoring_runtime_overlay.py text eol=lf
 # Independent production verification compares this actual CMake input with Git.
 cmake/toolchains/msvc-x64.cmake text eol=lf
@@ -253,3 +254,6 @@ tools/ci/raster_shader_verify.py text eol=lf
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
 tools/ci/theta_film_native.py text eol=lf
+
+# Fixed historical gallery calibration retains its original authenticated bytes.
+fixtures/nw13/nw45-point-shadow-r3.nwgraph text eol=lf

@@ -98,7 +98,8 @@ int main(int argc, char** argv) {
 }""",scratch,deadline)
     path = packet/"provenance/build.json"
     path.parent.mkdir()
-    local.save(path,{"fixture":True})
+    local.save(path,{"fixture":True, "calibration":local.source.calibration_identity(),
+                     "objects":{local.source.CALIBRATION:local.source.CALIBRATION_BLOB}})
     demos = []
     for slug in local.SLUGS:
         directory = packet/"production"/slug

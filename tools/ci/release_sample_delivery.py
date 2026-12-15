@@ -109,20 +109,31 @@ def preflight_sources(folder,slug,target):
     if slug in rs.LOCAL_SCORES:
         need(nw13_audio.decode_nwas(score)["duration_ticks"]==target["end"],
              "decoded score endpoint differs before native build")
-def composition(folder,slug,target):
+def composition_source_contract(folder,target):
+    """Observe and validate one ordinary read of the registered editable peers.
+
+    The receiver returns no Film and cannot replace normal source admission.
+    Both delivery and a preparation-only export use these same catalog checks.
+    """
     seen={}
     def observe(dep):
         value=(dep.size,dep.sha256)
         need(dep.name not in seen or seen[dep.name]==value,"source changed while resolving film")
         seen[dep.name]=value
+    def validate(film):
+        expected={v["name"] for v in target["inputs"].values() if v["role"] in rs.RUNTIME-{"graph"}}
+        need(set(seen)==expected,"declared peers differ from actual editable dependency closure")
+        for name,(size,h) in seen.items():
+            p=folder/name
+            need(p.stat().st_size==size and filehash(p)==h,"source changed while reading "+name)
+        need((film.width,film.height)==EXTENT and film.rate==48000 and film.score_end==target["end"]==film.end
+             and rs.sha(film.score)==target["score_sha256"],"wrong native raster, soundtrack or endpoint")
+    return observe,validate
+
+def composition(folder,slug,target):
+    observe,validate=composition_source_contract(folder,target)
     film=nw20_composition.read(nw03_compiler.load_graph(folder/(slug+".nwgraph")),observe_source=observe)
-    expected={v["name"] for v in target["inputs"].values() if v["role"] in rs.RUNTIME-{"graph"}}
-    need(set(seen)==expected,"declared peers differ from actual editable dependency closure")
-    for name,(size,h) in seen.items():
-        p=folder/name
-        need(p.stat().st_size==size and filehash(p)==h,"source changed while reading "+name)
-    need((film.width,film.height)==EXTENT and film.rate==48000 and film.score_end==target["end"]==film.end
-         and rs.sha(film.score)==target["score_sha256"],"wrong native raster, soundtrack or endpoint")
+    validate(film)
     return film
 def describe(slug,target,film,image,report):
     raw=embedded_package(image)
