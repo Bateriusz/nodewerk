@@ -350,6 +350,33 @@ re-author.
 
 Minor 2 and header flag 0x4 require exactly one `AUDI` directory record containing the canonical NWAS v1 synthesis/song payload. `HIST` and `CKPT` may coexist with audio when the stateful flag 0x2 is also set. Without audio, 1.0 and 1.1 retain their existing layout. The section encodes mono PCM16 procedural synthesis with an authoritative 48 kHz tick timeline; it declares a CPU/audio playback capability, not a GPU feature. The whole NWP checksum covers the section, and the export manifest binds its SHA-256 without duplicating song bytes. The reader rejects unsupported versions, incorrect counts, bounds and flag/section mismatches. Silent generated player builds disable the audio reader and synthesis/output linkage. Audio currently requires the full package reader, not the historical frozen specialization.
 
+## Optional linked-film extension (1.3)
+
+Minor 3 and header flag 0x8 select a complete stateless Common cue film with
+audio flag 0x4. Its header flags are exactly 12 or 13, depending on the release
+bit; `HIST`/`CKPT` and the stateful flag are excluded. The extension is required
+when the complete encoded `PARM` exceeds 16 MiB or an owned retained/raster film
+uses the SDF-only global Glare schedule below. A claimed extension without one
+of those features is invalid. All other valid models retain their previous
+1.0/1.1/1.2 encoding. Earlier readers reject this explicit minor/flag.
+
+Only `PARM` in 1.3 has a 24 MiB ceiling. Every other section and every legacy
+`PARM` retains 16 MiB, each individual blob retains 8 MiB, the package retains
+64 MiB, and combined decoded payloads retain 256 MiB. The public reader's
+`max_section_bytes` defaults to the largest supported section (24 MiB), but
+each directory entry is bounded by the smaller of the caller's allowance and
+the format's version/section ceiling. An explicit 8 or 16 MiB caller allowance
+therefore remains effective. The header grants only a bounded preparse
+candidate; full retained/raster ownership, ordinary Common cue scheduling,
+audio duration and parameter validation must still succeed before use.
+
+The source linker applies the selected limit to every encoded parameter
+record before DXC, including record envelopes, retained geometry and cage
+payloads. Both package writers/readers, inspection and the ordinary player
+loader use the same policy. Compact delivery reconstructs the canonical NWP
+and invokes this reader; it introduces no second extended parser or runtime
+path. The historical frozen specialization remains a legacy-only reader.
+
 ### Closed stateless raster ownership
 
 The literal families `compute.nw06.raster_init`,
@@ -1034,8 +1061,11 @@ zero high byte, and reserved zero. Five binary32 words follow: two positive
 normalized radii in 2^-16..0.125, two gains in 0..4 and smoothness in 0..1.
 The half-open interval is nonempty, ends no later than `0xfffffffe` and
 intersects the primary score. Nonfinite/subnormal controls and surplus bytes
-are invalid. This closed variant belongs to ordinary all-SDF cue films, not
-retained/raster banks, historical reference kernels or private observers.
+are invalid. Ordinary all-SDF cue films retain their 1.2 encoding. A mixed
+retained/raster film requires extension 1.3 and rejects every raster cue whose
+half-open interval overlaps Glare. At least one SDF cue must overlap; retained
+ownership is proved before admitting the ordinary Common remainder. Historical
+reference kernels and private observers cannot use this effect.
 
 INIT creates/uploads this one immutable input once. All intersecting primary
 cue blocks reuse eight distinct shader records named `FilmGlareGrab`,
@@ -1047,6 +1077,12 @@ prepared UAV between each dependent dispatch. The first/last stage uses the
 full 8×8 output grid; all other stages use 64×32 groups. The existing title
 atlas binding, output barrier, compositor and Present follow immediately.
 Nonintersecting cues and coda keep their original eight-command title suffix.
+Every raster body retains its original span ending eight commands before the
+next cue, including its local/projection clock and source duration. The Glare
+chain contains exactly 23 commands: eight bindings/clock/barrier commands,
+eight stage dispatches and seven intervening prepared barriers. Its following
+title suffix has four commands. Both readers strip and validate that global
+suffix before checking the ordinary SDF body and its ordered-scene post rules.
 
 Prepared storage is the exact maximum of the existing child requirement and
 `4*width*height+1,048,576`: packed display bytes followed by two disjoint

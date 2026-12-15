@@ -45,21 +45,35 @@ def program(doc,film,extent=(1920,1080)):
     return whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
 
 
+def mixed_document(folder):
+    """Neutral retained/SDF alternation; the post touches only the middle SDF."""
+    doc,_=document(folder,selected=False)
+    child=compiler.load_graph(ROOT/"fixtures/graphs/channels15/neutral-group-deformation.nwgraph")
+    child.settings.update(nw06_output_width="1920",nw06_output_height="1080")
+    (folder/"stock.nwgraph").write_text(editor.emit_graph_text(child),encoding="utf-8")
+    doc.nodes["sequence"].params["glare"]=[json.dumps(recipe(interval=[4800,7200]))]
+    path=folder/"neutral-film.nwgraph"
+    path.write_text(editor.emit_graph_text(doc),encoding="utf-8")
+    doc=compiler.load_graph(path)
+    return doc,composition.read(doc)
+
+
 def structural_package(doc,film,extent=(1920,1080),*,program_data=None):
     resources,params,init,frame,selected,generated,maximum=(program_data if program_data is not None else program(doc,film,extent))
     roots=whole.program_roots(selected)
     root_ids=whole.shader_root_ids(init)
-    shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,make_dxil_container(),root_ids[i],s.family,*s.thread_group)
+    shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,
+             make_dxil_container(shader_type={"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}[s.target]),root_ids[i],s.family,*s.thread_group)
              for i,s in enumerate(generated,1)]
     capability=nwp.CapabilityRecord(**nwp.derive_capability_requirements(resources,init,frame,shaders,roots),
         compiler_fingerprint="sha256:v1:"+sha256(b"neutral glare wire fixture").hexdigest(),
-        emitted_shader_targets=("cs_6_0",),
+        emitted_shader_targets=tuple(sorted({s.target for s in shaders})),
         required_init_instructions=tuple(sorted({op.opcode for op in init})),
         required_frame_instructions=tuple(sorted({op.opcode for op in frame})))
     capability=replace(capability,profile_fingerprint=capability.computed_profile_fingerprint())
     return nwp.NwpPackage(capability=capability,resources=resources,parameters=params,
         initialization=init,frame=frame,shaders=shaders,root_signatures=roots,
-        audio_song=film.score,flags=nwp.AUDIO_EXTENSION_FLAG)
+        audio_song=film.score,flags=nwp.linked_film_flags(params,mixed_glare=len(roots)>1 and film.glare is not None))
 
 
 def wire_cases(folder):
@@ -92,6 +106,22 @@ def wire_cases(folder):
                             (32,0xffffffff),(36,1),(40,0),(44,0x7f800000),(48,1),(56,0x3f800001)):
             yield (f"glare-wire-{offset}",_with_param(data,model,glare.PARAMETER,
                    lambda value,offset=offset,word=word:_set_u32(value,offset,word)),"package_film_glare")
+    # One fresh reader/build receives the complete mixed ownership path and
+    # independent checksummed boundary mutations, without compiling DXIL.
+    doc,film=mixed_document(folder/"mixed")
+    model=structural_package(doc,film)
+    data=nwp.encode_package(model)
+    assert model.version_minor==3 and model.flags==12
+    yield "glare-mixed",data,None
+    yield "glare-mixed-raster-overlap",_with_param(data,model,glare.PARAMETER,
+        lambda value:_set_u32(value,20,4799)),"package_film_cue_schedule"
+    no_flag=bytearray(data);struct.pack_into("<HI",no_flag,10,2,64)
+    struct.pack_into("<I",no_flag,16,4)
+    no_flag[-32:]=sha256(no_flag[:-32]).digest()
+    yield "glare-mixed-legacy-flag",bytes(no_flag),"package_linked_film_extension_mismatch"
+    wrong_version=bytearray(data);struct.pack_into("<H",wrong_version,10,2)
+    wrong_version[-32:]=sha256(wrong_version[:-32]).digest()
+    yield "glare-mixed-version",bytes(wrong_version),"package_linked_film_extension_mismatch"
 
 
 def test_glare_recipe_has_closed_finite_authored_and_wire_domains():
@@ -165,10 +195,17 @@ def test_glare_keeps_coda_outside_the_effect_and_rejects_foreign_routes(tmp_path
     with pytest.raises(ValueError,match="primary linked"):
         doc.nodes["sequence"].params["glare"]=[json.dumps(recipe(interval=[12000,12100]))]
         composition.read(doc)
-    from test_nw20_whole_film import _bunt_program
-    raster_doc,raster_film,_=_bunt_program(False)
-    with pytest.raises(ValueError,match="all-SDF"):
+    raster_doc,raster_film=mixed_document(tmp_path/"mixed")
+    with pytest.raises(ValueError,match="cannot overlap a raster cue"):
         program(raster_doc,replace(raster_film,glare=film.glare))
+    model=structural_package(raster_doc,raster_film)
+    assert nwp.decode_package(nwp.encode_package(model),allow_dev=True)==model
+    assert model.version_minor==3 and model.flags==12
+    assert nwp.parameter_section_bytes(model.parameters)==len(nwp._encode_parameters(model.parameters))
+    omitted=replace(raster_film,glare=None)
+    original=structural_package(raster_doc,omitted)
+    assert original.version_minor==2 and original.flags==4
+    assert nwp.decode_package(nwp.encode_package(original),allow_dev=True)==original
 
 
 def test_glare_roles_preserve_independent_scene_receiver_ownership(tmp_path):

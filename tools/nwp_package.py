@@ -43,10 +43,12 @@ VERSION_MINOR = 0
 # Stateless exports continue to emit exactly version 1.0 bytes.
 VERSION_MINOR_STATEFUL = 1
 VERSION_MINOR_AUDIO = 2
+VERSION_MINOR_LINKED_FILM = 3
 AUDIO_EXTENSION_FLAG = 4
+LINKED_FILM_EXTENSION_FLAG = 8
 SECTION_AUDIO = "AUDI"
 STATEFUL_EXTENSION_FLAG = 2
-SUPPORTED_PACKAGE_FLAGS = 1 | STATEFUL_EXTENSION_FLAG | AUDIO_EXTENSION_FLAG
+SUPPORTED_PACKAGE_FLAGS = 1 | STATEFUL_EXTENSION_FLAG | AUDIO_EXTENSION_FLAG | LINKED_FILM_EXTENSION_FLAG
 HEADER_SIZE = 64
 SECTION_ENTRY_SIZE = 32
 CHECKSUM_SIZE = 32
@@ -269,6 +271,8 @@ PASS_FAMILY_BINDINGS.update({
 # larger than these values.
 MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 MAX_SECTION_BYTES = 16 * 1024 * 1024
+MAX_LINKED_FILM_PARAMETER_BYTES = 24 * 1024 * 1024
+MAX_SUPPORTED_SECTION_BYTES = MAX_LINKED_FILM_PARAMETER_BYTES
 MAX_DECODED_BYTES = 4 * MAX_PACKAGE_BYTES
 MAX_SECTION_COUNT = 64
 MAX_RECORD_COUNT = 4096
@@ -829,6 +833,8 @@ class NwpPackage:
 
     @property
     def version_minor(self) -> int:
+        if self.flags & LINKED_FILM_EXTENSION_FLAG:
+            return VERSION_MINOR_LINKED_FILM
         if self.audio_song is not None:
             return VERSION_MINOR_AUDIO
         return (
@@ -1686,20 +1692,45 @@ def _encode_parameters(parameters: Sequence[ParameterRecord]) -> bytes:
 
 
 
-def check_geometry_recipe_parameter_budget(parameters):
-    """Reject an opted-in recipe over the existing PARM bound before DXC."""
+def parameter_section_bytes(parameters: Sequence[ParameterRecord]) -> int:
+    """Exact PARM v1 record cost, without making another bulk payload copy."""
+    return 6 + sum(40 + len(p.value) + sum(len(value.encode("utf-8")) for value in
+        (p.name, p.type, p.phase, p.timeline_interpolation)) for p in parameters)
+
+
+def section_byte_limit(name: str, minor: int) -> int:
+    """The 1.3 extension changes PARM only; caller limits remain separate."""
+    return (MAX_LINKED_FILM_PARAMETER_BYTES
+            if name == SECTION_PARAMETERS and minor == VERSION_MINOR_LINKED_FILM
+            else MAX_SECTION_BYTES)
+
+
+def linked_film_flags(parameters, *, mixed_glare=False) -> int:
+    """Select the normalized film's format candidate, before DXC.
+
+    This does not authorize a model: both package readers independently prove
+    its complete stateless Common/audio cue ownership and exact schedule.
+    """
+    needs_extension = mixed_glare or parameter_section_bytes(parameters) > MAX_SECTION_BYTES
+    return AUDIO_EXTENSION_FLAG | (LINKED_FILM_EXTENSION_FLAG if needs_extension else 0)
+
+
+def check_geometry_recipe_parameter_budget(parameters, *, linked_film=False):
+    """Reject an opted-in recipe over its selected PARM bound before DXC."""
     if not any(parameter.type in (*nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES) for parameter in parameters):
         return
-    size = len(_encode_parameters(parameters))
-    if size > MAX_SECTION_BYTES:
-        raise ValueError(f"retained geometry recipes require {size} PARM bytes, above the NWP section bound {MAX_SECTION_BYTES}")
+    size = parameter_section_bytes(parameters)
+    bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
+    if size > bound:
+        raise ValueError(f"retained geometry recipes require {size} PARM bytes, above the NWP section bound {bound}")
 
 
-def check_cage_parameter_budget(parameters):
+def check_cage_parameter_budget(parameters, *, linked_film=False):
     """Apply the opted-in geometry budget before compiling the shader program."""
     raw_bytes = sum(len(p.value) for p in parameters if p.type in nwp_raster_cage.TYPES)
+    bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
     if raw_bytes and (raw_bytes > nwp_raster_cage.MAX_PAYLOAD_BYTES or len(parameters) > MAX_RECORD_COUNT
-                      or len(_encode_parameters(parameters)) > MAX_SECTION_BYTES):
+                      or parameter_section_bytes(parameters) > bound):
         raise ValueError("indexed cage payloads exceed the ordinary package parameter budget")
 
 
@@ -4072,7 +4103,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
             glare_roles[shader.entry_point]=shader.shader_id
     if glare_param is not None:
         glare=glare_wire.read(glare_param.value)
-        if (glare is None or observer or raster_ownership is not None or not glare.active_in(0,clock[0])
+        if (glare is None or observer or not glare.active_in(0,clock[0])
                 or (glare_param.parameter_id,glare_param.type,glare_param.phase,glare_param.component_count)
                 != (glare_wire.RESOURCE,glare_wire.TYPE,"initialization",glare_wire.HEADER.size//4)
                 or not resource(glare_wire.RESOURCE,"input","srv",0,"DXGI_FORMAT_R32_UINT",glare_wire.HEADER.size)
@@ -4114,8 +4145,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
 
     # All other GPU resources are one 64-byte CB plus distinct immutable
     # subspans of the bounded PARM section (one upload per resource).
-    glare_bytes=glare_wire.HEADER.size if glare else 0
-    if extended and len(atlas.value) + glare_bytes + sum(map(len, scene_by_resource.values())) > MAX_SECTION_BYTES:
+    if parameter_section_bytes(package.parameters) > section_byte_limit(SECTION_PARAMETERS, package.version_minor):
         fail(); return
 
     created, uploaded, pipelines = set(), set(), set()
@@ -4180,6 +4210,8 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
             fail(); return
         cursor = end
         glare_active=glare is not None and begin<clock[0] and glare.active_in(begin,end)
+        if glare_active and start + 1 in raster_spans:
+            fail(); return
         title_count=4 if glare_active else 8
         overlay = block[-title_count:]
         shader = shader_at(overlay[-2], full)
@@ -4425,6 +4457,15 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
     before_cue = len(diagnostics)
     extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics, raster_ownership=raster_ownership))
+    cue_valid = cue_film and len(diagnostics) == before_cue
+    linked_film = bool(package.flags & LINKED_FILM_EXTENSION_FLAG)
+    needs_linked_film = (parameter_section_bytes(package.parameters) > MAX_SECTION_BYTES
+        or (raster_ownership is not None and any(p.type == "film_glare_v1" for p in package.parameters)))
+    if (linked_film and (package.flags not in (12, 13) or not cue_valid or package.stateful
+                        or package.audio_song is None or not needs_linked_film)
+            or cue_film and needs_linked_film and not linked_film):
+        diagnostics.append(package_diagnostic("package_linked_film_extension_mismatch",
+            "linked-film extension requires a complete stateless audio Common cue film and a qualifying PARM or mixed Glare feature"))
     dormant_film_prepared = (cue_film and raster_ownership is not None and not scene_tables
         and len(diagnostics) == before_cue and not any(r.resource_id == 7 for r in package.resources))
     native_uhd = not cue_film and _native_uhd_program(package)
@@ -5293,11 +5334,12 @@ def encode_package(package: NwpPackage) -> bytes:
     if package.audio_song is not None:
         record_counts[SECTION_AUDIO] = 1
     for name, payload in sections.items():
-        if len(payload) > MAX_SECTION_BYTES:
+        bound = section_byte_limit(name, package.version_minor)
+        if len(payload) > bound:
             raise PackageValidationError(
                 package_diagnostic(
                     "package_decode_limit",
-                    f"section {name} is {len(payload)} bytes, exceeding {MAX_SECTION_BYTES}",
+                    f"section {name} is {len(payload)} bytes, exceeding {bound}",
                     section=name,
                 )
             )
@@ -5384,7 +5426,7 @@ def decode_package(
     *,
     allow_dev: bool = False,
     max_total_bytes: int = MAX_PACKAGE_BYTES,
-    max_section_bytes: int = MAX_SECTION_BYTES,
+    max_section_bytes: int = MAX_SUPPORTED_SECTION_BYTES,
     verify_integrity: bool = True,
 ) -> NwpPackage:
     """Bounded `.nwp` v1 reader.  Raises PackageValidationError on any defect."""
@@ -5440,13 +5482,14 @@ def decode_package(
                 offset=8,
             )
         )
-    if minor not in (VERSION_MINOR, VERSION_MINOR_STATEFUL, VERSION_MINOR_AUDIO):
+    if minor not in (VERSION_MINOR, VERSION_MINOR_STATEFUL, VERSION_MINOR_AUDIO, VERSION_MINOR_LINKED_FILM):
         raise PackageValidationError(
             package_diagnostic(
                 "package_version_unknown",
                 f"unknown .nwp minor version {minor}; this reader implements "
                 f"{VERSION_MINOR} and the explicit stateful extension "
-                f"{VERSION_MINOR_STATEFUL} or audio extension {VERSION_MINOR_AUDIO}",
+                f"{VERSION_MINOR_STATEFUL}, audio extension {VERSION_MINOR_AUDIO}, "
+                f"or linked-film extension {VERSION_MINOR_LINKED_FILM}",
                 offset=10,
             )
         )
@@ -5454,6 +5497,10 @@ def decode_package(
         raise PackageValidationError(
             package_diagnostic("package_header_flags", "unsupported package header flags", offset=16)
         )
+    linked_film = bool(flags & LINKED_FILM_EXTENSION_FLAG)
+    if linked_film != (minor == VERSION_MINOR_LINKED_FILM) or linked_film and flags not in (12, 13):
+        raise PackageValidationError(package_diagnostic("package_linked_film_extension_mismatch",
+            "linked-film version/flags mismatch", offset=10))
     if header_size != HEADER_SIZE:
         raise PackageValidationError(
             package_diagnostic(
@@ -5585,11 +5632,12 @@ def decode_package(
                     offset=entry_offset,
                 )
             )
-        if size > max_section_bytes:
+        bound = min(max_section_bytes, section_byte_limit(name, minor))
+        if size > bound:
             raise PackageValidationError(
                 package_diagnostic(
                     "package_decode_limit",
-                    f"section '{name}' size {size} exceeds {max_section_bytes}",
+                    f"section '{name}' size {size} exceeds {bound}",
                     section=name,
                     offset=entry_offset,
                 )
@@ -5739,7 +5787,7 @@ def decode_package(
     # immutable bytes, as required by the NWAS decoder and canonical encoder.
     audio_payload = bytes(audio_view) if audio_view is not None else None
     audio_present = audio_payload is not None
-    if audio_present != bool(flags & AUDIO_EXTENSION_FLAG) or audio_present != (minor == VERSION_MINOR_AUDIO):
+    if audio_present != bool(flags & AUDIO_EXTENSION_FLAG) or audio_present != (minor in (VERSION_MINOR_AUDIO, VERSION_MINOR_LINKED_FILM)):
         raise PackageValidationError(package_diagnostic(
             "package_audio_extension_mismatch", "audio flag/version/section mismatch", section=SECTION_AUDIO))
     if not audio_present and (minor == VERSION_MINOR_STATEFUL) != stateful_present:
@@ -5803,7 +5851,7 @@ def validate_package_bytes(
     allow_dev: bool = False,
     require_integrity: bool = True,
     max_total_bytes: int = MAX_PACKAGE_BYTES,
-    max_section_bytes: int = MAX_SECTION_BYTES,
+    max_section_bytes: int = MAX_SUPPORTED_SECTION_BYTES,
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Validate raw package bytes without raising.  Returns (valid, diagnostics)."""
     try:

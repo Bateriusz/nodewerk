@@ -4594,8 +4594,23 @@ constexpr std::uint32_t kSupportedPackageFlags = 1u
 #endif
 #if NW_PACKAGE_AUDIO
     | kAudioExtensionFlag
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    | kLinkedFilmExtensionFlag
+#endif
 #endif
     ;
+
+// Exact PARM v1 cost. This includes all record envelopes and retained inputs,
+// without allocating another encoded copy merely to decide a format bound.
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+std::uint64_t ParameterSectionBytes(const std::vector<ParameterRecord>& parameters) {
+    std::uint64_t bytes = 6u;
+    for (const auto& p : parameters)
+        bytes += 40u + std::uint64_t(p.value.size()) + p.name.size() + p.type.size() +
+                 p.phase.size() + p.timeline_interpolation.size();
+    return bytes;
+}
+#endif
 }
 
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -4675,7 +4690,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
         if (!glare_roles.try_emplace(record->entry_point,id).second) return false;
     }
     if (glare_data) {
-        if (!glare || raster || clock->IsObserver() || !glare->Intersects(0u,clock->score_end) ||
+        if (!glare || clock->IsObserver() || !glare->Intersects(0u,clock->score_end) ||
             glare_data->parameter_id!=glarewire::kResource || glare_data->type!=glarewire::kType ||
             glare_data->phase!="initialization" || glare_data->component_count!=15u ||
             !resource(glarewire::kResource,"input","srv",0u,"DXGI_FORMAT_R32_UINT",60u) ||
@@ -4733,14 +4748,9 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     // All immutable GPU inputs come from distinct subspans of one bounded
     // PARM section. Apart from them there is one 64-byte CB, one full output,
     // and one shared maximum workspace (never one allocation per cue).
-    if (width > 1920u) {
-        std::size_t remaining = kMaxSectionBytes - atlas->value.size() - 60u*glare_count; // atlas <= kMaxBlobBytes
-        for (const auto& [id, data] : scene) {
-            (void)id;
-            if (data->size() > remaining) return false;
-            remaining -= data->size();
-        }
-    }
+    const auto parameter_bound = package.flags & kLinkedFilmExtensionFlag
+        ? kMaxLinkedFilmParameterBytes : kMaxSectionBytes;
+    if (ParameterSectionBytes(package.parameters) > parameter_bound) return false;
 
     bool root_ready = false;
     std::set<std::uint32_t> created, uploaded, pipelines;
@@ -4807,6 +4817,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
             end <= begin || end > max_tick || local > max_tick - (end - begin)) return false;
         cursor = end;
         const bool glare_active=glare && begin<clock->score_end && glare->Intersects(begin,end);
+        if (glare_active && raster && raster->bodies.count(begin_op+1u)) return false;
         auto o = stop_op - (glare_active?4u:8u);
         const auto compose = shader(stop_op-2u, (width+7)/8, (height+7)/8, 1u);
         if ((!glare_active && (!at(o,"frame.global_clock",{}) || !root(o+1u) || !constants(o+2u) || !table(o+3u,1u,2u))) ||
@@ -5139,6 +5150,15 @@ bool ValidatePackage(const Package& package,
     };
     cue_film = has_opcode("frame.select_cue");
     const bool cue_valid = cue_film && ValidateCueFilm(package, extended_cue_buffers, raster);
+    const bool linked_film = (package.flags & kLinkedFilmExtensionFlag) != 0u;
+    const bool needs_linked_film = ParameterSectionBytes(package.parameters) > kMaxSectionBytes ||
+        (raster && std::any_of(package.parameters.begin(), package.parameters.end(),
+            [](const auto& p) { return p.type == glarewire::kType; }));
+    if ((linked_film && ((package.flags != 12u && package.flags != 13u) || !cue_valid ||
+                         !package.history.empty() || !package.release_checkpoints.empty() || !needs_linked_film)) ||
+        (cue_film && needs_linked_film && !linked_film))
+        AddDiagnostic(diagnostics, "package_linked_film_extension_mismatch",
+            "linked-film extension requires a complete stateless audio Common cue film and a qualifying PARM or mixed Glare feature");
     dormant_film_prepared = cue_valid && raster &&
         std::none_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return p.type == "film_scene_v1"; }) &&
         std::none_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return r.resource_id == 7u; });
@@ -5903,7 +5923,8 @@ std::vector<std::uint8_t> EncodePackage(
                               "' exceeds the v1 writer limits");
             return {};
         }
-        if (payload.size() > kMaxSectionBytes) {
+        if (payload.size() > SectionByteLimit(name, (package.flags & kLinkedFilmExtensionFlag)
+                                                   ? kVersionMinorLinkedFilm : kVersionMinor)) {
             AddDiagnostic(diagnostics, "package_decode_limit",
                           "section '" + name +
                               "' exceeds the v1 section size limit");
@@ -5943,7 +5964,8 @@ std::vector<std::uint8_t> EncodePackage(
 #else
     constexpr bool audio = false;
 #endif
-    writer.U16(audio ? kVersionMinorAudio : (stateful ? kVersionMinorStateful : kVersionMinor));
+    writer.U16((package.flags & kLinkedFilmExtensionFlag) ? kVersionMinorLinkedFilm :
+               (audio ? kVersionMinorAudio : (stateful ? kVersionMinorStateful : kVersionMinor)));
     writer.U32(kHeaderSize);
     writer.U32(package.flags | (stateful ? kStatefulExtensionFlag : 0u) |
                (audio ? kAudioExtensionFlag : 0u));
@@ -6020,7 +6042,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     if (major != kVersionMajor ||
         (minor != kVersionMinor && minor != kVersionMinorStateful
 #if NW_PACKAGE_AUDIO
-         && minor != kVersionMinorAudio
+         && minor != kVersionMinorAudio && minor != kVersionMinorLinkedFilm
 #endif
         )) {
 #else
@@ -6033,6 +6055,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     if ((flags & ~kSupportedPackageFlags) != 0u) {
         NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_header_flags",
                                 "unsupported package header flags", {}, 16, true);
+        return false;
+    }
+    const bool linked_film = (flags & kLinkedFilmExtensionFlag) != 0u;
+    if (linked_film != (minor == kVersionMinorLinkedFilm) ||
+        (linked_film && flags != 12u && flags != 13u)) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_linked_film_extension_mismatch",
+            "linked-film version/flags mismatch", {}, 10, true);
         return false;
     }
     if (header_size != kHeaderSize) {
@@ -6159,7 +6188,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           entry_offset, true);
             return false;
         }
-        if (section_size > max_section_bytes) {
+        if (section_size > (std::min)(max_section_bytes, SectionByteLimit(name, minor))) {
             NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_decode_limit",
                           "section size exceeds configured limit", name,
                           entry_offset, true);
@@ -6881,7 +6910,11 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     const auto audio_name = std::string(kSectionAudio);
     const bool audio_present = names.count(audio_name) != 0u;
     if (audio_present != ((flags & kAudioExtensionFlag) != 0u) ||
-        audio_present != (minor == kVersionMinorAudio)) return false;
+        audio_present != (minor == kVersionMinorAudio || minor == kVersionMinorLinkedFilm)) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_audio_extension_mismatch",
+            "audio flag/version/section mismatch", audio_name);
+        return false;
+    }
     if (audio_present) {
         const auto* payload = payloads[audio_name];
         const auto length = payload_sizes[audio_name];
@@ -7037,7 +7070,8 @@ std::string InspectJson(const Package& package, bool valid,
     out << "{\"valid\":" << (valid ? "true" : "false")
         << ",\"format\":\"nwp\",\"version\":{\"major\":1,\"minor\":"
 #if NW_PACKAGE_AUDIO
-        << (package.audio_song.has_value() ? 2 : (!package.history.empty() || !package.release_checkpoints.empty() ? 1 : 0))
+        << ((package.flags & kLinkedFilmExtensionFlag) ? 3 :
+            (package.audio_song.has_value() ? 2 : (!package.history.empty() || !package.release_checkpoints.empty() ? 1 : 0)))
 #elif !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         << (!package.history.empty() || !package.release_checkpoints.empty() ? 1 : 0)
 #else

@@ -63,7 +63,7 @@ PackageLoadResult LoadPackageFromBytes(const std::uint8_t* data,
     if (!package::DecodePackage(data, size_bytes, result.package, diagnostics,
                                 /*allow_dev=*/false,
                                 package::kMaxPackageBytes,
-                                package::kMaxSectionBytes,
+                                package::kMaxSupportedSectionBytes,
                                 /*verify_integrity=*/true)) {
         result.exit_code = ExitCode::PackageValidationFailed;
         for (const auto& diagnostic : diagnostics) {

@@ -354,12 +354,21 @@ def lower_program(document,film,atlas,render_extent,*,observer=False):
     """Lower an ordinary whole film; preserve the all-SDF program literally."""
     raster = raster_inputs(film)
     if raster:
-        require(film.glare is None,"glare requires the ordinary all-SDF linked scene program")
         require(not observer, "stock observer requires one SDF scene")
         require(render_extent in RENDER_PROFILES.values(),
                 "linked raster films require a supported FHD/QHD/UHD render profile")
-        return _lower_raster_program(document,film,atlas,render_extent,raster)
-    return _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
+        result = _lower_raster_program(document,film,atlas,render_extent,raster)
+    else:
+        result = _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
+    parameters = result[1]
+    flags = nwp.linked_film_flags(parameters, mixed_glare=bool(raster) and film.glare is not None)
+    linked_film = bool(flags & nwp.LINKED_FILM_EXTENSION_FLAG)
+    bound = nwp.MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else nwp.MAX_SECTION_BYTES
+    require(nwp.parameter_section_bytes(parameters) <= bound,
+            f"complete linked-film PARM exceeds its selected {bound}-byte format bound")
+    nwp.check_geometry_recipe_parameter_budget(parameters, linked_film=linked_film)
+    nwp.check_cage_parameter_budget(parameters, linked_film=linked_film)
+    return result
 
 
 def _linked_glare(first,extent):
@@ -376,6 +385,29 @@ def _linked_glare(first,extent):
             commands.append(barrier(PREPARED))
         commands.append(dispatch(glare_wire.groups(index,width,height),first+index))
     return shaders,commands
+
+
+def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
+                  *,raster=(),observer=False,reference=False):
+    """One shared post bank, only after intersecting complete SDF bodies."""
+    if film.glare is None:
+        return maximum,set()
+    require(not observer and not reference and film.glare.active_in(0,film.score_end),
+            "glare requires an ordinary production interval and resolved source owner")
+    selected={i for i,clip in enumerate(film.clips) if film.glare.active_in(clip.start,clip.end)}
+    require(selected and not selected.intersection(raster),
+            "glare must intersect SDF cues and cannot overlap a raster cue")
+    value=film.glare.wire()
+    require(glare_wire.read(value)==film.glare,"glare cannot round-trip its immutable controls")
+    resources.append(gpu_buffer(glare_wire.RESOURCE,"input","DXGI_FORMAT_R32_UINT","srv",len(value)))
+    parameters.append(param(glare_wire.RESOURCE,glare_wire.PARAMETER,glare_wire.TYPE,value))
+    maximum=max(maximum,glare_wire.scratch_bytes(*extent))
+    require(maximum<=nwp.MAX_BUFFER_BYTES,"glare display copy and ordered work ranges exceed the shared workspace")
+    shaders,commands=_linked_glare(len(generated)+1,extent)
+    generated.extend(shaders)
+    for index in sorted(selected):
+        blocks[index].extend(commands)
+    return maximum,selected
 
 
 def _lower_raster_program(document,film,atlas,render_extent,raster):
@@ -520,6 +552,9 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                         f"linked raster projection clock origin mismatch for {clip.node} "
                         f"on local ticks [{first},{past})")
         blocks.append([select(clip.start,clip.end,clip.local_start),*body])
+    before_glare=len(generated)
+    maximum,glare_cues=_attach_glare(film,render_extent,resources,parameters,generated,blocks,maximum,raster=raster)
+    legacy_shaders.extend(range(before_glare+1,len(generated)+1))
     legacy_resources=[r for r in resources if r.pass_family==FAMILY]
     if any(p.type=="film_scene_v1" for p in parameters):
         prepared=gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1)
@@ -538,7 +573,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     titles=[ins("frame.global_clock"),root(),constants(),table(1,OUTPUT),table(2,ATLAS),
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
-    frame=[op for block in blocks for op in (*block,*titles)]
+    frame=[op for index,block in enumerate(blocks) for op in (*block,*titles[4 if index in glare_cues else 0:])]
     if any(parameter.type in cage.TYPES or parameter.type in (grouped.GENERATED_TYPE, nwp_retained.abi.V7_TABLE_TYPE,
             nwp_retained.abi.V8_TABLE_TYPE, nwp_retained.abi.V9_TABLE_TYPE, nwp_retained.abi.V10_TABLE_TYPE) for parameter in parameters):
         # A re-entry reuses its bank, but adds its entire command block to FRAM.
@@ -549,8 +584,6 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             require(len(records) <= nwp.MAX_RECORD_COUNT,
                     f"linked indexed bank section {section.strip()} has {len(records)} records, "
                     f"exceeding {nwp.MAX_RECORD_COUNT}")
-    nwp.check_geometry_recipe_parameter_budget(parameters)
-    nwp.check_cage_parameter_budget(parameters)
     return resources,parameters,init,frame,tuple(roots),generated,maximum
 
 
@@ -574,7 +607,6 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
         param(ATLAS,f"nw.buffer.init.{ATLAS}","film_overlay_v1",atlas),
     ]
     generated,blocks,maximum=[],[],0
-    glare_cues=set()
     for i,clip in enumerate(film.clips):
         resource=16+i
         # Only the ordinary whole-film exporter enables the shipping
@@ -590,21 +622,8 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
         maximum=max(maximum,scratch)
         generated.extend(shaders)
         blocks.append(frame)
-    if film.glare is not None:
-        require(not observer and not reference and film.glare.active_in(0,film.score_end),
-                "glare requires an ordinary production interval and resolved source owner")
-        value=film.glare.wire()
-        require(glare_wire.read(value)==film.glare,"glare cannot round-trip its immutable controls")
-        resources.append(gpu_buffer(glare_wire.RESOURCE,"input","DXGI_FORMAT_R32_UINT","srv",len(value)))
-        parameters.append(param(glare_wire.RESOURCE,glare_wire.PARAMETER,glare_wire.TYPE,value))
-        maximum=max(maximum,glare_wire.scratch_bytes(width,height))
-        require(maximum<=nwp.MAX_BUFFER_BYTES,"glare display copy and ordered work ranges exceed the shared workspace")
-        shaders,commands=_linked_glare(len(generated)+1,render_extent)
-        generated.extend(shaders)
-        for index,(clip,block) in enumerate(zip(film.clips,blocks,strict=True)):
-            if film.glare.active_in(clip.start,clip.end):
-                block.extend(commands)
-                glare_cues.add(index)
+    maximum,glare_cues=_attach_glare(film,render_extent,resources,parameters,generated,blocks,maximum,
+                                    observer=observer,reference=reference)
     resources.insert(2,gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1))
     overlay = linked_overlay(film,render_extent,reference,observer=observer)
     generated.append(overlay)
@@ -728,8 +747,9 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
                 required_frame_instructions=tuple(sorted({op.opcode for op in frame})))
     cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
     release=pin in version
+    flags=nwp.linked_film_flags(parameters, mixed_glare=isinstance(selected,tuple) and film.glare is not None)
     model=nwp.NwpPackage(cap,resources,init,frame,parameters,shaders,roots,
-                         audio_song=film.score,flags=(1 if release else 0)|nwp.AUDIO_EXTENSION_FLAG)
+                         audio_song=film.score,flags=(1 if release else 0)|flags)
     encoded=nwp.encode_package(model)
     nwp.decode_package(encoded,allow_dev=not release)
     if promoted and version==measured.REFERENCE_DXC:

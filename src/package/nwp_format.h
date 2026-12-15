@@ -45,7 +45,9 @@ inline constexpr std::uint16_t kVersionMinor = 0;
 // emit kVersionMinor bytes exactly.
 inline constexpr std::uint16_t kVersionMinorStateful = 1;
 inline constexpr std::uint16_t kVersionMinorAudio = 2;
+inline constexpr std::uint16_t kVersionMinorLinkedFilm = 3;
 inline constexpr std::uint32_t kAudioExtensionFlag = 4u;
+inline constexpr std::uint32_t kLinkedFilmExtensionFlag = 8u;
 inline constexpr std::string_view kSectionAudio = "AUDI";
 // HIST record layout version (the package minor remains 1).
 inline constexpr std::uint16_t kHistoryRecordVersion = 2;
@@ -101,6 +103,12 @@ constexpr bool ValidRasterPipelineState(std::uint32_t state, bool grouped = fals
 
 inline constexpr std::size_t kMaxPackageBytes = 64u * 1024u * 1024u;
 inline constexpr std::size_t kMaxSectionBytes = 16u * 1024u * 1024u;
+inline constexpr std::size_t kMaxLinkedFilmParameterBytes = 24u * 1024u * 1024u;
+inline constexpr std::size_t kMaxSupportedSectionBytes = kMaxLinkedFilmParameterBytes;
+constexpr std::size_t SectionByteLimit(std::string_view name, std::uint16_t minor) noexcept {
+    return name == kSectionParameters && minor == kVersionMinorLinkedFilm
+        ? kMaxLinkedFilmParameterBytes : kMaxSectionBytes;
+}
 // Aggregate cap for decoded payload copies.  Blob tables are deduplicated, so
 // a valid package normally stays far below this; the cap prevents a malicious
 // table from multiplying one large blob by thousands of references.
@@ -531,7 +539,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                    Package& package, std::vector<Diagnostic>& diagnostics,
                    bool allow_dev = false,
                    std::size_t max_total_bytes = kMaxPackageBytes,
-                   std::size_t max_section_bytes = kMaxSectionBytes,
+                   std::size_t max_section_bytes = kMaxSupportedSectionBytes,
                    bool verify_integrity = true);
 
 bool ValidatePackage(const Package& package,
