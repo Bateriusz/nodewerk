@@ -4689,11 +4689,12 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     const auto width = clock->width, height = clock->height;
     const bool has_scenes = std::any_of(package.parameters.begin(), package.parameters.end(),
         [](const auto& p) { return p.type == "film_scene_v1"; });
-    // RDL9 and ordered source raster prove their fixed attachments separately
-    // from the common present dimensions. Other targets use the CFA1 canvas.
+    // The V9, V10 and V12 surface families and ordered source raster prove
+    // their fixed attachments separately from the common CFA1 canvas.
     if (raster) for (const auto& r : package.resources)
         if (raster->resources.count(r.resource_id) && !raster->fixed_source_attachments.count(r.resource_id) &&
             r.pass_family != kRetainedSurfaceV9 && r.pass_family != kRetainedSurfaceV10 &&
+            r.pass_family != kRetainedSurfaceV12 &&
             (r.pass_family == kRasterSurface ||
              ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8) ? r.binding_slot < 2u :
               (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u)))) &&

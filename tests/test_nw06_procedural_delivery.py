@@ -214,7 +214,7 @@ def test_v12_direct_uhd_output_uses_one_reviewed_allocation(expected):
     assert [(r.resource_id,r.name,r.size_bytes) for r in large]==[(2,"output",132710400)]
 
 
-def test_mixed_linked_reentry_owns_poses_and_source_roles(tmp_path,monkeypatch):
+def test_mixed_linked_reentry_owns_poses_and_source_roles(tmp_path,monkeypatch,request):
     from copy import deepcopy
     from hashlib import sha256
     import nw13_audio
@@ -264,3 +264,43 @@ def test_mixed_linked_reentry_owns_poses_and_source_roles(tmp_path,monkeypatch):
     roles=native_roles.demands(proof_source,film,model,lowered,(1920,1080))
     assert {row[0] for row in roles}=={b.table for b in ownership.banks}
     assert [row[4].shader_id for row in roles if row[0]==ownership.banks[0].table]==sorted(ownership.banks[0].shaders)
+
+    # The V12 shadow faces stay fixed even in a full-size mixed cue film.
+    assert (ownership.banks[0].width,ownership.banks[0].height)==(1920,1080)
+    shadows=[r for r in model.resources if r.pass_family==abi.V12_SURFACE and r.binding_slot in (2,3)]
+    assert sorted(r.binding_slot for r in shadows)==[2]+[3]*6
+    assert all((r.width,r.height,r.size_bytes)==(512,512,4*512**2) for r in shadows)
+    reader=None if sys.platform=="win32" else request.getfixturevalue("retained_public_reader")
+    if reader:
+        assert_public_roundtrip(reader,tmp_path/"mixed.nwp",tmp_path/"mixed-out.nwp","mixed",raw)
+
+    def reject(name,changed,python_code,native_code):
+        bad=encode_invalid(changed,monkeypatch)
+        with pytest.raises(wire.PackageValidationError) as error:
+            wire.decode_package(bad,allow_dev=True)
+        assert error.value.diagnostics[0]["code"]==python_code,(name,error.value.diagnostics)
+        if reader:
+            source=tmp_path/(name+".nwp");source.write_bytes(bad)
+            output=tmp_path/(name+"-out.nwp")
+            run=subprocess.run([str(reader),str(source),str(output),"roundtrip"],
+                               capture_output=True,text=True,timeout=20)
+            assert run.returncode==3 and run.stderr.startswith(native_code+":"),(name,run.stderr)
+            assert not output.exists()
+
+    for slot in (2,3):
+        target=next(r for r in shadows if r.binding_slot==slot)
+        resources=tuple(replace(r,height=256,size_bytes=4*512*256) if r==target else r for r in model.resources)
+        reject(target.name,replace(model,resources=resources),"package_retained_schedule","package_resource_binding_contract")
+
+    # Mismatch the declared aperture, then change only the valid CFA1 canvas.
+    width,=(p for p in model.parameters if p.name=="nw05.present.width")
+    params=tuple(replace(p,value=struct.pack("<I",2560)) if p==width else p for p in model.parameters)
+    reject("width",replace(model,parameters=params),"package_retained_schedule","package_retained_schedule")
+    atlas,=(p for p in model.parameters if p.type=="film_overlay_v1")
+    changed=bytearray(atlas.value)
+    struct.pack_into("<II",changed,20,2560,1440)
+    assert wire._film_overlay_clock(changed)[2:]==(2560,1440)
+    params=tuple(replace(p,value=bytes(changed)) if p==atlas else p for p in model.parameters)
+    mismatch=replace(model,parameters=params)
+    assert nwp_retained.parse_ownership(mismatch)==ownership
+    reject("canvas",mismatch,"package_film_cue_schedule","package_film_cue_schedule")
