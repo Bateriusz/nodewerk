@@ -1,6 +1,9 @@
 """Orientation of the actual compressed NFS1 affine traversal.
 
-Call only after transform_failure has certified every packed interval. Its
+Call only for an admitted Scene, after transform_failure has certified every
+packed interval. The ordinary Scene validator already requires all animated
+scale keys to be strictly positive; the packed proof also excludes underflow
+or singular rounded intervals. Do not rescan shared key spans here. Its
 strict singular-value/error margin supplies a homotopy from each nominal
 kernel/product to all permitted rounded products without reaching rank loss.
 Determinant sign is constant on that homotopy. Static kernels below use the
@@ -21,16 +24,16 @@ def determinant_sign(matrix):
     return 1 if determinant > 0 else -1
 
 
-def after_affine_certificate(count, object_at, key_at):
+def after_affine_certificate(count, object_at):
     """Memoized parity on exactly frameAt's compressed parent links."""
     local, parents = [], []
     for index in range(count):
         row = object_at(index)
         if row[13] or row[15] or row[17]:
             if row[17]:
-                for k in range(row[16], row[16]+row[17]):
-                    if any(not math.isfinite(x) or x <= 0 for x in key_at(k)[1:4]):
-                        raise ValueError("finite_patches: ordinary animated scale keys must stay strictly positive")
+                # Positivity belongs to ordinary Scene admission; packed
+                # all-interval invertibility has already passed. Shared
+                # interned spans need no object-times-key work here.
                 sign = 1
             else:
                 scale = row[9:12]

@@ -261,3 +261,33 @@ def test_finite_only_linked_primary_and_fail_closed_source_demand(tmp_path):
         damaged[slot]=replace(damaged[slot],hlsl=source)
         with pytest.raises(ValueError,match="feature markers"):
             demand.resolve(frame,damaged,(cue,),known_markers=demand.known_material_markers())
+
+
+def test_finite_shared_scale_span_reuses_admission_and_respects_construction_budget():
+    doc=document(closed=False)
+    def instances(s):
+        original=s["objects"][0]
+        original["tracks"]=[dict(channel="transform.scale",value_type="vec3",keys=[
+            dict(tick=i*300,value=[1+i/64,1,1]) for i in range(9)])]
+        s["objects"]=[dict(deepcopy(original),id=f"part{i}") for i in range(4)]
+    edit(doc,"scene",instances)
+    (_,_,_,scene,_,_),_,report=admit(doc)
+    objects=list(scene.objects.values())
+    rows,keys,_=film.scene_table._object_records(objects,{o.id:i for i,o in enumerate(objects)},
+        {o.material:0 for o in objects},{o.geometry:0 for o in objects},scene)
+    assert len(keys)==9*film.scene_table.KEY.size
+    reads=[]
+    def object_at(i):
+        reads.append(i)
+        row=film.scene_table.OBJECT.unpack_from(rows,i*film.scene_table.OBJECT.size)
+        assert row[16:18]==(0,9)
+        return row
+    # There is deliberately no key reader: ordinary positive-scale admission
+    # and the completed packed affine certificate own this shared span.
+    assert orientation.after_affine_certificate(len(objects),object_at)==(1,)*4
+    assert reads==list(range(4))
+    assert scene.film_finite_patches.certificate["orientation_key_visits"]==0
+    work=report["finite_patch_construction_work"]
+    edit(doc,"production",lambda p:p["geometry_budget"].update(max_evaluation_steps=work-1))
+    with pytest.raises(ValueError,match="prospective patch construction"):
+        admit(doc)

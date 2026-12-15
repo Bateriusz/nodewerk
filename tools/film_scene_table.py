@@ -277,7 +277,7 @@ def validate_authored_transforms(scene,cpu_check, *, portable=False, material_in
     if scene.film_finite_patches:
         from film_finite_patches import certify_packed
         certify_packed(scene.film_finite_patches,objects,
-            lambda i:OBJECT.unpack_from(rows,i*OBJECT.size),lambda i:KEY.unpack_from(keys,i*KEY.size))
+            lambda i:OBJECT.unpack_from(rows,i*OBJECT.size))
     if material_instances or receiver_instances:
         packed={}
         for identifier in (*material_instances,*receiver_instances):

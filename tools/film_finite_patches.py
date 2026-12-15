@@ -223,10 +223,11 @@ def require_shader(shader, optimization):
         fail("selected consumer must own exactly one Common primary marker")
 
 
-def certify_packed(profile, objects, object_at, key_at):
+def certify_packed(profile, objects, object_at):
     from film_patch_orientation import after_affine_certificate
-    profile.parity = after_affine_certificate(len(objects), object_at, key_at)
+    profile.parity = after_affine_certificate(len(objects), object_at)
     profile.certificate = dict(packed_objects=len(objects), reflected_objects=sum(p < 0 for p in profile.parity),
+        orientation_key_visits=0,
         orientation="exact signed-FTZ cached determinant; all-interval affine error homotopy; positive animated-scale keys",
         construction_bytes=profile.construction_bytes, construction_work=profile.construction_work)
 

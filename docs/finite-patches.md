@@ -133,6 +133,11 @@ real shadow ranges, BVH/preparation, material, NQF2 and overlay work. Source
 text still must fit the existing8MiB limit; the enclosure SDF/scalar/march
 fragments remain counted even when the selected runtime bypasses them.
 
+The orientation walk reads each packed object once and follows memoized
+parent links. It reuses ordinary Scene admission's strictly positive animated
+scale rule and the completed packed all-interval affine certificate. It never
+rescans a shared scale-key span, so its reported additional key visits are zero.
+
 Large linked-film parameters use the separately versioned NWP1.3 flag8 /
 24MiB **PARM-only** rule described in `nwp-format-v1.md`. Finite patches do not
 implicitly request that extension, change other section caps or bypass a
