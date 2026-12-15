@@ -363,6 +363,16 @@ def test_linked_radial_grid_binds_three_roles_to_child_clock_and_source(tmp_path
     wrong_operand(0, 0)
     wrong_operand(binding, 17)
     wrong_operand(dispatches[1], rows[0]["slot"])
+    # Both markers are present exactly once in a fourth, distinct scene slot.
+    # It has no matching authored role even though the required three survive.
+    extra = replace(shaders[prepare], entry_point="ExtraScene")
+    source = frame[dispatches[0]]
+    injected = replace(source, operands=(*source.operands[:-1],
+                                         replace(source.operands[-1], value=len(shaders)+1)))
+    at = dispatches[3]
+    assert frame[at].operands[-1].value == compose+1
+    with pytest.raises(ValueError, match="exactly the three scheduled scene roles"):
+        replay.source_demands(film, [*frame[:at], injected, *frame[at:]], [*shaders, extra])
     changed = list(frame)
     a, b = dispatches[:2]
     changed[a], changed[b] = changed[b], changed[a]

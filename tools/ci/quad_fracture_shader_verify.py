@@ -39,6 +39,8 @@ def source_demands(film, frame, shaders):
                     "quad fracture requires exclusive sample, prepare and refit roles")
             feature = next(f for f in cue.features if f.name == fracture.KEY)
             if feature.version == fracture.RADIAL_VERSION:
+                require(slots == {row.slot for row in rows},
+                        "radial grid requires exactly the three scheduled scene roles")
                 radial_slots.update(slots)
             actual_slots.update(slots)
             demands.extend(rows)

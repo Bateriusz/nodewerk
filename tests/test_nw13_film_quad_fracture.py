@@ -886,9 +886,62 @@ def test_radial_grid_bind_clock_normals_and_primary():
     assert hit and hit.object_id == "right:0" and hit.quad_ordinal == 0
 
 
+def radial_ribbon_bank(wire):
+    """Isolate the version check with a complete NRB1 bank and intact NQF3 subspan."""
+    import film_ribbon_wire as ribbon
+    header = film.scene_table.HEADER.unpack_from(wire)
+    at = header[28]+4*header[29]
+    tail = wire[at:]
+    assert header[1] == 5 and tail[:4] == b"NQF3"
+    marker = ribbon.MARKER.pack(1,0,0,0, 0,1,0,0, 0,0,1,0)
+    line = ribbon.LINE.pack(101,0,0,1, -1,0,0, 1,0,0, 1,.25, -2,-2,-2, 2,2,2)
+    bank = (word(wire[:at], 4, 6)+ribbon.HEADER.pack(ribbon.MAGIC,1,1,len(tail),1,2,1,0)
+            +tail+marker*2+line+b"\xff"*ribbon.TEXTURE_BYTES)
+    assert ribbon.valid_tail(bank, at, film.scene_table.HEADER.unpack_from(bank)[13::2])
+    first, end, *_ = ribbon.layout(bank, at)
+    assert bank[first:end] == tail
+    return bank
+
+
+def _radial_decimal_controls(tmp_path):
+    import nw13_production as production
+
+    doc = radial_document()
+    node = doc.nodes["film"]
+    raw = node.params["production"][0]
+    source, output = tmp_path/"rates.nwgraph", tmp_path/"resized.nwgraph"
+
+    def author(token):
+        # Keep the original decimal in the graph until the production parser.
+        text = raw.replace('"rates":[2,2,2]', f'"rates":[{token},2,2]', 1)
+        assert text != raw
+        node.params["production"] = [text]
+        source.write_text(editor.emit_graph_text(doc), encoding="utf-8")
+
+    def rewrite():
+        production.write_native_variant(tmp_path, {"graph": source.name}, (128,96), output)
+
+    author("1e-400")
+    for action in (lambda: admit(doc), rewrite):
+        with pytest.raises(ValueError, match=r"motion\.rates\[0\]: expected normal binary32"):
+            action()
+    assert not output.exists()
+
+    token = "1.00000005960464477539062500001"
+    assert struct.pack("<f", float(token)) == struct.pack("<I", 0x3f800000)
+    author(token)
+    rewrite()
+    for graph, extent in ((doc,(64,48)), (compiler.load_graph(output),(128,96))):
+        authored, dispatch, _ = admit(graph)
+        assert (dispatch.width, dispatch.height) == extent
+        rate = authored[3].film_quad_fracture.groups[0][15]
+        assert struct.pack("<f", rate) == struct.pack("<I", 0x3f800001)
+
+
 def test_radial_authority_limits_and_studio_rollback(tmp_path, monkeypatch):
     import film_quad_radial as radial
 
+    _radial_decimal_controls(tmp_path)
     doc = radial_document()
     scene, wire, report = unpack(doc)
     recipe = scene.film_quad_fracture
@@ -896,14 +949,7 @@ def test_radial_authority_limits_and_studio_rollback(tmp_path, monkeypatch):
     assert radial.size(2, 768, 850) == 108400
     assert not film.scene_table.validate(wire[:-4])
     assert not film.scene_table.validate(wire+bytes(4))
-    # Embed the actual NQF3 prefix in a structurally valid ribbon bank.
-    import film_ribbon_wire as ribbon
-    at = len(wire)-recipe.size
-    marker = ribbon.MARKER.pack(1,0,0,0, 0,1,0,0, 0,0,1,0)
-    line = ribbon.LINE.pack(101,0,0,1, -1,0,0, 1,0,0, 1,.25, -2,-2,-2, 2,2,2)
-    bank = (word(wire[:at], 4, 6)+ribbon.HEADER.pack(ribbon.MAGIC,1,1,recipe.size,1,2,1,0)
-            +recipe.wire()+marker*2+line+b"\xff"*ribbon.TEXTURE_BYTES)
-    assert ribbon.valid_tail(bank, at, film.scene_table.HEADER.unpack_from(bank)[13::2])
+    bank = radial_ribbon_bank(wire)
     assert not film.scene_table.validate(bank)
     with pytest.raises(ValueError, match="requires NQF2"):
         film.scene_table.prepared_layout_from_blob(bank, False)

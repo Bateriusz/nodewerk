@@ -148,8 +148,45 @@ def _exercise_readers(tmp_path, cases, *, check_adapter=False):
             std::bit_cast<std::uint32_t>(y) != words[2]) return 7;
     }
     """ if any(name == "radial" for name, _, _ in cases) else ""
+    extent_check = r"""
+        if (std::string(argv[i]).ends_with("radial.nwp")) {
+            const auto scene = std::find_if(model.parameters.begin(), model.parameters.end(),
+                [](const auto& p) { return p.type == "film_scene_v1"; });
+            if (scene == model.parameters.end() ||
+                nw::package::filmwire::Prepared(scene->value, false, true).bytes != 11408u) return 8;
+            const auto size = scene->value.size();
+            for (const auto length : {size - 4u, size + 4u}) {
+                auto damaged = scene->value;
+                damaged.resize(length);
+                if (nw::package::filmwire::Valid(damaged) ||
+                    nw::package::filmwire::Prepared(damaged, false, true).bytes) return 9;
+            }
+        }
+    """ if ring_check else ""
+    ribbon_check = r"""
+        if (std::string(argv[i]).ends_with("radial-ribbon.nwp")) {
+            // DecodePackage retains parsed parameters after semantic refusal.
+            // Prove the actual resealed bank reaches both NQF3 prefix guards;
+            // an invalid NRB1 layout must not make this negative pass.
+            using namespace nw::package::filmwire;
+            const auto scene = std::find_if(model.parameters.begin(), model.parameters.end(),
+                [](const auto& p) { return p.type == "film_scene_v1"; });
+            if (ok || scene == model.parameters.end() || scene->value.size() < 120u) return 10;
+            const auto& blob = scene->value;
+            const std::uint64_t start = FractureWord(blob, 112u) + 4ull * FractureWord(blob, 116u);
+            const auto ribbon = ReadRibbonLayout(blob, start);
+            if (ribbon.count != 1u || !ValidRibbonContent(blob, ribbon)) return 11;
+            const auto first = static_cast<std::size_t>(start) + kRibbonHeaderBytes;
+            if (ribbon.fracture_end <= first) return 12;
+            const auto fracture = ReadFractureLayout(
+                std::span(blob).subspan(first, ribbon.fracture_end - first), FractureWord(blob, 8u));
+            if (fracture.ranks != 12u || fracture.radial_binds != 24u || fracture.ordered_source ||
+                !ValidFractureContent(std::span(blob).first(ribbon.fracture_end), first, fracture)) return 13;
+            if (Valid(blob) || Prepared(blob, false, true).bytes) return 14;
+        }
+    """ if ring_check else ""
     src.write_text(
-        '#include "package/film_quad_fracture_wire.h"\n'
+        '#include "package/film_scene_wire.h"\n'
         '#include "package/nwp_format.h"\n#include "player/capability_requirements.h"\n'
         '#include <fstream>\n#include <iostream>\n#include <iterator>\n'
         'int main(int argc, char** argv) {\n' + ring_check +
@@ -164,10 +201,10 @@ def _exercise_readers(tmp_path, cases, *, check_adapter=False):
         '    const auto limit = at == std::string::npos ? nw::package::kMaxSupportedSectionBytes : std::stoull(expected.substr(at+1));\n'
         '    if (at != std::string::npos) expected.resize(at);\n'
         '    const bool ok = nw::package::DecodePackage(bytes.data(), bytes.size(), model, diagnostics, true, nw::package::kMaxPackageBytes, limit);\n'
-        '    if (ok && expected == "-") {\n'
+        + ribbon_check + '    if (ok && expected == "-") {\n'
         '      const auto encoded = nw::package::EncodePackage(model, diagnostics);\n'
         '      if (encoded != bytes) { std::cerr << "noncanonical roundtrip"; return 4; }\n'
-        + adapter_check + ' continue; }\n'
+        + extent_check + adapter_check + ' continue; }\n'
         '    for (const auto& d : diagnostics) { if (!ok && d.code == expected) goto next; }\n'
         '    std::cerr << argv[i] << ": expected " << expected << "\\n";\n'
         '    for (const auto& d : diagnostics) std::cerr << d.code << " " << d.message << "\\n";\n'
@@ -255,6 +292,26 @@ def _fracture_wire_cases(tmp_path):
             yield (f"fracture-{route}-{label}",_with_param(data,model,scene.name,change),
                    "package_film_scene_table")
 
+def _radial_ribbon_package(data, model, scene):
+    import film_ribbon_wire as ribbon
+    import film_scene_table as table
+    from linked_film_wire_cases import replace_section
+    from test_nw13_film_quad_fracture import radial_ribbon_bank
+
+    # Resize both buffers and PARM so neither a mismatched SRV nor a malformed
+    # ribbon header can stand in for the required NQF2-only refusal.
+    bank = radial_ribbon_bank(scene.value)
+    sizes = {r.resource_id: r.size_bytes for r in model.resources}
+    assert sizes[table.RESOURCE_ID] == len(scene.value)
+    sizes[table.RESOURCE_ID] = len(bank)
+    sizes[table.PREPARED_RESOURCE_ID] += ribbon.PREPARED_LINE_BYTES
+    resources = [replace(r, size_bytes=sizes[r.resource_id]) for r in model.resources]
+    params = [replace(p, value=bank, component_count=len(bank)//4) if p.name == scene.name else p
+              for p in model.parameters]
+    resized = _change_section(data, nwp.SECTION_RESOURCES, nwp._encode_resources(resources))
+    return replace_section(resized, nwp.SECTION_PARAMETERS, nwp._encode_parameters(params))
+
+
 def _radial_wire_cases():
     import film_quad_fracture as quad
     import film_scene_table as table
@@ -286,7 +343,7 @@ def _radial_wire_cases():
         return struct.unpack_from("<I", scene.value, at)[0]
 
     for label, offset, value in (
-            ("magic", tail, quad.MAGIC), ("version", tail+4, 4), ("ribbon", 4, 6),
+            ("magic", tail, quad.MAGIC), ("version", tail+4, 4), ("ribbon", None, None),
             ("vertices", tail+28, 0xffffffff), ("bind-start", place+44, 1),
             ("placement-owner", rank, 1), ("source-order", rank+12, 1),
             ("compact-index", rank+16, 24), ("fan-order", rank+32, 1),
@@ -295,8 +352,11 @@ def _radial_wire_cases():
             ("enabled", release, 0), ("offset", release+4, word(release+4)^1),
             ("bias", group+48, 0x3f800000), ("gravity", group+88, 0x42c20000),
             ("chart", place+480, 0), ("ancestor", header[10]+16, word(header[10]))):
-        assert word(offset) != value
-        damaged = _with_param(data, model, scene.name, lambda b: _set_u32(b, offset, value))
+        if label == "ribbon":
+            damaged = _radial_ribbon_package(data, model, scene)
+        else:
+            assert word(offset) != value
+            damaged = _with_param(data, model, scene.name, lambda b: _set_u32(b, offset, value))
         yield "radial-"+label, damaged, "package_film_scene_table"
     yield ("radial-leaf", _with_param(data, model, scene.name, lambda b: collapse_fracture_leaf(b, 1)),
            "package_film_scene_table")

@@ -223,10 +223,15 @@ COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, 
 STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
 
 
+def is_radial_grid(settings):
+    recipe = settings.get(film_quad_fracture.KEY) if isinstance(settings, dict) else None
+    return (isinstance(recipe, dict) and type(recipe.get("version")) is int
+            and recipe["version"] == film_quad_fracture.RADIAL_VERSION)
+
+
 def common_keys(settings):
     # Legacy fracture programs keep their original compiler and receiver routes.
-    recipe = settings.get(film_quad_fracture.KEY)
-    if isinstance(recipe, dict) and recipe.get("version") == film_quad_fracture.RADIAL_VERSION:
+    if is_radial_grid(settings):
         return (*COMMON_SOURCE_KEYS, film_quad_fracture.KEY)
     return COMMON_SOURCE_KEYS
 
@@ -236,7 +241,9 @@ def parse_production(raw):
     # can materialize it. Each feature still admits the actual ordinary clip.
     settings = film_projected_surface.strict_production(
         raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
-    if film_quad_fracture.KEY in settings:
+    if is_radial_grid(settings):
+        settings = film_projected_surface.authored_production(raw, settings, key=film_quad_fracture.KEY)
+    elif film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
     settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
