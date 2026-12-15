@@ -202,7 +202,7 @@ def fold(profile, color, tag, eye, direction, begin, end, projection, opaque):
         sample = plane.field.at(point)
         glow = plane.glow.at(point)
         sign = 1 if plane.blend == "add" else -1
-        color = tuple(int(uv.add(uv.mul(uv.saturate(uv.add(c, sign*uv.mul(s, glow))), 255.), .5))/255
+        color = tuple(fp32(int(uv.add(uv.mul(uv.saturate(uv.add(c, sign*uv.mul(s, glow))), 255.), .5))/255)
                       for c, s in zip(color, sample, strict=True))
     return tuple(color)
 

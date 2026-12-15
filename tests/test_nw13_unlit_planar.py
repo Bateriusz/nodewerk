@@ -184,10 +184,18 @@ def test_planar_gram_sides_depth_parallel_boundaries_and_order():
     forward = replace(profile, planes=(add, add, subtract))
     reverse = replace(profile, planes=(subtract, add, add))
     args = ((1.,)*3, 1, eye, (0, 0, -1), .1, 10, 1, 3)
-    assert planar.fold(forward, *args) == (195/255,)*3
+    assert planar.fold(forward, *args) == (unlit.fp32(195/255),)*3
     assert planar.fold(reverse, *args) == (1.,)*3
     for tag in (0, 2):
         assert planar.fold(forward, (.1, .2, .3), tag, *args[2:]) == (.1, .2, .3)
+    # A previous Q8 store must re-enter the next layer as a binary32 lane.
+    # After code 3, subtracting this admitted constant lands just above the
+    # half-code boundary in the shader. Binary64 3/255 instead lands below it.
+    zero = replace(plane, field=unlit.texture(texture((0.,)*3)))
+    half_boundary = replace(plane, blend="subtract",
+                            field=unlit.texture(texture((0.009803921915590763,)*3)))
+    chained = replace(profile, planes=(zero, half_boundary))
+    assert planar.fold(chained, (3/255,)*3, *args[1:]) == (unlit.fp32(1/255),)*3
 
 
 def test_planar_primary_tags_sky_exclusion_clocks_and_resource_accounting():
