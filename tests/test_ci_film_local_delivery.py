@@ -52,6 +52,21 @@ def test_film_local_calibration_keeps_closed_source_and_current_film_authority(t
     with pytest.raises(FileNotFoundError):
         source.calibration_source()
     path.write_bytes(raw)
+    hard_link = tmp_path / "hard-link.nwgraph"
+    hard_link.hardlink_to(path)
+    with pytest.raises(ValueError, match="linked or nonregular"):
+        source.calibration_source()
+    hard_link.unlink()
+    assert source.calibration_source() == raw
+    original_fstat = source.os.fstat
+    with monkeypatch.context() as section:
+        def linked_after_open(descriptor):
+            info = original_fstat(descriptor)
+            return SimpleNamespace(st_mode=info.st_mode, st_nlink=2, st_size=info.st_size,
+                                   st_dev=info.st_dev, st_ino=info.st_ino)
+        section.setattr(source.os, "fstat", linked_after_open)
+        with pytest.raises(ValueError, match="calibration file changed"):
+            source.calibration_source()
     with monkeypatch.context() as section:
         section.setattr(source, "CALIBRATION_BLOB", "0" * 40)
         with pytest.raises(ValueError, match="calibration bytes"):
@@ -197,6 +212,11 @@ def test_film_local_calibration_receivers_keep_offline_and_checkout_authority(tm
             with pytest.raises(ValueError, match="calibration bytes"):
                 local.verify(packet, sealed(), time.monotonic() + 5)
         staged.write_bytes(raw)
+        hard_link = tmp_path / "packet-source-alias"
+        hard_link.hardlink_to(staged)
+        with pytest.raises(ValueError, match="linked historical gallery calibration"):
+            local.verify(packet, sealed(), time.monotonic() + 5)
+        hard_link.unlink()
         foreign = deepcopy(base)
         foreign["demos"][0]["source_blob"] = "0" * 40
         with pytest.raises(ValueError, match="wrong neutral film"):
@@ -538,6 +558,12 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
         assert actual == plan
         authenticated.append(actual["id"])
 
+    def calibration_preflight(query):
+        # Source predicates are owned by the dedicated neutral calibration controls.
+        # This scheduling fixture must remain independent of authored files and Git.
+        command_boundary()
+        return {"fixture": "synthetic historical calibration"}
+
     def git(root, *args):
         command_boundary()
         assert root == ROOT
@@ -603,6 +629,7 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
     monkeypatch.setattr(pp, "check", check_plan)
     monkeypatch.setattr(delivery.production, "git", git)
     monkeypatch.setattr(delivery, "candidate_git_stream", transfer)
+    monkeypatch.setattr(delivery, "calibration_preflight", calibration_preflight)
     monkeypatch.setattr(delivery, "candidate_worker_environment", environment)
     monkeypatch.setattr(delivery, "candidate_targets", registered)
     monkeypatch.setattr(delivery.shutil, "which", lambda _: str(dxc))

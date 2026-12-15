@@ -138,7 +138,11 @@ def verify(root, index, deadline):
     facts = read(root / "provenance/build.json")
     need(exact(facts.get("calibration"), source.calibration_identity()), "wrong historical calibration identity")
     source.require_calibration_objects(facts.get("objects"))
-    with shared.member(root, "pair/end-gallery.nwgraph").open("rb") as stream:
+    calibration = shared.member(root, "pair/end-gallery.nwgraph")
+    need(calibration.lstat().st_nlink == 1, "linked historical gallery calibration")
+    with calibration.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        need(stat.S_ISREG(opened.st_mode) and opened.st_nlink == 1, "linked historical gallery calibration")
         source.calibration_bytes(stream.read(source.CALIBRATION_BYTES + 1))
     for arm in pixels.ARMS:
         nwp.decode_package((root / "pair" / arm / "scene.nwp").read_bytes())

@@ -42,11 +42,12 @@ def calibration_source():
     for member in (*reversed(path.parents), path):
         info = member.lstat()
         expected = stat.S_ISREG if member == path else stat.S_ISDIR
-        if not expected(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+        if (not expected(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+                or (member == path and info.st_nlink != 1)):
             raise ValueError("linked or nonregular historical gallery calibration")
     with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as stream:
         opened = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(opened.st_mode) or opened.st_size != CALIBRATION_BYTES
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or opened.st_size != CALIBRATION_BYTES
                 or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)):
             raise ValueError("historical gallery calibration file changed")
         raw = stream.read(CALIBRATION_BYTES + 1)
