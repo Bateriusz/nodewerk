@@ -116,7 +116,13 @@ def test_film_local_workflows_use_existing_owners_and_keep_credentials_out_of_bu
     assert "\npermissions:\n  contents: read\n  actions: read\n" in wrapper
     assert native.index("film_local_delivery.py inputs") < native.index(".github/actions/windows-build")
     assert native.index(".github/actions/windows-build") < native.index("film_local_delivery.py candidate-films") < native.index("film_local_delivery.py build")
-    assert "inputs.candidate_pr != '0'" in native
+    candidate = native.split("    - name: Build four FHD candidate films with one shared Release build", 1)[1]
+    candidate, following = candidate.split("    - name: Assemble and smoke the sealed local film packet", 1)
+    packaging, publishing = following.split("    - name: Publish one immutable offline local film packet", 1)
+    assert "inputs.candidate_pr != '0'" in candidate and "timeout-minutes: 49" in candidate
+    assert "continue-on-error" not in candidate
+    for step in (packaging, publishing.split("    - name:", 1)[0]):
+        assert "      if: fromJSON(needs.plan.outputs.plan).delivery == 'film-local'" in step.splitlines()
     assert native.index("Remove-Item Env:GH_TOKEN, Env:GITHUB_TOKEN") < native.index("film_local_delivery.py build")
     assert native.index("film_local_delivery.py build") < native.index("$env:FILM_LOCAL_RECHECK = '1'") < native.index("film-local-packet/")
     assert "path: build/film-local-packet/\n        include-hidden-files: true" in native
