@@ -524,7 +524,7 @@ class _ObservedLease:
         self.lock.release()
 
 
-def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, monkeypatch):
+def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, monkeypatch, capsys):
     state = _candidate_control(tmp_path, monkeypatch)
     state.strict["owned"] = True
     lease = _ObservedLease()
@@ -606,6 +606,9 @@ def test_owned_film_local_fhd_reuses_the_build_only_after_retirement(tmp_path, m
     assert [r["slug"] for r in actual["binding"]["demos"]] == list(local.SLUGS)
     assert set(actual) == {"context", "binding", "seconds", "files"}
     assert all((state.inputs / "production" / slug / "receipt.json").is_file() for slug in local.SLUGS)
+    grants = [dict(field.split("=", 1) for field in line.split()[3:])
+              for line in capsys.readouterr().out.splitlines() if line.startswith("LEASE CI ")]
+    assert [(row["kind"], row["allowance"]) for row in grants] == [("cold", "240s")] + [("warm", "180s")] * 3
 
 
 def test_candidate_pool_latches_receiving_failure_before_queued_writer(tmp_path, monkeypatch):
@@ -714,6 +717,76 @@ def test_candidate_pool_prepare_failure_and_lease_deadline_never_publish(tmp_pat
                 assert not any(state.scratch.glob("*/prepared-receipt.json"))
 
 
+def test_candidate_first_cold_lease_is_once_and_clipped(monkeypatch):
+    now = [10.0]
+    owner = SimpleNamespace(work_end=1000.0, clock=lambda: now[0])
+    faults = []
+    family = SimpleNamespace(first_fault=None)
+    def fail(name, phase, message):
+        if family.first_fault is None:
+            family.first_fault = (name, phase, message)
+        faults.append(family.first_fault)
+        return family.first_fault
+    family.fail = fail
+    monkeypatch.setattr(delivery, "phase", lambda name: now[0])
+    monkeypatch.setattr(delivery, "stop", lambda name, began, end: None)
+    lock = Lock()
+    allowances = iter((delivery.COLD_LINK_SECONDS,) + (delivery.LINK_SECONDS,) * 3)
+    ends = []
+    for slug in reversed(local.SLUGS):
+        with delivery.candidate_link_lease(lock, owner, family, slug, allowances) as end:
+            assert lock.locked()
+            ends.append(end - now[0])
+        assert not lock.locked()
+        now[0] += 1
+    assert ends == [240, 180, 180, 180] and not faults
+    with pytest.raises(StopIteration):
+        next(allowances)
+    owner.work_end = now[0] + 7
+    allowances = iter((240, 180))
+    with delivery.candidate_link_lease(lock, owner, family, "clipped", allowances) as end:
+        assert end == owner.work_end
+    assert next(allowances) == 180
+
+
+def test_candidate_cancelled_wait_and_failed_lease_cannot_grant_cold_again(monkeypatch):
+    now = [10.0]
+    owner = SimpleNamespace(work_end=1000.0, clock=lambda: now[0])
+    family = SimpleNamespace(first_fault=None)
+    def fail(name, phase, message):
+        if family.first_fault is None:
+            family.first_fault = (name, phase, message)
+        return family.first_fault
+    family.fail = fail
+    monkeypatch.setattr(delivery, "phase", lambda name: now[0])
+    monkeypatch.setattr(delivery, "stop", lambda name, began, end: None)
+    class CancelledWait:
+        def acquire(self, *, timeout):
+            assert 0 < timeout <= .1
+            fail("peer", "prepare", "first peer fault")
+            return False
+        def release(self):
+            pytest.fail("cancelled wait never acquired the lock")
+    allowances = iter((240, 180))
+    with pytest.raises(ValueError, match="family closed"):
+        with delivery.candidate_link_lease(CancelledWait(), owner, family, "waiting", allowances):
+            pytest.fail("cancelled waiter entered")
+    assert next(allowances) == 240
+    family.first_fault = None
+    allowances = iter((240, 180, 180, 180))
+    lock = Lock()
+    first = ValueError("receipt failure")
+    with pytest.raises(ValueError) as caught:
+        with delivery.candidate_link_lease(lock, owner, family, "first", allowances):
+            raise first
+    assert caught.value is first and family.first_fault[1] == "link-receive"
+    assert not lock.locked()
+    with pytest.raises(ValueError, match="family closed"):
+        with delivery.candidate_link_lease(lock, owner, family, "next", allowances):
+            pytest.fail("failed family granted another lease")
+    assert next(allowances) == 180
+
+
 def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
     from contextlib import contextmanager
 
@@ -757,7 +830,7 @@ def test_candidate_receiving_expiry_is_owned_under_lease(tmp_path, monkeypatch):
                     # owned-command boundary, with the original absolute end.
                     assert lease.lock.locked() and lease.queued.is_set()
                     assert args[3] == "receive-link" and window.work_end == delivery.read(request)["deadline"]
-                    assert 0 < window.work_end - time.monotonic() <= delivery.LINK_SECONDS
+                    assert 0 < window.work_end - time.monotonic() <= delivery.COLD_LINK_SECONDS
                     receivers.append(name)
                     fault = family.fail(name, "deadline", "receiving operation work deadline")
                     faults.append(fault)

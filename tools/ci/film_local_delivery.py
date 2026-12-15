@@ -39,6 +39,7 @@ NATIVE_RETIRE_SECONDS = 20
 PROBE_STREAM_BYTES = 64 * 1024
 PREPARE_SECONDS = 900
 LINK_SECONDS = 180
+COLD_LINK_SECONDS = 240
 AUTHORITY_SECONDS = 30
 PREPARED_ROLE = "film-local-prepared.v1"
 # Generic whole-film linkage emits exactly these five members. These are
@@ -901,7 +902,7 @@ def link_candidate_worker(request):
 
 
 @contextmanager
-def candidate_link_lease(lock, owner, family, name):
+def candidate_link_lease(lock, owner, family, name, allowances):
     """Keep the first-fault transition inside the lease, including receiving."""
     acquired = False
     start = phase(name + " lease wait")
@@ -914,7 +915,11 @@ def candidate_link_lease(lock, owner, family, name):
         need(family.first_fault is None, "candidate family closed while waiting for link lease")
         need(owner.clock() < owner.work_end, "candidate shared-tree lease deadline")
         stop(name + " lease wait", start, owner.work_end)
-        yield min(owner.work_end, owner.clock() + LINK_SECONDS)
+        seconds = next(allowances)
+        end = min(owner.work_end, owner.clock() + seconds)
+        print(f"LEASE CI {name} kind={'cold' if seconds == COLD_LINK_SECONDS else 'warm'} "
+              f"allowance={seconds}s work_end={end:.6f} remaining={end-owner.clock():.3f}s", flush=True)
+        yield end
     except BaseException as exc:
         family.fail(name, "link-receive" if acquired else "lease", str(exc))
         raise
@@ -1031,6 +1036,8 @@ def build_candidate_films(ctx, selection, scratch, deadline):
     need(shared_env == {"NW_CI_SHARED_DIGEST_HELPER": str(helper), "NW_CI_SHARED_DIGEST_SHA256": sha(helper),
                         "NW_CI_SHARED_DIGEST_SOURCE": ctx["source"]}, "foreign candidate helper predecessor")
     lock, tasks = Lock(), []
+    # This single iterator is consumed only while holding the tree lease.
+    allowances = iter((COLD_LINK_SECONDS,) + (LINK_SECONDS,) * (len(local.SLUGS) - 1))
     for slug, target in zip(local.SLUGS, targets, strict=True):
         folder = scratch / slug
         folder.mkdir()
@@ -1060,7 +1067,7 @@ def build_candidate_films(ctx, selection, scratch, deadline):
                 production.write_new(folder, "prepared-receipt.json", production.encode(
                     dict(state="owned-preparation-retired", preparation=prepared)))
                 print(f"RECEIVED CI {name}/prepare slots={count} remaining={remaining(owner.work_end):.3f}s", flush=True)
-                with candidate_link_lease(lock, owner, family, name) as link_end:
+                with candidate_link_lease(lock, owner, family, name, allowances) as link_end:
                     link_started = phase(name + " link and receipt")
                     request = folder / "link-request.json"
                     link = dict(

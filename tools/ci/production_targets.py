@@ -1,11 +1,15 @@
 """Resolve an authored runnable and all of its declared source identities from a single Git tree."""
 from collections import OrderedDict
 import json
-import os
 import re
 from pathlib import Path, PurePosixPath
 import subprocess
 from threading import Lock
+
+if __package__:
+    from . import catalog_blobs
+else:
+    import catalog_blobs
 
 ROOT=Path(__file__).resolve().parents[2]
 REGISTRY="ci/production-targets.v1.json"
@@ -26,17 +30,7 @@ def _literal_git(root, *args):
 def _snapshot_eligible(root):
     # A replacement-aware caller retains its original uncached Git view.
     # Do not cache this observation or change the process-wide environment.
-    if "GIT_REPLACE_REF_BASE" in os.environ:
-        return False
-    try:
-        result = subprocess.run(
-            ["git", "--no-replace-objects", "for-each-ref", "--count=1",
-             "--format=%(objectname)", "refs/replace/"], cwd=root,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            check=False)
-    except OSError:
-        return False
-    return result.returncode == 0 and result.stdout == b"" and result.stderr == b""
+    return catalog_blobs.literal_eligible(root)
 
 
 def _snapshot_value(result):
@@ -88,6 +82,13 @@ def resolve(paths, root=ROOT, rev="HEAD"):
 
 
 def _resolve(paths, root, rev, *, literal=False):
+    if literal:
+        with catalog_blobs.LiteralBlobs(root) as read_blob:
+            return _resolve_catalog(paths, root, rev, literal=True, read_blob=read_blob)
+    return _resolve_catalog(paths, root, rev)
+
+
+def _resolve_catalog(paths, root, rev, *, literal=False, read_blob=None):
     def git(*args):
         return subprocess.check_output(["git", *(["--no-replace-objects"] if literal else []), *args], cwd=root)
     index={}
@@ -97,7 +98,7 @@ def _resolve(paths, root, rev, *, literal=False):
             if mode=="100644" and kind=="blob":index[path.decode()]=oid
     def read(path):
         if safe(path) not in index:raise ValueError(f"untracked, symlinked or missing production input: {path}")
-        return json.loads(git("cat-file","blob",index[path]))
+        return json.loads(read_blob(index[path]) if read_blob is not None else git("cat-file","blob",index[path]))
     registry=read(REGISTRY)
     if registry["version"]!=1:raise ValueError("unknown production registry version")
     native={};refs=set(registry["reference_sources"])
