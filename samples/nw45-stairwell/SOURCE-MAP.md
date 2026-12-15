@@ -660,6 +660,68 @@ The full gallery and side camera screens found no first-hit vault surface
 on the bounded held-shot samples. The separate [editable inspection pose](README.md#inspect-the-terminal-vault)
 looks above those occluders. It keeps all gallery objects, materials and
 lights. The master keeps its camera rails, ship lenses, cuts, other child
-sources, and 2,976,000-tick score. Adjacent `17112` geometry, nonplanar
-lamp bodies, cylinder caps, original UV, bitmap and bump behavior,
-collision and historical GameCam remain independent work.
+sources, and 2,976,000-tick score. The adjacent timber increment below
+extends source root `17112`; its other drawable families, nonplanar lamp
+bodies, cylinder caps, original UV, bitmap and bump behavior, collision
+and historical GameCam remain independent work.
+
+## Adjacent es06 timber
+
+The gallery now represents the complete timber family under source mesh
+root `17112` (`sc.es06`). The original editable project and CC BY 3.0
+attribution at the top of this map apply to this changed solid
+representation. The root follows `17112 ← 17106 ← Mesh_Bend 17102 ←
+placement 17096 ← 17092`, including both copies of the 17077 assembly.
+The chart from the evaluated source vertices to gallery coordinates is
+`(X,Y,Z) → (X+80,Y−25,Z)`.
+
+| Source primitive | Source owners | Editable stock cells |
+|---|---:|---:|
+| 16952 | 24 | 24 |
+| 15901 | 24 | 24 |
+| 15907 | 22 | 22 |
+| 16958 | 2 | 2 |
+| 15889 | 24 | 72 |
+| Total | 96 | 144 |
+
+The `es06_source_owner_XXX_cell_YY` names preserve the drawable ordinal
+within source root 17112 and the finite strip within that owner. The
+outer Bend has fixed interval [-1,95], its authored axis and mode-5
+quartic weight `16 t²(1−t)²`. It acts on the source vertex lattice before
+the finite faces are constructed. Each 15889 profile uses its four
+original X stations and three six-plane cells. The profile's whole
+surface is nonconvex; a single enclosing hull would change its shape.
+The 48 internal interfaces use a shared dyadic coordinate vocabulary.
+The other 72 bodies have one six-plane boundary each. Existing boxes,
+translates, axis rotations and intersections supply the finite stock
+composition selected through `convex_fields` version 1.
+
+The 22 source tread bodies replace all 23 `es06_tread_XX` staging
+instances and their 23 `es06_edge_XX` strips. Their two exclusive box
+recipes and library links retire with them. The other 284 gallery
+objects remain, including the terminal timber, shared masonry closure
+and all 34 terminal vault cells. The full gallery has 428 objects and
+the same six lights.
+
+Source material families `mat.wood.00` and `mat.wood.drrty01b0` use the
+existing authored analytic `timber` field. Source shadow policy has
+84 noncasting and 12 casting logical owners. After finite decomposition,
+124 cell IDs join the existing point-shadow exclusion and 20 remain
+eligible. Every cell still participates in primary rays. The original
+UV coordinates, bitmap layers and bump appearance are not represented
+by that material substitution.
+
+Source owner 97 occupies the former camera boundary at gallery tick
+416000. Both adjoining shots now use eye `(-13.9,1.9,0.51)` and target
+`(-20.32,3.2,0.67)` at that shared key, a paired Y shift of −1.15.
+The direction at the key is preserved. Other keys, lenses, the first
+and last gallery poses, the three master references, gallery-to-side
+cut at 2256000, peer child sources and score are unchanged. This is the
+authored cinematic camera, not a reconstruction of historical GameCam.
+
+The original root has 175 drawable owners. This increment covers its
+complete 96-owner timber family; the lamp solids, roof, masonry, fixtures
+and glow/cylinder caps remain separate. The source-derived numeric model
+evaluates original finite vertices; it does not claim retail x87 or
+historical GPU bit identity. [Approved source design and implementation
+scope](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7719700153).

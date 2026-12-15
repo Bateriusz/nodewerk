@@ -51,6 +51,22 @@ not a reconstruction of the original music or use of source recordings.
 See [source coverage and material limits](SOURCE-MAP.md) for what is actually
 mapped and where native/reference evidence is still required.
 
+## Adjacent stair timber
+
+The first two gallery shots now travel through all 96 timber members of
+the source `sc.es06` assembly. The editable graph uses 144 finite stock
+solid cells: 72 single bodies and three cells for each of 24 tapered
+profiles. The source treads replace the earlier 23 staging treads and
+their 23 edge strips. The gallery contains 428 objects and six lights.
+
+The shared camera boundary at local tick `416000` moves down with its
+target to pass beneath the source crosspiece. Other keys and the
+gallery-to-side cut remain in place. The source shadow flags distinguish
+the upper casting members from the noncasting assembly; the existing
+analytic timber surface is still an interpretation of the original
+material. See the [complete es06 timber mapping](SOURCE-MAP.md#adjacent-es06-timber)
+for the source lattice, finite cells and remaining appearance work.
+
 ## Inspect the terminal vault
 
 The gallery contains 34 editable stock solid cells for the terminal vault,
