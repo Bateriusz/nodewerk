@@ -1592,7 +1592,7 @@ bool RasterDescriptorShape(const ResourceDescriptor& r) {
 
 bool HasRetainedRecords(const Package& package) {
     return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
-        return IsRetainedDrawsType(p.type) || IsRetainedGeometryRecipeType(p.type) || p.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(p.type) || p.type == kRetainedSpatialType;
+        return IsRetainedDrawsType(p.type) || IsRetainedGeometryRecipeType(p.type) || p.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(p.type) || p.type == kRetainedSpatialType || RetainedV12PayloadLimit(p.type);
     }) ||
         std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRetainedFamily(r.pass_family); }) ||
         std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRetainedFamily(r.family); }) ||
@@ -1601,6 +1601,23 @@ bool HasRetainedRecords(const Package& package) {
 }
 
 bool RetainedDescriptorShape(const ResourceDescriptor& r) {
+    if (r.pass_family == kRetainedInitV12) {
+        if (r.kind != "buffer" || r.flags || r.binding_space || r.width || r.height || r.depth ||
+            r.array_size != 1u || r.mip_levels != 1u || !r.size_bytes || r.size_bytes % 4u ||
+            r.size_bytes > 8u * 1024u * 1024u) return false;
+        if (IsRetainedSpatialResource(r) || !RetainedV12PayloadType(r).empty()) return true;
+        const auto uint32 = r.format == "DXGI_FORMAT_R32_UINT";
+        const auto float4 = r.format == "DXGI_FORMAT_R32G32B32A32_FLOAT";
+        if (r.binding_slot == 8u) return uint32 && r.usage == "srv" && r.name == "draw_table" &&
+            r.size_bytes >= 128u && r.size_bytes <= kMaxRetainedDrawBytesV12;
+        if (IsRetainedRawFrameBank(r)) {
+            const auto stride = r.binding_slot == 21u ? 80u : 64u;
+            return uint32 && r.size_bytes % stride == 0u && r.size_bytes <= stride * 32u;
+        }
+        if (r.binding_slot == 16u || r.binding_slot == 17u)
+            return float4 && r.usage == "uav" && r.name == (r.binding_slot == 16u ? "shell_work_a" : "shell_work_b") &&
+                (r.size_bytes == 1728u || r.size_bytes == 4800u || r.size_bytes == 15552u);
+    }
     const bool composition_init = r.pass_family == kRetainedInitV8 || r.pass_family == kRetainedInitV9 || r.pass_family == kRetainedInitV10;
     if (r.pass_family == kRetainedInitV10 && r.binding_slot == kRetainedSpatialSlot) return IsRetainedSpatialResource(r);
     if(r.pass_family==kRetainedInitV10 && (r.binding_slot==15u || r.binding_slot==18u))
@@ -1632,7 +1649,7 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
     };
     const auto slot = r.binding_slot;
     auto matches = [&](const Role& role) { return std::tie(r.name, r.usage, r.format) == std::tie(role.name, role.usage, role.format); };
-    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || composition_init) {
+    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || composition_init || r.pass_family == kRetainedInitV12) {
         constexpr Role static_buffers[]{
             {"draw_table", "srv", uint_format}, {"attenuation", "uav_srv", uint_format},
             {"receiver_vertices", "uav", float_format}, {"receiver_indices", "uav", uint_format},
@@ -1649,7 +1666,7 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
             return size >= 256u && size <= kMaxRetainedDrawBytesV7 && (size - 128u) % 128u == 0u;
         if (slot == 0u && r.pass_family == kRetainedInitV6)
             return size == 1088u || size == 2624u || size == 4160u;
-        if (slot == 0u) return size == 2080u;
+        if (slot == 0u) return r.pass_family != kRetainedInitV12 && size == 2080u;
         if (slot == 1u) return size == 32u * 32u * 32u * 4u;
         if (slot == 2u || slot == 3u) {
             const auto stride = slot == 2u ? 96u : 12u;
@@ -1659,20 +1676,20 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
         if (slot == 5u || slot == 6u) return size >= 32u && size <= 8u * 1048576u && size % 8u == 0u;
         return size == 20u;
     }
-    if (r.pass_family == kRetainedSurfaceV10 && (r.name == "retained_spatial_a" || r.name == "retained_spatial_b")) {
+    if ((r.pass_family == kRetainedSurfaceV10 || r.pass_family == kRetainedSurfaceV12) && (r.name == "retained_spatial_a" || r.name == "retained_spatial_b")) {
         return r.kind == "texture2d" && slot == 1u && r.usage == "uav_srv" && r.format == rgba &&
             r.width >= 2u && r.width <= 1024u && r.height >= 2u && r.height <= 1024u &&
             std::has_single_bit(r.width) && std::has_single_bit(r.height) && r.width * r.height <= 524288u &&
             r.size_bytes == 4ull * r.width * r.height;
     }
-    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8 || r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10) {
+    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8 || r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10 || r.pass_family == kRetainedSurfaceV12) {
         constexpr Role static_targets[]{
             {"color", "rtv_srv", rgba}, {"depth", "dsv", d32},
             {"shadow_color", "rtv", rgba}, {"shadow_depth", "dsv_srv", d32},
         };
         if (r.kind != "texture2d" || slot >= std::size(static_targets) || !matches(static_targets[slot]) ||
             r.size_bytes != 4ull * r.width * r.height) return false;
-        if ((r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10) && slot < 2u)
+        if ((r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10 || r.pass_family == kRetainedSurfaceV12) && slot < 2u)
             return r.width >= 2u && r.width <= 1024u && r.height >= 2u && r.height <= 1024u &&
                 std::has_single_bit(r.width) && std::has_single_bit(r.height) && r.width * r.height <= 524288u;
         return slot < 2u ? r.width >= 2u && r.width <= 8192u && r.height >= 2u && r.height <= 8192u
@@ -2612,7 +2629,7 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
         } else if (IsRasterInitializationType(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!raster) error("package_raster_parts", "raster part payload requires a closed multipart bank");
-        } else if (IsRetainedDrawsType(parameter.type) || IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type) || parameter.type == kRetainedSpatialType) {
+        } else if (IsRetainedDrawsType(parameter.type) || IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type) || parameter.type == kRetainedSpatialType || RetainedV12PayloadLimit(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!retained) error("package_retained_schedule", "retained data requires a proved retained initialization and frame schedule");
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -4646,7 +4663,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     for (const auto& p : package.parameters) {
         if (!parameter_names.insert(p.name).second) return false;
         if (!raster || (!IsRasterInitializationType(p.type) && !IsRetainedDrawsType(p.type) &&
-                       !IsRetainedGeometryRecipeType(p.type) && p.type != kRetainedPrototypeRecipeType && !IsRetainedShellImageType(p.type) && p.type != kRetainedSpatialType)) params.emplace(p.name, &p);
+                       !IsRetainedGeometryRecipeType(p.type) && p.type != kRetainedPrototypeRecipeType && !IsRetainedShellImageType(p.type) && p.type != kRetainedSpatialType && !RetainedV12PayloadLimit(p.type))) params.emplace(p.name, &p);
     }
     auto param = [&](std::string_view name) -> const ParameterRecord* {
         const auto it = params.find(name);
@@ -4878,6 +4895,18 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
 // A completed native NFS1 program, never a shader-only compiler intermediate.
 // Preparse candidates only bound descriptors; this authorizes larger surfaces.
+bool ValidateRetainedV12Uhd(const Package& package,const RasterOwnership* retained) {
+    if(!retained||!AdvertisesNativeUhdBuffers(package.capability)||retained->bodies.size()!=1u||
+        package.frame.size()<2u||package.frame[package.frame.size()-2u].opcode!="frame.dispatch")return false;
+    const auto table=std::find_if(package.parameters.begin(),package.parameters.end(),[](const auto& p){
+        return p.type==kRetainedDrawsTypeV12;});
+    if(table==package.parameters.end()||table->value.size()<128u||
+        ReadU32(table->value.data()+104u)!=3840u||ReadU32(table->value.data()+108u)!=2160u||
+        std::count_if(package.parameters.begin(),package.parameters.end(),[](const auto& p){
+            return IsRetainedDrawsType(p.type);})!=1)return false;
+    return std::all_of(package.resources.begin(),package.resources.end(),[](const auto& r){
+        return r.size_bytes<=kMaxBufferBytes||(r.resource_id==2u&&NativeUhdSurfaceDescriptor(r));});
+}
 bool ValidateNativeUhd(const Package& package) {
     constexpr std::string_view family = "compute.math_noise";
     constexpr std::uint32_t width = 3840u, height = 2160u;
@@ -5118,9 +5147,9 @@ bool ValidatePackage(const Package& package,
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
     if (!cue_film && package.capability.limit_max_buffer_bytes > kMaxBufferBytes) {
-        native_uhd = ValidateNativeUhd(package);
+        native_uhd = ValidateNativeUhd(package) || ValidateRetainedV12Uhd(package,retained);
         if (!native_uhd) AddDiagnostic(diagnostics, "package_native_uhd_program",
-            "native UHD is not a complete bounded Common NFS1 program", std::string(kSectionFrame));
+            "native UHD is not a complete bounded Common NFS1 or retained v12 program", std::string(kSectionFrame));
     }
 #endif
     ValidateCapability(package.capability, package.resources,
@@ -6534,6 +6563,8 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             if(parameter.type==kRetainedShellRecipeType)value_limit=160u*1024u;
             if(parameter.type==kRetainedDotsRecipeType)value_limit=64u;
             if(parameter.type==kRetainedSpatialType)value_limit=kMaxRetainedSpatialBytes;
+            if(parameter.type==kRetainedDrawsTypeV12)value_limit=kMaxRetainedDrawBytesV12;
+            if(const auto limit=RetainedV12PayloadLimit(parameter.type))value_limit=limit;
             if (IsRasterCagePayload(parameter.type)) {
                 const auto maximum = parameter.type == kRasterCageVerticesType ? kMaxCageVertexBytes : kMaxCageIndexBytes;
                 value_limit = (std::min)(remaining_cage_bytes, maximum);

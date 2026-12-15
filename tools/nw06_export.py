@@ -288,12 +288,16 @@ def _compile_raster_shaders(document, extent, *, dxc_executable, optimization,
                             allow_unpinned_dxc, allow_test_payloads, working_directory):
     raster=raster_backend(document)
     leaf=raster.lower_program(document,extent)
-    draw_versions = {"retained_draws_v7": 7, "retained_draws_v8": 8, "retained_draws_v9": 9, "retained_draws_v10": 10, "retained_draws_v11": 11}
+    draw_versions = {"retained_draws_v7": 7, "retained_draws_v8": 8, "retained_draws_v9": 9, "retained_draws_v10": 10, "retained_draws_v11": 11, "retained_draws_v12": 12}
     version = next((draw_versions[p.type] for p in leaf.parameters if p.type in draw_versions), None)
     if version is not None:
         # Direct output retains the ordinary 64 MiB common-profile limit.
         # Linked-film lowering has its separate existing cue-buffer authority.
-        if any(r.resource_id == leaf.output_id and r.size_bytes > 64*1024*1024 for r in leaf.resources):
+        if (any(r.size_bytes > nwp.MAX_BUFFER_BYTES for r in leaf.resources)
+                and (version!=12 or extent!=nwp.NATIVE_UHD_EXTENT or any(
+                    r.size_bytes > nwp.MAX_BUFFER_BYTES and
+                    (r.resource_id!=leaf.output_id or r.size_bytes!=nwp.NATIVE_UHD_SURFACE_BYTES)
+                    for r in leaf.resources))):
             raise nw03.CompilerError(f"RDL{version} direct output exceeds the existing 64 MiB buffer limit")
     binary=None if allow_test_payloads else nw03.resolve_dxc(dxc_executable)
     if not allow_test_payloads and not binary:

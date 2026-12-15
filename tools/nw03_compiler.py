@@ -1123,6 +1123,7 @@ _NATIVE_PARAMETER_LEXERS = {
     ("nw.render.retained_passes", "13.0.0"): "retained v13 parameter",
     ("nw.render.retained_passes", "14.0.0"): "retained v14 parameter",
     ("nw.render.retained_passes", "15.0.0"): "retained v15 parameter",
+    ("nw.render.retained_passes", "16.0.0"): "retained v16 parameter",
     ("nw.render.retained_passes", "6.0.0"): "retained v6 parameter",
 }
 
@@ -2541,7 +2542,9 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                         node.version == _retained_contract.V11 and
                         node.operator_id in _retained_contract.V11_OPERATORS or
                         node.version in _retained_contract.COMPOSITION_VERSIONS and
-                        node.operator_id in _retained_contract.V12_OPERATORS)
+                        node.operator_id in _retained_contract.V12_OPERATORS or
+                        node.version == _retained_contract.V16 and
+                        node.operator_id in _retained_contract.V16_OPERATORS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
                 and not retained_v2 and not retained_new):
             diagnostics.append(
@@ -2639,7 +2642,8 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
             input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         required_inputs = set(input_specs)
         required_inputs.difference_update(_raster_contract.optional_inputs(node))
-        retained_optional = (_retained_contract.V12_OPTIONAL_INPUTS if node.version in _retained_contract.COMPOSITION_VERSIONS else
+        retained_optional = (_retained_contract.V16_OPTIONAL_INPUTS if node.version == _retained_contract.V16 else
+                             _retained_contract.V12_OPTIONAL_INPUTS if node.version in _retained_contract.COMPOSITION_VERSIONS else
                              _retained_contract.V10_OPTIONAL_INPUTS if node.version == _retained_contract.V10 else
                              _retained_contract.V5_OPTIONAL_INPUTS if node.version in (_retained_contract.V5, _retained_contract.V6, _retained_contract.V7) else
                              {} if node.version == _retained_contract.V3 else
@@ -2833,8 +2837,13 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
             diagnostics.append(_diagnostic("invalid_retained_source", "affine v4 requires retained_passes v13 model ownership"))
     if any(n.operator_id=='nw.mesh.subdivided_shell' or
            (n.operator_id=='nw.texture.channels15' and n.version=='3.0.0') for n in document.nodes.values()):
-        if not any(n.operator_id=='nw.render.retained_passes' and n.version in ('14.0.0','15.0.0') for n in document.nodes.values()):
+        if not any(n.operator_id=='nw.render.retained_passes' and n.version in ('14.0.0', '15.0.0', _retained_contract.V16) for n in document.nodes.values()):
             diagnostics.append(_diagnostic('invalid_retained_source','subdivided shell and ordered Dots require retained_passes v14 or v15 ownership'))
+    if any((n.operator_id, n.version) in (("nw.mesh.assembly", "6.0.0"), ("nw.texture.channels15", "4.0.0"))
+           for n in document.nodes.values()):
+        if not any(n.operator_id in _retained_contract.V16_OPERATORS and n.version == _retained_contract.V16
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "procedural geometry and ordered images require retained_passes v16 ownership"))
     if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
         import nw13_film
         for n in document.nodes.values():

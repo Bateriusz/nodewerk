@@ -68,6 +68,12 @@ TOOL_FILES = (
     "nw06_retained_shell_wire.py", "nw06_retained_dots.py",
     "nw06_retained_surface_layout.py", "nw06_retained_prototype.py", "nwp_retained_v7.py",
     "nw06_retained_composition_layout.py", "nw06_retained_aperture.py", "nwp_retained_v8.py", "nwp_retained_spatial.py",
+    "nw06_retained_composition_v12_layout.py", "nwp_retained_v12.py", "nwp_retained_v12_schedule.py",
+    "nwp_retained_procedural.py", "nwp_retained_outward.py", "nw06_retained_procedural.py",
+    "nw06_retained_procedural_numeric.py", "nw06_retained_scalar_curve.py", "nw06_retained_pose_bank.py",
+    "nw06_retained_image_program.py", "nw06_retained_shell.py", "nw06_multipart.py",
+    "nw06_raster.py", "nw06_raster_contract.py", "nw06_raster_projection.py",
+    "nw06_retained_mesh.py", "film_screen_layers.py",
     "nw06_raster_mesh.py",
     "offline_shader_pack.py",
 )

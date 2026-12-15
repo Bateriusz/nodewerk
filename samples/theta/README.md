@@ -327,3 +327,25 @@ unfilled. The alternative landmark and faithful source particles remain
 outside this study. A wider rights/visual
 decision, original title glyph fidelity, remaining scene-material differences,
 later retained surfaces and the unbuilt beats all stay open.
+
+
+## Tripod Array [128,160)
+
+`tripod_array.nwgraph` owns the tetra, torus and central cylinder, jumping
+Grid boxes, fixed stars, black shell, gray circles and Sparkles as seven
+editable geometry and material paths. It generates six image pyramids from
+typed source controls. The gray circles and Sparkles each keep their own
+depth-tested additive draw after the opaque and lit passes. Tetra specular
+accumulates in the pre-post alpha channel.
+
+The frame pose bank evaluates the original cp3 camera curves and the repeated
+cp2jump offset on the local cue clock. It also owns the tetra, eleven gray
+circle placements and the two five-box Grid groups. The Grid groups share
+one seed and retain their distinct outer transforms and phase offsets. The
+ordinary Color, Blur and Merge chain feeds the existing aperture and subtractive
+fades. The master retains its neighboring cues and substitute score.
+
+The source uses Nodewerk's bounded binary32 geometry and sampling, fixed
+aperture, and cube-depth point shadows. The original renderer's stencil shadow,
+driver rounding and allocation order differ. The editable source makes no
+claim of pixel identity with the original demo.

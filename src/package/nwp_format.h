@@ -219,6 +219,23 @@ inline constexpr std::string_view kRetainedSurfaceV10 = "graphics.nw06.retained_
 inline constexpr std::string_view kRetainedOutputV10 = "compute.nw06.retained_output.v10";
 inline constexpr std::string_view kRetainedDrawsTypeV10 = "retained_draws_v10";
 inline constexpr std::string_view kRetainedDrawsTypeV11 = "retained_draws_v11";
+inline constexpr std::string_view kRetainedInitV12 = "compute.nw06.retained_init.v12";
+inline constexpr std::string_view kRetainedSurfaceV12 = "graphics.nw06.retained_surface.v12";
+inline constexpr std::string_view kRetainedOutputV12 = "compute.nw06.retained_output.v12";
+inline constexpr std::string_view kRetainedDrawsTypeV12 = "retained_draws_v12";
+inline constexpr std::string_view kRetainedProceduralTypeV12 = "retained_procedural_geometry_v1";
+inline constexpr std::string_view kRetainedOutwardTypeV12 = "retained_outward_shell_v1";
+inline constexpr std::string_view kRetainedImageTypeV12 = "retained_image_program_v1";
+inline constexpr std::string_view kRetainedPoseTypeV12 = "retained_frame_pose_v1";
+inline constexpr std::uint32_t kMaxRetainedDrawBytesV12 = 3328u * 4u;
+inline constexpr std::uint32_t RetainedV12PayloadLimit(std::string_view type) noexcept {
+    if (type == kRetainedProceduralTypeV12) return 128u * 1024u;
+    if (type == kRetainedOutwardTypeV12) return 160u * 1024u + 36u;
+    if (type == kRetainedImageTypeV12) return 48u + 16u * 44u + 36u + 24u;
+    if (type == kRetainedPoseTypeV12) return 16u * 1024u;
+    return 0u;
+}
+
 inline constexpr std::string_view kRetainedSpatialType = "retained_spatial_post_v1";
 inline constexpr std::uint32_t kMaxRetainedSpatialBytes = 393408u;
 inline constexpr std::uint32_t kRetainedSpatialSlot = 9u;
@@ -231,15 +248,15 @@ inline constexpr std::string_view kRetainedPrototypeRecipeType = "retained_proto
 inline constexpr std::uint32_t kRetainedPrototypeRecipeSlot = 15u;
 
 inline constexpr bool IsRetainedInitFamily(std::string_view family) noexcept {
-    return family == kRetainedInit || family == kRetainedInitV2 || family == kRetainedInitV3 || family == kRetainedInitV4 || family == kRetainedInitV5 || family == kRetainedInitV6 || family == kRetainedInitV7 || family == kRetainedInitV8 || family == kRetainedInitV9 || family == kRetainedInitV10;
+    return family == kRetainedInit || family == kRetainedInitV2 || family == kRetainedInitV3 || family == kRetainedInitV4 || family == kRetainedInitV5 || family == kRetainedInitV6 || family == kRetainedInitV7 || family == kRetainedInitV8 || family == kRetainedInitV9 || family == kRetainedInitV10 || family == kRetainedInitV12;
 }
 
 inline constexpr bool IsRetainedSurfaceFamily(std::string_view family) noexcept {
-    return family == kRetainedSurface || family == kRetainedSurfaceV2 || family == kRetainedSurfaceV3 || family == kRetainedSurfaceV4 || family == kRetainedSurfaceV5 || family == kRetainedSurfaceV6 || family == kRetainedSurfaceV7 || family == kRetainedSurfaceV8 || family == kRetainedSurfaceV9 || family == kRetainedSurfaceV10;
+    return family == kRetainedSurface || family == kRetainedSurfaceV2 || family == kRetainedSurfaceV3 || family == kRetainedSurfaceV4 || family == kRetainedSurfaceV5 || family == kRetainedSurfaceV6 || family == kRetainedSurfaceV7 || family == kRetainedSurfaceV8 || family == kRetainedSurfaceV9 || family == kRetainedSurfaceV10 || family == kRetainedSurfaceV12;
 }
 
 inline constexpr bool IsRetainedOutputFamily(std::string_view family) noexcept {
-    return family == kRetainedOutput || family == kRetainedOutputV2 || family == kRetainedOutputV3 || family == kRetainedOutputV4 || family == kRetainedOutputV5 || family == kRetainedOutputV6 || family == kRetainedOutputV7 || family == kRetainedOutputV8 || family == kRetainedOutputV9 || family == kRetainedOutputV10;
+    return family == kRetainedOutput || family == kRetainedOutputV2 || family == kRetainedOutputV3 || family == kRetainedOutputV4 || family == kRetainedOutputV5 || family == kRetainedOutputV6 || family == kRetainedOutputV7 || family == kRetainedOutputV8 || family == kRetainedOutputV9 || family == kRetainedOutputV10 || family == kRetainedOutputV12;
 }
 
 inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
@@ -247,7 +264,7 @@ inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
 }
 
 inline constexpr bool IsRetainedDrawsType(std::string_view type) noexcept {
-    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2 || type == kRetainedDrawsTypeV3 || type == kRetainedDrawsTypeV4 || type == kRetainedDrawsTypeV5 || type == kRetainedDrawsTypeV6 || type == kRetainedDrawsTypeV7 || type == kRetainedDrawsTypeV8 || type == kRetainedDrawsTypeV9 || type == kRetainedDrawsTypeV10 || type == kRetainedDrawsTypeV11;
+    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2 || type == kRetainedDrawsTypeV3 || type == kRetainedDrawsTypeV4 || type == kRetainedDrawsTypeV5 || type == kRetainedDrawsTypeV6 || type == kRetainedDrawsTypeV7 || type == kRetainedDrawsTypeV8 || type == kRetainedDrawsTypeV9 || type == kRetainedDrawsTypeV10 || type == kRetainedDrawsTypeV11 || type == kRetainedDrawsTypeV12;
 }
 
 inline constexpr std::array<std::string_view, 7u> kRetainedInitGraphics = {
@@ -283,6 +300,8 @@ enum class RetainedState : std::uint32_t {
     ShadowBackV8 = 0x183u,
     BaseFrontV8 = 0x184u,
     PostFrontV8 = 0x185u,
+    AddBackV12 = 0x186u,
+    SpecularBackV12 = 0x187u,
 };
 
 inline constexpr bool ValidRetainedState(std::uint32_t state) noexcept {
@@ -291,6 +310,9 @@ inline constexpr bool ValidRetainedState(std::uint32_t state) noexcept {
 }
 
 inline constexpr bool ValidRetainedStateForFamily(std::uint32_t state, std::string_view family) noexcept {
+    if (family == kRetainedSurfaceV12)
+        return state >= static_cast<std::uint32_t>(RetainedState::BaseBackV8) &&
+               state <= static_cast<std::uint32_t>(RetainedState::SpecularBackV12);
     if (family == kRetainedSurfaceV8 || family == kRetainedSurfaceV9 || family == kRetainedSurfaceV10)
         return state >= static_cast<std::uint32_t>(RetainedState::BaseBackV8) &&
                state <= static_cast<std::uint32_t>(RetainedState::PostFrontV8);
@@ -318,6 +340,32 @@ struct ResourceDescriptor {
     std::uint32_t flags = 0;
 };
 
+inline bool IsRetainedRawFrameBank(const ResourceDescriptor& r) noexcept {
+    return r.pass_family == kRetainedInitV12 && r.kind == "buffer" && r.usage == "uav_srv" &&
+        ((r.binding_slot == 21u && r.name == "attributes") ||
+         (r.binding_slot == 22u && r.name == "poses"));
+}
+
+inline std::string_view RetainedV12PayloadType(const ResourceDescriptor& r) noexcept {
+    if (r.pass_family != kRetainedInitV12 || r.kind != "buffer" || r.usage != "srv" ||
+        r.format != "DXGI_FORMAT_R32_UINT" || r.flags || r.binding_space || r.width || r.height ||
+        r.depth || r.array_size != 1u || r.mip_levels != 1u || !r.size_bytes || r.size_bytes % 4u) return {};
+    if (r.binding_slot == 14u && r.name == "procedural_geometry_recipe" &&
+        r.size_bytes <= RetainedV12PayloadLimit(kRetainedProceduralTypeV12)) return kRetainedProceduralTypeV12;
+    if (r.binding_slot == 15u && r.name == "subdivided_shell_recipe") {
+        for (const auto bytes : {10848u, 40832u, 138784u}) {
+            if (r.size_bytes == bytes) return kRetainedShellRecipeType;
+            if (r.size_bytes == bytes + 36u) return kRetainedOutwardTypeV12;
+        }
+    }
+    if (r.binding_slot == 18u && r.name == "ordered_dots_recipe" && r.size_bytes == 64u) return kRetainedDotsRecipeType;
+    if (r.binding_slot == 18u && r.name == "retained_image_recipe" &&
+        r.size_bytes <= RetainedV12PayloadLimit(kRetainedImageTypeV12)) return kRetainedImageTypeV12;
+    if (r.binding_slot == 20u && r.name == "frame_pose_recipe" &&
+        r.size_bytes <= RetainedV12PayloadLimit(kRetainedPoseTypeV12)) return kRetainedPoseTypeV12;
+    return {};
+}
+
 // Used after package validation to select the raw geometry recipe SRV.
 inline bool IsRetainedGeometryRecipeResource(const ResourceDescriptor& r) noexcept {
     return (r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || r.pass_family == kRetainedInitV8 || r.pass_family == kRetainedInitV9 || r.pass_family == kRetainedInitV10) &&
@@ -340,7 +388,7 @@ inline std::string_view RetainedShellImagePayloadType(const ResourceDescriptor& 
 }
 
 inline bool IsRetainedSpatialResource(const ResourceDescriptor& r) noexcept {
-    return r.pass_family == kRetainedInitV10 && r.binding_slot == kRetainedSpatialSlot &&
+    return (r.pass_family == kRetainedInitV10 || r.pass_family == kRetainedInitV12) && r.binding_slot == kRetainedSpatialSlot &&
         r.name == "retained_spatial_post" && r.kind == "buffer" && r.usage == "srv" &&
         r.format == "DXGI_FORMAT_R32_UINT" && !r.binding_space && !r.flags &&
         !r.width && !r.height && !r.depth && r.array_size == 1u && r.mip_levels == 1u &&

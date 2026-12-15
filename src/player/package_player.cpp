@@ -1870,7 +1870,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -2339,7 +2339,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
                 if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
@@ -4365,7 +4365,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             const bool raster_uint = (placement->descriptor.pass_family == "compute.nw06.raster_init" ||
                                 package::IsRetainedInitFamily(placement->descriptor.pass_family) ||
                                 package::IsRetainedOutputFamily(placement->descriptor.pass_family)) &&
-                                placement->descriptor.format == "DXGI_FORMAT_R32_UINT";
+                                placement->descriptor.format == "DXGI_FORMAT_R32_UINT" &&
+                                !package::IsRetainedRawFrameBank(placement->descriptor);
                             view.Format = raster_uint ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_TYPELESS;
                             view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
                             view.Buffer.FirstElement = 0u;
@@ -4424,7 +4425,8 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                             placement->descriptor.format)));
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                             if (package::IsRetainedGeometryRecipeResource(placement->descriptor) ||
-                                package::IsRetainedPrototypeRecipeResource(placement->descriptor)) {
+                                package::IsRetainedPrototypeRecipeResource(placement->descriptor) ||
+                                package::IsRetainedRawFrameBank(placement->descriptor)) {
                                 view.Format = DXGI_FORMAT_R32_TYPELESS;
                                 view.Buffer.NumElements = static_cast<UINT>(placement->descriptor.size_bytes / 4u);
                                 view.Buffer.StructureByteStride = 0u;
@@ -4885,25 +4887,28 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 color_descriptor->pass_family == package::kRetainedSurfaceV7 &&
                 raster_state == static_cast<std::uint32_t>(package::RetainedState::Additive);
             const bool composition_retained = explicit_state && color_descriptor != nullptr &&
-                (color_descriptor->pass_family == package::kRetainedSurfaceV8 || color_descriptor->pass_family == package::kRetainedSurfaceV9 || color_descriptor->pass_family == package::kRetainedSurfaceV10) &&
+                (color_descriptor->pass_family == package::kRetainedSurfaceV8 || color_descriptor->pass_family == package::kRetainedSurfaceV9 || color_descriptor->pass_family == package::kRetainedSurfaceV10 ||
+                 color_descriptor->pass_family == package::kRetainedSurfaceV12) &&
                 package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family);
             if (composition_retained) {
                 using State = package::RetainedState;
                 const auto kind = static_cast<State>(raster_state);
-                const bool light = kind == State::LightBackV8;
+                const bool specular = kind == State::SpecularBackV12;
+                const bool additive = kind == State::AddBackV12;
+                const bool light = kind == State::LightBackV8 || specular;
                 const bool post = kind == State::PostBackV8 || kind == State::PostFrontV8;
                 const bool front = kind == State::BaseFrontV8 || kind == State::PostFrontV8;
                 desc.RasterizerState.CullMode = front ? D3D12_CULL_MODE_FRONT : D3D12_CULL_MODE_BACK;
                 desc.DepthStencilState.DepthEnable = TRUE;
-                desc.DepthStencilState.DepthWriteMask = light || post ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthWriteMask = light || post || additive ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
                 desc.DepthStencilState.DepthFunc = light || post ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
                 if (kind == State::ShadowBackV8) blend.RenderTargetWriteMask = 0u;
-                if (light || post) {
+                if (light || post || additive) {
                     blend.BlendEnable = TRUE;
                     blend.SrcBlend = post ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE;
                     blend.DestBlend = post ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
                     blend.BlendOp = D3D12_BLEND_OP_ADD;
-                    blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
+                    blend.SrcBlendAlpha = specular ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
                     blend.DestBlendAlpha = D3D12_BLEND_ONE;
                     blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
                 }
@@ -5073,7 +5078,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 if (package::IsRasterInitializationType(parameter.type) ||
                     package::IsRetainedDrawsType(parameter.type) ||
                     (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 if (parameter.type == "film_overlay_v1") continue;
@@ -5481,6 +5486,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const bool prototype_recipe = package::IsRetainedPrototypeRecipeResource(upload_target);
             const auto shell_image_type=package::RetainedShellImagePayloadType(upload_target);
             const bool spatial_recipe = package::IsRetainedSpatialResource(upload_target);
+            const auto v12_recipe = package::RetainedV12PayloadType(upload_target);
             const auto cage_type = package::RasterCagePayloadType(upload_target);
             if (raster_table || !cage_type.empty() || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -5495,6 +5501,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if(!shell_image_type.empty())return p.type==shell_image_type && p.parameter_id==resource_id &&
                             p.phase=="initialization" && p.component_count==upload_bytes/4u;
+                        if (!v12_recipe.empty()) return p.type == v12_recipe && p.parameter_id == resource_id &&
+                            p.phase == "initialization" && p.component_count == upload_bytes / 4u;
+                        if (retained_table && upload_target.pass_family == package::kRetainedInitV12)
+                            return p.type == package::kRetainedDrawsTypeV12 && upload_target.binding_slot == 8u;
                         if (prototype_recipe) return p.type == package::kRetainedPrototypeRecipeType && p.parameter_id == resource_id;
                         if (geometry_recipe) return package::IsRetainedGeometryRecipeType(p.type) &&
                             p.parameter_id == resource_id;
@@ -5665,7 +5675,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                         if (package::IsRasterInitializationType(parameter.type) ||
                             package::IsRetainedDrawsType(parameter.type) ||
                             (package::IsRetainedGeometryRecipeType(parameter.type) ||
-                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType)) continue;
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                         if (parameter.type == "film_overlay_v1") continue;
@@ -8661,7 +8671,7 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
                             p.type == package::kRasterGeneratedPartsType || p.type == package::kRasterSourcePartsType ||
                             p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8 ||
                             p.type == package::kRetainedDrawsTypeV9 || p.type == package::kRetainedDrawsTypeV10 ||
-                            p.type == package::kRetainedDrawsTypeV11; })) {
+                            p.type == package::kRetainedDrawsTypeV11 || p.type == package::kRetainedDrawsTypeV12; })) {
             // Charge the actual aligned ring in every frame slot. A linked
             // peer or a history reset may be larger than either IA upload.
             upload_ring = MaximumInitialUploadBytes(package_);

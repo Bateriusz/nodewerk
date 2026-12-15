@@ -424,6 +424,13 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                              for s in leaf.shaders)
             parameter_ids={leaf.parameters[0].parameter_id:1}
             for parameter in leaf.parameters[1:]:
+                if parameter.type in nwp_retained.V12_RECIPE_TYPES:
+                    import nwp_retained_v12 as retained_v12
+                    recipe_id=resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id]=recipe_id
+                    parameters.append(replace(parameter,parameter_id=recipe_id,name=f'{nwp_retained.PREFIX}{recipe_id}',
+                                              value=retained_v12.relocate_recipe(parameter,resource_ids)))
+                    continue
                 if parameter.type == nwp_retained.spatial.TYPE:
                     recipe_id = resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id] = recipe_id
@@ -526,7 +533,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for block in blocks for op in (*block,*titles)]
     if any(parameter.type in cage.TYPES or parameter.type in (grouped.GENERATED_TYPE, nwp_retained.abi.V7_TABLE_TYPE,
-            nwp_retained.abi.V8_TABLE_TYPE, nwp_retained.abi.V9_TABLE_TYPE, nwp_retained.abi.V10_TABLE_TYPE, nwp_retained.abi.V11_TABLE_TYPE) for parameter in parameters):
+            nwp_retained.abi.V8_TABLE_TYPE, nwp_retained.abi.V9_TABLE_TYPE, nwp_retained.abi.V10_TABLE_TYPE, nwp_retained.abi.V11_TABLE_TYPE, nwp_retained.abi.V12_TABLE_TYPE) for parameter in parameters):
         # A re-entry reuses its bank, but adds its entire command block to FRAM.
         sections = ((nwp.SECTION_RESOURCES, resources), (nwp.SECTION_PARAMETERS, parameters),
                     (nwp.SECTION_INITIALIZATION, init), (nwp.SECTION_FRAME, frame),
@@ -645,6 +652,9 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     if any(p.type in ("retained_draws_v8", "retained_draws_v9", "retained_draws_v10", "retained_draws_v11") for p in parameters):
         from nw06_retained_composition_program import fingerprint_entries, FINGERPRINT_KEY
         fingerprint[FINGERPRINT_KEY] = fingerprint_entries(parameters)
+    if any(p.type==nwp_retained.abi.V12_TABLE_TYPE for p in parameters):
+        from nw06_retained_v12_program import fingerprint_entries, FINGERPRINT_KEY
+        fingerprint[FINGERPRINT_KEY]=fingerprint_entries(parameters)
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured
