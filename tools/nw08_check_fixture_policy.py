@@ -85,10 +85,12 @@ RETIRE_CAP = 4_000
 OWNER_CAP = 45_000
 NATURAL_BACKSTOP = 20_000
 _MAX_EVENTS = 64
+_ROOT_MARKER = b"NW58-FIXTURE-CHILD\n"
+_DESCENDANT_MARKER = b"NW58-FIXTURE-DESCENDANT\n"
 _EXPECTED = {
     Arm.POSITIVE: (b"NW58-FIXTURE-OK\n", b"NW58-FIXTURE-ERR\n"),
     Arm.CANCEL_BEFORE_RESUME: (b"", b""),
-    Arm.DESCENDANT_CANCEL: (b"NW58-FIXTURE-CHILD\nNW58-FIXTURE-DESCENDANT\n", b""),
+    Arm.DESCENDANT_CANCEL: (_ROOT_MARKER + _DESCENDANT_MARKER, b""),
 }
 _ROOT_RECIPE = {
     Arm.POSITIVE: Recipe.POSITIVE_ROOT, Arm.CANCEL_BEFORE_RESUME: Recipe.NEVER_RESUMED_ROOT,
@@ -300,6 +302,7 @@ class _ArmProof:
         self.startup_closed_tick: int | None = None
         self.terminated = self.processes_closed = self.zero = self.closed = False
         self.outputs = {Stream.OUT: b"", Stream.ERR: b""}
+        self.descendant_marker_at: int | None = None
         self.eof: set[Stream] = set()
         self.pumps: set[Stream] = set()
         self.exited: set[str] = set()
@@ -373,6 +376,10 @@ class _ArmProof:
               and self.root.identity not in self.exited and p.created > self.release_tick
               and p.parent == self.root.identity and fact.recipe is Recipe.DESCENDANT_CANCEL_CHILD
               and fact.membership is Membership.CREATION_IN_JOB and not fact.created_suspended):
+            # The child inherits both admitted writers; an EOF cannot
+            # precede admission of a new inheritor on either stream.
+            if self.eof or (self.descendant_marker_at is not None and self.descendant_marker_at < p.created):
+                return Fault.INVALID_EVENT
             self.child = p
         else:
             return Fault.INVALID_AUTHORITY
@@ -389,6 +396,14 @@ class _ArmProof:
         if len(fact.data) != fact.count:
             return Fault.INVALID_EVENT
         self.outputs[stream] += fact.data
+        if (self.ticket.arm is Arm.DESCENDANT_CANCEL and stream is Stream.OUT
+                and self.descendant_marker_at is None and len(self.outputs[stream]) > len(_ROOT_MARKER)):
+            # The fixed stdout recipe is checked byte for byte at Cancel.
+            # Capture the first byte in its descendant segment, even when a
+            # marker is split across reads or CREATE notification runs late.
+            self.descendant_marker_at = self.last
+            if self.child is not None and self.descendant_marker_at < self.child.created:
+                return Fault.INVALID_EVENT
         return None
 
     def _cancel(self, fact: LivePair | HeldLive, sample: WindowSample) -> Fault:
@@ -400,6 +415,7 @@ class _ArmProof:
             if (self.resumed and self.child is not None and not self.exited
                     and sample.tick > self.child.created and self._live(fact.root, self.root, sample)
                     and self._live(fact.child, self.child, sample) and self.ticket.hard_end < min(self.root.created, self.child.created) + NATURAL_BACKSTOP
+                    and self.descendant_marker_at is not None and self.descendant_marker_at >= self.child.created
                     and self._fixed_output()):
                 return Fault.CANCELLED
         return Fault.INVALID_EVENT
@@ -458,7 +474,7 @@ class _ArmProof:
             self.zero = True
         elif kind in (EventKind.EOF, EventKind.PUMP_RETIRED):
             if (not self._stream(fact)
-                    or (kind is EventKind.EOF and self.ticket.arm is Arm.CANCEL_BEFORE_RESUME and not self.terminated)):
+                    or (kind is EventKind.EOF and not (self.resumed or self.terminated))):
                 return Fault.INVALID_EVENT
             done = self.eof if kind is EventKind.EOF else self.pumps
             if fact.stream in done or (kind is EventKind.PUMP_RETIRED and fact.stream not in self.eof):

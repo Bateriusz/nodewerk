@@ -370,6 +370,86 @@ class FixturePolicyTests(unittest.TestCase):
                 completed = rows[:i] + moved + tuple(e for e in rows[i:] if e.kind is not EventKind.EOF)
                 self.assertTrue(check_arm(ticket, completed).verified)
 
+    def test_inherited_writer_cannot_report_eof_before_root_release_or_termination_in_any_arm(self):
+        for arm in Arm:
+            for which in Stream:
+                with self.subTest(arm=arm, which=which):
+                    ticket = plan(arm)
+                    rows = trace(ticket)
+                    early = event(ticket, 115, EventKind.EOF, stream(which))
+                    # Both owner startup copies and the root creation have
+                    # been witnessed, but the root is still suspended.
+                    # Test the transition itself, with no later duplicate
+                    # EOF or output violation to supply the same fault.
+                    prefix = check_arm(ticket, rows[:2] + (early,))
+                    self.assertIs(prefix.first_fault, Fault.INVALID_EVENT)
+                    complete = check_arm(ticket, rows[:2] + (early,) + rows[2:])
+                    self.assertFalse(complete.verified)
+
+    def test_cannot_admit_a_descendant_inheriting_either_stream_after_its_eof(self):
+        ticket = plan(Arm.DESCENDANT_CANCEL)
+        rows = trace(ticket)
+        for which in Stream:
+            with self.subTest(which=which):
+                early = event(ticket, 127, EventKind.EOF, stream(which))
+                # Root already resumed; descendant create has not been admitted.
+                # This also rejects a delayed notification for an earlier
+                # reported creation rather than reopening a retired stream.
+                created = replace(rows[4], fact=replace(rows[4].fact, process=replace(
+                    rows[4].fact.process, created=126,
+                )))
+                prefix = rows[:4] + (early, created)
+                self.assertIs(check_arm(ticket, prefix).first_fault, Fault.INVALID_EVENT)
+                tail = []
+                for row in rows[5:]:
+                    if row.kind is EventKind.EOF and row.fact.stream is which:
+                        continue
+                    if row.kind is EventKind.CANCEL:
+                        row = replace(row, fact=replace(row.fact, child=replace(
+                            row.fact.child, process=created.fact.process,
+                        )))
+                    if row.kind is EventKind.EXIT and row.fact.process.parent is not None:
+                        row = replace(row, fact=replace(row.fact, process=created.fact.process))
+                    tail.append(row)
+                result = check_arm(ticket, prefix + tuple(tail))
+                self.assertIs(result.first_fault, Fault.INVALID_EVENT)
+                self.assertFalse(result.verified)
+                self.assertFalse(result.retirement_confirmed)
+
+    def test_descendant_marker_racing_create_notification_uses_first_byte_and_actual_creation(self):
+        ticket = plan(Arm.DESCENDANT_CANCEL)
+        rows = trace(ticket)
+        child_marker = b"NW58-FIXTURE-DESCENDANT\n"
+        for first_tick, split, expected in (
+            (129, len(child_marker), False), (129, 1, False),
+            (130, len(child_marker), True), (130, 1, True), (132, 1, True),
+        ):
+            with self.subTest(first_tick=first_tick, split=split):
+                marker = event(ticket, first_tick, EventKind.OUTPUT, output(Stream.OUT, child_marker[:split]))
+                # The root already wrote its marker. The read may appear
+                # first; the independent actual creation tick remains 130.
+                create = replace(rows[4], sample=WindowSample(ticket.window.identity, 135))
+                remaining = ((event(ticket, 140, EventKind.OUTPUT, output(Stream.OUT, child_marker[split:])),)
+                             if split < len(child_marker) else ())
+                result = check_arm(ticket, rows[:4] + (marker, create) + remaining + rows[6:])
+                self.assertIs(result.verified, expected)
+                self.assertIs(result.first_fault, Fault.CANCELLED if expected else Fault.INVALID_EVENT)
+
+    def test_one_read_can_straddle_marker_boundary_but_cannot_hide_first_byte_before_creation(self):
+        ticket = plan(Arm.DESCENDANT_CANCEL)
+        rows = trace(ticket)
+        parent_marker = b"NW58-FIXTURE-CHILD\n"
+        child_marker = b"NW58-FIXTURE-DESCENDANT\n"
+        for first_tick, expected in ((129, False), (132, True)):
+            with self.subTest(first_tick=first_tick):
+                parent_prefix = event(ticket, 125, EventKind.OUTPUT, output(Stream.OUT, parent_marker[:-1]))
+                cross = event(ticket, first_tick, EventKind.OUTPUT, output(Stream.OUT, parent_marker[-1:] + child_marker[:1]))
+                create = replace(rows[4], sample=WindowSample(ticket.window.identity, 135))
+                tail = event(ticket, 140, EventKind.OUTPUT, output(Stream.OUT, child_marker[1:]))
+                result = check_arm(ticket, rows[:3] + (parent_prefix, cross, create, tail) + rows[6:])
+                self.assertIs(result.verified, expected)
+                self.assertIs(result.first_fault, Fault.CANCELLED if expected else Fault.INVALID_EVENT)
+
 
 if __name__ == "__main__":
     unittest.main()
