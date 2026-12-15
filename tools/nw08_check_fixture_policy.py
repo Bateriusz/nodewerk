@@ -20,6 +20,14 @@ class Arm(Enum):
     OUTPUT_BOUND = "output_bound"
 
 
+class Recipe(Enum):
+    POSITIVE_ROOT = "positive_root"
+    NEVER_RESUMED_ROOT = "never_resumed_root"
+    DESCENDANT_CANCEL_ROOT = "descendant_cancel_root"
+    DESCENDANT_CANCEL_CHILD = "descendant_cancel_child"
+    OUTPUT_BOUND_ROOT = "output_bound_root"
+
+
 class Lane(Enum):
     STANDARD_ACCOUNT = "standard_account_mechanism"
     HOSTED_ADMIN = "hosted_admin_mechanism"
@@ -43,6 +51,7 @@ class Stream(Enum):
 
 class EventKind(Enum):
     CREATE = "create"
+    STARTUP_HANDLES_CLOSED = "startup_handles_closed"
     RESUME = "resume"
     OUTPUT = "output"
     CANCEL = "cancel"
@@ -81,6 +90,10 @@ _EXPECTED = {
     Arm.CANCEL_BEFORE_RESUME: (b"", b""),
     Arm.DESCENDANT_CANCEL: (b"NW58-FIXTURE-CHILD\nNW58-FIXTURE-DESCENDANT\n", b""),
 }
+_ROOT_RECIPE = {
+    Arm.POSITIVE: Recipe.POSITIVE_ROOT, Arm.CANCEL_BEFORE_RESUME: Recipe.NEVER_RESUMED_ROOT,
+    Arm.DESCENDANT_CANCEL: Recipe.DESCENDANT_CANCEL_ROOT, Arm.OUTPUT_BOUND: Recipe.OUTPUT_BOUND_ROOT,
+}
 _EXPECTED_FIRST = {
     Arm.POSITIVE: None, Arm.CANCEL_BEFORE_RESUME: Fault.CANCELLED,
     Arm.DESCENDANT_CANCEL: Fault.CANCELLED, Arm.OUTPUT_BOUND: Fault.OVERFLOW,
@@ -100,6 +113,24 @@ class LaunchBinding:
     stdio: tuple[str, str, str]  # ordered EOF stdin, stdout, stderr endpoint identities
 
 
+@dataclass(frozen=True)
+class ParentPipes:
+    """Distinct supervisor-side handles, not underlying pipe names."""
+
+    stdin_writer: str
+    stdout_reader: str
+    stderr_reader: str
+    child_stdin_copy: str
+    child_stdout_copy: str
+    child_stderr_copy: str
+
+    def startup_closes(self) -> tuple[str, ...]:
+        return self.stdin_writer, self.child_stdin_copy, self.child_stdout_copy, self.child_stderr_copy
+
+    def readers(self) -> tuple[str, ...]:
+        return self.stdout_reader, self.stderr_reader
+
+
 @dataclass(frozen=True, eq=False)
 class FixtureTicket:
     arm: Arm
@@ -110,6 +141,7 @@ class FixtureTicket:
     owner_start: int
     owner_end: int
     binding: LaunchBinding
+    parent_pipes: ParentPipes
 
 
 @dataclass(frozen=True)
@@ -125,6 +157,7 @@ class JobFacts:
 @dataclass(frozen=True)
 class HeldProcess:
     identity: str  # exact retained native process instance, not a bare PID
+    primary_thread: str  # distinct opaque initial-thread handle role
     created: int  # supervisor's same-domain creation observation tick
     parent: str | None
     job: str
@@ -135,7 +168,7 @@ class Created:
     process: HeldProcess
     job: JobFacts
     membership: Membership
-    arm: Arm  # admitted fixed literal, not child content
+    recipe: Recipe  # closed literal identity, no child code or caller argv
     created_suspended: bool
     binding: LaunchBinding
 
@@ -154,10 +187,18 @@ class Output:
 
 
 @dataclass(frozen=True)
+class HeldLive:
+    sample: WindowSample
+    process: HeldProcess
+    binding: LaunchBinding
+    unsignaled: bool
+    exact_job_member: bool
+
+
+@dataclass(frozen=True)
 class LivePair:
-    root: HeldProcess
-    child: HeldProcess
-    both_unsignaled: bool
+    root: HeldLive
+    child: HeldLive
 
 
 @dataclass(frozen=True)
@@ -191,7 +232,7 @@ class Event:
     ticket: FixtureTicket
     sample: WindowSample
     kind: EventKind
-    fact: Created | HeldProcess | Output | StreamFact | LivePair | JobTermination | Exit | JobOccupancy | Closed | None
+    fact: Created | HeldProcess | Output | StreamFact | HeldLive | LivePair | JobTermination | Exit | JobOccupancy | Closed | None
 
 
 @dataclass(frozen=True)
@@ -220,12 +261,14 @@ def _binding(value: LaunchBinding) -> bool:
 
 def _plan(ticket: FixtureTicket) -> bool:
     if (type(ticket) is not FixtureTicket or type(ticket.arm) is not Arm or type(ticket.lane) is not Lane
-            or not _binding(ticket.binding) or not _id(ticket.job)):
+            or not _binding(ticket.binding) or not _id(ticket.job) or type(ticket.parent_pipes) is not ParentPipes):
+        return False
+    handles = (ticket.job, *ticket.binding.stdio, *ticket.parent_pipes.startup_closes(), *ticket.parent_pipes.readers())
+    if not all(_id(handle) for handle in handles) or len(set(handles)) != len(handles):
         return False
     expected = TokenClass.STANDARD_ACCOUNT if ticket.lane is Lane.STANDARD_ACCOUNT else TokenClass.ADMINISTRATOR
     window = ticket.window
-    return (ticket.binding.token_class is expected and ticket.job not in ticket.binding.stdio
-            and type(window) is CheckWindow and _id(window.identity)
+    return (ticket.binding.token_class is expected and type(window) is CheckWindow and _id(window.identity)
             and all(_uint(t) for t in (window.opened_at, window.deadline, ticket.hard_end,
                                        ticket.owner_start, ticket.owner_end))
             and 0 < ticket.owner_end - ticket.owner_start <= OWNER_CAP
@@ -235,7 +278,8 @@ def _plan(ticket: FixtureTicket) -> bool:
 
 
 def _process(value: HeldProcess) -> bool:
-    return (type(value) is HeldProcess and _id(value.identity) and _uint(value.created) and _id(value.job)
+    return (type(value) is HeldProcess and _id(value.identity) and _id(value.primary_thread)
+            and _uint(value.created) and _id(value.job)
             and (value.parent is None or _id(value.parent)))
 
 
@@ -252,7 +296,9 @@ class _ArmProof:
         self.last = ticket.window.opened_at
         self.root: HeldProcess | None = None
         self.child: HeldProcess | None = None
-        self.resumed = self.terminated = self.processes_closed = self.zero = self.closed = False
+        self.release_tick: int | None = None
+        self.startup_closed_tick: int | None = None
+        self.terminated = self.processes_closed = self.zero = self.closed = False
         self.outputs = {Stream.OUT: b"", Stream.ERR: b""}
         self.eof: set[Stream] = set()
         self.pumps: set[Stream] = set()
@@ -269,12 +315,34 @@ class _ArmProof:
         elif self.secondary is None:
             self.secondary = fault
 
+    @property
+    def resumed(self) -> bool:
+        return self.release_tick is not None
+
+    @property
+    def startup_closed(self) -> bool:
+        return self.startup_closed_tick is not None
+
     def _stream(self, fact: StreamFact) -> bool:
         return (type(fact) is StreamFact and type(fact.stream) is Stream and _id(fact.endpoint)
-                and fact.endpoint == self.ticket.binding.stdio[1 if fact.stream is Stream.OUT else 2])
+                and fact.endpoint == self.ticket.parent_pipes.readers()[0 if fact.stream is Stream.OUT else 1])
 
     def _ids(self) -> tuple[str, ...]:
         return tuple(p.identity for p in (self.root, self.child) if p is not None)
+
+    def _process_handles(self) -> tuple[str, ...]:
+        return tuple(handle for p in (self.root, self.child) if p is not None
+                     for handle in (p.identity, p.primary_thread))
+
+    def _owner_handles(self) -> tuple[str, ...]:
+        return self.ticket.job, *self.ticket.binding.stdio, *self.ticket.parent_pipes.readers()
+
+    def _live(self, witness: HeldLive, process: HeldProcess | None, sample: WindowSample) -> bool:
+        # Bind the supplied live image/token/Job witness to this gate sample
+        # itself. A separate same-tick receipt is not this observation.
+        return (type(witness) is HeldLive and witness.sample is sample and _process(witness.process)
+                and witness.process == process and witness.unsignaled is True and witness.exact_job_member is True
+                and _binding(witness.binding) and witness.binding == self.ticket.binding)
 
     def _create(self, fact: Created) -> Fault | None:
         ticket = self.ticket
@@ -289,20 +357,21 @@ class _ArmProof:
         if not (j.create_time_supported is True and j.nesting_admitted is True and j.kill_on_close is True
                 and j.noninheritable is True and j.no_breakaway is True):
             return Fault.UNSUPPORTED_JOB
-        if not _binding(fact.binding) or fact.binding != ticket.binding or fact.arm is not ticket.arm:
+        if not _binding(fact.binding) or fact.binding != ticket.binding:
             return Fault.INVALID_AUTHORITY
         p = fact.process
-        if p.identity == ticket.job or p.identity in ticket.binding.stdio:
+        occupied = self._owner_handles() + ticket.parent_pipes.startup_closes() + self._process_handles()
+        if p.identity == p.primary_thread or p.identity in occupied or p.primary_thread in occupied:
             return Fault.INVALID_AUTHORITY
         if self.root is None:
             if fact.membership is not Membership.CREATE_TIME_JOB_LIST or p.parent is not None:
                 return Fault.UNSUPPORTED_JOB
-            if not fact.created_suspended:
+            if not fact.created_suspended or fact.recipe is not _ROOT_RECIPE[ticket.arm]:
                 return Fault.INVALID_AUTHORITY
             self.root = p
-        elif (ticket.arm is Arm.DESCENDANT_CANCEL and self.resumed and self.child is None
-              and self.root.identity not in self.exited and p.created >= self.root.created
-              and p.identity != self.root.identity and p.parent == self.root.identity
+        elif (ticket.arm is Arm.DESCENDANT_CANCEL and self.release_tick is not None and self.child is None
+              and self.root.identity not in self.exited and p.created > self.release_tick
+              and p.parent == self.root.identity and fact.recipe is Recipe.DESCENDANT_CANCEL_CHILD
               and fact.membership is Membership.CREATION_IN_JOB and not fact.created_suspended):
             self.child = p
         else:
@@ -322,15 +391,15 @@ class _ArmProof:
         self.outputs[stream] += fact.data
         return None
 
-    def _cancel(self, fact: LivePair | HeldProcess) -> Fault:
+    def _cancel(self, fact: LivePair | HeldLive, sample: WindowSample) -> Fault:
         if self.ticket.arm is Arm.CANCEL_BEFORE_RESUME:
-            if (_process(fact) and fact == self.root and not self.resumed and not self.exited):
+            if (self.startup_closed_tick is not None and sample.tick > self.startup_closed_tick
+                    and not self.resumed and not self.exited and self._live(fact, self.root, sample)):
                 return Fault.CANCELLED
         elif self.ticket.arm is Arm.DESCENDANT_CANCEL and type(fact) is LivePair:
             if (self.resumed and self.child is not None and not self.exited
-                    and _process(fact.root) and _process(fact.child)
-                    and fact.root == self.root and fact.child == self.child and fact.both_unsignaled is True
-                    and self.ticket.hard_end < min(fact.root.created, fact.child.created) + NATURAL_BACKSTOP
+                    and sample.tick > self.child.created and self._live(fact.root, self.root, sample)
+                    and self._live(fact.child, self.child, sample) and self.ticket.hard_end < min(self.root.created, self.child.created) + NATURAL_BACKSTOP
                     and self._fixed_output()):
                 return Fault.CANCELLED
         return Fault.INVALID_EVENT
@@ -338,24 +407,29 @@ class _ArmProof:
     def _fixed_output(self) -> bool:
         return (self.outputs[Stream.OUT], self.outputs[Stream.ERR]) == _EXPECTED.get(self.ticket.arm)
 
-    def _active(self, kind: EventKind, fact: object) -> Fault | None:
+    def _active(self, kind: EventKind, fact: object, sample: WindowSample) -> Fault | None:
         if kind is EventKind.CREATE:
             return self._create(fact)
         if kind is EventKind.RESUME:
-            if not _process(fact) or fact != self.root or self.resumed or self.exited:
+            if (self.startup_closed_tick is None or sample.tick <= self.startup_closed_tick
+                    or self.resumed or self.exited or not self._live(fact, self.root, sample)):
                 return Fault.INVALID_EVENT
-            self.resumed = True
+            self.release_tick = sample.tick
             return None
         if kind is EventKind.OUTPUT:
             return self._output(fact)
         if kind is EventKind.CANCEL:
-            return self._cancel(fact)
+            return self._cancel(fact, sample)
         return Fault.SUPERSEDED if kind is EventKind.SUPERSEDE and fact is None else Fault.INVALID_EVENT
 
     def _retire(self, kind: EventKind, fact: object) -> Fault | None:
         if self.root is None:
             return Fault.INVALID_EVENT
-        if kind is EventKind.TERMINATE:
+        if kind is EventKind.STARTUP_HANDLES_CLOSED:
+            if self.startup_closed or self.resumed or not _closed(fact, self.ticket.parent_pipes.startup_closes()):
+                return Fault.INVALID_EVENT
+            self.startup_closed_tick = self.last
+        elif kind is EventKind.TERMINATE:
             if (self.first is None or self.terminated or self.exited == set(self._ids())
                     or type(fact) is not JobTermination
                     or not _id(fact.job) or fact.job != self.ticket.job or not _uint(fact.reserved_exit)
@@ -374,7 +448,7 @@ class _ArmProof:
             ):
                 return Fault.WRONG_EXIT
         elif kind is EventKind.PROCESS_HANDLES_CLOSED:
-            if self.processes_closed or set(self._ids()) != self.exited or not _closed(fact, self._ids()):
+            if self.processes_closed or set(self._ids()) != self.exited or not _closed(fact, self._process_handles()):
                 return Fault.INVALID_EVENT
             self.processes_closed = True
         elif kind is EventKind.JOB_ZERO:
@@ -383,16 +457,16 @@ class _ArmProof:
                 return Fault.INVALID_EVENT
             self.zero = True
         elif kind in (EventKind.EOF, EventKind.PUMP_RETIRED):
-            if not self._stream(fact):
+            if (not self._stream(fact)
+                    or (kind is EventKind.EOF and self.ticket.arm is Arm.CANCEL_BEFORE_RESUME and not self.terminated)):
                 return Fault.INVALID_EVENT
             done = self.eof if kind is EventKind.EOF else self.pumps
             if fact.stream in done or (kind is EventKind.PUMP_RETIRED and fact.stream not in self.eof):
                 return Fault.INVALID_EVENT
             done.add(fact.stream)
         elif kind is EventKind.OWNER_HANDLES_CLOSED:
-            if self.closed or not self.zero or self.pumps != set(Stream) or not _closed(
-                fact, (self.ticket.job, *self.ticket.binding.stdio),
-            ):
+            if (self.closed or not self.startup_closed or not self.zero or self.pumps != set(Stream)
+                    or not _closed(fact, self._owner_handles())):
                 return Fault.INVALID_EVENT
             self.closed = True
         else:
@@ -430,7 +504,7 @@ class _ArmProof:
             if self.first is not None:
                 self._latch(Fault.INVALID_EVENT)
                 return
-            fault = self._active(kind, event.fact)
+            fault = self._active(kind, event.fact, event.sample)
         else:
             if self.first is None and tick >= self.ticket.window.deadline:
                 self._latch(Fault.TIMED_OUT)

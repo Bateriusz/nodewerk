@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from nw08_check_fixture_policy import (  # noqa: E402
     Arm, Closed, Created, Event, EventKind, Exit, Fault, FixtureTicket,
-    HeldProcess, JobFacts, JobOccupancy, JobTermination, Lane, LaunchBinding,
-    LivePair, Membership, Output, STREAM_CAP, Stream, StreamFact,
+    HeldLive, HeldProcess, JobFacts, JobOccupancy, JobTermination, Lane, LaunchBinding,
+    LivePair, Membership, Output, ParentPipes, Recipe, STREAM_CAP, Stream, StreamFact,
     TERMINATION_EXIT, TokenClass, check_arm,
 )
 from nw08_developer_preflight import CheckWindow, WindowSample  # noqa: E402
@@ -22,15 +22,18 @@ def plan(arm=Arm.POSITIVE, lane=Lane.STANDARD_ACCOUNT):
                             "pinned-image", "python-startup-and-loader", "closed-env", "admitted-cwd",
                             ("stdin-eof", "stdout-pipe", "stderr-pipe"))
     return FixtureTicket(arm, lane, "private-job", CheckWindow("fixture-window", 100, 6100),
-                         10100, 100, 45100, binding)
+                         10100, 100, 45100, binding, ParentPipes(
+                             "parent-stdin-writer", "parent-stdout-reader", "parent-stderr-reader",
+                             "parent-stdin-copy", "parent-stdout-copy", "parent-stderr-copy"))
 
 
 def event(ticket, tick, kind, fact):
-    return Event(ticket, WindowSample(ticket.window.identity, tick), kind, fact)
+    sample = WindowSample(ticket.window.identity, tick)
+    return Event(ticket, sample, kind, fact(sample) if callable(fact) else fact)
 
 
 def stream(which):
-    return StreamFact(which, "stdout-pipe" if which is Stream.OUT else "stderr-pipe")
+    return StreamFact(which, "parent-stdout-reader" if which is Stream.OUT else "parent-stderr-reader")
 
 
 def output(which, data):
@@ -38,16 +41,22 @@ def output(which, data):
 
 
 def trace(ticket):
-    root = HeldProcess("root-instance", 110, None, ticket.job)
+    root = HeldProcess("root-instance", "root-thread", 110, None, ticket.job)
     job = JobFacts(ticket.job, True, True, True, True, True)
-    created = Created(root, job, Membership.CREATE_TIME_JOB_LIST, ticket.arm, True, ticket.binding)
-    facts = [(111, EventKind.CREATE, created)]
+    recipes = {
+        Arm.POSITIVE: Recipe.POSITIVE_ROOT, Arm.CANCEL_BEFORE_RESUME: Recipe.NEVER_RESUMED_ROOT,
+        Arm.DESCENDANT_CANCEL: Recipe.DESCENDANT_CANCEL_ROOT, Arm.OUTPUT_BOUND: Recipe.OUTPUT_BOUND_ROOT,
+    }
+    created = Created(root, job, Membership.CREATE_TIME_JOB_LIST, recipes[ticket.arm], True, ticket.binding)
+    facts = [(111, EventKind.CREATE, created),
+             (112, EventKind.STARTUP_HANDLES_CLOSED, Closed(ticket.parent_pipes.startup_closes(), True))]
+    root_live = lambda sample: HeldLive(sample, root, ticket.binding, True, True)
     processes = (root,)
     code = 0
     if ticket.arm is Arm.CANCEL_BEFORE_RESUME:
-        facts.append((120, EventKind.CANCEL, root))
+        facts.append((120, EventKind.CANCEL, root_live))
     else:
-        facts.append((120, EventKind.RESUME, root))
+        facts.append((120, EventKind.RESUME, root_live))
         if ticket.arm is Arm.POSITIVE:
             facts.extend(((125, EventKind.OUTPUT, output(Stream.OUT, b"NW58-FIXTURE-OK\n")),
                           (126, EventKind.OUTPUT, output(Stream.ERR, b"NW58-FIXTURE-ERR\n"))))
@@ -55,24 +64,28 @@ def trace(ticket):
             facts.extend(((125, EventKind.OUTPUT, output(Stream.OUT, b"x" * STREAM_CAP)),
                           (126, EventKind.OUTPUT, Output(stream(Stream.OUT), 1))))
         else:
-            child = HeldProcess("descendant-instance", 130, root.identity, ticket.job)
+            child = HeldProcess("descendant-instance", "descendant-thread", 130, root.identity, ticket.job)
             processes += (child,)
             facts.extend(((125, EventKind.OUTPUT, output(Stream.OUT, b"NW58-FIXTURE-CHILD\n")),
                           (131, EventKind.CREATE, replace(created, process=child, created_suspended=False,
-                                                          membership=Membership.CREATION_IN_JOB)),
+                                                          membership=Membership.CREATION_IN_JOB,
+                                                          recipe=Recipe.DESCENDANT_CANCEL_CHILD)),
                           (140, EventKind.OUTPUT, output(Stream.OUT, b"NW58-FIXTURE-DESCENDANT\n")),
-                          (150, EventKind.CANCEL, LivePair(root, child, True))))
+                          (150, EventKind.CANCEL, lambda sample: LivePair(
+                              root_live(sample), HeldLive(sample, child, ticket.binding, True, True)))))
     if ticket.arm is not Arm.POSITIVE:
         code = TERMINATION_EXIT
         facts.append((160, EventKind.TERMINATE, JobTermination(ticket.job, code, True)))
     facts += [(170 + i, EventKind.EXIT, Exit(p, True, code)) for i, p in enumerate(processes)]
-    facts.extend(((172, EventKind.PROCESS_HANDLES_CLOSED, Closed(tuple(p.identity for p in processes), True)),
+    facts.extend(((172, EventKind.PROCESS_HANDLES_CLOSED, Closed(
+        tuple(handle for p in processes for handle in (p.identity, p.primary_thread)), True)),
                   (173, EventKind.JOB_ZERO, JobOccupancy(ticket.job, 0)),
                   (174, EventKind.EOF, stream(Stream.OUT)),
                   (175, EventKind.EOF, stream(Stream.ERR)),
                   (176, EventKind.PUMP_RETIRED, stream(Stream.OUT)),
                   (177, EventKind.PUMP_RETIRED, stream(Stream.ERR)),
-                  (178, EventKind.OWNER_HANDLES_CLOSED, Closed((ticket.job, *ticket.binding.stdio), True))))
+                  (178, EventKind.OWNER_HANDLES_CLOSED,
+                   Closed((ticket.job, *ticket.binding.stdio, *ticket.parent_pipes.readers()), True))))
     return tuple(event(ticket, *row) for row in facts)
 
 
@@ -163,9 +176,9 @@ class FixturePolicyTests(unittest.TestCase):
             self.assertIs(rejected.first_fault, Fault.INVALID_AUTHORITY)
             self.assertFalse(rejected.retirement_confirmed)
         for mutation in (
-            lambda f: replace(f, child=replace(f.child, created=f.child.created + 1)),
-            lambda f: replace(f, child=replace(f.child, identity="new-instance")),
-            lambda f: replace(f, both_unsignaled=False),
+            lambda f: replace(f, child=replace(f.child, process=replace(f.child.process, created=131))),
+            lambda f: replace(f, child=replace(f.child, process=replace(f.child.process, identity="new-instance"))),
+            lambda f: replace(f, child=replace(f.child, unsignaled=False)),
             lambda f: f.root,
         ):
             rejected = check_arm(ticket, change(trace(ticket), EventKind.CANCEL, mutation))
@@ -190,7 +203,7 @@ class FixturePolicyTests(unittest.TestCase):
     def test_no_resume_after_pre_resume_cancellation(self):
         ticket = plan(Arm.CANCEL_BEFORE_RESUME)
         rows = trace(ticket)
-        result = check_arm(ticket, rows[:2] + (event(ticket, 121, EventKind.RESUME, rows[0].fact.process),) + rows[2:])
+        result = check_arm(ticket, rows[:3] + (event(ticket, 121, EventKind.RESUME, rows[0].fact.process),) + rows[3:])
         self.assertIs(result.first_fault, Fault.CANCELLED)
         self.assertIs(result.secondary, Fault.INVALID_EVENT)
         self.assertFalse(result.verified)
@@ -248,7 +261,7 @@ class FixturePolicyTests(unittest.TestCase):
     def test_supersession_is_a_first_cause_not_retirement_or_authority_for_another_ticket(self):
         ticket = plan(Arm.CANCEL_BEFORE_RESUME)
         rows = trace(ticket)
-        superseded = rows[:1] + (event(ticket, 120, EventKind.SUPERSEDE, None),) + rows[2:]
+        superseded = rows[:2] + (event(ticket, 120, EventKind.SUPERSEDE, None),) + rows[3:]
         result = check_arm(ticket, superseded)
         self.assertFalse(result.verified)
         self.assertTrue(result.retirement_confirmed)
@@ -273,6 +286,89 @@ class FixturePolicyTests(unittest.TestCase):
             self.assertIs(result.first_fault, Fault.CANCELLED)
             if not acceptable:
                 self.assertIs(result.secondary, Fault.TIMED_OUT)
+
+    def test_release_requires_fresh_affirmative_exact_held_image_token_and_job(self):
+        ticket = plan()
+        rows = trace(ticket)
+        for mutation in (
+            lambda f: None, lambda f: f.process, lambda f: replace(f, sample=replace(f.sample)),
+            lambda f: replace(f, process=replace(f.process, primary_thread="not-held-root-thread")),
+            lambda f: replace(f, unsignaled=False), lambda f: replace(f, unsignaled=1),
+            lambda f: replace(f, exact_job_member=False), lambda f: replace(f, exact_job_member=1),
+            lambda f: replace(f, binding=replace(f.binding, image="foreign-image")),
+            lambda f: replace(f, binding=replace(f.binding, primary="changed-primary")),
+            lambda f: replace(f, binding=replace(f.binding, profile="changed-profile")),
+        ):
+            result = check_arm(ticket, change(rows, EventKind.RESUME, mutation))
+            self.assertFalse(result.verified)
+            self.assertIs(result.first_fault, Fault.INVALID_EVENT)
+        early = event(ticket, rows[1].sample.tick, EventKind.RESUME, lambda sample: replace(rows[2].fact, sample=sample))
+        repeated = event(ticket, 121, EventKind.RESUME, lambda sample: replace(rows[2].fact, sample=sample))
+        for amended in (rows[:2] + rows[3:], rows[:2] + (early,) + rows[3:], rows[:3] + (repeated,) + rows[3:]):
+            self.assertFalse(check_arm(ticket, amended).verified)
+
+    def test_role_specific_recipes_and_descendant_creation_limitation(self):
+        ticket = plan(Arm.DESCENDANT_CANCEL)
+        rows = trace(ticket)
+        for occurrence, mutation in (
+            (0, lambda f: replace(f, recipe=Recipe.DESCENDANT_CANCEL_CHILD)),
+            (0, lambda f: replace(f, recipe=Arm.DESCENDANT_CANCEL)),
+            (1, lambda f: replace(f, recipe=Recipe.DESCENDANT_CANCEL_ROOT)),
+            (1, lambda f: replace(f, recipe=Recipe.OUTPUT_BOUND_ROOT)),
+            (1, lambda f: replace(f, process=replace(f.process, created=119))),
+            (1, lambda f: replace(f, process=replace(f.process, created=120))),
+        ):
+            with self.subTest(occurrence=occurrence, mutation=mutation):
+                rejected = check_arm(ticket, change(rows, EventKind.CREATE, mutation, occurrence))
+                self.assertFalse(rejected.verified)
+                self.assertIs(rejected.first_fault, Fault.INVALID_AUTHORITY)
+        moved = event(ticket, 119, EventKind.CREATE, replace(rows[4].fact, process=replace(rows[4].fact.process, created=118)))
+        self.assertFalse(check_arm(ticket, rows[:2] + (moved,) + rows[2:4] + rows[5:]).verified)
+
+    def test_opaque_thread_endpoint_and_startup_copy_closes_are_not_interchangeable(self):
+        ticket = plan(Arm.DESCENDANT_CANCEL)
+        rows = trace(ticket)
+        for kind in (EventKind.STARTUP_HANDLES_CLOSED, EventKind.PROCESS_HANDLES_CLOSED,
+                     EventKind.OWNER_HANDLES_CLOSED):
+            fact = next(x.fact for x in rows if x.kind is kind)
+            for slot in range(len(fact.identities)):
+                for injected in ((), ("foreign-handle",), (fact.identities[(slot + 1) % len(fact.identities)],)):
+                    def omit_or_swap(close):
+                        return replace(close, identities=close.identities[:slot] + injected + close.identities[slot + 1:])
+                    result = check_arm(ticket, change(rows, kind, omit_or_swap))
+                    self.assertFalse(result.verified)
+                    self.assertFalse(result.retirement_confirmed)
+        for altered in (replace(ticket.parent_pipes, child_stdout_copy="stdout-pipe"),
+                        replace(ticket.parent_pipes, stderr_reader=ticket.parent_pipes.stdout_reader)):
+            alias = replace(ticket, parent_pipes=altered)
+            self.assertIs(check_arm(alias, ()).first_fault, Fault.INVALID_AUTHORITY)
+        for handle in (ticket.parent_pipes.stdout_reader, ticket.parent_pipes.child_stdout_copy, "root-instance"):
+            alias = change(rows, EventKind.CREATE, lambda f: replace(f, process=replace(f.process, primary_thread=handle)))
+            result = check_arm(ticket, alias)
+            self.assertIs(result.first_fault, Fault.INVALID_AUTHORITY)
+            self.assertFalse(result.retirement_confirmed)
+
+    def test_never_resumed_eof_requires_prior_termination_but_running_eof_does_not_require_exit_wait(self):
+        ticket = plan(Arm.CANCEL_BEFORE_RESUME)
+        rows = trace(ticket)
+        for which in Stream:
+            shifted = event(ticket, 130, EventKind.EOF, stream(which))
+            early = rows[:3] + (shifted,) + tuple(
+                e for e in rows[3:] if e.kind is not EventKind.EOF or e.fact.stream is not which
+            )
+            result = check_arm(ticket, early)
+            self.assertIs(result.first_fault, Fault.CANCELLED)
+            self.assertIs(result.secondary, Fault.INVALID_EVENT)
+            self.assertFalse(result.verified)
+            self.assertFalse(result.retirement_confirmed)
+        for arm in (Arm.POSITIVE, Arm.DESCENDANT_CANCEL, Arm.OUTPUT_BOUND):
+            with self.subTest(arm=arm):
+                ticket = plan(arm)
+                rows = trace(ticket)
+                i = next(n for n, e in enumerate(rows) if e.kind is EventKind.EXIT)
+                moved = tuple(event(ticket, 166 + n, EventKind.EOF, stream(which)) for n, which in enumerate(Stream))
+                completed = rows[:i] + moved + tuple(e for e in rows[i:] if e.kind is not EventKind.EOF)
+                self.assertTrue(check_arm(ticket, completed).verified)
 
 
 if __name__ == "__main__":
