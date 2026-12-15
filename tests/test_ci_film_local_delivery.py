@@ -22,6 +22,134 @@ CTX = dict(source="1"*40,tree="2"*40,repository=delivery.REPOSITORY,run="100",at
 IDENTITY = ("200","2")
 
 
+def test_registered_composition_receiver_keeps_source_and_endpoint_authority(tmp_path):
+    import release_sample_delivery as samples
+
+    data = {"child.nwgraph": b"neutral child", "score.json": b"neutral score"}
+    for name, raw in data.items():
+        (tmp_path / name).write_bytes(raw)
+    target = {"inputs": {name: {"name": name, "role": role} for name, role in
+                         (("child.nwgraph", "children"), ("score.json", "score"), ("readme", "docs"))},
+              "end": 12000, "score_sha256": samples.rs.sha(b"compiled neutral score")}
+    film = dict(width=1920, height=1080, rate=48000, score_end=12000, end=12000, score=b"compiled neutral score")
+
+    def receiver(selected=target, inputs=data):
+        observe, validate = samples.composition_source_contract(tmp_path, selected)
+        for name, raw in inputs.items():
+            dep = SimpleNamespace(name=name, size=len(raw), sha256=samples.rs.sha(raw))
+            observe(dep)
+            observe(dep)  # Stable repeated reads remain valid.
+        return observe, validate
+
+    observe, validate = receiver()
+    assert validate(SimpleNamespace(**film)) is None
+    with pytest.raises(ValueError, match="changed while resolving"):
+        observe(SimpleNamespace(name="child.nwgraph", size=len(data["child.nwgraph"]), sha256="0" * 64))
+    with pytest.raises(ValueError, match="dependency closure"):
+        receiver(inputs={"score.json": data["score.json"]})[1](SimpleNamespace(**film))
+    with pytest.raises(ValueError, match="dependency closure"):
+        receiver(inputs={**data, "undeclared.nwgraph": b"unexpected"})[1](SimpleNamespace(**film))
+    for content in (b"mutated child", b"different-size"):
+        _, validate = receiver()
+        (tmp_path / "child.nwgraph").write_bytes(content)
+        with pytest.raises(ValueError, match="changed while reading"):
+            validate(SimpleNamespace(**film))
+        (tmp_path / "child.nwgraph").write_bytes(data["child.nwgraph"])
+    for changes in (dict(width=1280), dict(height=720), dict(rate=44100), dict(score=b"foreign score"),
+                    dict(score_end=11999), dict(end=12001)):
+        with pytest.raises(ValueError, match="raster, soundtrack or endpoint"):
+            receiver()[1](SimpleNamespace(**dict(film, **changes)))
+    for changes in (dict(end=12001), dict(score_sha256="0" * 64)):
+        with pytest.raises(ValueError, match="raster, soundtrack or endpoint"):
+            receiver(dict(target, **changes))[1](SimpleNamespace(**film))
+
+
+def test_whole_film_validation_hook_uses_one_actual_read_before_expensive_work(tmp_path, monkeypatch):
+    import nw03_compiler as compiler
+    import nw05_export as export
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+    import release_sample_delivery as samples
+
+    fixture = ROOT / "fixtures/release-samples/chromatic-transit"
+    for name in ("chromatic-transit.nwgraph", "orb.nwgraph", "step.song.json"):
+        delivery.shutil.copyfile(fixture / name, tmp_path / name)
+    target = {"inputs": {name: {"name": name, "role": role} for name, role in
+                         (("orb.nwgraph", "children"), ("step.song.json", "score"))},
+              "end": 12000, "score_sha256": "bf44bd3a2c13f93e7068c71c48b1ac47c88cd4cc27169f689421a7c12b834c9e"}
+    # This control owns read/validation ordering, not native semantic hashing.
+    monkeypatch.setattr(compiler.GraphDocument, "semantic_digest", lambda _: "sha256:v1:" + "1" * 64)
+    def forbidden(*args, **kwargs):
+        raise AssertionError("compiler, native helper or lowering reached before validation")
+    monkeypatch.setattr(compiler, "_native_nw02_digest", forbidden)
+    monkeypatch.setattr(whole, "compile_whole", forbidden)
+    monkeypatch.setattr(whole, "lower_program", forbidden)
+    original = composition.read
+    admitted, order = [], []
+    def actual_read(document, **kwargs):
+        order.append("read")
+        film = original(document, **kwargs)
+        admitted.append(film)
+        return film
+    monkeypatch.setattr(composition, "read", actual_read)
+    document = compiler.load_graph(tmp_path / "chromatic-transit.nwgraph")
+    observe, validate = samples.composition_source_contract(tmp_path, target)
+    def receive(film):
+        order.append("validate")
+        validate(film)
+        return object()  # A validator's result must never replace the actual Film.
+    class AtlasReached(RuntimeError):
+        pass
+    def atlas(film, extent):
+        assert film is admitted[0] and extent == (1920, 1080)
+        order.append("atlas")
+        raise AtlasReached("after one validated ordinary read")
+    monkeypatch.setattr(whole, "overlay_atlas", atlas)
+    with pytest.raises(AtlasReached):
+        export.export_film_composition(document, tmp_path / "not-exported", settings=export.ExportSettings(),
+            generic_assets=True, observe_source=observe, validate_read=receive)
+    assert order == ["read", "validate", "atlas"] and len(admitted) == 1
+    assert not (tmp_path / "not-exported").exists()
+
+    order.clear(); admitted.clear()
+    observe, validate = samples.composition_source_contract(tmp_path, dict(target, score_sha256="0" * 64))
+    with pytest.raises(export.ExportError, match="raster, soundtrack or endpoint"):
+        export.export_film_composition(document, tmp_path / "rejected", settings=export.ExportSettings(),
+            generic_assets=True, observe_source=observe, validate_read=validate)
+    assert order == ["read"] and len(admitted) == 1 and not (tmp_path / "rejected").exists()
+
+    # Normal composition admission still runs before the validation-only hook.
+    document.nodes["shot"].params["duration"] = ["2000000000"]
+    with pytest.raises(export.ExportError, match="clip window"):
+        export.export_film_composition(document, tmp_path / "invalid", settings=export.ExportSettings(),
+            generic_assets=True, observe_source=observe, validate_read=forbidden)
+    assert len(admitted) == 1 and not (tmp_path / "invalid").exists()
+
+
+def test_legacy_sample_composition_uses_the_same_validation_receiver(tmp_path, monkeypatch):
+    import release_sample_delivery as samples
+
+    calls = []
+    film = object()
+    document = object()
+    def contract(folder, target):
+        assert folder == tmp_path and target == {"registered": True}
+        def observe(dep): calls.append(("observe", dep))
+        def validate(value):
+            assert value is film
+            calls.append(("validate", value))
+        return observe, validate
+    def read(value, *, observe_source):
+        assert value is document
+        calls.append(("read", value)); observe_source("neutral")
+        return film
+    monkeypatch.setattr(samples, "composition_source_contract", contract)
+    monkeypatch.setattr(samples.nw03_compiler, "load_graph", lambda _: document)
+    monkeypatch.setattr(samples.nw20_composition, "read", read)
+    assert samples.composition(tmp_path, "neutral", {"registered": True}) is film
+    assert [row[0] for row in calls] == ["read", "observe", "validate"]
+
+
 def service_shape():
     def run(run_id,attempt,event,path):
         return dict(id=int(run_id),run_attempt=int(attempt),event=event,path=path,

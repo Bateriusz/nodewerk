@@ -3683,7 +3683,7 @@ def export_film_composition(
     output_directory: str | os.PathLike[str],
     *, settings: ExportSettings, report_path=None, dxc_executable=None, optimization="O2",
     cache_dir=None, allow_unpinned_dxc=False, allow_test_payloads=False, observe_source=None,
-    render_profile=None, generic_assets=False,
+    render_profile=None, generic_assets=False, validate_read=None,
 ) -> ExportResult:
     """Export a complete editable film to its single native package."""
     from nw20_whole_film import export as export_whole_film
@@ -3697,7 +3697,7 @@ def export_film_composition(
                      optimization=optimization, cache_dir=cache_dir, allow_unpinned_dxc=allow_unpinned_dxc,
                      byte_ceiling=settings.byte_ceiling, observe_source=observe_source,
                      render_profile="1080p" if render_profile is None else render_profile,
-                     generic_assets=generic_assets)
+                     generic_assets=generic_assets, validate_read=validate_read)
     except (KeyError, ValueError, TypeError, OSError, nw03.CompilerError) as exc:
         raise ExportError(str(exc), getattr(exc, "diagnostics", ()), dependency_path=["composition"]) from exc
     if report_path is not None:
