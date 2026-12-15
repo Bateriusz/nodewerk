@@ -2341,7 +2341,8 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                     (package::IsRetainedGeometryRecipeType(parameter.type) ||
                      parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
-                if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
+                if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1" ||
+                    parameter.type == "film_glare_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
                     parameter.name.rfind(parameter_prefix, 0u) != 0u) {
@@ -5075,7 +5076,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                      parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-                if (parameter.type == "film_overlay_v1") continue;
+                if (parameter.type == "film_overlay_v1" || parameter.type == "film_glare_v1") continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -5503,7 +5504,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
                             ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2
                             ? package::kRetainedDrawsTypeV2 : package::kRetainedDrawsType);
-                        return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
+                        return p.type == "film_scene_v1" || p.type == "film_overlay_v1" || p.type == "film_glare_v1";
                     });
                 if (found == package_.parameters.end() || found->value.size() != upload_bytes)
                     return Fail(ExitCode::PackageValidationFailed, "package_validation",
@@ -5659,7 +5660,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                      parameter.type == package::kRetainedPrototypeRecipeType)) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-                        if (parameter.type == "film_overlay_v1") continue;
+                        if (parameter.type == "film_overlay_v1" || parameter.type == "film_glare_v1") continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
                         if (parameter.type == "film_scene_v1") continue;

@@ -57,6 +57,7 @@ TOOL_FILES = (
     "nwp_package.py",
     "audio_song.py",
     "film_scene_table.py", "film_quad_wire.py", "film_ribbon_wire.py", "film_wire_numeric.py", "film_affine_wire.py", "film_media_wire.py",
+    "film_glare_wire.py",
     "film_surface_screen.py",
     "nwp_raster.py",
     "nw06_raster_spatial.py",

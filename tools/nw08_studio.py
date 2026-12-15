@@ -212,6 +212,20 @@ class StudioApplication:
     # -- editing ----------------------------------------------------------
     def set_parameter(self, node_id: str, name: str, value: Any) -> EditResult:
         node = self.session.node(node_id)
+        if node.operator_id == "nw.film.compose" and name == "glare":
+            from film_glare_wire import parse
+            from nw20_composition import authored_duration
+
+            tokens=[value] if isinstance(value,str) else value
+            try:
+                if not isinstance(tokens,(tuple,list)) or len(tokens)!=1 or not isinstance(tokens[0],str):
+                    raise ValueError("glare requires one JSON token")
+                glare=parse(tokens[0])
+                end=authored_duration(self.session.document,primary=True)
+                if end is None or not glare.active_in(0,end):
+                    raise ValueError("glare must intersect the primary linked film")
+            except (KeyError,TypeError,ValueError,ArithmeticError) as exc:
+                raise EditorError(str(exc)) from exc
         if node.operator_id == "nw.shader.film" and name in ("scene","production"):
             from nw13_film import (admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters,
                                    film_ordered_ribbons, film_quad_fracture, film_source_point_lights)

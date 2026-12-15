@@ -288,6 +288,8 @@ def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path,
                                        lambda b: _set_u32(b, 0, 12345)), category),
     ]
     cases.extend(_fracture_wire_cases(tmp_path))
+    from test_nw20_film_glare import wire_cases
+    cases.extend(wire_cases(tmp_path/"glare"))
     _exercise_readers(tmp_path, cases)
 
 

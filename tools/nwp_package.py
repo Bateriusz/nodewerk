@@ -182,7 +182,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -3235,6 +3235,12 @@ def _validate_parameters(
             if (not cue_film or parameter.name != "nw.buffer.init.8" or parameter.phase != "initialization"
                     or _film_overlay_clock(parameter.value) is None):
                 error("package_film_overlay", "invalid initialization overlay atlas")
+        if parameter.type == "film_glare_v1":
+            import film_glare_wire as glare_wire
+            expected_components=len(parameter.value)//4
+            if (not cue_film or parameter.parameter_id!=glare_wire.RESOURCE or parameter.name!=glare_wire.PARAMETER
+                    or parameter.phase!="initialization" or glare_wire.read(parameter.value) is None):
+                error("package_film_glare","invalid initialization Glare controls")
         if parameter.component_count != expected_components:
             error(
                 "package_parameter_dimensions",
@@ -3996,6 +4002,7 @@ def _film_overlay_clock(blob):
 
 
 def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=None):
+    import film_glare_wire as glare_wire
     from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
     from film_ribbon_wire import SCENE_VERSION as RIBBON_VERSION
     from film_scene_table import SHOT, prepared_layout_from_blob, refit_groups_from_blob, particle_groups_from_blob
@@ -4053,6 +4060,24 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     width, height = clock[2:]
     observer = (width, height) == _CUE_OBSERVER_EXTENT
     extended = width > 1920
+    glare_param=params.get(glare_wire.PARAMETER)
+    glare=None
+    glare_roles={}
+    for shader in shaders.values():
+        if shader.entry_point.startswith("FilmGlare"):
+            if shader.entry_point in glare_roles:
+                fail(); return
+            glare_roles[shader.entry_point]=shader.shader_id
+    if glare_param is not None:
+        glare=glare_wire.read(glare_param.value)
+        if (glare is None or observer or raster_ownership is not None or not glare.active_in(0,clock[0])
+                or (glare_param.parameter_id,glare_param.type,glare_param.phase,glare_param.component_count)
+                != (glare_wire.RESOURCE,glare_wire.TYPE,"initialization",glare_wire.HEADER.size//4)
+                or not resource(glare_wire.RESOURCE,"input","srv",0,"DXGI_FORMAT_R32_UINT",glare_wire.HEADER.size)
+                or set(glare_roles)!=set(glare_wire.STAGES)):
+            fail(); return
+    elif glare_roles:
+        fail(); return
     if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or len(starts) < 1 + (clock[1] > clock[0])
             or (observer and len(starts) != 1)
             or starts[0] != 0 or (not scene_tables and raster_ownership is None) or package.history or package.release_checkpoints
@@ -4060,7 +4085,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
                 or any((bank.width, bank.height) != (width, height) for bank in raster_ownership.banks)))
             or package.capability.profile_id != COMMON_PROFILE_ID
             or len(cue_roots) != 1 or cue_roots[0].root_signature_id != 1
-            or len(params) != 5 + len(scene_tables)
+            or len(params) != 5 + len(scene_tables) + int(glare is not None)
             or time is None or (time.parameter_id,time.type,time.phase,time.component_count,time.value) != (1,"uint","frame",1,bytes(4))
             or not dimension("nw05.present.width",width) or not dimension("nw05.present.height",height)
             or not dimension("nw13.film.duration_ticks",clock[1])
@@ -4081,16 +4106,18 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
                 or rid in scene_by_resource or not resource(rid,"input","srv",0,"DXGI_FORMAT_R32_UINT",len(p.value))):
             fail(); return
         scene_by_resource[rid] = p.value
-    if set(resources) != {1,2,8,*scene_by_resource,*((7,) if scene_tables else ())}:
+    glare_ids={glare_wire.RESOURCE} if glare is not None else set()
+    if set(resources) != {1,2,8,*scene_by_resource,*((7,) if scene_tables else ()),*glare_ids}:
         fail(); return
 
     # All other GPU resources are one 64-byte CB plus distinct immutable
     # subspans of the bounded PARM section (one upload per resource).
-    if extended and len(atlas.value) + sum(map(len, scene_by_resource.values())) > MAX_SECTION_BYTES:
+    glare_bytes=glare_wire.HEADER.size if glare else 0
+    if extended and len(atlas.value) + glare_bytes + sum(map(len, scene_by_resource.values())) > MAX_SECTION_BYTES:
         fail(); return
 
     created, uploaded, pipelines = set(), set(), set()
-    upload_ids = {1,8,*scene_by_resource}
+    upload_ids = {1,8,*scene_by_resource,*glare_ids}
     root = ref("frame.set_root_signature", "root_signature_ref", 1)
     end_op = ref("frame.present", "resource_ref", 2)
     root_ready = False
@@ -4133,7 +4160,10 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
 
     full = ((width+7)//8,(height+7)//8,1)
     has_coda = clock[1] > clock[0]
-    cursor = scratch = 0
+    cursor = 0
+    scratch = glare_wire.scratch_bytes(width,height) if glare is not None else 0
+    if scratch>MAX_BUFFER_BYTES:
+        fail(); return
     used_scenes = set()
     overlay_shader = None
     for i, (start, stop) in enumerate(zip(starts,(*starts[1:],len(seq)),strict=True)):
@@ -4147,18 +4177,35 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
                 or not 0 <= local <= _MAX_FILM_TICK - (end-begin)):
             fail(); return
         cursor = end
-        overlay = block[-8:]
+        glare_active=glare is not None and begin<clock[0] and glare.active_in(begin,end)
+        title_count=4 if glare_active else 8
+        overlay = block[-title_count:]
         shader = shader_at(overlay[-2], full)
-        if (overlay[:6] != (instruction(_FILM_GLOBAL_CLOCK),root,constants(4),table(1,2),table(2,8),barrier(2))
+        title_start=(table(2,8),barrier(2))
+        if not glare_active:
+            title_start=(instruction(_FILM_GLOBAL_CLOCK),root,constants(4),table(1,2),*title_start)
+        if (overlay[:-2] != title_start
                 or overlay[-1] != end_op or shader is None or shader.entry_point != "FilmCompose"
                 or (overlay_shader is not None and overlay_shader != shader.shader_id)):
             fail(); return
         overlay_shader = shader.shader_id
-        body = block[:-8]
+        body = block[:-title_count]
         if last and has_coda:
             if body != (timeline,) or (begin,end,local) != (*clock[:2],0):
                 fail(); return
             continue
+        if glare_active:
+            count=glare_wire.FRAME_COMMANDS
+            if len(body)<count or body[-count:-count+glare_wire.PREFIX_COMMANDS]!=(instruction(_FILM_GLOBAL_CLOCK),root,constants(4),
+                    table(1,2),table(2,glare_wire.RESOURCE),table(3,7),barrier(2),barrier(7)):
+                fail(); return
+            stages=body[-count+glare_wire.PREFIX_COMMANDS:]
+            for index,name in enumerate(glare_wire.STAGES):
+                selected=shader_at(stages[2*index],glare_wire.groups(index,width,height))
+                if (selected is None or selected.shader_id!=glare_roles[name]
+                        or (index and stages[2*index-1]!=barrier(7))):
+                    fail(); return
+            body=body[:-count]
         if end > clock[0] or len(body) < 12:
             fail(); return
         if start + 1 in raster_spans:

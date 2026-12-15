@@ -6,6 +6,7 @@
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "film_scene_wire.h"
+#include "film_glare_wire.h"
 #endif
 
 #include <algorithm>
@@ -2588,6 +2589,11 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
             expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
             if(!cue_film || parameter.name!="nw.buffer.init.8" || parameter.phase!="initialization" ||
                !FilmOverlayClock(parameter.value)) error("package_film_overlay","invalid initialization overlay atlas");
+        } else if (parameter.type == glarewire::kType) {
+            expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
+            if(!cue_film || parameter.parameter_id!=glarewire::kResource || parameter.name!=glarewire::kParameter ||
+               parameter.phase!="initialization" || !glarewire::Read(parameter.value))
+                error("package_film_glare","invalid initialization Glare controls");
 #endif
         } else {
             error("package_parameter_type",
@@ -4580,6 +4586,20 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     const auto clock = atlas && atlas->type == "film_overlay_v1" ? FilmOverlayClock(atlas->value) : std::nullopt;
     if (!clock) return false;
     const auto width = clock->width, height = clock->height;
+    const auto glare_data=param(glarewire::kParameter);
+    const auto glare=glare_data?glarewire::Read(glare_data->value):std::nullopt;
+    std::map<std::string_view,std::uint32_t> glare_roles;
+    for (const auto& [id,record] : shaders) if (record->entry_point.starts_with("FilmGlare")) {
+        if (!glare_roles.try_emplace(record->entry_point,id).second) return false;
+    }
+    if (glare_data) {
+        if (!glare || raster || clock->IsObserver() || !glare->Intersects(0u,clock->score_end) ||
+            glare_data->parameter_id!=glarewire::kResource || glare_data->type!=glarewire::kType ||
+            glare_data->phase!="initialization" || glare_data->component_count!=15u ||
+            !resource(glarewire::kResource,"input","srv",0u,"DXGI_FORMAT_R32_UINT",60u) ||
+            glare_roles.size()!=glarewire::kStages.size()) return false;
+        for (const auto name : glarewire::kStages) if (!glare_roles.count(name)) return false;
+    } else if (!glare_roles.empty()) return false;
     const bool has_scenes = std::any_of(package.parameters.begin(), package.parameters.end(),
         [](const auto& p) { return p.type == "film_scene_v1"; });
     // RDL9 binds its source attachments and the common present dimensions in
@@ -4606,6 +4626,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     constexpr std::string_view prefix = "nw.buffer.init.";
     std::map<std::uint32_t,const std::vector<std::uint8_t>*> scene;
     std::set<std::uint32_t> upload_ids{1u, 8u};
+    if (glare) upload_ids.insert(glarewire::kResource);
     for (const auto& p : package.parameters) if (p.type == "film_scene_v1") {
         const std::string_view name = p.name;
         if (!name.starts_with(prefix)) return false;
@@ -4622,13 +4643,15 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
             !scene.try_emplace(id, &p.value).second) return false;
         upload_ids.insert(id);
     }
-    if ((!raster && scene.empty()) || params.size() != 5u + scene.size() || resources.size() != (has_scenes ? 4u : 3u) + scene.size()) return false;
+    const auto glare_count=glare?1u:0u;
+    if ((!raster && scene.empty()) || params.size() != 5u + scene.size() + glare_count ||
+        resources.size() != (has_scenes ? 4u : 3u) + scene.size() + glare_count) return false;
 
     // All immutable GPU inputs come from distinct subspans of one bounded
     // PARM section. Apart from them there is one 64-byte CB, one full output,
     // and one shared maximum workspace (never one allocation per cue).
     if (width > 1920u) {
-        std::size_t remaining = kMaxSectionBytes - atlas->value.size(); // atlas <= kMaxBlobBytes
+        std::size_t remaining = kMaxSectionBytes - atlas->value.size() - 60u*glare_count; // atlas <= kMaxBlobBytes
         for (const auto& [id, data] : scene) {
             (void)id;
             if (data->size() > remaining) return false;
@@ -4687,7 +4710,8 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
         "FilmSurfaceDofQuarter","FilmSurfaceDofBlur","FilmSurfaceDofComposite"};
 
     std::uint32_t cursor = 0u, compose_id = 0u;
-    std::uint64_t scratch = 0u;
+    std::uint64_t scratch = glare?glarewire::ScratchBytes(width,height):0u;
+    if (scratch>kMaxBufferBytes) return false;
     std::set<std::uint32_t> used_scenes;
     for (std::size_t j = 0; j < starts.size(); ++j) {
         const bool last = j + 1 == starts.size();
@@ -4699,17 +4723,32 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
         if (begin != cursor || (clock->IsObserver() && local != 0u) ||
             end <= begin || end > max_tick || local > max_tick - (end - begin)) return false;
         cursor = end;
-        const auto o = stop_op - 8u;
-        const auto compose = shader(o+6, (width+7)/8, (height+7)/8, 1u);
-        if (!at(o, "frame.global_clock", {}) || !root(o+1) || !constants(o+2) || !table(o+3,1u,2u) ||
-            !table(o+4,2u,8u) || !barrier(o+5,2u) || !entry_is(compose, "FilmCompose") ||
+        const bool glare_active=glare && begin<clock->score_end && glare->Intersects(begin,end);
+        auto o = stop_op - (glare_active?4u:8u);
+        const auto compose = shader(stop_op-2u, (width+7)/8, (height+7)/8, 1u);
+        if ((!glare_active && (!at(o,"frame.global_clock",{}) || !root(o+1u) || !constants(o+2u) || !table(o+3u,1u,2u))) ||
+            !table(stop_op-4u,2u,8u) || !barrier(stop_op-3u,2u) || !entry_is(compose, "FilmCompose") ||
             (compose_id && compose_id != compose->shader_id) ||
-            !at(o+7, "frame.present", {{Type::ResourceRef, 2u}})) return false;
+            !at(stop_op-1u, "frame.present", {{Type::ResourceRef, 2u}})) return false;
         compose_id = compose->shader_id;
         const auto b = begin_op + 1u;
         if (last && clock->HasCoda()) {
             if (o != b + 1 || !timeline(b) || begin != clock->score_end || end != clock->end || local) return false;
             continue;
+        }
+        if (glare_active) {
+            if (o-b<glarewire::kFrameCommands) return false;
+            o-=glarewire::kFrameCommands;
+            if (!at(o,"frame.global_clock",{}) || !root(o+1) || !constants(o+2) ||
+                !table(o+3,1u,2u) || !table(o+4,2u,glarewire::kResource) || !table(o+5,3u,7u) ||
+                !barrier(o+6,2u) || !barrier(o+7,7u)) return false;
+            for (std::size_t index=0u;index<glarewire::kStages.size();++index) {
+                const auto op=o+glarewire::kPrefixCommands+2u*index;
+                const bool full=index==0u || index+1u==glarewire::kStages.size();
+                const auto s=shader(op,full?(width+7u)/8u:glarewire::kWide/8u,
+                                       full?(height+7u)/8u:glarewire::kHigh/8u,1u);
+                if (!s || s->shader_id!=glare_roles.at(glarewire::kStages[index]) || (index && !barrier(op-1u,7u))) return false;
+            }
         }
         if (raster && raster->bodies.count(b)) {
             if (end > clock->score_end || raster->bodies.at(b) != o) return false;

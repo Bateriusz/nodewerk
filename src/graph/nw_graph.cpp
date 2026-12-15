@@ -1396,7 +1396,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         add("nw.film.compose", "Single editable film composition", LogicalType::FilmComposition,
             {logical("clock", LogicalType::FilmClock), logical("clips", LogicalType::FilmClips),
              logical("titles", LogicalType::FilmTitles), logical("score", LogicalType::FilmScore),
-             logical("coda", LogicalType::FilmCoda)}, {});
+             logical("coda", LogicalType::FilmCoda)}, {OptionalAuthoredParam(StringParam("glare", ""))});
     }
 
     // ---- CPU control / math ------------------------------------------------

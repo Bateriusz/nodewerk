@@ -720,6 +720,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
         "fade_out": {"kind": "float", "min": 0, "max": 1, "optional": True},
     },
     "nw.film.title_mirror": {"source": {"kind": "string"}, "text": {"kind": "string"}},
+    FILM_COMPOSITION_ROOT: {"glare": {"kind": "string", "optional": True}},
     "nw.film.score": {"source": {"kind": "string"}, "sha256": {"kind": "string"}},
     "nw.film.coda": {
         "duration": {"kind": "int", "min": 1, "max": _MAX_FILM_ENDPOINT, "optional": True},
@@ -2051,6 +2052,13 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
             if name == "sha256" and not re.fullmatch(r"[0-9a-f]{64}", value):
                 error("invalid_parameter_value", name, "film score SHA-256 must be 64 lowercase hexadecimal digits")
                 continue
+            if name == "glare":
+                from film_glare_wire import parse
+                try:
+                    parse(value)
+                except (TypeError, ValueError, ArithmeticError) as exc:
+                    error("invalid_parameter_value",name,str(exc))
+                    continue
         else:
             try:
                 if len(tokens) != 1:

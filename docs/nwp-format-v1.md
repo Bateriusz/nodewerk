@@ -949,3 +949,38 @@ rebuilds retain their original encoder and reader.
 The private 160×90 observer retains its exact empty 28-byte CFA1 header,
 single untitled SDF cue, zero local start and no coda. It cannot contain mask
 aliases or owned retained/raster banks and is not a shipping render profile.
+
+## Whole-film GLA1 global display post
+
+The optional `film_glare_v1` initialization parameter is exactly resource/ID 9,
+named `nw.buffer.init.9`, with 15 components and 60 bytes. The immutable input
+is a `DXGI_FORMAT_R32_UINT` SRV at slot 0. Its first ten little-endian uint32
+words are magic `GLA1`, version 1, nonzero source owner, pass 31, flags 0,
+global begin/end ticks, gray threshold byte (0..254), packed RGB tint with a
+zero high byte, and reserved zero. Five binary32 words follow: two positive
+normalized radii in 2^-16..0.125, two gains in 0..4 and smoothness in 0..1.
+The half-open interval is nonempty, ends no later than `0xfffffffe` and
+intersects the primary score. Nonfinite/subnormal controls and surplus bytes
+are invalid. This closed variant belongs to ordinary all-SDF cue films, not
+retained/raster banks, historical reference kernels or private observers.
+
+INIT creates/uploads this one immutable input once. All intersecting primary
+cue blocks reuse eight distinct shader records named `FilmGlareGrab`,
+`FilmGlareDownsample`, `FilmGlareThreshold`, `FilmGlareX0`, `FilmGlareY0`,
+`FilmGlareX1`, `FilmGlareY1`, `FilmGlareComposite` in that order. The same normal
+Common root binds global time, output u0, recipe t0 and prepared workspace u1.
+The suffix orders both output and prepared UAVs before the grab and the
+prepared UAV between each dependent dispatch. The first/last stage uses the
+full 8×8 output grid; all other stages use 64×32 groups. The existing title
+atlas binding, output barrier, compositor and Present follow immediately.
+Nonintersecting cues and coda keep their original eight-command title suffix.
+
+Prepared storage is the exact maximum of the existing child requirement and
+`4*width*height+1,048,576`: packed display bytes followed by two disjoint
+512×256 RGBA8 ranges. Both readers derive this allocation, require the closed
+root/resource/parameter/shader/upload union and validate every barrier,
+binding, stage, extent and global-clock transition. Missing/extra roles,
+aliased stages, a one-byte-short workspace or a changed timing block are
+invalid even when the file checksum is valid. The ordinary source verifier
+separately compares authored controls and each actual shader to independent
+lowering; structural admission alone does not establish a rendered image.

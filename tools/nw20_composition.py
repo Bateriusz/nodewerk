@@ -13,6 +13,7 @@ from hashlib import sha256
 import math
 from pathlib import Path
 import re
+from film_glare_wire import Glare, parse as parse_glare
 import zlib
 
 import audio_song
@@ -41,7 +42,7 @@ def is_composition(document):
     return any(node.operator_id.startswith(PREFIX) for node in document.nodes.values())
 
 
-def authored_duration(document):
+def authored_duration(document, *, primary=False):
     """Read the UI timeline extent without opening referenced assets."""
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     if len(roots) != 1:
@@ -50,7 +51,7 @@ def authored_duration(document):
     try:
         node = document.nodes[root.inputs["clips"][0]]
         coda = document.nodes[root.inputs["coda"][0]] if "coda" in root.inputs else None
-        end = int(_param(coda, "duration", 2*RATE)) if coda else 0
+        end = int(_param(coda, "duration", 2*RATE)) if coda and not primary else 0
         seen = set()
         while node.node_id not in seen:
             seen.add(node.node_id)
@@ -276,6 +277,7 @@ class Composition:
     score_end: int
     end: int
     credit: str | None
+    glare: Glare | None = None
 
 
 def read(document, *, observe_source=None):
@@ -384,8 +386,11 @@ def read(document, *, observe_source=None):
         credit = _param(coda, "text")
         require(cursor < end <= END_MAX and 1 <= len(credit) <= 160 and credit.isprintable(),
                 "invalid silent coda duration or text")
+    glare = parse_glare(_param(root,"glare")) if "glare" in root.params else None
+    if glare is not None:
+        require(glare.active_in(0,cursor),"glare must intersect the primary linked film")
     require(len(used) == len(document.nodes), "composition contains disconnected nodes")
-    return Composition(document.semantic_digest(),rate,width,height,tuple(clips),tuple(titles),score,cursor,end,credit)
+    return Composition(document.semantic_digest(),rate,width,height,tuple(clips),tuple(titles),score,cursor,end,credit,glare)
 
 
 def _decode_mask(layer, *, max_width=2048, max_height=1024):

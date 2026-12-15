@@ -1,0 +1,220 @@
+"""Neutral authored post ownership; synthetic containers do not claim GPU output."""
+from dataclasses import replace
+from hashlib import sha256
+import json
+from pathlib import Path
+import struct
+import sys
+
+import pytest
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/"tools"),str(ROOT/"tools/ci")]
+import film_glare_wire as glare
+import nw03_compiler as compiler
+import nw08_editor as editor
+import nw20_composition as composition
+import nw20_whole_film as whole
+import nwp_package as nwp
+from ci.film_role_demand import authored_cues, known_material_markers, resolve
+from test_ci_point_shadow_programs import film_control
+from test_nw03_package_contract import make_dxil_container
+
+
+def recipe(**changes):
+    return dict(version=1,owner=101,**{"pass":31},flags=0,interval=[3000,9000],
+                threshold=96,tint=[160,224,255],radii=[.01,.005],gains=[1.375,1.375],smooth=.75)|changes
+
+
+def document(folder, *, selected=True, fracture=False):
+    doc,_=film_control(folder,selected=selected)
+    if fracture:
+        from test_nw13_film_quad_fracture import FIXTURE,edit
+        child=compiler.load_graph(FIXTURE)
+        edit(child,lambda p:p["rendering"].update(width=1920,height=1080))
+        child.settings.update(nw05_output_width="1920",nw05_output_height="1080")
+        (folder/"selected.nwgraph").write_text(editor.emit_graph_text(child),encoding="utf-8")
+    doc.nodes["sequence"].params["glare"]=[json.dumps(recipe())]
+    path=folder/"neutral-film.nwgraph"
+    path.write_text(editor.emit_graph_text(doc),encoding="utf-8")
+    doc=compiler.load_graph(path)
+    return doc,composition.read(doc)
+
+
+def program(doc,film,extent=(1920,1080)):
+    return whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
+
+
+def structural_package(doc,film,extent=(1920,1080)):
+    resources,params,init,frame,selected,generated,maximum=program(doc,film,extent)
+    roots=whole.program_roots(selected)
+    root_ids=whole.shader_root_ids(init)
+    shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,make_dxil_container(),root_ids[i],s.family,*s.thread_group)
+             for i,s in enumerate(generated,1)]
+    capability=nwp.CapabilityRecord(**nwp.derive_capability_requirements(resources,init,frame,shaders,roots),
+        compiler_fingerprint="sha256:v1:"+sha256(b"neutral glare wire fixture").hexdigest(),
+        emitted_shader_targets=("cs_6_0",),
+        required_init_instructions=tuple(sorted({op.opcode for op in init})),
+        required_frame_instructions=tuple(sorted({op.opcode for op in frame})))
+    capability=replace(capability,profile_fingerprint=capability.computed_profile_fingerprint())
+    return nwp.NwpPackage(capability=capability,resources=resources,parameters=params,
+        initialization=init,frame=frame,shaders=shaders,root_signatures=roots,
+        audio_song=film.score,flags=nwp.AUDIO_EXTENSION_FLAG)
+
+
+def wire_cases(folder):
+    """Share the existing cue test's single fresh public C++ reader build."""
+    from test_nw20_cue_package_wire import (_change_section,_frame_change,_set_u32,
+                                           _swapped_frame,_with_param,_with_value)
+    doc,film=document(folder)
+    for label,extent in whole.RENDER_PROFILES.items():
+        candidate=replace(film,end=film.score_end+100,credit="Neutral coda") if label=="1080p" else film
+        model=structural_package(doc,candidate,extent)
+        data=nwp.encode_package(model)
+        yield "glare-"+label,data,None
+        wrong_resources=[replace(r,size_bytes=r.size_bytes-4) if r.resource_id==7 else r for r in model.resources]
+        yield "glare-short-"+label,_change_section(data,nwp.SECTION_RESOURCES,nwp._encode_resources(wrong_resources)),"package_film_cue_schedule"
+        if label!="1080p":
+            continue
+        entries={s.shader_id:s.entry_point for s in model.shaders}
+        first=next(i for i,op in enumerate(model.frame) if op.opcode=="frame.dispatch"
+                   and entries[op.operands[-1].value]=="FilmGlareGrab")
+        prefix=first-glare.PREFIX_COMMANDS
+        category="package_film_cue_schedule"
+        yield "glare-clock",_swapped_frame(data,model,prefix,first+2*len(glare.STAGES)+2),category
+        yield "glare-reuse-order",_frame_change(data,model,first-1,lambda op:_with_value(op,1,2)),category
+        yield "glare-stage-order",_frame_change(data,model,first+1,lambda op:_with_value(op,1,2)),category
+        yield "glare-foreign-input",_frame_change(data,model,prefix+4,lambda op:_with_value(op,2,16)),category
+        yield "glare-aliased-stage",_swapped_frame(data,model,first+6,first+8),category
+        yield "glare-work-extent",_frame_change(data,model,first+2,lambda op:_with_value(op,0,65)),category
+        yield "glare-inactive-schedule",_with_param(data,model,glare.PARAMETER,lambda value:_set_u32(value,20,8999)),category
+        for offset,word in ((0,0),(4,2),(8,0),(12,16),(16,1),(24,0xffffffff),(28,255),
+                            (32,0xffffffff),(36,1),(40,0),(44,0x7f800000),(48,1),(56,0x3f800001)):
+            yield (f"glare-wire-{offset}",_with_param(data,model,glare.PARAMETER,
+                   lambda value,offset=offset,word=word:_set_u32(value,offset,word)),"package_film_glare")
+
+
+def test_glare_recipe_has_closed_finite_authored_and_wire_domains():
+    from film_shader_roles import validate_entry
+    from test_ci_film_shader_roles import dump
+
+    source=recipe()
+    value=glare.parse(json.dumps(source))
+    assert glare.read(value.wire())==value and len(value.wire())==60
+    assert value.active_in(2999,3001) and not value.active_in(0,3000)
+    assert value.active_in(8999,9000) and not value.active_in(9000,9001)
+    assert value.radii==tuple(struct.unpack("<f",struct.pack("<f",x))[0] for x in source["radii"])
+    for changed in (dict(version=True),dict(owner=0),dict(flags=1),{"pass":16},dict(extra=0),
+                    dict(interval=[9000,3000]),dict(interval=[1,0xffffffff]),dict(threshold=255),
+                    dict(tint=[256,0,0]),dict(radii=[0,.01]),dict(radii=[.01]),
+                    dict(gains=[1e-100,1]),dict(smooth=float("nan"))):
+        with pytest.raises((ValueError,ArithmeticError)):
+            glare.parse(json.dumps(source|changed))
+    duplicate=json.dumps(source).replace('"version": 1','"version": 1, "version": 1')
+    with pytest.raises(ValueError,match="duplicate"):
+        glare.parse(duplicate)
+    valid=value.wire()
+    for offset,word in ((0,0),(4,2),(8,0),(12,16),(16,1),(24,0xffffffff),(28,255),
+                        (32,0xffffffff),(36,1),(40,0),(44,0x7f800000),(48,1),(56,0x3f800001)):
+        changed=bytearray(valid);struct.pack_into("<I",changed,offset,word)
+        assert glare.read(changed) is None,(offset,word)
+    assert glare.read(valid[:-4]) is None and glare.read(valid+bytes(4)) is None
+    for entry in glare.STAGES:
+        validate_entry(dump(entry),entry)
+        with pytest.raises(ValueError,match="scheduled Common"):
+            validate_entry(dump("CSMain"),entry)
+
+
+def test_glare_reuses_one_bounded_workspace_and_global_stage_bank(tmp_path):
+    doc,film=document(tmp_path)
+    for extent in whole.RENDER_PROFILES.values():
+        resources,params,init,frame,_,shaders,maximum=program(doc,film,extent)
+        value=next(p for p in params if p.type==glare.TYPE)
+        assert value.parameter_id==9 and value.value==film.glare.wire()
+        assert maximum==glare.scratch_bytes(*extent) and maximum<=nwp.MAX_BUFFER_BYTES
+        assert [(r.resource_id,r.size_bytes) for r in resources if r.resource_id in (7,9)]==[(7,maximum),(9,60)]
+        assert sum(op.opcode=="init.upload_resource" and op.operands[0].value==9 for op in init)==1
+        starts=[i for i,op in enumerate(frame) if op.opcode=="frame.select_cue"]
+        for i,(begin,end) in enumerate(zip(starts,(*starts[1:],len(frame)),strict=True)):
+            entries=[shaders[op.operands[-1].value-1].entry_point for op in frame[begin:end] if op.opcode=="frame.dispatch"]
+            selected=[name for name in entries if name in glare.STAGES]
+            assert selected==list(glare.STAGES if i in (1,2,3) else ())
+            assert entries[-1]=="FilmCompose"
+            if selected:
+                first=next(j for j in range(begin,end) if frame[j].opcode=="frame.global_clock")
+                assert frame[first+6:first+8]==[whole.barrier(2),whole.barrier(7)]
+        model=structural_package(doc,film,extent)
+        assert nwp.decode_package(nwp.encode_package(model),allow_dev=True)==model
+    # Omission retains the original scene/score/atlas roles and literal program.
+    legacy_doc,_=film_control(tmp_path/"legacy")
+    legacy=composition.read(legacy_doc)
+    old=program(legacy_doc,legacy)
+    removed=replace(film,glare=None)
+    assert program(doc,removed)==old
+
+
+def test_glare_keeps_coda_outside_the_effect_and_rejects_foreign_routes(tmp_path):
+    doc,film=document(tmp_path)
+    coda=replace(film,end=film.score_end+100,credit="Neutral coda")
+    model=structural_package(doc,coda)
+    assert nwp.decode_package(nwp.encode_package(model),allow_dev=True)==model
+    last=max(i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue")
+    assert [op.opcode for op in model.frame[last:]]==["frame.select_cue","frame.set_timeline",
+        "frame.global_clock","frame.set_root_signature","frame.set_root_constants",
+        "frame.set_descriptor_table","frame.set_descriptor_table","frame.barrier","frame.dispatch","frame.present"]
+    with pytest.raises(ValueError,match="primary linked"):
+        doc.nodes["sequence"].params["glare"]=[json.dumps(recipe(interval=[12000,12100]))]
+        composition.read(doc)
+    from test_nw20_whole_film import _bunt_program
+    raster_doc,raster_film,_=_bunt_program(False)
+    with pytest.raises(ValueError,match="all-SDF"):
+        program(raster_doc,replace(raster_film,glare=film.glare))
+
+
+def test_glare_roles_preserve_independent_scene_receiver_ownership(tmp_path):
+    import point_shadow_shader_verify
+    import quad_fracture_shader_verify
+    from ci import release_sample_delivery
+    for fracture in (False,True):
+        doc,film=document(tmp_path/str(fracture),fracture=fracture)
+        *_,frame,_,shaders,_=program(doc,film)
+        cues=tuple(authored_cues(film))
+        selected=resolve(frame,shaders,cues,known_markers=known_material_markers())
+        posts=[row for row in selected if row.entry in glare.STAGES]
+        assert [row.entry for row in posts]==list(glare.STAGES) and {row.cue for row in posts}=={1}
+        for row in posts:
+            source,root,features=release_sample_delivery._pattern_origin(film,row.authored,row.entry)
+            assert (source,root)==(film.digest,"nw.film.compose") and features[0][:2]==["glare",1]
+        if fracture:
+            rows=quad_fracture_shader_verify.source_demands(film,frame,shaders)
+        else:
+            rows,_=point_shadow_shader_verify.source_demands(film,frame,shaders)
+        assert len(rows)==9 and {row.cue for row in rows}=={0,2,4}
+        wrong=list(frame)
+        at=next(i for i,op in enumerate(wrong) if op.opcode=="frame.dispatch"
+                and shaders[op.operands[-1].value-1].entry_point=="FilmGlareX0")
+        peer=next(op for op in wrong if op.opcode=="frame.dispatch"
+                  and shaders[op.operands[-1].value-1].entry_point=="FilmGlareY0")
+        wrong[at]=peer
+        with pytest.raises(ValueError,match="wrong global Glare"):
+            resolve(wrong,shaders,cues,known_markers=known_material_markers())
+
+
+def test_glare_studio_edit_save_reopen_and_invalid_change_rollback(tmp_path):
+    from nw08_studio import StudioApplication
+    from types import SimpleNamespace
+    doc,film=document(tmp_path)
+    app=StudioApplication(editor.GraphEditorSession.open(tmp_path/"neutral-film.nwgraph"),
+                          SimpleNamespace(apply_edit=lambda value:value))
+    before=app.session.source_text
+    assert app.set_parameter("sequence","glare",json.dumps(recipe(threshold=128))).valid
+    path=app.session.save(tmp_path/"edited.nwgraph")
+    updated=composition.read(compiler.load_graph(path))
+    assert updated.glare.threshold==128 and updated.score==film.score and updated.clips==film.clips
+    fixed=app.session.source_text
+    for invalid in (recipe(interval=[12000,12100]),recipe(flags=1),recipe(gains=[0,1e-100])):
+        with pytest.raises(editor.EditorError):
+            app.set_parameter("sequence","glare",json.dumps(invalid))
+        assert app.session.source_text==fixed
+    assert app.session.undo().valid and app.session.source_text==before
+    assert composition.read(app.session.document).glare==film.glare

@@ -19,6 +19,7 @@ import sys
 import tempfile
 import time
 
+import film_glare_wire as glare_wire
 import film_scene_table
 import film_surface_screen
 import nw03_compiler as compiler
@@ -352,11 +353,28 @@ def lower_program(document,film,atlas,render_extent,*,observer=False):
     """Lower an ordinary whole film; preserve the all-SDF program literally."""
     raster = raster_inputs(film)
     if raster:
+        require(film.glare is None,"glare requires the ordinary all-SDF linked scene program")
         require(not observer, "stock observer requires one SDF scene")
         require(render_extent in RENDER_PROFILES.values(),
                 "linked raster films require a supported FHD/QHD/UHD render profile")
         return _lower_raster_program(document,film,atlas,render_extent,raster)
     return _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
+
+
+def _linked_glare(first,extent):
+    width,height=extent
+    source=f"#define FRAME_WIDTH {width}u\n#define FRAME_HEIGHT {height}u\n"
+    source+=(ROOT/"shaders/nw13/film_linked_glare.hlsl").read_text(encoding="utf-8")
+    shaders=tuple(compiler.GeneratedShader(specialization_id=f"global-glare.{entry}",entry_point=entry,
+                  target="cs_6_0",family=FAMILY,hlsl=source,source_map=(),root_expression="whole-film glare",
+                  root_node_ids=(),thread_group=(8,8,1)) for entry in glare_wire.STAGES)
+    commands=[ins("frame.global_clock"),root(),constants(),table(1,OUTPUT),table(2,glare_wire.RESOURCE),
+              table(3,PREPARED),barrier(OUTPUT),barrier(PREPARED)]
+    for index in range(len(shaders)):
+        if index:
+            commands.append(barrier(PREPARED))
+        commands.append(dispatch(glare_wire.groups(index,width,height),first+index))
+    return shaders,commands
 
 
 def _lower_raster_program(document,film,atlas,render_extent,raster):
@@ -548,6 +566,7 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
         param(ATLAS,f"nw.buffer.init.{ATLAS}","film_overlay_v1",atlas),
     ]
     generated,blocks,maximum=[],[],0
+    glare_cues=set()
     for i,clip in enumerate(film.clips):
         resource=16+i
         # Only the ordinary whole-film exporter enables the shipping
@@ -563,6 +582,21 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
         maximum=max(maximum,scratch)
         generated.extend(shaders)
         blocks.append(frame)
+    if film.glare is not None:
+        require(not observer and not reference and film.glare.active_in(0,film.score_end),
+                "glare requires an ordinary production interval and resolved source owner")
+        value=film.glare.wire()
+        require(glare_wire.read(value)==film.glare,"glare cannot round-trip its immutable controls")
+        resources.append(gpu_buffer(glare_wire.RESOURCE,"input","DXGI_FORMAT_R32_UINT","srv",len(value)))
+        parameters.append(param(glare_wire.RESOURCE,glare_wire.PARAMETER,glare_wire.TYPE,value))
+        maximum=max(maximum,glare_wire.scratch_bytes(width,height))
+        require(maximum<=nwp.MAX_BUFFER_BYTES,"glare display copy and ordered work ranges exceed the shared workspace")
+        shaders,commands=_linked_glare(len(generated)+1,render_extent)
+        generated.extend(shaders)
+        for index,(clip,block) in enumerate(zip(film.clips,blocks,strict=True)):
+            if film.glare.active_in(clip.start,clip.end):
+                block.extend(commands)
+                glare_cues.add(index)
     resources.insert(2,gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1))
     overlay = linked_overlay(film,render_extent,reference,observer=observer)
     generated.append(overlay)
@@ -580,7 +614,7 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
     titles=[ins("frame.global_clock"),root(),constants(),table(1,OUTPUT),table(2,ATLAS),
             barrier(OUTPUT),dispatch(((width+7)//8,(height+7)//8,1),len(generated)),
             ins("frame.present",("resource_ref",OUTPUT))]
-    frame=[insn for block in blocks for insn in (*block,*titles)]
+    frame=[insn for index,block in enumerate(blocks) for insn in (*block,*titles[4 if index in glare_cues else 0:])]
 
     return resources,parameters,init,frame,selected,generated,maximum
 

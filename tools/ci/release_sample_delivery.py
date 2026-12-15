@@ -162,7 +162,7 @@ def describe(slug,target,film,image,report):
         need(key in report and same(value,report[key]),"compiler/embedded/author disagreement: "+key)
     return fields
 def declares_pattern(film):
-    return bool(nw20_whole_film.raster_inputs(film)) or any(cue.features for cue in authored_cues(film))
+    return bool(nw20_whole_film.raster_inputs(film)) or any(cue.features or cue.glare for cue in authored_cues(film))
 
 
 def check_raster_program(document,film,model,lowered=None):
@@ -270,7 +270,7 @@ def pattern_program(source, image, *, receiver_control=False):
         return raster_program_rows(document,film,model,(resources,params,init,frame,root,shaders,0))
     authored=tuple(authored_cues(film))
     cases=resolve(frame,shaders,authored,known_markers=known_material_markers())
-    need(bool(cases)==any(cue.features for cue in authored),"authored patterned role was not emitted")
+    need(bool(cases)==any(cue.features or cue.glare for cue in authored),"authored patterned role was not emitted")
     if not cases:
         need(not receiver_control,"layered material fixture did not demand any independent role")
         return []
@@ -295,10 +295,19 @@ def pattern_program(source, image, *, receiver_control=False):
     for shader in shaders:
         key=shader.hlsl_sha256,shader.entry_point,shader.target
         ordinals.setdefault(key,len(ordinals))
-    return [dict(slot=d.slot,cue=d.cue,entry=d.entry,source=d.authored.child_digest,root=d.authored.root,
-                 features=[[f.name,f.version,f.binding_digest] for f in d.authored.features],
-                 ordinal=ordinals[(sh.hlsl_sha256,sh.entry_point,sh.target)],hlsl=sh.hlsl)
-            for d in cases for sh in (shaders[d.slot-1],)]
+    rows=[]
+    for d in cases:
+        sh=shaders[d.slot-1]
+        selected=_pattern_origin(film,d.authored,d.entry)
+        rows.append(dict(slot=d.slot,cue=d.cue,entry=d.entry,source=selected[0],root=selected[1],features=selected[2],
+                         ordinal=ordinals[(sh.hlsl_sha256,sh.entry_point,sh.target)],hlsl=sh.hlsl))
+    return rows
+
+
+def _pattern_origin(film,cue,entry):
+    if cue.glare is not None and entry in cue.glare.entries:
+        return film.digest,"nw.film.compose",[[cue.glare.name,cue.glare.version,cue.glare.binding_digest]]
+    return cue.child_digest,cue.root,[[f.name,f.version,f.binding_digest] for f in cue.features]
 
 
 def _postlight_receiver_negative(model,require_context):
@@ -335,6 +344,10 @@ def _postlight_receiver_negative(model,require_context):
 def check_pattern_inventory(authored,candidates):
     """Require authenticated source demand for each scheduled role."""
     expected={(i,entry) for i,cue in enumerate(authored) for f in cue.features for entry in f.entries}
+    for i,cue in enumerate(authored):
+        if cue.glare is not None:
+            expected.update((i,entry) for entry in cue.glare.entries)
+            break
     metadata=all("entry" in row for row in candidates)
     if metadata:
         seen={(row["cue"],row["entry"]) for row in candidates}
@@ -342,7 +355,7 @@ def check_pattern_inventory(authored,candidates):
     else:
         # Only the historical static v1 primary-only lowering may supply
         # the old list shape. Never downgrade a multi-role v2 cue.
-        need(all("entry" not in row for row in candidates) and
+        need(all("entry" not in row for row in candidates) and all(cue.glare is None for cue in authored) and
              all(f.name=="solid_surface" and f.version==1 and f.entries==("CSMain",)
                  for cue in authored for f in cue.features),
              "source-selected replay metadata is missing")
@@ -387,8 +400,7 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         seen_slots.add(slot)
         if metadata:
             cue=authored[row["cue"]]
-            need(row["source"]==cue.child_digest and row["root"]==cue.root and
-                 row["features"]==[[f.name,f.version,f.binding_digest] for f in cue.features],
+            need((row["source"],row["root"],row["features"])==_pattern_origin(film,cue,entry),
                  "source-selected replay child, root or binding digest mismatch")
         receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=model.shaders[slot-1].blob,
                              entry_point=entry)
