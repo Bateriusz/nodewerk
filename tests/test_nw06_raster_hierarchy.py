@@ -98,6 +98,53 @@ def structural_model(document=None):
     return raster.build_package(document, rows, None, semantic_digest="structure-only", allow_test_payloads=True)
 
 
+@pytest.mark.parametrize(("copies", "message"), [
+    pytest.param(32, "expanded hierarchy scene/stage/placement capacity", id="placement-limit"),
+    pytest.param(29, "hierarchy role/root/resource/binding capacity", id="binding-limit"),
+])
+def test_hierarchy_public_parser_refuses_aggregate_counts_before_bake(monkeypatch, copies, message):
+    import nw06_indexed_cage as cage
+    document = hierarchy_document()
+    raw = json.loads(document.nodes["repeat"].params["recipe"][0])
+    raw["steps"][0]["copies"] = copies
+    document.nodes["repeat"].params["recipe"] = [json.dumps(raw)]
+    def forbidden(*args, **kwargs):
+        raise AssertionError("public standalone admission must reject aggregate counts before cage refinement")
+    monkeypatch.setattr(cage, "bake", forbidden)
+    parsed, issues = compiler.parse_graph_text(compiler.emit_semantic_graph_text(document))
+    assert parsed is not None and len(issues) == 1
+    assert issues[0]["code"] == "invalid_raster_source" and message in issues[0]["message"]
+
+
+def test_hierarchy_public_parser_keeps_single_geometry_and_full_path_admission(monkeypatch):
+    import nw06_indexed_cage as cage
+    original, baked = cage.bake, []
+    def observed(recipe, *, version):
+        mesh = original(recipe, version=version)
+        baked.append((recipe, version, mesh))
+        return mesh
+    monkeypatch.setattr(cage, "bake", observed)
+    document = hierarchy_document()
+    parsed, issues = compiler.parse_graph_text(compiler.emit_semantic_graph_text(document))
+    assert parsed is not None and not issues
+    assert [(recipe, version) for recipe, version, _ in baked] == [
+        (document.nodes[f"cage{i}"].params["recipe"][0], version)
+        for i, version in enumerate((2, 2, 3))]
+    # Acceptance still needs real geometry/path admission. A lamp coincident
+    # with a received vertex must fail even though all prospective counts fit.
+    vertex = struct.unpack_from("<3f", baked[0][2].vertex_bytes)
+    parsed.nodes["point"].params["position"] = [str(x) for x in vertex]
+    baked.clear()
+    _, issues = compiler.parse_graph_text(compiler.emit_semantic_graph_text(parsed))
+    assert len(baked) == 3 and len(issues) == 1
+    assert issues[0]["code"] == "invalid_raster_source" and "point light" in issues[0]["message"]
+    assert "outward cover" in issues[0]["message"]
+    # Render10 retains ordinary full admission and its two cage owners.
+    baked.clear()
+    legacy, issues = compiler.parse_graph_text(compiler.emit_semantic_graph_text(_source_document()))
+    assert legacy is not None and not issues and len(baked) == 2
+
+
 def test_hierarchy_catalog_reserves_all_roles_and_unique_banks_before_preparation(monkeypatch):
     import nw06_indexed_cage as cage
     first, second, legacy = hierarchy_document(), hierarchy_document(), _source_document()

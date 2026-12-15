@@ -228,12 +228,9 @@ def read_scene(document, *, _plan_only=False, _extent=None):
         recipes.append(recipe); versions.append(version)
     if sum(len(row.encode("utf-8")) for row in recipes) > 2*MIB or prospective_bytes > 8*MIB:
         fail(render.node_id, "prospective cage recipe/payload budget exceeded")
+    # The common parsed prefix carries only prototype identities. Complete
+    # ownership/count/source admission must precede refinement in both routes.
     prototypes = (None,) * len(recipes)
-    if not _plan_only:
-        prototypes = tuple(cage.bake(recipe, version=version) for recipe, version in zip(recipes, versions, strict=True))
-        if sum(len(p.vertex_bytes)+len(p.index_bytes) for p in prototypes) > 8*MIB or any(
-                p.vertices > 65536 or p.index_count > 98304 for p in prototypes):
-            fail(render.node_id, "baked cage exceeds hierarchy geometry capacity")
 
     textures, texture_versions, image_owner, materials, images = [], [], {}, [], []
     for port in material_ports:
@@ -348,5 +345,10 @@ def read_scene(document, *, _plan_only=False, _extent=None):
     scene = replace(scene, forecast=forecast(scene))
     if _plan_only:
         return scene.forecast
+    prototypes = tuple(cage.bake(recipe, version=version) for recipe, version in zip(recipes, versions, strict=True))
+    if sum(len(p.vertex_bytes)+len(p.index_bytes) for p in prototypes) > 8*MIB or any(
+            p.vertices > 65536 or p.index_count > 98304 for p in prototypes):
+        fail(render.node_id, "baked cage exceeds hierarchy geometry capacity")
+    scene = replace(scene, prototypes=prototypes)
     from nw06_raster_hierarchy_bounds import admit
     return replace(scene, admission=admit(scene))

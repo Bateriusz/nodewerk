@@ -43,7 +43,11 @@ the same explicit layered-texture producer. World D/P lamps retain authored
 order and masks; no parent rotation or instance replication is applied to them.
 
 Admission checks raw recipe/cage bytes, prospective geometry, node/stage/path
-and placement capacities, and a per-role HLSL charge before specialization.
+and placement capacities, complete ownership and per-role/aggregate HLSL
+charges before the first cage refinement. Standalone public parsing and the
+record-only catalog plan share this parsed prefix. An accepted standalone
+scene then refines each prototype once, checks its actual geometry capacity
+and performs complete path admission; planning returns without refinement.
 Point-distance admission encloses every curved vertex path on 64 subintervals
 per smooth knot interval. An interval derivative matrix bounds the remainder
 around a line; quantization and binary32 transformation reserves are separate.
@@ -100,6 +104,18 @@ local tick 9600 with the same absolute source-clock origin. The first attempted
 fixture used incompatible clock origins and was correctly refused; that first
 result is retained. The corrected authored windows preserve the existing
 linker's origin equality guard.
+
+The standalone admission regression invokes the public parser with an
+individually legal repeat bank whose aggregate placement or binding count
+exceeds the scene cap. A bake sentinel proves that each refusal precedes
+refinement. A companion accepts the small neutral scene with one bake per
+prototype, rejects a coincident point lamp after full geometry admission and
+retains ordinary Render10 parsing. These private CPU-only controls join the
+existing portable owner and exact node inventory. Independent cases remain
+available to the existing worker pool; the companion's vertex-dependent
+negative follows its accepted geometry. Local validation uses one bounded
+worker and no native setup, lowering, compiler, export or device observation.
+The already received actual pair and full master are not prepared again.
 
 New compiler helpers are enrolled by the existing
 `tools/nw06_raster_*.py` source-fingerprint dependency in
