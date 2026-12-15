@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 from array import array
-from dataclasses import replace
+from contextlib import contextmanager
+from dataclasses import asdict, replace
 from hashlib import sha1, sha256
 import json
 import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 from pathlib import Path
 import struct
@@ -18,11 +20,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 REFERENCE = HERE / 'candy_rotate_native_reference.json'
-REFERENCE_SHA = '61dbff599b2783f10bab71508cd78fd5838611513293e58353b25ab41c1cb792'
+REFERENCE_SHA = 'ce884c097866b0431123a9b94cbeab331dc03f7bc9f2c7e9879add1eede4cd18'
 SELECTOR = 'tests/pr_focused/focused_candy_rotate_native.py::test_rotate_josie_fhd'
 ROLE = 'candy-rotate-source'
 ENGINE = '71c245129bf387d887a2b897332b2904834c36e6'
-BASE = '554f6a9ea0c6cde1b1d61cba07c0ea809d6bcfe9'
+BASE = '2b0242adada3d1266625b496919391e3e514a97b'
 MASTER = ROOT / 'samples/candytron/candytron.nwgraph'
 MIB = 1024 * 1024
 CAPTURE = HERE / 'candy_rotate_capture.cpp'
@@ -83,17 +85,37 @@ def git_blob(data):
     return sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()
 
 
+def tree_entries(revision, *paths):
+    rows = git('ls-tree','-rz','--full-tree',revision,'--',*paths).split('\0')
+    return {path:meta for meta,path in (row.split('\t',1) for row in rows if row) if path not in PATHS}
+
+
 def source_binding():
     ref = reference()
     head = git('rev-parse','HEAD')
-    need(git('rev-parse',ENGINE+'^{tree}') == ref['authority']['engine_tree'], 'exact shipping tree')
+    authority = ref['authority']
+    carry = authority['carry_head']
+    need(authority['base_head'] == BASE and git('rev-parse',BASE+'^{tree}') == authority['base_tree'],
+         'exact actual main tree')
+    need(git('rev-parse',ENGINE+'^{tree}') == authority['engine_tree'], 'exact historical shipping tree')
+    need(git('rev-parse',carry+'^{tree}') == authority['carry_tree'] and
+         git('show','-s','--format=%P',carry).split() == authority['carry_parents'] ==
+         [authority['prior_proof_head'],BASE], 'exact reviewed current-main carry and ordered parents')
+    early = git('diff','--name-status',ENGINE,authority['prior_proof_head']).splitlines()
+    need(set(early) == {'A\t'+name for name in PATHS}, 'original proof-only increment')
+    need(git('rev-parse','HEAD^') == carry, 'proof descends directly from the reviewed carry')
     need(not git('status','--porcelain','--untracked-files=no'), 'clean tracked source checkout')
-    change = git('diff','--name-status',ENGINE,head).splitlines()
-    need(set(change) == {'A\t'+name for name in PATHS}, 'disposable proof paths only')
-    entries = {path:meta.split()[2] for meta,path in (row.split('\t',1) for row in
-        git('ls-tree','-r',head,'--',*ref['producer_source_paths']).splitlines()) if path not in PATHS}
+    change = git('diff','--name-status',carry,head).splitlines()
+    need(bool(change) and set(change) <= {'M\t'+name for name in PATHS}, 'disposable proof paths only')
+    source_tree = tree_entries(head)
+    encoded_tree = ''.join(f'{meta}\t{name}\0' for name,meta in sorted(source_tree.items())).encode()
+    need({'count':len(source_tree),'sha256':sha(encoded_tree)} == authority['nonproof_inventory'],
+         'complete source matches the received shipping union')
+    entries = tree_entries(head,*ref['producer_source_paths'])
     rows,canonical = {},[]
-    for name,blob in sorted(entries.items()):
+    for name,meta in sorted(entries.items()):
+        mode,kind,blob = meta.split()
+        need(kind == 'blob' and mode in ('100644','100755'), 'regular source Git object: '+name)
         raw = read(ROOT/name)
         content = raw if git_blob(raw) == blob else raw.replace(b'\r\n',b'\n')
         need(git_blob(content) == blob, 'source Git object: '+name)
@@ -102,7 +124,8 @@ def source_binding():
     encoded = json.dumps(canonical,separators=(',',':')).encode()
     need({'count':len(rows),'sha256':sha(encoded)} == ref['source_inventory'], 'closed source inventory')
     need(all(rows[name]['sha256'] == digest for name,digest in ref['source_sample'].items()), 'exact Candytron sample')
-    return {'head':head,'tree':git('rev-parse','HEAD^{tree}'),'engine':ENGINE,'base':BASE,'sources':rows,
+    return {'head':head,'tree':git('rev-parse','HEAD^{tree}'),'engine':ENGINE,'base':BASE,
+            'authority':authority,'sources':rows,
             'proof':{p:identity(ROOT/p) for p in PATHS}}
 
 
@@ -341,43 +364,95 @@ def publish_first(out, info):
         pending.unlink()
 
 
+def live(message):
+    try:
+        print(message,flush=True)
+    except (OSError,UnicodeError):
+        # An observer console failure must never replace the owned command status.
+        pass
+
+
+@contextmanager
+def pulse(label, start):
+    done = threading.Event()
+    def watch():
+        while not done.wait(15):
+            live(f'PROGRESS CI Candy {label} elapsed={time.monotonic()-start:.3f}s')
+    heartbeat = threading.Thread(target=watch,daemon=True)
+    heartbeat.start()
+    try:
+        yield
+    finally:
+        done.set()
+        heartbeat.join(1)
+
+
 def command(owner, family, out, label, args, *, end, cap, slots, phase='build', fault=None):
     import runner_budget
     from ci import bounded_build
 
     start = time.monotonic()
     work = min(end,owner.work_end,start+cap)
-    remaining(work,label)
-    with (out/'logs'/f'{label}.log').open('xb') as log:
-        seen = 0
-        tail = bytearray()
-        def emit(chunk):
-            nonlocal seen
-            chunk = chunk if isinstance(chunk,bytes) else chunk.encode()
-            keep = min(max(MIB-seen,0),len(chunk))
-            log.write(chunk[:keep]); log.flush()
-            seen += len(chunk)
-            if seen > MIB:
-                family.fail(label,'evidence','bounded command log overflow')
-            if fault is not None:
+    stream_limit = 16*1024
+    line_limit = 128
+    argv = list(map(str,args))
+    executable = Path(argv[0]).name
+    live(f'START CI Candy {label} command={executable} phase={phase} slots={slots} work={max(0,work-start):.3f}s')
+    seen = streamed = lines = 0
+    tail = bytearray()
+    signalled = False
+    try:
+        remaining(work,label)
+        with (out/'logs'/f'{label}.log').open('xb') as log:
+            def emit(chunk):
+                nonlocal seen,streamed,lines,signalled
+                chunk = chunk if isinstance(chunk,bytes) else chunk.encode()
+                keep = min(max(MIB-seen,0),len(chunk))
+                log.write(chunk[:keep]); log.flush()
+                seen += len(chunk)
                 tail.extend(chunk[-4096:]); del tail[:-4096]
-                if b'CANDY_ROTATE_FAILURE ' in tail:
+                if seen > MIB:
+                    family.fail(label,'evidence','bounded command log overflow')
+                if fault is not None and not signalled and b'CANDY_ROTATE_FAILURE ' in tail:
+                    signalled = True
                     first = load(out/'capture/first-cause.json',MIB)
                     now = time.monotonic()
                     need(first['package_sha256'] == fault and start <= first['observed'] <= now and
                          type(first['exit']) is int and first['exit'] != 0, 'actual first native fault identity')
                     publish_first(out,{'stage':'capture','native':first})
                     family.fail(label,'native',first['stage'])
-        env = runner_budget.child_environment(slots)
-        window = bounded_build.Window(work,work+owner.cleanup,owner.hard_end,owner.cleanup)
-        result = bounded_build.run_command(label,list(map(str,args)),cwd=ROOT,env=env,
-                                           family=family,window=window,emit=emit)
-    record = {'started':start,'finished':time.monotonic(),'work_end':work,'retirement_end':window.effective_hard_end,
-              'status':result.status,'exit':result.returncode,'tree_empty':result.tree_empty,'output_retired':result.output_retired,
-              'cleanup_faults':list(result.cleanup_faults),'log_bytes':seen,'argv':list(map(str,args)),'slots':slots,'phase':phase}
-    save(out/'commands'/f'{label}.json',record)
-    need(result.status == 'succeeded' and result.safe_to_release and seen <= MIB,'failed or unretired command: '+label)
-    return record
+                sample = chunk[:stream_limit-streamed].splitlines(keepends=True)
+                for line in sample[:line_limit-lines]:
+                    live(f'[Candy {label}] '+line.rstrip(b'\r\n').decode('utf-8',errors='backslashreplace'))
+                    streamed += len(line)
+                    lines += 1
+            env = runner_budget.child_environment(slots)
+            window = bounded_build.Window(work,work+owner.cleanup,owner.hard_end,owner.cleanup)
+            with pulse(label,start):
+                result = bounded_build.run_command(label,argv,cwd=ROOT,env=env,
+                                                   family=family,window=window,emit=emit)
+        record = {'started':start,'finished':time.monotonic(),'work_end':work,'retirement_end':window.effective_hard_end,
+                  'status':result.status,'exit':result.returncode,'tree_empty':result.tree_empty,'output_retired':result.output_retired,
+                  'cleanup_faults':list(result.cleanup_faults),'log_bytes':seen,'live_log_bytes':streamed,
+                  'live_log_lines':lines,'argv':argv,'slots':slots,'phase':phase,
+                  'first_fault':asdict(result.primary) if result.primary is not None else None}
+        save(out/'commands'/f'{label}.json',record)
+        if result.status != 'succeeded' or not result.safe_to_release or seen > MIB:
+            if seen > streamed:
+                last = bytes(tail[-2048:]).decode('utf-8',errors='backslashreplace').strip()
+                live(f'[Candy {label} last child output] {last!r}')
+            first = result.primary
+            cause = f' first_fault={first.command}/{first.phase} {first.detail}' if first is not None else ''
+            raise ValueError(f'failed or unretired {label}: status={result.status} exit={result.returncode} '
+                             f'tree_empty={result.tree_empty} output_retired={result.output_retired}{cause}')
+        live(f'RETIRED CI Candy {label} status={result.status} exit={result.returncode} '
+             f'elapsed={record["finished"]-start:.3f}s tree_empty={result.tree_empty} output_retired={result.output_retired} '
+             f'omitted_console_bytes={seen-streamed}')
+        return record
+    except BaseException as exc:
+        live(f'FAIL CI Candy {label} command={executable} elapsed={time.monotonic()-start:.3f}s '
+             f'{type(exc).__name__}: {str(exc)[:1024]!r}')
+        raise
 
 
 def bootstrap_tools(out, end):
@@ -424,7 +499,9 @@ def build_custody(out, scratch, helper, end):
     need(len(headers) == reference()['matrix']['windows_bootstrap_compiles'], 'eleven stock offline headers')
     destination = out/'build'
     destination.mkdir()
-    files = [*headers,*(scratch/name for name in ('candy_rotate_resources.h','candy-rotate-hook.cmake','candy-rotate-targets.cmake'))]
+    overlay = studio/'generated/nw08-authoring-runtime'
+    files = [*headers,*(scratch/name for name in ('candy_rotate_resources.h','candy-rotate-hook.cmake','candy-rotate-targets.cmake')),
+             *(overlay/name for name in ('package_player.h','package_player.cpp'))]
     rows = {}
     for tag,project in (('runtime',runtime),('studio',studio)):
         compilers = list((project/'CMakeFiles').glob('*/CMakeCXXCompiler.cmake'))
@@ -455,7 +532,8 @@ def build_custody(out, scratch, helper, end):
         (destination/name).write_bytes(data)
         binaries[name] = {'identity':identity(actual),'pe':pe}
     save(destination/'receipt.json',{'files':rows,'binaries':binaries,'helper':identity(helper),
-         'source_capture':identity(CAPTURE),'offline_shader_compiles':len(headers)})
+         'source_capture':identity(CAPTURE),'offline_shader_compiles':len(headers),
+         'source_binding':identity(out/'source-binding.json'),'toolchain':identity(out/'toolchain.json')})
     remaining(end,'build custody')
 
 
@@ -471,7 +549,6 @@ def role_rows(model, roles, origins):
 
 
 def export_worker(out, scratch, helper, dxc, end):
-    import threading
     import nw03_compiler as compiler
     import nw20_composition as composition
     import nw20_whole_film as whole
@@ -785,7 +862,7 @@ def receive_setup(original, scratch, manifest, end):
     out = extract/'evidence'/ROLE
     captured = load(out/'source-binding.json')
     current = source_binding()
-    for key in ('head','tree','engine','base'):
+    for key in ('head','tree','engine','base','authority'):
         need(current[key] == captured[key], 'exact Windows/Linux source authority')
     need(set(current['sources']) == set(captured['sources']), 'exact source roster')
     for name,row in current['sources'].items():
@@ -793,6 +870,7 @@ def receive_setup(original, scratch, manifest, end):
         need((row['git_blob'],row['sha256']) == (win['git_blob'],win['sha256']) and
              win['working_sha256'] in (row['sha256'],sha(read(ROOT/name).replace(b'\n',b'\r\n'))),
              'actual Windows source bytes: '+name)
+    need(set(captured['proof']) == set(PATHS), 'exact disposable proof roster')
     for path,value in captured['proof'].items():
         raw = read(ROOT/path)
         need(value in (current['proof'][path],{'bytes':len(raw.replace(b'\n',b'\r\n')),
@@ -815,21 +893,31 @@ def receive_setup(original, scratch, manifest, end):
     remaining(end,'sealed local-only source and attempt authentication')
 
 
-LINUX_HELPER_SHA = 'f19cc69c87ac615aafb57b98c878be4451f5e82b9b1becc8681a9c111fea5980'
-LINUX_READER_SHA = 'cb386c3f4ac5e42cfd525ac6d3307836f39823d1f98641fe2298dd6465d4e27b'
 VALIDATOR_RECEIPT_SHA = '6e3c0e041b518729860ea2ac648b1345c3037ab371f1c3a3e102c824e1a119be'
+
+
+def linux_source_tools(helper, reader):
+    pins = reference()['linux_build']
+    measured = {}
+    for key,executable in (('graph',helper),('reader',reader)):
+        tool = pins[key]
+        measured[key] = identity(executable)
+        need(measured[key] == tool['identity'], 'existing exact source-applicable Linux '+key)
+        for name,value in tool['source'].items():
+            raw = read(ROOT/name)
+            need({'git_blob':git_blob(raw),'sha256':sha(raw)} == value, 'measured Linux build input: '+name)
+    return measured
 
 
 def receive_structure(scratch, helper, reader, end):
     import nw03_compiler as compiler
     from raster_shader_verify import layout,role_contract
 
-    need(identity(helper)['sha256'] == LINUX_HELPER_SHA and identity(reader)['sha256'] == LINUX_READER_SHA,
-         'existing exact source-applicable graph helper and stock C++ reader')
+    tools = linux_source_tools(helper,reader)
     out = scratch/'original/evidence'/ROLE
     original = (out/'film.nwp')
     data = read(original)
-    with compiler._verified_nw02_executable(helper,helper.parent,expected_hash=LINUX_HELPER_SHA):
+    with compiler._verified_nw02_executable(helper,helper.parent,expected_hash=tools['graph']['sha256']):
         model,roles,bank,origins,cue = whole_model(data)
     rows = role_rows(model,roles,origins)
     sources = list(roles)
@@ -878,7 +966,7 @@ def receive_structure(scratch, helper, reader, end):
     need(frame == producer['frame_order'],'full source-owned frame plan')
     save(scratch/'structure.json',{'status':'PASS','rows':rows,'package':identity(original),
          'complete_models':1,'both_roundtrips':True,'frame_order':frame,'cue':cue,'keys':len(keys),
-         'helper':identity(helper),'reader':identity(reader)})
+         'helper':tools['graph'],'reader':tools['reader'],'linux_build':reference()['linux_build']['receipt_sha256']})
     remaining(end,'independent structure seal')
 
 
@@ -1005,7 +1093,11 @@ def timing_intake(out):
     records = {key:load_command(key) for key in inventory}
     need(set(p.stem for p in (out/'commands').glob('*.json')) == set(inventory) and
          all(r['status'] == 'succeeded' and r['exit'] == 0 and r['tree_empty'] is True and r['output_retired'] is True and
-             not r['cleanup_faults'] and 0 <= r['log_bytes'] <= MIB for r in records.values()),'all actual Windows ownership/retirement records')
+             not r['cleanup_faults'] and r['first_fault'] is None and 0 <= r['live_log_bytes'] <= min(16*1024,r['log_bytes']) and
+             r['log_bytes'] <= MIB and 0 <= r['live_log_lines'] <= 128 for r in records.values()),
+         'all actual Windows ownership/retirement and bounded command diagnostics records')
+    need(all((out/'logs'/f'{label}.log').stat().st_size == r['log_bytes'] for label,r in records.items()),
+         'bounded logs match recorded byte counts')
     need(0 < receipt['elapsed'] <= 900 and 0 < receipt['owner_work_end']-receipt['started'] <= 900 and
          receipt['owner_hard_end'] == receipt['owner_work_end']+30 and
          receipt['setup_end'] <= receipt['started']+420 and
@@ -1024,12 +1116,23 @@ def timing_intake(out):
 
 
 def raw_worker(scratch, end):
+    from nw08_authoring_runtime_overlay import generate
+
     out = scratch/'original/evidence'/ROLE
     actual = capture_intake(out,load(scratch/'structure.json')['frame_order'])
     need(actual == load(out/'pixels-and-runtime.json'),'independent raw law and receipt reproduction')
     build = load(out/'build/receipt.json')
-    need(build['offline_shader_compiles'] == 11 and build['helper'] == load(out/'helper.json'),'actual one-build/bootstrap inventory')
+    need(build['offline_shader_compiles'] == 11 and build['helper'] == load(out/'helper.json') and
+         build['source_binding'] == identity(out/'source-binding.json') and
+         build['source_capture'] == load(out/'source-binding.json')['proof'][CAPTURE.relative_to(ROOT).as_posix()] and
+         build['toolchain'] == identity(out/'toolchain.json'),'actual one-build/bootstrap source and tool inventory')
     need(all(identity(out/'build'/name) == measure for name,measure in build['files'].items()),'retained exact build inputs')
+    local_overlay = scratch/'source-overlay'
+    generate(ROOT,local_overlay)
+    for name in ('package_player.h','package_player.cpp'):
+        need(identity(local_overlay/name) == build['files'][name], 'regenerated actual Studio build input: '+name)
+    need(read(out/'build/candy_rotate_resources.h') == header_text(reference()).encode(),
+         'independently regenerated native resource header')
     for name,row in build['binaries'].items():
         need(identity(out/'build'/name) == row['identity'],'actual built Windows executable bytes')
     save(scratch/'raw.json',{'status':'PASS','observation':actual,'timing':timing_intake(out)})
