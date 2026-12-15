@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import struct
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,7 +48,7 @@ def program(doc,film,extent=(1920,1080)):
     return whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
 
 
-def mixed_source(folder, *, hierarchy=False):
+def mixed_source(folder, *, hierarchy=False, retained_sampling=False):
     """Reuse a neutral mixed master and choose the ordinary typed raster leaf."""
     doc,_=document(folder,selected=False)
     if hierarchy:
@@ -58,7 +59,9 @@ def mixed_source(folder, *, hierarchy=False):
         doc.nodes["wall"].params["production"] = ["stock.nwgraph"]
         window = [4800, 9600]  # Two SDF occurrences share one post bank.
     else:
-        child = compiler.load_graph(ROOT/"fixtures/graphs/channels15/neutral-group-deformation.nwgraph")
+        leaf = ("fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph" if retained_sampling
+                else "fixtures/graphs/channels15/neutral-group-deformation.nwgraph")
+        child = compiler.load_graph(ROOT/leaf)
         window = [4800, 7200]
     child.settings.update(nw06_output_width="1920",nw06_output_height="1080")
     (folder/"stock.nwgraph").write_text(editor.emit_graph_text(child),encoding="utf-8")
@@ -130,6 +133,7 @@ def hierarchy_glare_wire_cases(folder):
     raster_bank, = [row for row in complete["banks"] if row["family"] == "hierarchy_rpt7"]
     assert raster_bank["occurrences"] == [1, 4]
     model = structural_package(doc, film, program_data=data)
+    check_hierarchy_glare_replay(doc, film, model, data, raster_bank["occurrences"])
     entries = {s.shader_id: s.entry_point for s in model.shaders}
     glare_slots = [op.operands[-1].value for op in model.frame if op.opcode == "frame.dispatch"
                    and entries[op.operands[-1].value] in glare.STAGES]
@@ -155,6 +159,53 @@ def hierarchy_glare_wire_cases(folder):
     assert prospective["extent"] == [2560, 1440] and prospective["section_counts"] is None
     bank, = [row for row in prospective["banks"] if row["family"] == "global_glare"]
     assert (bank["source_reservation"], bank["role_reservation"]) == whole.glare_source_reservation(other_extent)
+
+
+def check_hierarchy_glare_replay(doc,film,model,data,raster_occurrences):
+    import raster_shader_verify as shader_replay
+    import release_sample_delivery as delivery
+
+    rows=delivery.raster_program_rows(doc,film,model,data)
+    slots=[row for row in rows if row["entry"] in glare.STAGES]
+    assert tuple(row["entry"] for row in slots)==glare.STAGES
+    expected=[[i,sha256(film.clips[i].graph.encode()).hexdigest()] for i in (2,3)]
+    assert all(row["occurrences"]==expected for row in slots)
+    assert all([i for i,_ in row["occurrences"]]==raster_occurrences for row in rows
+               if row["entry"]=="RasterVS")
+    assert next(row for row in rows if row["entry"]=="FilmCompose")["occurrences"]==[]
+
+    observed=[]
+
+    class ContractReplay:
+        def verify(self,*,hlsl,slot,actual_dxil,entry_point,target,thread_group,family):
+            shader_replay.role_contract(entry_point,target,thread_group,family)
+            observed.append((entry_point,hlsl,slot,actual_dxil))
+            return {}
+
+    # Enter the actual mixed-film receipt path with a neutral descriptor-level
+    # reader. Synthetic payloads never enter the real-DXC comparison.
+    cap=replace(model.capability,toolchain_dxc_version="1.8.2407.7",toolchain_identity="dxc:1.8.2407.7")
+    delivery.replay_raster_candidates(film,replace(model,capability=cap),rows,
+                                    SimpleNamespace(raster_replay=ContractReplay()),"neutral-rpt7-glare")
+    assert observed==[(row["entry"],row["hlsl"],row["ordinal"],shader.blob)
+                      for row,shader in zip(rows,model.shaders,strict=True)]
+    for descriptor in (("FilmGlareUnknown","cs_6_0",(8,8,1),whole.FAMILY),
+                       (glare.STAGES[0],"ps_6_0",(8,8,1),whole.FAMILY),
+                       (glare.STAGES[0],"cs_6_0",(64,1,1),whole.FAMILY),
+                       (glare.STAGES[0],"cs_6_0",(8,8,1),"compute.nw06.raster_init")):
+        with pytest.raises(ValueError,match="unsupported entry, target, thread group or family"):
+            shader_replay.role_contract(*descriptor)
+
+    frame=list(model.frame)
+    glare_id=slots[0]["slot"]
+    dispatches=[i for i,op in enumerate(frame)
+                if op.opcode=="frame.dispatch" and op.operands[-1].value==glare_id]
+    first,second=dispatches
+    for at,replacement in ((first-1,whole.barrier(whole.OUTPUT)),(second,frame[second+2])):
+        changed=frame.copy()
+        changed[at]=replacement
+        with pytest.raises(ValueError,match="invalid global Glare or compositor suffix"):
+            delivery.raster_role_sources(film,replace(model,frame=changed))
 
 
 def structural_package(doc,film,extent=(1920,1080),*,program_data=None):
@@ -222,6 +273,21 @@ def wire_cases(folder):
     wrong_version[-32:]=sha256(wrong_version[:-32]).digest()
     yield "glare-mixed-version",bytes(wrong_version),"package_linked_film_extension_mismatch"
     yield from hierarchy_glare_wire_cases(folder/"hierarchy")
+
+    # Produce a neutral v9 sampled retained peer in the same mixed master.
+    # Production distribution filters these retained rows out of the full
+    # combined program before separately verifying their shader sources.
+    from retained_sampling_shader_verify import demands
+    doc=mixed_source(folder/"retained-sampling",retained_sampling=True)
+    film=composition.read(doc)
+    extent=(1920,1080)
+    lowered=program(doc,film,extent)
+    model=structural_package(doc,film,program_data=lowered)
+    retained=demands(doc,film,model,lowered,extent)
+    expected=[[i,sha256(film.clips[i].graph.encode()).hexdigest()] for i in (1,3)]
+    assert retained and all(occurrences==expected and row.entry_point not in glare.STAGES
+                            for _,occurrences,_,_,row in retained)
+    yield "retained-sampling-glare-mixed",nwp.encode_package(model),None
 
 
 def test_compose_versions_preserve_legacy_identity_and_reject_downgrades(monkeypatch):

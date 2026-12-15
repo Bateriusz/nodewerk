@@ -196,6 +196,40 @@ def check_raster_program(document,film,model,lowered=None):
     return generated
 
 
+def _raster_glare_suffixes(film,model):
+    """Reconstruct the only source-supported global post and title tails."""
+    import film_glare_wire as glare
+    import nw20_whole_film as whole
+
+    recipe=whole.param(glare.RESOURCE,glare.PARAMETER,glare.TYPE,film.glare.wire())
+    need([p for p in model.parameters if p.type==glare.TYPE]==[recipe],
+         "raster replay Glare recipe differs from the authored film")
+    atlases=[p.value for p in model.parameters if p.parameter_id==whole.ATLAS and p.type=="film_overlay_v1"]
+    clock=nwp_package._film_overlay_clock(atlases[0]) if len(atlases)==1 else None
+    need(clock is not None and clock[:2]==(film.score_end,film.end),
+         "raster replay Glare requires the film's exact title clock")
+    width,height=clock[2:]
+    roles={}
+    for shader in model.shaders:
+        entry=shader.entry_point
+        if entry not in (*glare.STAGES,"FilmCompose"):
+            continue
+        need(entry not in roles and (shader.target,shader.family,shader.root_signature_id,
+             shader.thread_group_x,shader.thread_group_y,shader.thread_group_z,shader.flags)==
+             ("cs_6_0",whole.FAMILY,1,8,8,1,0),"invalid or competing global Glare/compositor role")
+        roles[entry]=shader.shader_id
+    need(len(roles)==len(glare.STAGES)+1,"missing global Glare/compositor role")
+    stages=tuple(roles[name] for name in glare.STAGES)
+    output=(whole.ins("frame.global_clock"),whole.root(),whole.constants(),whole.table(1,whole.OUTPUT))
+    titles=(whole.table(2,whole.ATLAS),whole.barrier(whole.OUTPUT),
+            whole.dispatch(((width+7)//8,(height+7)//8,1),roles["FilmCompose"]),
+            whole.ins("frame.present",("resource_ref",whole.OUTPUT)))
+    post=[*output,whole.table(2,glare.RESOURCE),whole.table(3,whole.PREPARED),whole.barrier(whole.OUTPUT)]
+    for index,slot in enumerate(stages):
+        post.extend((whole.barrier(whole.PREPARED),whole.dispatch(glare.groups(index,width,height),slot)))
+    return (*output,*titles),(*post,*titles),stages
+
+
 def raster_role_sources(film,model):
     """Bind bank initialization and frame roles to all actual child occurrences."""
     import nwp_raster
@@ -207,15 +241,33 @@ def raster_role_sources(film,model):
     all_banks=[bank for proof in proofs for bank in proof.banks]
     raster=nw20_whole_film.raster_inputs(film)
     starts=[i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue"]
-    need(len(starts)==len(film.clips)+(film.credit is not None),"raster replay cue count differs from source")
+    need(starts and starts[0]==0 and len(starts)==len(film.clips)+(film.credit is not None),
+         "raster replay cue count differs from source")
     sources={s.shader_id:[] for s in model.shaders}
     overlay=None
+    glare=getattr(film,"glare",None)
+    if glare is not None:
+        plain,with_glare,glare_slots=_raster_glare_suffixes(film,model)
     for ordinal,(start,end) in enumerate(zip(starts,(*starts[1:],len(model.frame)),strict=True)):
         clip=film.clips[ordinal] if ordinal<len(film.clips) else None
         clock=(clip.start,clip.end,clip.local_start) if clip is not None else (film.score_end,film.end,0)
         need(tuple(a.value for a in model.frame[start].operands)==clock,
              "raster replay cue differs from the source-selected local clock")
-        body=tuple(model.frame[start+1:end-8])
+        active=glare is not None and clip is not None and glare.active_in(clip.start,clip.end)
+        need(not active or ordinal not in raster,"source-selected Glare intersects a raster replay cue")
+        if glare is not None:
+            expected=with_glare if active else plain
+            boundary=end-len(expected)
+            suffix=model.frame[boundary:end]
+            need(start<boundary and tuple(suffix)==expected,
+                 "raster replay has an invalid global Glare or compositor suffix")
+        else:
+            boundary=end-8
+            suffix=model.frame[boundary:end]
+            need(start<boundary and suffix[0].opcode=="frame.global_clock"
+                 and suffix[-2].opcode=="frame.dispatch" and suffix[-1].opcode=="frame.present",
+                 "missing shared compositor/Present suffix")
+        body=tuple(model.frame[start+1:boundary])
         if clip is None:
             need(body==(nw20_whole_film.ins("frame.set_timeline",("u32",1),("u64",0)),),
                  "raster coda must contain only the shared timeline and compositor")
@@ -228,10 +280,10 @@ def raster_role_sources(film,model):
             slots={a.value for op in body for a in op.operands if a.type=="shader_ref"}
         if clip is not None:
             source=rs.sha(clip.graph.encode("utf-8"))
-            for slot in slots:sources[slot].append([ordinal,source])
-        suffix=model.frame[end-8:end]
-        need(suffix[0].opcode=="frame.global_clock" and suffix[-2].opcode=="frame.dispatch"
-             and suffix[-1].opcode=="frame.present","missing shared compositor/Present suffix")
+            if glare is not None:
+                need(set(slots).isdisjoint(glare_slots),"global Glare role appears in a child shader bank")
+            for slot in (*slots,*(glare_slots if active else ())):
+                sources[slot].append([ordinal,source])
         current=suffix[-2].operands[-1].value
         need(overlay is None or current==overlay,"competing global compositor roles")
         overlay=current

@@ -11,6 +11,7 @@ import hashlib
 import re
 import struct
 
+import film_glare_wire
 import film_surface_screen
 import nwp_raster
 import nw06_retained_layout as retained
@@ -47,7 +48,7 @@ ROLES = {
         "RetainedProducerPS","RetainedShadowPS","RetainedAmbientPS","RetainedLightPS","RetainedPostPS")},
     **{entry:("cs_6_0",(8,8,1),"compute.math_noise") for entry in (
         "CSMain","FilmPrepare","FilmRefit","FilmCompose",*film_surface_screen.ENTRIES,
-        *film_surface_screen.DOF_ENTRIES,"FilmSurfaceFinalize")},
+        *film_surface_screen.DOF_ENTRIES,"FilmSurfaceFinalize",*film_glare_wire.STAGES)},
 }
 PROGRAM = {"cs_6_0":0x50060,"vs_6_0":0x10060,"ps_6_0":0x00060}
 

@@ -20,7 +20,7 @@ ROOT=Path(__file__).resolve().parents[1]
 IDENTITY=[1,1,1,0,0,0,0,0,0]
 
 
-def document():
+def document(*, unit_box=False):
     base=(ROOT/"samples/theta/grid_cascade.nwgraph").read_text().split("node ",1)[0].splitlines()
     for i,line in enumerate(base):
         if line.startswith("setting nw06_output_"):
@@ -37,13 +37,16 @@ def document():
     def part(kind,primitive,steps):
         return dict(kind=kind,primitive=primitive,steps=steps)
 
-    def assembly(material,p):
-        return dict(version=6,material=material,source_pass=0,parts=[p])
+    def assembly(material,*parts):
+        return dict(version=6,material=material,source_pass=0,parts=list(parts))
 
     leaf("cylinder","nw.mesh.assembly@6.0.0",assembly(31,part("capped_cylinder",dict(segments=3,bottom_origin=True),[])))
     leaf("sky","nw.mesh.subdivided_shell@1.0.0",dict(version=1,levels=1,position_scale=[256,32],material=32,source_pass=0))
-    leaf("shell","nw.mesh.assembly@6.0.0",assembly(33,part("subdivided_box",dict(levels=1,orientation="outward"),
-        [dict(op="position_srt",srt=[1,1,1,0,0,0,0,0,2],mask=0)])))
+    shell_parts=[part("subdivided_box",dict(levels=1,orientation="outward"),
+                     [dict(op="position_srt",srt=[1,1,1,0,0,0,0,0,2],mask=0)])]
+    if unit_box:
+        shell_parts.append(part("unit_box",dict(flags=11),[]))
+    leaf("shell","nw.mesh.assembly@6.0.0",assembly(33,*shell_parts))
     leaf("sphere","nw.mesh.assembly@6.0.0",assembly(34,part("capped_sphere",dict(sectors=8,stacks=4),
         [dict(op="repeat_normal_offset",srt=[1,1,1,0,0,.25,0,0,0],count=2,offset=.003)])))
 
@@ -176,15 +179,16 @@ def test_native_reader_and_wrong_frame_pose_owner(expected,retained_public_reade
 
 
 @pytest.mark.parametrize("kind",["nw11","nw13"])
-def test_isolated_helper_reads_procedural_program(expected,kind,tmp_path):
+def test_isolated_helper_reads_procedural_program(isolated_unit_box,kind,tmp_path):
     from nw11_build_bundle import TOOL_FILES
     from nw13_physical_film import HELPERS
 
     helpers=tmp_path/"tools"
     helpers.mkdir()
     for filename in TOOL_FILES if kind=="nw11" else HELPERS:
-        (helpers/filename).write_bytes((ROOT/"tools"/filename).read_bytes())
-    (tmp_path/"test.nwp").write_bytes(wire.encode_package(expected))
+        with (helpers/filename).open("xb") as stream:
+            stream.write((ROOT/"tools"/filename).read_bytes())
+    (tmp_path/"test.nwp").write_bytes(isolated_unit_box)
     code="""import importlib.util
 import pathlib
 import sys
@@ -192,10 +196,17 @@ sys.path.insert(0,str(pathlib.Path.cwd() / 'tools'))
 assert importlib.util.find_spec('nw03_compiler') is None
 import nwp_package
 raw=pathlib.Path('test.nwp').read_bytes()
+assert 'nw06_retained_geometry_recipe' not in sys.modules
 assert nwp_package.encode_package(nwp_package.decode_package(raw, allow_dev=True))==raw
+assert pathlib.Path(sys.modules['nw06_retained_geometry_recipe'].__file__).parent == pathlib.Path.cwd() / 'tools'
 """
     run=subprocess.run([sys.executable,"-I","-c",code],capture_output=True,text=True,cwd=tmp_path,timeout=12)
     assert run.returncode==0,run.stderr
+
+
+@pytest.fixture(scope="module")
+def isolated_unit_box():
+    return wire.encode_package(standalone(document=document(unit_box=True)))
 
 
 def test_v12_direct_uhd_output_uses_one_reviewed_allocation(expected):
