@@ -222,3 +222,42 @@ def test_finite_combined_roles_ownership_source_demand_and_studio(tmp_path):
     saved=session.save(tmp_path/"finite-edited.nwgraph")
     assert editor.GraphEditorSession.open(saved).semantic_digest==session.semantic_digest
     assert session.undo().valid and session.semantic_digest==before
+
+
+def test_finite_only_linked_primary_and_fail_closed_source_demand(tmp_path):
+    import film_role_demand as demand
+    import nw20_whole_film as whole
+
+    doc = document(closed=False)
+    edit(doc,"production",lambda p:p["rendering"].update(width=1920,height=1080))
+    doc.settings.update(nw05_output_width="1920",nw05_output_height="1080")
+    options=json.loads(doc.nodes["film"].params["production"][0])
+    assert set(options)=={"geometry_budget","rendering",patches.KEY}
+    text=compiler.emit_semantic_graph_text(doc)
+    clip=SimpleNamespace(graph=text,target="finite-only.nwgraph",label="Finite only",
+                         sources={"finite-only":sha256(text.encode()).hexdigest()},
+                         start=0,end=2400,local_start=0)
+    blob,_,shaders,frame=whole.scene_program(clip,0,16,1)
+    assert film.scene_table.validate(blob)
+    primary=next(shader for shader in shaders if shader.entry_point=="CSMain")
+    assert primary.hlsl.count(patches.MARKER)==1
+    assert "traceFinitePatchObject" in primary.hlsl and "hit.finitePatch=1u;" in primary.hlsl
+    for shader in shaders:
+        if shader.entry_point!="CSMain":
+            assert patches.MARKER not in shader.hlsl and "finitePatchWords[" not in shader.hlsl
+    for shader in shaders:
+        (tmp_path/(shader.entry_point+".hlsl")).write_text(shader.hlsl,encoding="utf-8")
+    cue,=demand.authored_cues(SimpleNamespace(clips=[clip]))
+    assert tuple(feature.name for feature in cue.features)==(patches.KEY,)
+    shaders=[*shaders,SimpleNamespace(entry_point="FilmCompose",target="cs_6_0",thread_group=(8,8,1),hlsl="")]
+    frame=[*frame,whole.ins("frame.dispatch",("u32",240),("u32",135),("u32",1),("shader_ref",4))]
+    assert len(demand.resolve(frame,shaders,(cue,),known_markers=demand.known_material_markers()))==3
+    # Missing primary specialization and an orphan non-primary marker both
+    # fail even though this graph selects no other Common feature.
+    for slot in (0,1):
+        damaged=list(shaders)
+        source=(damaged[slot].hlsl.replace(patches.MARKER,"") if slot==0 else
+                damaged[slot].hlsl+"\n"+patches.MARKER)
+        damaged[slot]=replace(damaged[slot],hlsl=source)
+        with pytest.raises(ValueError,match="feature markers"):
+            demand.resolve(frame,damaged,(cue,),known_markers=demand.known_material_markers())
