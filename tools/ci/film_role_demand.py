@@ -164,7 +164,9 @@ def authored_cues(film):
                                         ("CSMain",),("CSMain",)))
             if optics.KEY in options:
                 binding=options[optics.KEY]
-                features.append(Feature(optics.KEY,1,_digest(binding),optics.MARKER,
+                version=binding.get("version")
+                require(type(version) is int and version in (1,2),"unsupported authored optics version")
+                features.append(Feature(optics.KEY,version,_digest(binding),optics.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
             if convex.KEY in options:
                 # Selection is derived from the authenticated graph, never a
@@ -179,8 +181,10 @@ def authored_cues(film):
                                         ("CSMain","FilmPrepare","FilmRefit")))
             if fracture.KEY in options:
                 binding=options[fracture.KEY]
-                require(binding.get("version")==fracture.VERSION,"unsupported authored quad fracture version")
-                features.append(Feature(fracture.KEY,fracture.VERSION,_digest(binding),fracture.MARKER,
+                version=binding.get("version")
+                require(type(version) is int and version in (fracture.VERSION,fracture.SOURCE_VERSION),
+                        "unsupported authored quad fracture version")
+                features.append(Feature(fracture.KEY,version,_digest(binding),fracture.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit")))
             cache[identity]=root.node_id,tuple(features)
         root,features=cache[identity]

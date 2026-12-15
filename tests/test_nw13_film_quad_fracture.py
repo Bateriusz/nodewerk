@@ -430,6 +430,8 @@ def test_source_release_roundtrips_and_rejects_foreign_topology_or_rank(profile,
         group=recipe["groups"][0]
         del group["motion"]["delay"]
         group["motion"]["center"]=[0,0,1]
+        group["motion"]["clock"]=[.25,.75,2400]
+        group["motion"]["clock_stages"]=[[.75,.05]] if side==1 else [[1.5,0],[2,.25]]
         group["release"]=profile
         group["placements"]=[dict(kind="grid",tessellation=[2,1,2],sides=side,material="solid",
                                   uv_position=1,uv=[[1,1,1,0,0,0,0,0,0]])]
@@ -452,7 +454,7 @@ def test_source_release_roundtrips_and_rejects_foreign_topology_or_rank(profile,
             assert not film.scene_table.validate(word(wire,offset,value))
         assert not film.scene_table.validate(wire[:-quad.RELEASE.size])
         start=runtime.prepare(recipe,0)
-        start_time=recipe.groups[0][4]
+        start_time=.23750001192092896 if side==1 else 1.
         assert [rank.elapsed for rank in start]==[max(0.,runtime.add(start_time,offset))
                                                  for _,offset in recipe.releases]
         source=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
@@ -466,6 +468,7 @@ def test_source_black_release_preserves_the_grid_as_static_geometry():
         raw[quad.KEY]["version"]=2
         group=raw[quad.KEY]["groups"][0]
         del group["motion"]["delay"]
+        group["motion"]["clock"]=[0,1,2400]
         group["release"]=dict(kind="bitmap_gradient",extent=512,colors=[0,0],distance=1)
         for placement in group["placements"]:
             placement.pop("noise")
@@ -479,3 +482,39 @@ def test_source_black_release_preserves_the_grid_as_static_geometry():
     tail=header[28]+4*header[29]
     release=tail+quad.HEADER.size+quad.GROUP.size+quad.PLACEMENT.size+len(recipe.ranks)*quad.RANK.size
     assert not film.scene_table.validate(word(wire,release+4,0x80000000))
+
+
+def test_layered_source_camera_uses_pose_aperture_and_closed_order():
+    from film_camera_layered import basis
+    from nw13_scene import camera_state
+
+    doc=compiler.load_graph(FIXTURE)
+    def optics(raw):
+        raw["rendering"]["max_distance"]=32
+        raw["camera_optics"]={
+            "version":2,"mode":"layered_source","content_aspect":[4,3],"phase":[0,1,2400],
+            "keys":[[0,[0,0,4],[0,.5,0]],[.5,[.25,0,4],[0,.5,.125]],[1,[0,.25,4],[0,.5,0]]],
+            "layers":[{"mode":2,"amplitude":[.125,.125,0],"frequency":[5,7,0]},
+                      {"mode":34,"amplitude":[.25,.125,.125],"frequency":[1.5,2.5,3.5]}],
+        }
+    edit(doc,optics)
+    scene,packed,report=unpack(doc)
+    assert film.scene_table.validate(packed)
+    camera=scene.film_camera_optics
+    assert camera.rectangle(64,48)==(0,0,64,48)
+    assert report["camera_optics_prepare_work"]==camera.prepare_work>192
+    start=camera_state(scene,0)
+    moving=camera_state(scene,783)
+    eye_track,basis_track=camera.pose(783)
+    assert start.position==(0.,0.,4.) and eye_track==moving.position
+    assert abs(sum(x*y for x,y in zip(moving.up,moving.forward,strict=True)))<.002
+    assert basis_track!=basis((0.,3.141593,.487))
+    assert moving.position!=start.position and moving.up!=start.up
+    source=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+    assert "NW_CAMERA_APERTURE_V1" in source
+    from dataclasses import replace
+    reordered=replace(camera,layers=tuple(reversed(camera.layers)))
+    assert reordered.pose(783)!=camera.pose(783)
+    edit(doc,lambda raw:raw["camera_optics"]["layers"].reverse())
+    with pytest.raises(ValueError,match="closed ordered layer modes"):
+        admit(doc)

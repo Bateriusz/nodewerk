@@ -1,3 +1,5 @@
+#ifndef NW_SOURCE_EULER_POLYNOMIAL
+#define NW_SOURCE_EULER_POLYNOMIAL 1
 // Ordered source release and Euler controls for NQF2 only.
 float fractureSourceSin(float position,float signValue){
     precise float square=position*position;
@@ -15,3 +17,4 @@ void fractureSourceSinCos(float angle,out float sn,out float cs){
     sn=fractureSourceSin(first,pivot);
     cs=fractureSourceSin(second,magnitude<1.57079637050628662109375?-1.0:1.0);
 }
+#endif

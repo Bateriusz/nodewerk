@@ -110,7 +110,10 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
             {0,64},{0,2},{0,64},{0,64},{-8,8},{-8,8},{-8,8},{0,16},{0,16},{0,16},{-16,16},{-32,32}};
         for (unsigned i=0;i<19u;++i) {
             const auto v=std::bit_cast<float>(u(group+16u+4u*i));
-            if (!(limits[i][0]<=v && v<=limits[i][1])) return false;
+            const bool stage=layout.ordered_source && i>=7u && i<=10u;
+            const float low=stage ? (i%2u ? 0x1p-4f : 0.f) : limits[i][0];
+            const float high=stage ? 4.f : limits[i][1];
+            if (!(low<=v && v<=high)) return false;
             values[i]=v;
         }
         return true;
@@ -160,8 +163,9 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
         std::array<double,19> group_motion{};
         if (gp!=nextPlacement || !count || count>layout.placements-gp || !ticks ||
             ticks==none || !motion(group,group_motion) ||
-            (layout.ordered_source ? (mode<1u || mode>2u || u(group+44u) || u(group+48u) ||
-                                       u(group+52u) || u(group+56u)) : mode!=0u)) return false;
+            (layout.ordered_source ? (mode<1u || mode>2u || ticks!=duration || ticks>0x1000000u ||
+                                       group_motion[1]<=0. || group_motion[0]+group_motion[1]>1.) : mode!=0u))
+            return false;
         for (std::uint32_t p=gp;p<gp+count;++p) {
             const auto place=placements+p*kFracturePlacementBytes;
             const auto rank=u(place+4u), size=u(place+8u), bits=u(place+12u);
@@ -207,7 +211,7 @@ inline bool ValidFractureContent(std::span<const std::uint8_t> scene, std::size_
                 }
             }
             QuadSweep sweep;
-            if (!ProveQuadSweep(controls,group_motion,dims,kind!=0,duration,ticks,sweep,release_advance)) return false;
+            if (!ProveQuadSweep(controls,group_motion,dims,kind!=0,duration,ticks,sweep,release_advance,layout.ordered_source)) return false;
             placement_bounds.push_back(sweep);
             struct Corner { std::uint32_t coordinate,rank,side,slot; };
             std::vector<Corner> corners;

@@ -86,7 +86,7 @@ def _expected_count(kind, tess, sides):
 
 
 def _swept_box(tess, kind, before, after, amplitude, frequency, outer, motion, action_end, ticks,
-               *, release_advance=0.):
+               *, release_advance=0., source_clock=False):
     primitive_low = (-.5, 0 if kind == 0 else -.5, -.5)
     primitive_high = (.5, 0 if kind == 0 else .5, .5)
     low, high = affine_interval(before, primitive_low, primitive_high)
@@ -103,7 +103,10 @@ def _swept_box(tess, kind, before, after, amplitude, frequency, outer, motion, a
                  +2.02*abs(amplitude[j])+2**-9 for j in range(3))
     span = tuple(sum(abs(after[j][k])*span[k] for k in range(3))+2**-9 for j in range(3))
     start, time_span, extrusion = motion[:3]
-    duration = 1.001*(start+time_span*(action_end/ticks)+release_advance)+2**-10
+    end = start+time_span*(action_end/ticks)
+    if source_clock:
+        end = (end*motion[7]+motion[8])*motion[9]+motion[10]
+    duration = 1.001*(end+release_advance)+2**-10
     # DXIL sine/cosine guarantees their error in [-100*pi,+100*pi].
     if max(map(abs,motion[11:14]))*duration*1.001>50:
         fail("kinetic Euler arguments exceed the finite native sin/cos domain")
@@ -152,16 +155,18 @@ def _valid_placement_controls(controls):
                     for value in controls[offset:offset+3]))
 
 
-def _wire_sweep(controls,tess,kind,motion,duration,ticks,release_advance=0.):
+def _wire_sweep(controls,tess,kind,motion,duration,ticks,release_advance=0.,source_clock=False):
     def matrix(at):
         return tuple(controls[at+i:at+i+4] for i in (0,4,8))
     return _swept_box(tess,kind,matrix(0),matrix(12),controls[33:36],controls[30:33],
-                      matrix(108),motion,duration,ticks,release_advance=release_advance)
+                      matrix(108),motion,duration,ticks,release_advance=release_advance,source_clock=source_clock)
 
 
-def _valid_wire_motion(motion):
+def _valid_wire_motion(motion,source_clock=False):
     limits=((0,8),(0,8),(0,4),(0,1),*((-512,512),)*3,(0,64),(0,2),(0,64),(0,64),
             *((-8,8),)*3,*((0,16),)*3,(-16,16),(-32,32))
+    if source_clock:
+        limits=(*limits[:7],(2**-4,4),(0,4),(2**-4,4),(0,4),*limits[11:])
     return all(low<=value<=high for value,(low,high) in zip(motion,limits,strict=True))
 
 
@@ -234,9 +239,9 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
                 if gi!=next_group:
                     return False
                 gfirst,gspan,seed,ticks,*motion,mode = group_rows[gi]
-                if (not gspan or gfirst+gspan>pcount or not 0<ticks<=0xfffffffe or not _valid_wire_motion(motion)
-                        or (source_version and (mode not in (1,2) or
-                             struct.unpack_from("<4I",data,groups+gi*GROUP.size+44) != (0,0,0,0)))
+                if (not gspan or gfirst+gspan>pcount or not 0<ticks<=0xfffffffe or not _valid_wire_motion(motion,source_version)
+                        or (source_version and (mode not in (1,2) or ticks != duration or ticks>2**24
+                                                or motion[1]<=0 or motion[0]+motion[1]>1.))
                         or (not source_version and mode)):
                     return False
                 next_group+=1
@@ -258,7 +263,7 @@ def valid_tail(data,start,objects,materials,object_start,tree_start,nodes,extras
             if work>TOPOLOGY_WORK_LIMIT or len(canonical)!=count:
                 return False
             advance = _source_release_advance(mode,release_rows[rank:rank+count]) if source_version else 0.
-            placement_bounds.append(_wire_sweep(controls,tess,kind,motion,duration,ticks,advance))
+            placement_bounds.append(_wire_sweep(controls,tess,kind,motion,duration,ticks,advance,source_version))
             actual = defaultdict(list)
             for r in range(rank,rank+count):
                 p,ordinal,side,zero,*slot = rank_rows[r]

@@ -292,9 +292,9 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     optics_work={}
     optics_prepare=0
     if optics:
-        from film_camera_optics import APERTURE_WORK, PREPARE_WORK
+        from film_camera_optics import APERTURE_WORK
         steps+=rendering["samples"]*APERTURE_WORK
-        optics_prepare=PREPARE_WORK
+        optics_prepare=optics.prepare_work
         optics_work=dict(aperture_pixel_work=rendering["samples"]*APERTURE_WORK,
                          camera_optics_prepare_work=optics_prepare,
                          camera_content_rectangle=optics.rectangle(*dispatch.extent))

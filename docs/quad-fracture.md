@@ -64,7 +64,9 @@ arbitrary rank arrays or shader text.
 NFS version 5 accepts the strictly tagged NQF2 extension. Its directory
 has magic `0x3246514e`, version 2 and prepared layout 1. The group final
 word identifies the release kind, and placement word 10 names that group's
-matching source topology. Following the canonical rank rows is one
+matching source topology. The old radial delay lanes at group byte
+offsets 44, 48, 52 and 56 become the two closed clock scale/bias pairs.
+Following the canonical rank rows is one
 little-endian uint32 enabled word and one signed binary32 offset per
 physical rank. The standard fixed table follows the release records. A
 disabled bitmap row requires a canonical zero offset. Towards rows are

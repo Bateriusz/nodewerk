@@ -98,6 +98,20 @@ def _motion(row):
     return Random(uint(row["seed"])).seed, ticks, controls
 
 
+def _source_clock(stages):
+    if type(stages) is not list or not 1<=len(stages)<=2:
+        fail("source clock requires one or two ordered scale/bias stages")
+    controls = []
+    for row in stages:
+        scale,bias = vector(row,2,4,0)
+        if scale<2**-4:
+            fail("source clock stage must have positive bounded scale")
+        controls.extend((scale,bias))
+    if len(controls)==2:
+        controls.extend((1.,0.))
+    return tuple(controls)
+
+
 def _read_release(raw, center):
     if type(raw) is not dict:
         fail("source release requires a closed bitmap_gradient or towards recipe")
@@ -242,10 +256,16 @@ def lower(raw, scene_doc, carrier, budget, scene_limit):
         release = None
         if source_order:
             record(raw_motion, ("seed", "clock", "center", "rates", "extrusion", "shrink"),
-                   ("random_speed", "normal_speed", "gravity"))
+                   ("random_speed", "normal_speed", "gravity", "clock_stages"))
             release = _read_release(group["release"], vector(raw_motion["center"]))
-            raw_motion = {**raw_motion, "delay":[0,0,0,0]}
+            stages = _source_clock(raw_motion.get("clock_stages",[[1.,0.]]))
+            raw_motion = {name:value for name,value in raw_motion.items() if name!="clock_stages"}
+            raw_motion["delay"] = [0,0,0,0]
         seed,ticks,motion = _motion(raw_motion)
+        if source_order:
+            if ticks!=duration or ticks>2**24 or motion[1]<=0 or motion[0]+motion[1]>1.:
+                fail("source viewport clock must fit its duration and normalized phase")
+            motion = (*motion[:7],*stages,*motion[11:])
         source_placements = group["placements"]
         if not isinstance(source_placements,list) or not source_placements:
             fail("group requires at least one placement")
@@ -301,7 +321,7 @@ def lower(raw, scene_doc, carrier, budget, scene_limit):
                 if flags & 4:
                     before = compose(before,affine((*IDENTITY[:6],0,.5,0)))
                 low,high = _swept_box(tess,kind,before,after,amp,freq,outer,motion,duration,ticks,
-                                       release_advance=advance)
+                                       release_advance=advance,source_clock=source_order)
                 # Give the emitted binary32 bounds room for the reader's
                 # independently evaluated binary64 interval and wire rounding.
                 low=tuple(v-WIRE_SWEEP_PAD for v in low)
@@ -430,7 +450,9 @@ def _source_initializer(initializer, shaders, change):
     old_release = initializer[initializer.index("    precise float3 offset=center-"):initializer.index("    precise float3 velocity=")]
     initializer = change(initializer,old_release,
                          """    uint release=fractureRank(word(fractureBase()+24u))+8u*rank;
-    precise float time=asfloat(word(group+16u))+asfloat(word(group+20u))*(float(action)/float(word(group+12u)));
+    precise float viewport=asfloat(word(group+16u))+asfloat(word(group+20u))*(float(action)/float(word(group+12u)));
+    precise float sceneTime=viewport*asfloat(word(group+44u))+asfloat(word(group+48u));
+    precise float time=sceneTime*asfloat(word(group+52u))+asfloat(word(group+56u));
     precise float elapsed=word(release)?max(0.0,time+asfloat(word(release+4u))):0.0;
 """)
     initializer = change(initializer,

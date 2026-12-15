@@ -165,6 +165,8 @@ def prepare(recipe, action):
         time = add(motion[0],mul(motion[1],div(action,ticks)))
         angular = tuple(mul(sub(mul(2,r),1),v) for r,v in zip((rx,ry,rz),motion[11:14],strict=True))
         if recipe.releases:
+            scene_time=add(mul(time,motion[7]),motion[8])
+            time=add(mul(scene_time,motion[9]),motion[10])
             enabled,offset = recipe.releases[rank]
             elapsed = max(0.,add(time,offset)) if enabled else 0.
             rates = tuple(mul(mul(rate,TAU),elapsed) for rate in angular)

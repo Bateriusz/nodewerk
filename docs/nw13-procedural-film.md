@@ -788,6 +788,28 @@ CPU oracle uses the same camera-local orientation and fit for full frames and
 crops. These options require stateless opaque Common, `production-v1`, `cs_6_0`
 and O2. They add no source-free package bank or player pipeline.
 
+Version 2, `mode: "layered_source"`, replaces the fixed basis with two
+to eight ordered `keys`. A row is `[phase, [eye_x,eye_y,eye_z],
+[euler_x,euler_y,euler_z]]`. Coordinates are in the reflected-X world
+chart and angles are in turns. The optical fit and the base shot lens
+are constant. The admitted source key span is exactly zero to one.
+Hermite interpolation uses finite nonuniform segment widths and explicit
+end tangents. The selected closed source mode admits bounded position and
+Euler curves and preserves the independently proved half-open phase of
+each layer. The primary reach includes the entire far-plane rectangle.
+
+`layers` contains two rows, each with `mode`, `amplitude` and
+`frequency`. Inner mode 1 uses a reverse-time oscillator and a linear
+ramp. Inner mode 2 uses forward time and a sine ramp. Both use the two
+source gain applications. Outer mode 33 or 34 uses the corresponding
+ramp/time selection, with one gain application to the closed
+gradient-vector noise. Angles are in radians after the oscillator.
+The outer layer composes with the already rotated inner/base basis. The
+bounded approximation to source sine/cosine keeps the resulting up and
+forward directions separated, including rounding at the stored
+eye-to-target difference. `FilmPrepare` resolves the camera at presentation
+time. Scene action and light clocks remain independent.
+
 Production resolves these roles from the authenticated child and actual cue
 schedule. Common optics, caster and fracture proof share one pinned replay
 per extent. The program and delivered DXIL identity must match before a
