@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import json
 import math
@@ -47,6 +48,12 @@ PREPARED_LIMITS = {"film.nwp": 64 << 20, "film_assets.h": 4 << 20,
 SOURCE_MEMBER_LIMIT = 64 << 20
 SOURCE_MEMBER_COUNT = 1024
 SOURCE_METADATA_BYTES = 4 << 20
+CHECKOUT_HASH_PATHS = 128
+CHECKOUT_HASH_ARG_UNITS = 8192
+METADATA_TRACE_BYTES = 1 << 20
+METADATA_TRACE_COMMANDS = 512
+METADATA_TRACE_PREFIX = "CI candidate metadata "
+_METADATA_TRACE = ContextVar("film-local-metadata-trace", default=None)
 
 
 def phase(name):
@@ -258,13 +265,18 @@ def verify_native_tools(folder, release):
     return entries
 
 
-def candidate_targets(ctx, slugs=local.SLUGS):
-    """The same registered sources, but only the four explicit FHD films."""
-    catalog = {t["id"]: t for t in production.catalog(ROOT,ctx["source"])}
+def candidate_targets(ctx, slugs=local.SLUGS, *, deadline=None):
+    """The same complete catalog authority; batch only the owned candidate checkout."""
+    with candidate_metadata_stage("catalog"):
+        catalog = {t["id"]: t for t in production.catalog(ROOT,ctx["source"])}
     targets = [catalog["sample."+slug] for slug in slugs]
     need(all(t["kind"]=="sample" and t["shipping_role"]==production.FILM_ROLE
              and t["variant_roles"]==["common"] for t in targets),"unexpected candidate film roles")
-    production.verify_checkout_sources(ROOT,targets)
+    with candidate_metadata_stage("checkout"):
+        if deadline is None:
+            production.verify_checkout_sources(ROOT,targets)
+        else:
+            candidate_checkout_sources(targets, deadline)
     return targets
 
 
@@ -278,7 +290,8 @@ def require_candidate_worker(ctx, candidate):
     import product_plan as pp
 
     plan = shared.json_object(os.environ["PLAN"].encode())
-    pp.check(plan)
+    with candidate_metadata_stage("plan"):
+        pp.check(plan)
     selection = plan["film_local"]
     need(exact(ctx, context(plan)) and plan["delivery"] == "film-local"
          and os.environ["GITHUB_REPOSITORY"] == REPOSITORY
@@ -286,7 +299,8 @@ def require_candidate_worker(ctx, candidate):
          and candidate["role"] == service.LOCAL_PR_ROLE and candidate["pr"] == selection.get("pr")
          and candidate["source_ref"] == selection.get("source_ref")
          and shared.HEX40.fullmatch(candidate["base"]), "foreign film-local worker candidate")
-    production.git(ROOT, "merge-base", "--is-ancestor", candidate["base"], ctx["source"])
+    with candidate_metadata_stage("ancestry"):
+        production.git(ROOT, "merge-base", "--is-ancestor", candidate["base"], ctx["source"])
 
 
 def worker_record_bytes(folder, name):
@@ -311,13 +325,170 @@ def worker_deadline(deadline):
 
 
 def candidate_call(owner, name, family, args, *, env, end, phase="build"):
-    """Clip to the original absolute phase end, including clock-read drift."""
+    """Clip to the original absolute phase end, including floating-point reconstruction."""
     need(math.isfinite(end) and end <= owner.work_end, "invalid candidate stage cutoff")
     left = end - owner.clock()
     need(left > 0, "candidate stage deadline before operation admission")
     clipped = runner_budget.OwnedBuilds(left, left, left, owner.cleanup, clock=owner.clock,
         hard_end=min(owner.hard_end, end + owner.cleanup))
-    return clipped.call(name, family, args, cwd=ROOT, env=env, phase=phase)
+    # (end + cleanup) - cleanup can round above end. Keep the original operand.
+    clipped.work_end = min(clipped.work_end, end)
+    try:
+        return clipped.call(name, family, args, cwd=ROOT, env=env, phase=phase)
+    except runner_budget.BoundedCommandFailure as exc:
+        # The owner already streams the bounded child log. Preserve its last
+        # complete metadata observation in the failure summary as well.
+        try:
+            request = Path(args[-1])
+            expected = worker_record_sha(request.parent, request.name)
+            prefix = METADATA_TRACE_PREFIX.encode()
+            for line in reversed(exc.result.tail.splitlines()):
+                if line.startswith(prefix) and len(line) <= 1024:
+                    row = shared.json_object(line[len(prefix):])
+                    if row.get("request") == expected and row.get("mode") == args[3]:
+                        print("LAST observed " + line.decode("ascii"), flush=True)
+                        break
+        except Exception:
+            print("Candidate metadata failure summary unavailable; original fault retained", flush=True)
+        raise
+
+
+def _candidate_metadata_emit(trace, event, *, final=False):
+    now = time.monotonic()
+    row = dict(event=event, mode=trace["mode"], target=trace["target"], request=trace["request"],
+               stage=trace["stage"], seconds=round(now - trace["began"], 6), commands=trace["commands"])
+    if trace["last"] is not None:
+        row["last_started_command"] = dict(trace["last"],
+            seconds_ago=round(max(0, now - trace["last_at"]), 6))
+    raw = METADATA_TRACE_PREFIX + json.dumps(row, sort_keys=True, separators=(",", ":"))
+    size = len(raw.encode("ascii")) + 1
+    need(size <= 1024, "candidate metadata diagnostic record bound")
+    if final:
+        need(trace["failures"] < 2, "candidate metadata failure record bound")
+        trace["failures"] += 1
+    else:
+        need(trace["bytes"] + size <= METADATA_TRACE_BYTES, "candidate metadata diagnostic byte bound")
+        trace["bytes"] += size
+    print(raw, flush=True)
+
+
+@contextmanager
+def candidate_metadata_stage(stage):
+    trace = _METADATA_TRACE.get()
+    if trace is None:
+        yield
+        return
+    need(re.fullmatch(r"[a-z][a-z-]{0,31}", stage) is not None, "invalid metadata diagnostic stage")
+    previous = trace["stage"]
+    trace["stage"] = stage
+    try:
+        _candidate_metadata_emit(trace, "stage-start")
+        yield
+        _candidate_metadata_emit(trace, "stage-end")
+    except BaseException:
+        try:
+            _candidate_metadata_emit(trace, "stage-failed", final=True)
+        except Exception:
+            pass  # Never replace the original command/authority failure.
+        raise
+    finally:
+        trace["stage"] = previous
+
+
+@contextmanager
+def candidate_metadata_diagnostics(mode, request):
+    """Read-only audit observations in one worker; no command or environment replacement."""
+    need(mode in {"candidate-authority", "prepare-candidate", "receive-prepared", "link-candidate", "receive-link"}
+         and request.parent.name in {"candidate-authority", *local.SLUGS}, "invalid metadata diagnostic owner")
+    trace = dict(mode=mode, target=request.parent.name,
+                 request=worker_record_sha(request.parent, request.name), began=time.monotonic(),
+                 stage=None, commands=0, bytes=0, failures=0, last=None, last_at=0)
+    token = _METADATA_TRACE.set(trace)
+
+    def observe(event, args):
+        if event != "subprocess.Popen" or _METADATA_TRACE.get() is not trace or trace["stage"] is None:
+            return
+        need(trace["commands"] < METADATA_TRACE_COMMANDS, "candidate metadata command bound")
+        argv = args[1]
+        need(isinstance(argv, (list, tuple)), "metadata subprocess must use explicit argv")
+        program = str(args[0]).replace("\\", "/").rsplit("/", 1)[-1].lower()
+        verbs = {"rev-parse", "ls-tree", "cat-file", "hash-object", "merge-base", "rev-list", "show", "diff", "status"}
+        trace["commands"] += 1
+        trace["last"] = dict(stage=trace["stage"], program="git" if program in {"git", "git.exe"} else "other",
+                             verb=next((v for v in argv[1:] if v in verbs), "other"), argc=len(argv))
+        trace["last_at"] = time.monotonic()
+        _candidate_metadata_emit(trace, "command-start")  # Flushed before the actual child starts.
+
+    try:
+        sys.addaudithook(observe)
+        _candidate_metadata_emit(trace, "worker-start")
+        yield
+        _candidate_metadata_emit(trace, "worker-end")
+    except BaseException:
+        try:
+            _candidate_metadata_emit(trace, "worker-failed", final=True)
+        except Exception:
+            pass
+        raise
+    finally:
+        # Audit hooks cannot be removed. This one becomes inert after its scope.
+        _METADATA_TRACE.reset(token)
+
+
+def candidate_git_argv(args):
+    tls = ["-c", "http.sslCAInfo=" + os.environ["SSL_CERT_FILE"]] if os.environ.get("SSL_CERT_FILE") else []
+    return ["git", *tls, "-C", str(ROOT), *args]
+
+
+def candidate_checkout_sources(targets, deadline):
+    """Retain Git normalization, with a complete precheck and bounded ordered queries."""
+    entries = {}
+    for target in targets:
+        for path, entry in target["inputs"].items():
+            need(isinstance(entry.get("blob"), str) and shared.HEX40.fullmatch(entry["blob"])
+                 and (path not in entries or entries[path]["blob"] == entry["blob"]),
+                 "invalid or conflicting candidate checkout source")
+            entries[path] = entry
+    need(0 < len(entries) <= SOURCE_MEMBER_COUNT * len(targets), "candidate checkout source count bound")
+    root = Path(ROOT).resolve()
+    for path in entries:
+        worker_deadline(deadline)
+        production.members.member(root, path)  # Check every regular/confined path before the first Git child.
+
+    def fits(paths):
+        argv = candidate_git_argv(["hash-object", "--", *paths])
+        return (len(paths) <= CHECKOUT_HASH_PATHS and
+                len(subprocess.list2cmdline(argv).encode("utf-16-le")) // 2 + 1 <= CHECKOUT_HASH_ARG_UNITS)
+
+    batches, current = [], []
+    for path in entries:
+        if current and not fits([*current, path]):
+            batches.append(current)
+            current = []
+        need(fits([path]), "candidate checkout command-line bound")
+        current.append(path)
+    if current:
+        batches.append(current)
+    for paths in batches:
+        worker_deadline(deadline)
+        raw = bytearray()
+        ceiling = 42 * len(paths)  # Forty hex digits plus LF or CRLF per ordered result.
+        def receive(chunk):
+            need(len(raw) + len(chunk) <= ceiling, "candidate checkout hash output bound")
+            raw.extend(chunk)
+        actual = candidate_git_stream(["hash-object", "--", *paths], ceiling=ceiling,
+                                      deadline=deadline, sink=receive)
+        need(actual == len(raw), "candidate checkout hash byte count differs")
+        try:
+            records = bytes(raw).decode("ascii")
+            hashes = records.splitlines()
+        except UnicodeDecodeError:
+            raise ValueError("candidate checkout returned invalid hashes") from None
+        need(re.fullmatch(r"(?:[0-9a-f]{40}\r?\n)+", records) is not None and len(hashes) == len(paths),
+             "candidate checkout returned invalid hash count or rows")
+        for path, value in zip(paths, hashes, strict=True):
+            need(value == entries[path]["blob"], "consumed checkout source differs from planned Git blob: " + path)
+    worker_deadline(deadline)
 
 
 def candidate_git_stream(args, *, ceiling, deadline, sink):
@@ -328,8 +499,7 @@ def candidate_git_stream(args, *, ceiling, deadline, sink):
     """
     need(type(ceiling) is int and ceiling >= 0, "invalid candidate Git byte bound")
     worker_deadline(deadline)
-    tls = ["-c", "http.sslCAInfo=" + os.environ["SSL_CERT_FILE"]] if os.environ.get("SSL_CERT_FILE") else []
-    process = subprocess.Popen(["git", *tls, "-C", str(ROOT), *args], stdin=subprocess.DEVNULL,
+    process = subprocess.Popen(candidate_git_argv(args), stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE)  # stderr stays live; no new process group/Job.
     size = 0
     try:
@@ -425,12 +595,13 @@ def candidate_authority_worker(request):
     worker_deadline(row["deadline"])
     # Bound selected tree entries before PLAN/catalog authentication reads its
     # enrollment/score metadata. No source payload is staged by this worker.
-    rosters = candidate_source_roster(row["context"], local.SLUGS, row["deadline"])
+    with candidate_metadata_stage("source-roster"):
+        rosters = candidate_source_roster(row["context"], local.SLUGS, row["deadline"])
     require_candidate_worker(row["context"], row["candidate"])
     info = worker_record(INPUT, "inputs.json")
     need(exact(info["context"], row["context"]) and exact(info["binding"]["production"], row["candidate"])
          and set(info) == {"context", "binding", "seconds"}, "candidate authority input changed")
-    targets = candidate_targets(row["context"])
+    targets = candidate_targets(row["context"], deadline=row["deadline"])
     for slug, target in zip(local.SLUGS, targets, strict=True):
         check_source_roster(target, rosters[slug])
     worker_deadline(row["deadline"])
@@ -487,12 +658,13 @@ def candidate_request(request, *, deadline=None):
     worker_deadline(row["deadline"])
     end = row["deadline"] if deadline is None else min(row["deadline"], deadline)
     ctx, candidate = row["context"], row["candidate"]
-    rosters = candidate_source_roster(ctx, (folder.name,), end)
+    with candidate_metadata_stage("source-roster"):
+        rosters = candidate_source_roster(ctx, (folder.name,), end)
     require_candidate_worker(ctx, candidate)
     info = worker_record(INPUT, "inputs.json")
     need(exact(info["context"], ctx) and exact(info["binding"]["production"], candidate)
          and set(info) == {"context", "binding", "seconds"}, "candidate input changed before owned preparation")
-    target, = candidate_targets(ctx, (folder.name,))
+    target, = candidate_targets(ctx, (folder.name,), deadline=end)
     need(target["id"] == row["target"] and target["slug"] == folder.name, "wrong registered preparation target")
     roster = rosters[folder.name]
     check_source_roster(target, roster)
@@ -1428,7 +1600,11 @@ if __name__=="__main__":
         need((mode in workers) == (args.request is not None), "worker request is only valid for a verifier or film stage child")
         if mode in workers:
             need(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN")), "worker received API credentials")
-            workers[mode](args.request)
+            if mode == "verify-candidate":
+                workers[mode](args.request)  # Existing independent Linux receiver.
+            else:
+                with candidate_metadata_diagnostics(mode, args.request):
+                    workers[mode](args.request)
         else:
             dispatch(mode)
     except Exception:

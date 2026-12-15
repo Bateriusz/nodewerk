@@ -374,7 +374,7 @@ def _candidate_control(tmp_path, monkeypatch, *, slots=3):
         assert env["NW_CI_SHARED_DIGEST_SOURCE"] == row["context"]["source"]
         assert env["NW_CI_SHARED_DIGEST_SHA256"] == row["helper_sha256"]
 
-    def registered(ctx, slugs=local.SLUGS):
+    def registered(ctx, slugs=local.SLUGS, *, deadline=None):
         command_boundary()
         return [next(t for t in targets if t["slug"] == slug) for slug in slugs]
 
@@ -941,6 +941,210 @@ def test_owned_export_child_validates_actual_editable_film_before_export(tmp_pat
     with pytest.raises(nw05_export.ExportError, match="raster, soundtrack or endpoint"):
         delivery.prepare_candidate_worker(request)
     assert len(accepted) == 1 and not (folder / "prepared-result.json").exists()
+
+
+def test_candidate_checkout_batch_keeps_git_normalization_and_exact_order(tmp_path, monkeypatch):
+    import os
+    import subprocess
+
+    repo = (tmp_path / "repository").resolve()
+    repo.mkdir()
+    contents = {".gitattributes": b"*.txt text eol=lf\n"}
+    contents.update({f"file-{i:03}.txt": f"neutral member {i}\n".encode() for i in range(129)})
+    contents["empty.txt"] = b""
+    for name, raw in contents.items():
+        (repo / name).write_bytes(raw)
+    tls = ["-c", "http.sslCAInfo=" + os.environ.get("SSL_CERT_FILE", "")]
+    for args in (["init", "--quiet"], ["add", "--", "."]):
+        subprocess.check_output(["git", *tls, "-C", str(repo), *args], timeout=10, stderr=subprocess.PIPE)
+    targets = [{"inputs": {name: {"blob": delivery.production.blob(raw)} for name, raw in contents.items()}}]
+    # The independent expected objects are canonical bytes, while the actual
+    # query must retain Git's checkout normalization and accept an empty file.
+    (repo / "file-000.txt").write_bytes(contents["file-000.txt"].replace(b"\n", b"\r\n"))
+    monkeypatch.setattr(delivery, "ROOT", repo)
+    stream, calls = delivery.candidate_git_stream, []
+
+    def observed(args, *, ceiling, deadline, sink):
+        calls.append((list(args), ceiling))
+        return stream(args, ceiling=ceiling, deadline=deadline, sink=sink)
+    monkeypatch.setattr(delivery, "candidate_git_stream", observed)
+    delivery.candidate_checkout_sources(targets, time.monotonic() + 10)
+    assert [len(args) - 2 for args, _ in calls] == [128, 3]
+    assert [name for args, _ in calls for name in args[2:]] == list(contents)
+    assert all(args[:2] == ["hash-object", "--"] and limit == 42 * (len(args) - 2)
+               for args, limit in calls)
+
+    (repo / "file-128.txt").write_bytes(b"changed content\n")
+    calls.clear()
+    with pytest.raises(ValueError, match="consumed checkout source differs"):
+        delivery.candidate_checkout_sources(targets, time.monotonic() + 10)
+    assert len(calls) == 2  # A real second-batch content mutation cannot pass.
+    (repo / "file-128.txt").write_bytes(contents["file-128.txt"])
+
+    (repo / "empty.txt").unlink()
+    calls.clear()
+    with pytest.raises(ValueError, match="ordinary immutable bundle member"):
+        delivery.candidate_checkout_sources(targets, time.monotonic() + 10)
+    assert calls == []  # The complete path precheck precedes even the first batch.
+    (repo / "empty.txt").mkdir()
+    with pytest.raises(ValueError, match="ordinary immutable bundle member"):
+        delivery.candidate_checkout_sources(targets, time.monotonic() + 10)
+    assert calls == []
+
+
+def test_candidate_checkout_batch_refuses_bad_roster_and_output_before_use(tmp_path, monkeypatch):
+    import subprocess
+
+    repo = tmp_path.resolve()
+    contents = {"a.txt": b"a\n", "b.txt": b"b\n"}
+    for name, raw in contents.items():
+        (repo / name).write_bytes(raw)
+    entries = {name: {"blob": delivery.production.blob(raw)} for name, raw in contents.items()}
+    targets = [{"inputs": entries}]
+    monkeypatch.setattr(delivery, "ROOT", repo)
+    calls, reply = [], {}
+    hashes = [entry["blob"] for entry in entries.values()]
+    normal = ("\n".join(hashes) + "\n").encode()
+
+    def transfer(args, *, ceiling, deadline, sink):
+        calls.append((list(args), ceiling))
+        sink(reply["raw"])
+        return reply["count"]
+    monkeypatch.setattr(delivery, "candidate_git_stream", transfer)
+    for raw in (normal, ("\r\n".join(hashes) + "\r\n").encode()):
+        reply.update(raw=raw, count=len(raw))
+        delivery.candidate_checkout_sources(targets, time.monotonic() + 10)
+        assert calls[-1] == (["hash-object", "--", *entries], 84)
+
+    mutants = [b"", normal + (hashes[0] + "\n").encode(),
+               ("g" * 40 + "\n" + hashes[1] + "\n").encode(),
+               ("\n".join(reversed(hashes)) + "\n").encode(),
+               b"\xff\n", b"x" * 85, normal[:-1], normal.replace(b"\n", b"\v")]
+    for raw, reported in [(raw, len(raw)) for raw in mutants] + [(normal, len(normal) + 1)]:
+        calls.clear()
+        reply.update(raw=raw, count=reported)
+        with pytest.raises(ValueError, match="candidate checkout|consumed checkout source"):
+            delivery.candidate_checkout_sources(targets, time.monotonic() + 10)
+        assert len(calls) == 1
+
+    calls.clear()
+    with pytest.raises(ValueError, match="conflicting candidate checkout source"):
+        delivery.candidate_checkout_sources([targets[0], {"inputs": {"a.txt": entries["b.txt"]}}],
+                                            time.monotonic() + 10)
+    assert calls == []
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "SOURCE_MEMBER_COUNT", 1)
+        with pytest.raises(ValueError, match="source count bound"):
+            delivery.candidate_checkout_sources(targets, time.monotonic() + 10)
+        assert calls == []
+
+    # Bound the actual Windows-serialized argv, including root/TLS arguments.
+    single = [{"inputs": {"a.txt": entries["a.txt"]}}]
+    units = len(subprocess.list2cmdline(delivery.candidate_git_argv(
+        ["hash-object", "--", "a.txt"])).encode("utf-16-le")) // 2 + 1
+    reply.update(raw=(hashes[0] + "\n").encode(), count=41)
+    monkeypatch.setattr(delivery, "CHECKOUT_HASH_ARG_UNITS", units)
+    delivery.candidate_checkout_sources(single, time.monotonic() + 10)
+    assert len(calls) == 1
+    calls.clear()
+    monkeypatch.setattr(delivery, "CHECKOUT_HASH_ARG_UNITS", units - 1)
+    with pytest.raises(ValueError, match="command-line bound"):
+        delivery.candidate_checkout_sources(single, time.monotonic() + 10)
+    assert calls == []
+
+
+def test_candidate_call_preserves_fractional_absolute_cutoff(monkeypatch):
+    end = 238.937872606  # The exact hosted fractional counterexample.
+    assert (end + 20) - 20 > end
+    owner = delivery.runner_budget.OwnedBuilds(1000, 900, 900, 20, clock=lambda: 200.0)
+    # Let time advance between the remaining-time read and child-owner
+    # construction, so only the absolute hard-end reconstruction can clip it.
+    owner.clock = iter((200.0, 200.001, 200.002, 200.003)).__next__
+    seen = []
+
+    def run(name, args, *, cwd, env, family, window):
+        seen.append(window)
+        return _retired()
+    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", run)
+    delivery.candidate_call(owner, "fractional-cutoff", owner.family(), ["unused"], env={}, end=end)
+    assert len(seen) == 1 and seen[0].work_end == end
+    assert seen[0].hard_end == end + 20 and seen[0].owner_hard_end <= owner.hard_end
+    owner.clock = lambda: end
+    with pytest.raises(ValueError, match="deadline before operation admission"):
+        delivery.candidate_call(owner, "expired-cutoff", owner.family(), ["unused"], env={}, end=end)
+    assert len(seen) == 1
+
+
+def test_candidate_metadata_diagnostics_preserve_failure_stage_and_command(tmp_path, monkeypatch, capsys):
+    import os
+    import subprocess
+
+    repo = (tmp_path / "repository").resolve()
+    repo.mkdir()
+    tls = ["-c", "http.sslCAInfo=" + os.environ.get("SSL_CERT_FILE", "")]
+    subprocess.check_output(["git", *tls, "-C", str(repo), "init", "--quiet"],
+                            timeout=10, stderr=subprocess.PIPE)
+    folder = tmp_path.resolve() / "candidate-authority"
+    folder.mkdir()
+    request = folder / "request.json"
+    delivery.save(request, {"neutral": True})
+    monkeypatch.setattr(delivery, "ROOT", repo)
+    monkeypatch.setenv("NW_METADATA_TRACE_SECRET", "must-not-appear-in-the-metadata-log")
+    with pytest.raises(ValueError, match="candidate Git transfer failed"):
+        with delivery.candidate_metadata_diagnostics("candidate-authority", request):
+            with delivery.candidate_metadata_stage("source-roster"):
+                delivery.candidate_git_stream(["cat-file", "blob", "0" * 40], ceiling=64,
+                    deadline=time.monotonic() + 10, sink=lambda chunk: None)
+    logged = capsys.readouterr().out
+    rows = [json.loads(line[len(delivery.METADATA_TRACE_PREFIX):]) for line in logged.splitlines()
+            if line.startswith(delivery.METADATA_TRACE_PREFIX)]
+    assert [row["event"] for row in rows] == [
+        "worker-start", "stage-start", "command-start", "stage-failed", "worker-failed"]
+    command = rows[2]
+    assert command["stage"] == "source-roster" and command["commands"] == 1
+    assert command["last_started_command"]["program"] == "git"
+    assert command["last_started_command"]["verb"] == "cat-file"
+    assert rows[-1]["last_started_command"]["stage"] == "source-roster"
+    assert all(row["request"] == delivery.worker_record_sha(folder, request.name) for row in rows)
+    assert all(len(line.encode("ascii")) + 1 <= 1024 for line in logged.splitlines())
+    assert len(logged.encode()) <= delivery.METADATA_TRACE_BYTES + 2048
+    assert "must-not-appear" not in logged and str(repo) not in logged
+    assert delivery._METADATA_TRACE.get() is None
+
+    # A real second child is refused by the audit observation before Popen
+    # launches it; the first command remains the causal diagnostic operand.
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "METADATA_TRACE_COMMANDS", 1)
+        with pytest.raises(ValueError, match="candidate metadata command bound"):
+            with delivery.candidate_metadata_diagnostics("candidate-authority", request):
+                with delivery.candidate_metadata_stage("source-roster"):
+                    delivery.candidate_git_stream(["rev-parse", "--show-toplevel"], ceiling=4096,
+                        deadline=time.monotonic() + 10, sink=lambda chunk: None)
+                    delivery.candidate_git_stream(["rev-parse", "--show-toplevel"], ceiling=4096,
+                        deadline=time.monotonic() + 10, sink=lambda chunk: None)
+    capsys.readouterr()
+    assert delivery._METADATA_TRACE.get() is None
+
+    # Receive that actual worker diagnostic through the existing owner's
+    # failure boundary without replacing its result, first fault or retirement.
+    owner = delivery.runner_budget.OwnedBuilds(20, 20, 20, 5)
+    family = owner.family()
+    observed = {}
+    def failed(name, args, *, cwd, env, family, window):
+        fault = family.fail(name, "deadline", "original metadata operation failure")
+        result = delivery.runner_budget.bounded_build.Result(
+            "failed", None, fault, (), True, True, logged.encode()[-8192:])
+        observed.update(fault=fault, result=result)
+        return result
+    monkeypatch.setattr(delivery.runner_budget.bounded_build, "run_command", failed)
+    args = [sys.executable, "-B", str(delivery.__file__), "candidate-authority", "--request", str(request)]
+    with pytest.raises(delivery.runner_budget.BoundedCommandFailure) as caught:
+        delivery.candidate_call(owner, "neutral-metadata", family, args, env={}, end=owner.work_end)
+    assert caught.value.result is observed["result"] and family.first_fault is observed["fault"]
+    received = capsys.readouterr().out
+    assert "LAST observed " + delivery.METADATA_TRACE_PREFIX in received
+    assert '"verb":"cat-file"' in received and '"stage":"source-roster"' in received
+    assert "must-not-appear" not in received
 
 
 def test_candidate_prepared_gate_binds_exact_identity_paths_options_and_members(tmp_path, monkeypatch):
