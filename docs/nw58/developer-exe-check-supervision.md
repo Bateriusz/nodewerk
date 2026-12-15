@@ -1,6 +1,6 @@
 # NW-58: supervised local Windows EXE Check observations
 
-**Proposed High-risk design increment for [#277](https://github.com/Bateriusz/nodewerk/issues/277), not implementation readiness.** Grounded in current main `22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3` and the [scoped pure Check acceptance](https://github.com/Bateriusz/nodewerk/pull/294#issuecomment-7753286958) at Draft `fb99a28e3ab7972665831ab1d8b78f1cbf01b2e6`. This extends [developer EXE preflight §2–3](developer-exe-preflight.md), not its separate configure/build gate. First native proof, if later accepted and authorized, is **one neutral process-mechanism fixture**. No actual compiler probe, stock production export, synthetic user export, or Windows run is approved by this proposal.
+**Proposed High-risk design increment (revision 2) for [#277](https://github.com/Bateriusz/nodewerk/issues/277), not implementation readiness.** Addresses the [scoped findings](https://github.com/Bateriusz/nodewerk/pull/294#issuecomment-7753408065) on `7eb8e139da5ea7a53620d8ae7440710430dc14ee`. Grounded in current main `22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3` and the [scoped pure Check acceptance](https://github.com/Bateriusz/nodewerk/pull/294#issuecomment-7753286958) at Draft `fb99a28e3ab7972665831ab1d8b78f1cbf01b2e6`. This extends [developer EXE preflight §2–3](developer-exe-preflight.md), not its separate configure/build gate. First native proof, if later accepted and authorized, is **one neutral process-mechanism fixture**. No actual compiler probe, stock production export, synthetic user export, or Windows run is approved by this proposal.
 
 ## 1. Scope and existing authority
 
@@ -31,7 +31,8 @@ is unchanged; this fixture neither uses that harness nor creates its replacement
    exact action/session/generation, selected checkout/pin version, activated
    registered x64 installation, sanitized captured environment, eligible member
    file identity plus immutable digest, loader closure, work cutoffs and each
-   allowed recipe ID. Reject malformed or duplicate case-folded environment keys
+   allowed recipe ID. Use the actual primary-token owner below for all
+   environment and origin checks. Reject malformed or duplicate case-folded environment keys
    and unresolved, relative, empty or foreign search components when they can
    affect first match. Resolve observed first-match paths as evidence only, then
    compare against independently admitted installed members; do not invoke a
@@ -94,31 +95,72 @@ independent child/pipes.
 
 ## 3. Native owner, custody, and monotonic handoff
 
-- **One owned launch.** Require reviewed Win32 suspended creation with
-  explicit `lpApplicationName`, literal properly encoded argv, controlled
-  existing working directory, no shell and no visible console. Restrict
-  inheritance to this child's valid stdio handles; parent, job, process,
-  thread, checkout/tool authority handles and peer pipe ends must not be
-  inherited. Select an explicit Win32 attribute handle list and verify the
-  supported inheritance constraints; no wide/global inheritable fallback.
-  An explicit list protects this child, not another concurrent inherit-all
-  launch in the same process. Require one private launch owner with no
-  concurrent unrelated inheriting launches while its child endpoints are
-  inheritable; never publish them into Studio's shared launcher. If exclusive
-  inheritance custody cannot be demonstrated, refuse, not a process-wide
-  flag workaround. Close parent copies of the child endpoints immediately
-  after creation. Use an EOF stdin endpoint and separate stdout/stderr
-  pipes. Put the new suspended child into an unnamed, private, noninheritable kill-on-close
-  Job, verify membership with the actual retained process handle, then
-  resume **once**, serialized against the same owner's first fault,
-  supersession, cancellation and work timeout. No release on a failed
-  assignment, missing handle, mismatch, incompatible nested job, or revoked
-  ticket. No breakaway. A suspended process is not permission to load an
-  unverified image; provenance precedes even CreateProcess. If creation
-  succeeds before assignment but cannot be owned, stop only that retained
-  never-resumed child and prove its retirement before release. See
-  [AssignProcessToJobObject](https://learn.microsoft.com/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject)
-  and [Nested Jobs](https://learn.microsoft.com/en-us/windows/win32/procthread/nested-jobs).
+- **Admit the actual process owner.** The Win32
+  [CreateProcessW contract](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)
+  uses the calling process's primary token, not an impersonating worker's
+  effective token. Open the private launch owner's primary token with
+  query-only access and verify the expected interactive user's account
+  and logon/session identity, integrity/elevation, groups and relevant
+  privileges against an independently known standard-account session.
+  Do not admit elevated or split-token administrators (even filtered),
+  service/managed-system accounts, AppContainer or unrecognized token
+  profiles to this first ordinary-user route. Require the actual launch
+  thread to be non-impersonating; only the documented `ERROR_NO_TOKEN`
+  result is evidence of absence, not access denied or unknown. Bind the identity
+  and group/privilege evidence to the already loaded trusted user profile
+  associated with that primary token, plus the install, CWD and loader
+  authority evaluated for that identity. `USERPROFILE`, `PATH` and a
+  same-name Windows account do not attest it. Recheck the process/thread
+  predicates immediately before CreateProcess and the held child's
+  effective primary-token identity/class before resume (not equality of
+  opaque token object IDs). No token switching, impersonation, launch-as,
+  loading/resetting user profiles, ACL/registry/policy change or
+  privilege elevation. Any unresolved mismatch is an explicit refusal.
+  See [OpenThreadToken](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-openthreadtoken),
+  [token information](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ne-winnt-token_information_class)
+  and [GetUserProfileDirectoryW](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-getuserprofiledirectoryw).
+  The neutral hosted administrative mechanism lane binds its **actual**
+  administrator authority separately and never exercises an ordinary-user
+  success branch.
+- **No creation-to-ownership gap.** Configure an unnamed, private,
+  noninheritable, kill-on-close Job first, and hold it independently of
+  the worker's in-flight call. Require the platform's supported
+  [`PROC_THREAD_ATTRIBUTE_JOB_LIST`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute)
+  with this exact Job supplied in `STARTUPINFOEX` at suspended
+  `CreateProcessW` time, alongside the explicit handle list. Keep the
+  attribute backing storage and referenced handles alive through the
+  documented attribute-list lifetime; no implicit launch route. Microsoft
+  lists support starting with Windows 10 and Server 2016, but an
+  OS version string does not prove support in this owner's actual job
+  hierarchy. Refuse missing/failed attributes, a failed suspended create,
+  or incompatible/unverified nesting or membership; no bare CreateProcess,
+  launch-then-assign, breakaway, hosted gate bootstrap or unowned retry.
+  Do not assume a never-resumed child can time itself out. Closing this
+  private Job is an abnormal shutdown backstop, not positive retirement
+  evidence. Keep the Job and launch receipt in owner custody throughout
+  creation; if the kernel call is late or its outcome is ambiguous, keep
+  that Job quarantined, with no second launch and no assumed-safe cleanup.
+  See [Nested Jobs](https://learn.microsoft.com/en-us/windows/win32/procthread/nested-jobs).
+- **One release, exact handle and image.** Use explicit `lpApplicationName`,
+  literal correctly encoded argv/Unicode env, controlled existing CWD, no
+  shell/no console. Only valid EOF stdin and stdout/stderr child endpoints
+  may be inheritable in the exact attribute handle list; Job, process,
+  thread, tool authority and other pipe ends are not. The allowlist does
+  not protect against a concurrent inherit-all launcher in the same process;
+  require a private launch owner with no such concurrent path, and close
+  the owner's copies of child endpoints promptly. Keep exact process and
+  primary thread handles returned by creation. Record suspended creation and
+  absence of release in the owner's ledger, not as an inferred process state
+  or a reason to run untrusted code. Before the sole resume, verify this
+  held instance is live, is in the exact Job, and has the admitted image
+  identity and primary-token class; compare the held process image with
+  pre-admitted stable path/image evidence, not a basename, bare PID or an unavailable hash. Order resume
+  under the same gate as cancellation, work timeout, owner replacement and
+  first fault. On a returned handle with failed verification, never resume;
+  use only the retained instance/private Job for cleanup and withhold the
+  receipt until retirement is independently observed. No handle or image
+  verification fallback. Trusted image/loader custody is required **before**
+  process creation, not merely before resume.
 - **One envelope, two independent predicates.** Bind one monotonic integer
   clock domain and immutable owner work and hard retirement boundaries to
   the pure ticket. Sample at request handoff, before any admission/release,
@@ -157,30 +199,96 @@ independent child/pipes.
 
 ## 4. One later neutral native mechanism fixture
 
-No files created, no temp-home assumptions and no known protected project
-data. Use only the admitted existing local Windows x64 CPython 3.12
-interpreter, Python DLL and needed stdlib/extension closure from independently
-verified preexisting host provisioning. The existing
-[focused dispatcher](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/.github/workflows/pr-focused-tests.yml) selects a Python
-**series**, not an exact interpreter digest. Require an authenticated exact
-installed interpreter/version+architecture/closure and a separately
-admitted existing neutral local working directory before starting, not
-whatever `sys.executable` or `RUNNER_TEMP` happens to name. If these
-predicates are unavailable, report the fixture unavailable with a failing
-qualification, not skip-as-pass. No download, installation, setting changes,
-write, reparse creation, Git invocation or arbitrary subprocess command
-inside the fixture. The lone code input is a reviewed, fixed Python
-`-I -S -B -c` literal per arm, with a second fixed finite interpreter
-descendant only in the cancel arm. The quarantine test of unavailable
-retirement stays a portable fake-backend negative, not an intentionally
-escaped real process.
+No files created, no temp-home assumptions and no protected project data.
+The [focused dispatcher](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/.github/workflows/pr-focused-tests.yml)
+selects a Python **series**, not an exact interpreter digest. Require
+authenticated preexisting local Windows x64 CPython 3.12 plus the exact
+patch build, image identity, Python DLL, loader path, stdlib/extension
+closure and independently admitted existing neutral CWD. The exact
+provisioning receipt and fixture code identity must precede launch;
+neither a banner, `sys.executable`, `RUNNER_TEMP` nor a process's
+self-reported module path can originate that authority. If those predicates
+are unavailable, report the fixture unavailable with a failing
+qualification, not skip-as-pass. No download, installation, setting
+changes, new account, file writes, reparse creation, Git invocation or
+arbitrary subprocess command.
+
+**Startup is an input.** Use only the admitted full-install
+`python.exe` with literal `-I -S -B -c` and the fixed arm source.
+Those flags are defense in depth, not code authority. In the first
+route, require independently witnessed absence of executable-/DLL-relative
+`._pth` overrides and executable-/parent-relative `pyvenv.cfg`, a
+known exact stdlib landmark and the known, admitted startup ZIP or proven
+absence at every applicable location. Bind the actual ordered stdlib
+and extension lookup, including importable cached bytecode, loader
+dependencies and any initialization imports. No user/site path, writable
+search entry, fallback prefix, startup script, `import site`, launcher
+shim or env injection. For registry-provided Python paths, prove
+non-consumption for the verified exact distribution and isolated
+initialization rather than relying on a version string or the absence
+of `PYTHONPATH`: the upstream Windows [lookup notes](https://docs.python.org/3.12/using/windows.html#finding-modules)
+describe registry and file-based inputs in general, while [CPython's
+pinned source example](https://github.com/python/cpython/blob/v3.12.13/Modules/getpath.py)
+guards Python registry paths with `use_environment`. Trace the
+**actual** selected patch build, or refuse if registry/search, startup ZIP,
+load order or any imported byte authority cannot be shown; don't edit or
+relax the host's policy. See [the flag contract](https://docs.python.org/3.12/using/cmdline.html).
+An independently observed foreign or unexpected startup input is a
+pre-launch refusal, not something to test by running it.
+
+**One exact in-Job descendant, only for the cancellation arm.** The
+direct fixture child is created with the owner's explicit Job list.
+The one descendant may be created only by that admitted fixed literal
+through direct `CreateProcessW` from inside the verified Job, with
+no breakaway, parent substitution, shell or alternate broker. This uses
+documented [creation-time inheritance in Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects#managing-processes-in-jobs),
+not a post-creation assignment. Require the eligible effective nested
+hierarchy to preserve this exact private Job on that creation or do not
+run the arm. Bind the descendant before launch to the **same admitted
+absolute image, primary-token/profile class, startup/loader closure,
+literal finite descendant argv, exact env, CWD and only the authorized
+EOF stdin and same arm's stdout/stderr endpoints**. The parent literal
+is the only in-job launch owner; no global inherit-all, reopened paths,
+sibling pipe ends or inherited Job/authority handle. There is no third
+process or arbitrary-broker claim. The negative for unsupported effective
+nesting or unavailable retirement stays a portable fake-backend negative,
+not an intentionally escaped real process.
 
 | Exact arm in one disposable selector | Parent's independent outcome predicate |
 | --- | --- |
 | `positive` | Exact ASCII bytes `NW58-FIXTURE-OK\n` on stdout and `NW58-FIXTURE-ERR\n` on stderr, exit 0, exact image/membership/resume evidence, both pumps and all owned processes retired. |
-| `cancel_before_resume` | After suspended create and assignment, owner latches Cancel before resume; no resume, no child sentinel on either stream, retained child/job/pipes retired. The controller event, not the child's lack of output alone, proves the gate was never opened. |
-| `owned_descendant_cancel` | Fixed child writes its readiness sentinel and fixed descendant its own sentinel and waits briefly, with no external interaction. Parent sees both exact pipe tokens **and** active members in this job before cancelling. Original cancel is retained; no success or output assignment until both pipes and all owned processes retire. Give the fixture child/descendant finite internal self-exit as a backstop, not as the parent's proof. |
+| `cancel_before_resume` | After create-time Job admission and held-instance verification, owner latches Cancel before resume; no resume, no child sentinel, observed owned-job termination on its exact held process and both pipes retired. The controller event, not the child's lack of output alone, proves the gate was never opened. |
+| `owned_descendant_cancel` | Exactly two fixed readiness records and two independently held, currently live, image-bound process instances in this exact Job under the actual known parent/descendant relationship **before** cancellation. Parent then observes its reserved Job termination exit code on both signaled instances, followed by equivalent zero-member, EOF and close proof. Markers, aggregate counts and a natural exit alone are not sufficient. |
 | `output_bound` | Fixture writes fixed out-of-bound bytes, with a known small per-stream cap. Parent observes the overflow class as the first fault, never passes the output parser, and independently witnesses complete retirement. No fake success or receipt from a prefix. |
+
+For the cancellation control, use candidate IDs from the private Job's
+process list only to acquire real query/synchronize handles. Retain the
+original child handle and the exact new process handle; independently
+check live state, creation ordering, expected image, token identity,
+and membership of each by its held handle. Check the descendant's
+parent relation with the original child still live and held (the
+documented [PROCESSENTRY32W](https://learn.microsoft.com/en-us/windows/win32/api/tlhelp32/ns-tlhelp32-processentry32w)
+snapshot supplies candidate parent evidence, not identity alone); recheck the
+fixed roster before triggering cancellation. Refuse on missing/disagreeing
+observations, early exit, inaccessible instance or extra members; never
+target a PID from stdout. Neither role uses the reserved job-termination
+exit code from inside its reviewed literal.
+
+For the bounded cancellation proof, each running fixture literal's
+earliest natural exit is no sooner than **20 s after its own startup** on
+its monotonic timer (distinct fixed natural-exit codes), later than the
+arm's absolute at-most-10 s work/retirement proof window. This finite
+self-exit is a backstop only; it is not timeout cleanup or a declaration
+that a suspended program can self-retire. With both instances live under
+the same job, latch Cancel, request [TerminateJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-terminatejobobject)
+on that private Job with a reserved fixture exit value, and get both
+exact instances signaled and report that value using
+[GetExitCodeProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getexitcodeprocess).
+Then close the process handles, verify Job occupancy is zero, both
+pipes reached EOF and all handles/pumps retired by the immutable cutoff.
+A premature, natural, wrong-code or unobservable exit is a failed
+control even if the Job becomes empty. No intentionally orphaned
+process, and no assertion about Job containment of arbitrary brokers.
 
 Proposed fixture-only containment: one 45 s parent envelope, up to 6 s work
 and 4 s retirement per arm, capped by the parent's unchanged work/hard
@@ -202,10 +310,16 @@ qualify; report sanitized diagnostics without an accepted success summary.
 
 Before a native fixture, portable fakes must cover no automatic launch,
 wrong image/custody and forbidden recipe, environment and exit aliases,
-child creation/assign/resume failure, deadline before release, separate
-stream partial/overflow paths, zero Job members with a missing EOF,
-unconfirmed closes, supersession and retirement arriving in either order,
-and a same-name or same-identity replacement changing the admitted inputs.
+an effective thread token mismatched to the process primary token
+(including a standard-looking thread in an elevated process), service,
+split-token and profile mismatches, unsupported create-time Job attributes
+or nesting, wrong Job/image or resume failure, and deadline before release.
+Reject injected foreign `._pth`, `pyvenv.cfg`, ZIP/registry/module inputs
+and a descendant CWD/env/image/handle substitution before any launch.
+Include incomplete/extra/replaced members, a natural-exit substitution
+or unknown per-instance termination, separate stream partial/overflow,
+zero members with missing EOF, unconfirmed closes, and supersession and
+retirement in either order.
 Use injected trusted facts for these tests; they are not Win32 qualification.
 
 New local/focused launch-boundary code and its exact selector/receiver must
@@ -219,7 +333,7 @@ mechanism control**, not ordinary-user evidence or a real tool check. Treat
 the reviewed provisioner and authorized hosted administration as trusted for
 this control; a mutable arbitrary runner path or a role environment flag
 cannot attest that trust. An actual clean standard account and ordinary
-effective token qualification,
-real tools and source/destination custody are separate future gates. No
+primary-token/profile qualification, real tools and source/destination
+custody are separate future gates. No
 owner test, personal evidence, product acceptance, production artifact,
 integration or merge follows from this design.
