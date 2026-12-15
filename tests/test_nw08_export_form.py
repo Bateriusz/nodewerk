@@ -200,7 +200,28 @@ class _Widget:
         self.visible = kind != "window"
         if owner is not None:
             owner.children.append(self)
+        self.path = "." if owner is None else f"{owner.path.rstrip('.')}.widget{len(world.widgets)}"
+        self.tags = (self.path, kind, "all")
+        self.tk = world
         world.widgets.append(self)
+
+    def __str__(self):
+        return self.path
+
+    def register(self, fn):
+        name = f"python{self.world.next_binding}"
+        self.world.next_binding += 1
+        self.world.commands[name] = fn
+        return name
+
+    def deletecommand(self, name):
+        del self.world.commands[name]
+
+    def bindtags(self, tags=None):
+        self._native()
+        if tags is None:
+            return self.tags
+        self.tags = tuple(tags)
 
     def title(self, title):
         if self.world.title_failure is not None:
@@ -241,12 +262,21 @@ class _Widget:
         self.bindings[event] = [(tag, fn) for tag, fn in self.bindings[event] if tag != token]
 
     def call(self, kind, event_widget=None):
-        result = None
-        for _tag, callback in tuple(self.bindings.get(kind, ())):
-            result = callback(SimpleNamespace(widget=event_widget or self, width=350))
-            if result == "break":
-                break
-        return result
+        widget = event_widget or self
+        for tag in self.tags:
+            if tag == self.path:
+                for _id, callback in tuple(self.bindings.get(kind, ())):
+                    if callback(SimpleNamespace(widget=widget, width=350)) == "break":
+                        return "break"
+            else:
+                script = self.world.tag_scripts.get((tag, kind))
+                if script is not None:
+                    command, word = script
+                    if word != "%W":
+                        raise AssertionError("incorrect Tk event substitution")
+                    if self.world.commands[command](str(widget)) == "break":
+                        return "break"
+        return None
 
     def _native(self):
         if self.world.root_dead:
@@ -357,6 +387,8 @@ class _TkFixture:
         self.shutdown_queries = self.failed_destroy_attempts = self.withdraw_count = 0
         self.live_when_wait_ended = None
         self.next_binding = 1
+        self.tag_scripts = {}
+        self.commands = {}
         self.browse_calls = []
         self.browse_result = ""
         self.parent = _Widget(self, kind="parent")
@@ -371,6 +403,20 @@ class _TkFixture:
         tk.ttk = SimpleNamespace(**{
             kind: self._factory(kind) for kind in ("Frame", "Label", "Button", "Entry", "Combobox")
         })
+
+    def call(self, command, *args):
+        if command == "info" and args[0] == "commands":
+            return (args[1],) if args[1] in self.commands else ()
+        if command != "bind":
+            raise AssertionError(f"unmodeled Tcl operation: {command}")
+        if self.root_dead:
+            self.shutdown_queries += 1
+            raise _TclError("cannot invoke GUI command: application has been destroyed")
+        tag, event, script = args
+        if script:
+            self.tag_scripts[(tag, event)] = script
+        else:
+            self.tag_scripts.pop((tag, event), None)
 
     def _factory(self, kind):
         return lambda owner, **args: _Widget(self, owner, kind, **args)
@@ -400,6 +446,8 @@ class _TkFixture:
         tester.assertIsNone(self.timer)
         tester.assertIsNone(self.grab)
         tester.assertFalse(any(w.live for w in self.widgets if w.kind == "window"))
+        tester.assertFalse(self.tag_scripts)
+        tester.assertFalse(self.commands)
 
 
 class ExportSettingsModalTests(unittest.TestCase):
@@ -605,6 +653,8 @@ class ExportSettingsModalTests(unittest.TestCase):
         self.assertIsNone(fixture.grab)
         self.assertIs(fixture.focus, fixture.original_focus)
         self.assertIsNone(form.before.executable)
+        self.assertFalse(fixture.tag_scripts)
+        self.assertFalse(fixture.commands)
 
     def test_removing_modal_owner_observer_does_not_remove_existing_bindings(self):
         def interact(fixture, dialog):
@@ -613,8 +663,56 @@ class ExportSettingsModalTests(unittest.TestCase):
 
         fixture = _TkFixture(interact)
         original = fixture.parent.bind("<Destroy>", lambda _: None)
+        tags = fixture.parent.tags
         self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
         self.assertEqual([token for token, _ in fixture.parent.bindings["<Destroy>"]], [original])
+        self.assertEqual(fixture.parent.tags, tags)
+        fixture.assert_retired(self)
+
+    def test_owner_break_handler_preserves_order_but_cannot_hide_root_shutdown(self):
+        for map_first in (False, True):
+            seen = []
+
+            def interact(fixture, dialog):
+                if map_first:
+                    fixture.map(dialog)
+                fixture.parent.destroy()
+
+            fixture = _TkFixture(interact)
+
+            def owner_handler(event):
+                seen.append(event.widget)
+                return "break"
+
+            fixture.parent.bind("<Destroy>", owner_handler)
+            fixture.parent.bind("<Destroy>", lambda event: seen.append("suppressed"), add="+")
+            with self.subTest(map_first=map_first):
+                self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+                self.assertEqual(seen, [fixture.parent])
+                self.assertEqual(fixture.shutdown_queries, 0)
+                fixture.assert_retired(self)
+
+    def test_dialog_break_handler_cannot_hide_child_only_early_destroy(self):
+        called = []
+
+        def interact(fixture, dialog):
+            def stop(event):
+                called.append(event.widget)
+                return "break"
+
+            dialog.bind("<Destroy>", stop)
+            dialog.bind("<Destroy>", lambda event: called.append("suppressed"), add="+")
+            # A descendant sharing this tag does not finish the modal.
+            dialog.call("<Destroy>", fixture.find("Frame"))
+            fixture.map(dialog)
+            self.assertIs(fixture.grab, dialog)
+            dialog.destroy()
+
+        fixture = _TkFixture(interact)
+        self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+        self.assertEqual([w.kind for w in called], ["Frame", "window"])
+        self.assertTrue(fixture.parent.winfo_exists())
+        self.assertIs(fixture.focus, fixture.original_focus)
         fixture.assert_retired(self)
 
     def test_unrelated_browse_error_is_not_treated_as_cancel(self):

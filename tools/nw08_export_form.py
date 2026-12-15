@@ -176,7 +176,10 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
     original_focus = parent.focus_get()
     dialog = tk.Toplevel(parent)
     map_deadline = None
-    owner_binding = None
+    observer_command = observer_tag = None
+    observer_bound = False
+    owner_path, dialog_path = str(parent), str(dialog)
+    cleanup_errors = []
     terminal = None
     completed = False
     dialog_destroyed = False
@@ -199,17 +202,26 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
             terminal.set(True)
         return "break"
 
-    def note_dialog_destroyed(event) -> None:
-        nonlocal dialog_destroyed
-        if event.widget is dialog:
+    def clear_destroy_binding() -> None:
+        nonlocal observer_bound
+        if observer_bound:
+            parent.tk.call("bind", observer_tag, "<Destroy>", "")
+            observer_bound = False
+
+    def observe_destroy(widget_path: str) -> None:
+        nonlocal dialog_destroyed, owner_destroyed
+        if widget_path == dialog_path:
             dialog_destroyed = True
             complete()
-
-    def note_owner_destroyed(event) -> None:
-        nonlocal owner_destroyed
-        if event.widget is parent:
+        elif widget_path == owner_path:
             owner_destroyed = True
             complete()
+            # This exact Destroy notification runs before Tk retires its bind
+            # table, also when the owner is only one of several live windows.
+            try:
+                clear_destroy_binding()
+            except tk.TclError as exc:
+                cleanup_errors.append(exc)
 
     def guarded(callback):
         def run(*args):
@@ -246,9 +258,20 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
                     exc.add_note("Could not hide the unretired settings window.")
             raise
 
-    def unbind_owner() -> None:
-        if owner_binding is not None and not owner_destroyed:
-            parent.unbind("<Destroy>", owner_binding)
+    def detach_destroy_tag(widget, destroyed: bool) -> None:
+        if observer_tag is not None and not destroyed and not owner_destroyed:
+            tags = widget.bindtags()
+            if observer_tag in tags:
+                widget.bindtags(tuple(tag for tag in tags if tag != observer_tag))
+
+    def clear_live_destroy_binding() -> None:
+        if not owner_destroyed:
+            clear_destroy_binding()
+
+    def forget_destroy_command() -> None:
+        # Tcl core commands remain available after Tk's windows are destroyed.
+        if observer_command is not None and parent.tk.call("info", "commands", observer_command):
+            parent.deletecommand(observer_command)
 
     def restore_focus() -> None:
         if (not owner_destroyed and original_focus is not None and parent.winfo_exists()
@@ -258,8 +281,15 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
 
     try:
         terminal = tk.BooleanVar(dialog, value=False)
-        owner_binding = parent.bind("<Destroy>", note_owner_destroyed, add="+")
-        dialog.bind("<Destroy>", note_dialog_destroyed)
+        # Give our exact Destroy observer its own first bindtag on both
+        # windows. A later existing handler can still return "break" without
+        # hiding shutdown from us; no existing handler is removed/reordered.
+        observer_command = parent.register(observe_destroy)
+        observer_tag = "nw58-modal-destroy-" + observer_command
+        parent.tk.call("bind", observer_tag, "<Destroy>", (observer_command, "%W"))
+        observer_bound = True
+        parent.bindtags((observer_tag, *parent.bindtags()))
+        dialog.bindtags((observer_tag, *dialog.bindtags()))
         dialog.title("Plan Studio export settings")
         dialog.transient(parent)
         dialog.resizable(True, True)
@@ -398,13 +428,17 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
         primary = exc
         raise
     finally:
-        errors = []
-        for retire in (stop_startup_timer, release_owned_grab, retire_window, unbind_owner, restore_focus):
+        for retire in (
+            stop_startup_timer, release_owned_grab, retire_window,
+            lambda: detach_destroy_tag(dialog, dialog_destroyed),
+            lambda: detach_destroy_tag(parent, owner_destroyed),
+            clear_live_destroy_binding, forget_destroy_command, restore_focus,
+        ):
             try:
                 retire()
             except tk.TclError as exc:
-                errors.append(exc)
-        if errors:
+                cleanup_errors.append(exc)
+        if cleanup_errors:
             if primary is None:
-                raise errors[0]
+                raise cleanup_errors[0]
             primary.add_note("Tk also reported a settings-modal cleanup error.")
