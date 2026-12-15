@@ -24,6 +24,7 @@ MAIN = "1ddd6fe677d798e0b534ffde1fd9342dee2d1b98"
 SHIPPING = "c8f15fe9eab0158d1cb485bac89e160fee8e0e50"
 REVIEWED_PREDECESSOR = "c596552adc8752da47a1cbec8cc2a464faec9387"
 FAILED_CHECKOUT_PREDECESSOR = "faacb480720355353a8e1d75d420296d82b26539"
+FAILED_LINK_PREDECESSOR = "ca5f56d879032e9583556b4033f1bfa454e7da9c"
 DESIGN = "e94685b79577e50a9b5ae973e84bf992db44ccbf65d352bfe40f5c9bfc980b28"
 INPUTS = {
     "v14": (1322288, "2816911161c2a1d81bf829bb1915c127720982f7eb6575e0a38affd86322bc32",
@@ -74,8 +75,8 @@ def emit_record(record, path):
 def preflight(context):
     need(context["pr_number"] == 280 and context["base_sha"] == MAIN, "wrong PR or actual main")
     git = setup.development.git
-    lineage = git(ROOT, "rev-parse", "HEAD^", "HEAD^^", "HEAD^^^").splitlines()
-    need(lineage == [FAILED_CHECKOUT_PREDECESSOR, REVIEWED_PREDECESSOR, SHIPPING],
+    lineage = git(ROOT, "rev-parse", "HEAD^", "HEAD^^", "HEAD^^^", "HEAD^^^^").splitlines()
+    need(lineage == [FAILED_LINK_PREDECESSOR, FAILED_CHECKOUT_PREDECESSOR, REVIEWED_PREDECESSOR, SHIPPING],
          "proof repair lineage differs from reviewed source")
     paths = [HERE.relative_to(ROOT).as_posix() + "/" + path for path in PROOF_FILES]
     paths.extend([".gitattributes", "src/player/package_player.cpp", "src/player/package_player.h",
@@ -89,7 +90,9 @@ def preflight(context):
         inputs[alias] = {**measured, "terminal_dxil_sha256": terminal}
     need(digest(HERE / "counterexamples.json")["sha256"] == CONTROL, "source counterexamples digest differs")
     return {"shipping": SHIPPING, "repaired_predecessor": REVIEWED_PREDECESSOR,
-            "failed_checkout_predecessor": FAILED_CHECKOUT_PREDECESSOR, "current_main": MAIN, "r1_sha256": DESIGN, "tick": 166956,
+            "failed_link_predecessor": FAILED_LINK_PREDECESSOR,
+            "failed_checkout_predecessor": FAILED_CHECKOUT_PREDECESSOR, "current_main": MAIN,
+            "r1_sha256": DESIGN, "tick": 166956,
             "master_tick": 1502609, "operands": inputs,
             "proof_files": {path: digest(ROOT / path) for path in sorted(paths)}}
 
