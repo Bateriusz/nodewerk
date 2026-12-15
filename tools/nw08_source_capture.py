@@ -8,15 +8,15 @@ the live origin. Matching stamps alone cannot rule out every concurrent
 change. Do not wire this into Studio before that boundary is reviewed.
 
 The single-owner snapshot exposes receipts and bounded read-only byte slices
-from private spool storage, never the original stream, a mutable spool or a
+from private memory, never the original stream, mutable storage or a
 publication path. Future parsers/staging must consume these bytes only.
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
-import tempfile
+import io
 from types import MappingProxyType
 from typing import BinaryIO
 
@@ -69,20 +69,68 @@ class _Range:
     receipt: Receipt
 
 
+@dataclass
+class _LogicalNode:
+    spelling: str
+    children: dict[str, _LogicalNode] = field(default_factory=dict)
+    binding: tuple[str, str, _Range] | None = None
+
+
 def _integer(value: int, lower: int, field: str) -> None:
     if type(value) is not int or value < lower:
         raise CaptureError(f"Invalid {field}.")
 
 
-def _logical(key: SourceKey) -> tuple[str, ...]:
-    if not all(isinstance(value, str) for value in (key.owner, key.name, key.role)):
+def _metadata_size(source: AdmittedRead, remaining: int) -> int:
+    text = (source.key.owner, source.key.name, source.key.role)
+    if not all(type(value) is str for value in text):
         raise CaptureError("Require text owner, name and role.")
+    fixed = len(source.expected.identity) + len(source.expected.generation)
+    if source.expected_sha256 is not None:
+        fixed += len(source.expected_sha256)
+    # Check before encode or split: UTF-8 needs at least one byte per codepoint.
+    if fixed + sum(map(len, text)) > remaining:
+        raise CaptureError("Capture metadata byte budget exceeded.")
+    try:
+        size = fixed + sum(len(value.encode("utf-8")) for value in text)
+    except UnicodeEncodeError as exc:
+        raise CaptureError("Require UTF-8 logical source metadata.") from exc
+    if size > remaining:
+        raise CaptureError("Capture metadata byte budget exceeded.")
+    return size
+
+
+def _logical(key: SourceKey, max_path_parts: int) -> tuple[str, ...]:
+    depth = key.name.count("/") + 1
+    if key.owner:
+        depth += key.owner.count("/") + 1
+    if depth > max_path_parts:
+        raise CaptureError("Logical source depth budget exceeded.")
     if not key.role or key.role != key.role.strip() or not key.role.isprintable():
         raise CaptureError("Require an explicit printable role.")
     parts = (*(key.owner.split("/") if key.owner else ()), *key.name.split("/"))
     if not all(is_unambiguous_component(part) for part in parts):
         raise CaptureError("Require unambiguous owner-relative logical names.")
     return parts
+
+
+def _binding(root: _LogicalNode, spelling: tuple[str, ...]) -> _LogicalNode:
+    # Each component needs one lookup, including long, deeply nested paths.
+    node = root
+    for part in spelling:
+        if node.binding is not None:
+            raise CaptureError("Logical source file conflicts with a directory.")
+        folded = part.casefold()
+        child = node.children.get(folded)
+        if child is None:
+            child = _LogicalNode(part)
+            node.children[folded] = child
+        elif child.spelling != part:
+            raise CaptureError("Conflicting logical path spelling.")
+        node = child
+    if node.children:
+        raise CaptureError("Logical source file conflicts with a directory.")
+    return node
 
 
 def _bytes(stream: BinaryIO, size: int) -> bytes:
@@ -92,9 +140,9 @@ def _bytes(stream: BinaryIO, size: int) -> bytes:
     return data
 
 
-def _read_spool(spool: BinaryIO, offset: int, size: int) -> bytes:
-    spool.seek(offset)
-    data = spool.read(size)
+def _read_memory(memory: BinaryIO, offset: int, size: int) -> bytes:
+    memory.seek(offset)
+    data = memory.read(size)
     if type(data) is not bytes or len(data) != size:
         raise CaptureError("Private capture storage returned a short or invalid read.")
     return data
@@ -103,8 +151,8 @@ def _read_spool(spool: BinaryIO, offset: int, size: int) -> bytes:
 class SealedCapture:
     """Context-managed, single-owner snapshot; close retires private storage."""
 
-    def __init__(self, spool: BinaryIO, ranges: dict[SourceKey, _Range]) -> None:
-        self._spool = spool
+    def __init__(self, memory: BinaryIO, ranges: dict[SourceKey, _Range]) -> None:
+        self._memory = memory
         self._ranges = MappingProxyType(ranges)
 
     @property
@@ -115,21 +163,21 @@ class SealedCapture:
         """Read a bounded slice of the exact captured bytes, not of a live origin."""
         _integer(offset, 0, "capture offset")
         _integer(size, 0, "capture read size")
-        if self._spool.closed:
+        if self._memory.closed:
             raise CaptureError("Capture is closed.")
         entry = self._ranges[key]
         if size > _CHUNK or offset + size > entry.receipt.stamp.extent:
             raise CaptureError("Read outside capture extent or chunk bound.")
         try:
-            return _read_spool(self._spool, entry.offset + offset, size)
+            return _read_memory(self._memory, entry.offset + offset, size)
         except OSError as exc:
             raise CaptureError("Cannot read private capture storage.") from exc
 
     def close(self) -> None:
-        self._spool.close()
+        self._memory.close()
 
     def __enter__(self) -> SealedCapture:
-        if self._spool.closed:
+        if self._memory.closed:
             raise CaptureError("Capture is closed.")
         return self
 
@@ -138,36 +186,35 @@ class SealedCapture:
 
 
 def capture_sources(sources: Iterable[AdmittedRead], *, max_bytes: int,
-                    max_reads: int, memory_bytes: int) -> SealedCapture:
-    """Capture a whole closure or return nothing and retire the private spool.
+                    max_reads: int, memory_bytes: int, max_metadata_bytes: int,
+                    max_path_parts: int) -> SealedCapture:
+    """Capture a whole closure or return nothing and retire private memory.
 
-    The caller supplies resource budgets. All requested extents and reads
-    count, including duplicates. Spool memory above the threshold is rolled
-    to a private temporary file; the caller's admitted handles stay open.
+    Budgets count all reads and input extents/metadata, including repeat
+    reads. The memory ceiling counts unique retained payload bytes, not
+    interpreter memory. There is deliberately no filesystem fallback.
+    This is not a permanent export size limit: larger captures must wait
+    for a reviewed operation-owned storage capability. Caller handles stay open.
     Durability and native admission are not supplied by this contract.
     A missing expected SHA-256 means the receipt only identifies observed
     bytes; it does not independently authenticate the provider or content.
     """
     _integer(max_bytes, 0, "byte budget")
     _integer(max_reads, 1, "read budget")
-    _integer(memory_bytes, 1, "memory threshold")
+    _integer(memory_bytes, 1, "memory payload budget")
+    _integer(max_metadata_bytes, 1, "metadata byte budget")
+    _integer(max_path_parts, 1, "logical source depth budget")
     ranges: dict[SourceKey, _Range] = {}
-    paths: dict[tuple[str, ...], tuple[str, str, _Range]] = {}
-    folders: dict[tuple[str, ...], tuple[str, ...]] = {}
+    logical = _LogicalNode("")
+    unique: list[_Range] = []
     identities: dict[bytes, Receipt] = {}
-    used = stored = 0
-
-    try:
-        spool = tempfile.SpooledTemporaryFile(max_size=memory_bytes, mode="w+b")
-    except OSError as exc:
-        raise CaptureError("Cannot create private capture storage.") from exc
+    used = metadata = stored = 0
+    memory: BinaryIO | None = None
     try:
         for index, source in enumerate(sources):
             if index >= max_reads:
                 raise CaptureError("Capture read budget exceeded.")
             key, stamp = source.key, source.expected
-            spelling = _logical(key)
-            path = tuple(part.casefold() for part in spelling)
             _integer(stamp.extent, 0, "source extent")
             if (type(stamp.identity) is not bytes or not stamp.identity
                     or type(stamp.generation) is not bytes or not stamp.generation):
@@ -178,23 +225,25 @@ def capture_sources(sources: Iterable[AdmittedRead], *, max_bytes: int,
                 or any(char not in "0123456789abcdef" for char in expected_hash)
             ):
                 raise CaptureError("Require a canonical SHA-256 expectation.")
+            metadata += _metadata_size(source, max_metadata_bytes - metadata)
             used += stamp.extent
             if used > max_bytes:
                 raise CaptureError("Capture byte budget exceeded.")
-            prior = paths.get(path)
-            prefixes = {path[:n]: spelling[:n] for n in range(1, len(path))}
-            if path in folders or any(prefix in paths for prefix in prefixes):
-                raise CaptureError("Logical source file conflicts with a directory.")
-            if any(folders.get(prefix, parts) != parts for prefix, parts in prefixes.items()):
-                raise CaptureError("Conflicting logical directory spelling.")
+            node = _binding(logical, _logical(key, max_path_parts))
+            prior = node.binding
             if prior is not None:
                 owner, name, entry = prior
                 if (owner, name) != (key.owner, key.name) or entry.receipt.stamp != stamp:
                     raise CaptureError("Conflicting logical source binding.")
                 start = entry.offset
             else:
+                if stored + stamp.extent > memory_bytes:
+                    raise CaptureError("Capture needs operation-owned storage; memory payload budget exceeded.")
                 start = stored
-                spool.seek(start)
+            if memory is None:
+                memory = io.BytesIO()
+            if prior is None:
+                memory.seek(start)
 
             if source.stream.tell() != 0 or source.observe() != stamp:
                 raise CaptureError("Source did not match its admitted position or stamp.")
@@ -205,9 +254,9 @@ def capture_sources(sources: Iterable[AdmittedRead], *, max_bytes: int,
                 if not chunk:
                     raise CaptureError("Source ended before its admitted extent.")
                 if prior is None:
-                    if spool.write(chunk) != len(chunk):
+                    if memory.write(chunk) != len(chunk):
                         raise CaptureError("Private capture storage returned a short write.")
-                elif _read_spool(spool, start + count, len(chunk)) != chunk:
+                elif _read_memory(memory, start + count, len(chunk)) != chunk:
                     raise CaptureError("Conflicting bytes for a repeated logical source.")
                 dig.update(chunk)
                 count += len(chunk)
@@ -221,30 +270,31 @@ def capture_sources(sources: Iterable[AdmittedRead], *, max_bytes: int,
                 raise CaptureError("Conflicting observations for one source identity.")
             if prior is None:
                 entry = _Range(start, receipt)
-                paths[path] = key.owner, key.name, entry
-                folders.update(prefixes)
+                node.binding = key.owner, key.name, entry
+                unique.append(entry)
                 stored += count
             else:
                 entry = prior[2]
             identities[stamp.identity] = receipt
             ranges[key] = entry
-        if not ranges:
+        if memory is None:
             raise CaptureError("Cannot seal an empty source closure.")
         # Re-read each unique range after the complete staging write. The
         # receipt binds the private storage the parser will actually consume.
-        if spool.seek(0, 2) != stored:
+        if memory.seek(0, 2) != stored:
             raise CaptureError("Private capture extent did not match the staged extent.")
-        for _, _, entry in paths.values():
+        for entry in unique:
             dig = hashlib.sha256()
             extent = entry.receipt.stamp.extent
             for offset in range(0, extent, _CHUNK):
-                dig.update(_read_spool(spool, entry.offset + offset, min(_CHUNK, extent - offset)))
+                dig.update(_read_memory(memory, entry.offset + offset, min(_CHUNK, extent - offset)))
             if dig.hexdigest() != entry.receipt.sha256:
                 raise CaptureError("Private capture bytes did not match the source.")
-        return SealedCapture(spool, ranges)
+        return SealedCapture(memory, ranges)
     except BaseException as exc:
         try:
-            spool.close()
+            if memory is not None:
+                memory.close()
         except OSError:
             # Preserve the first failure if retirement also fails.
             exc.add_note("Private capture storage did not close cleanly.")
