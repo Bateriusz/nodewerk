@@ -101,11 +101,18 @@ def reconcile(session, now_ms, nvidia, windows, dxgi):
     need(all(type(seq) is tuple and len(seq) == 1 and type(seq[0]) is record
              for seq, record in ((nvidia, Nvidia), (windows, Windows), (dxgi, Dxgi))),
          "ambiguous or missing adapter observation")
-    nv, win, dx = nvidia[0], windows[0], dxgi[0]
-    for row in (nv, win, dx):
+    rows = (nvidia[0], windows[0], dxgi[0])
+    for row in rows:
         stamp = row.stamp
         need(type(stamp) is Stamp and stamp.session == session and type(stamp.observed_ms) is int
              and 0 <= stamp.observed_ms <= now_ms, "foreign or stale adapter observation")
+    return _reconcile(*rows)
+
+
+def _reconcile(nv, win, dx):
+    """Identity comparison only; the acquisition parent owns provenance and time."""
+    session = nv.stamp.session
+    for row in (nv, win, dx):
         need(words(row.pci, MAX_PCI), "invalid adapter PCI identity")
     target = PHYSICAL_DEVICE_TIERS[TIER]
     need(nv.pci == win.pci == dx.pci and physical_device_tier(*dx.pci[:2]) == TIER

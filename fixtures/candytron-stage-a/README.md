@@ -29,3 +29,19 @@ or reporting failure, not a successful observation. A missing/malformed
 terminal record is never an inferred device result. This source alone does
 not supply the surrounding clocks, process-tree retirement, raw custody,
 privacy boundary, workflow route, neutral rehearsal or physical release.
+
+## Adapter-acquisition doubles
+
+`python -B fixtures/candytron-stage-a/acquisition_controls.py` exercises the R1
+call and parent-state contract with a scripted transport and a monotonic fake
+clock. The controls are explicit, not ordinary pytest collection, and make no
+system, driver, native probe or graphics calls. This increment has no live
+collector, launcher, authorization, lease supervisor or diagnostic delivery.
+
+The trusted transport must actually perform each call in its current
+acquisition and only return that call's result. The contract binds reply to
+request identity; it cannot authenticate a compromised transport that fabricates
+a fresh reply. The case budget and retirement inputs are simulated. No raw
+adapter or device identifiers, private digests, paths, or exception text belong
+in the receipt; even a successful simulated receipt leaves historical runtime
+identity unknown.
