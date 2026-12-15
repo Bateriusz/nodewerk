@@ -139,16 +139,19 @@ def package(raw):
     return model
 
 
-def arm_files(out, arm, roles=None, record=None):
+def arm_files(out, arm, roles=None, record=None, *, exports=None):
     folder = out / arm
     quota(folder)
-    need({p.name for p in folder.iterdir()} == {"source.nwgraph", "scene.nwp", "build.json", "roles.json",
-         *(entry + ".hlsl" for entry in source.ENTRIES)}, "arm file inventory")
-    raw = bounded(folder / "scene.nwp", 4 * MIB)
+    names = {"source.nwgraph", "roles.json", *(entry + ".hlsl" for entry in source.ENTRIES)}
+    if exports is None:
+        names.update(("scene.nwp", "build.json"))
+        exports = folder
+    need({p.name for p in folder.iterdir()} == names, "arm file inventory")
+    raw = bounded(exports / "scene.nwp", 4 * MIB)
     model = package(raw)
     graph = bounded(folder / "source.nwgraph", 65536)
     need(graph == source.sources()[arm], "wrong source graph")
-    report = focused.read(folder / "build.json")
+    report = focused.read(exports / "build.json")
     ledger = focused.read(folder / "roles.json")
     if record is not None:
         need(encoded(ledger) == encoded(record), "lowering receipt differs")

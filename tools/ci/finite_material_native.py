@@ -59,7 +59,8 @@ def export(stage, arm, tools, work):
     helper = tools["nw02"]
     # The helper creates temporary digest inputs next to its executable.
     # Keep even these writes out of the prepared runtime shared by the reader.
-    exe = Path.cwd() / "nw_graph_cli.exe"
+    private = Path.cwd()
+    exe = private / "nw_graph_cli.exe"
     shutil.copyfile(helper["path"], exe)
     with compiler._verified_nw02_executable(exe, exe.parent, expected_hash=helper["sha256"]):
         roles, record = work.call("freeze actual role sources", source.lower, arm)
@@ -67,9 +68,27 @@ def export(stage, arm, tools, work):
         for shader in roles:
             (folder / (shader.entry_point + ".hlsl")).write_bytes(shader.hlsl.encode())
         print(f"START finite export {arm} O2 {record['semantic']}", flush=True)
-        work.call("ordinary export " + arm, compiler.compile_package, graph, folder / "scene.nwp",
-                  report_path=folder / "build.json", dxc_executable=tools["dxc"]["path"], optimization="O2")
-    work.call("check package, report and source", proof.arm_files, stage, arm, roles, record)
+        # Compiler staging belongs to the worker, including after cancellation.
+        work.call("ordinary export " + arm, compiler.compile_package, graph, private / "scene.nwp",
+                  report_path=private / "build.json", dxc_executable=tools["dxc"]["path"], optimization="O2")
+    work.call("check package, report and source", proof.arm_files, stage, arm, roles, record, exports=private)
+
+
+def retain_export(private, folder):
+    """Transfer the two finalized outputs after the worker's retirement."""
+    proof.directory(folder)
+    files = {name: bounded(private / name, 4 * MIB) for name in ("scene.nwp", "build.json")}
+    for name, raw in files.items():
+        target = folder / name
+        need(raw and not target.exists() and not target.is_symlink(), "invalid finalized export: " + name)
+    # Complete the copies on the same private volume before making either visible.
+    with tempfile.TemporaryDirectory(prefix="retain-", dir=private) as transfer:
+        staging = Path(transfer)
+        for name, raw in files.items():
+            with (staging / name).open("xb") as stream:
+                need(stream.write(raw) == len(raw), "short finalized export write: " + name)
+        for name in files:
+            (staging / name).rename(folder / name)
 
 
 def cold_session(stage, arm, reader, data, limit):
@@ -207,6 +226,10 @@ def run_phase(name, slots, family, *, cutoff, scratch, owner, records):
                 print(chunk.decode("utf-8", "replace"), end="", flush=True)
             result = limit.call("finite/" + name, family, argv, cwd=private, phase="build",
                                 env=environment(private, slots), emit=emit)
+        if name in ARMS:
+            # OwnedBuilds returns only a successful, fully retired result.
+            promotion = focused.guard.Deadline(limit.work_end, "retain finite export " + name)
+            promotion.call("copy finalized export", retain_export, private, scratch / "evidence" / name)
     except runner_budget.BoundedCommandFailure as exc:
         result = exc.result
         raise

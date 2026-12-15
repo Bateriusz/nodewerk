@@ -1,4 +1,5 @@
 """Portable refusal controls. No test creates a package, compiler or native result."""
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path, PureWindowsPath
 import json
@@ -6,6 +7,7 @@ import os
 import stat
 import struct
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -141,7 +143,85 @@ def test_owner_clock_and_retirement():
         native.verify_owner(bad)
 
 
+def check_export_retirement(tmp_path, monkeypatch):
+    scratch = tmp_path / "scratch"
+    stage = scratch / "evidence"
+    stage.mkdir(parents=True)
+    focused_out = tmp_path / "focused"
+    out = focused_out / "evidence/finite-material"
+    out.mkdir(parents=True)
+    helper = tmp_path / "mock-helper.exe"
+    helper.write_bytes(b"mock helper")
+    tools = {"nw02": {"path": helper, "sha256": "synthetic"}, "dxc": {"path": "unused"}}
+    build = native.runner_budget.bounded_build
+    first = build.Fault("finite/graphics", "timeout", "synthetic first failure", time.monotonic())
+    checked = []
+
+    def compile_package(graph, package, *, report_path, **options):
+        arm = graph.parent.name
+        assert graph == stage / arm / "source.nwgraph"
+        assert package == Path.cwd() / "scene.nwp" and report_path == Path.cwd() / "build.json"
+        package.write_bytes(b"finalized")
+        report_path.write_bytes(b"{}")
+        if arm == "B":
+            residue = package.parent / ".nw03-compile-interrupted"
+            residue.mkdir()
+            (residue / "partial.dxil").write_bytes(b"partial")
+            raise InterruptedError("synthetic worker cancelled after compiler output")
+
+    def check_arm(stage_path, arm, roles, record, *, exports):
+        assert stage_path == stage and exports == Path.cwd()
+        assert (exports / "scene.nwp").read_bytes() == b"finalized"
+        assert not (stage / arm / "scene.nwp").exists()
+        checked.append(arm)
+
+    def run_command(name, argv, *, cwd, window, emit, **kwargs):
+        arm = argv[-3]
+        emit(("export " + arm + "\n").encode())
+        work = native.focused.guard.Deadline(window.work_end, "synthetic export")
+        with monkeypatch.context() as worker:
+            worker.chdir(cwd)
+            if arm == "B":
+                with pytest.raises(InterruptedError, match="synthetic worker cancelled"):
+                    native.export(stage, arm, tools, work)
+                return build.Result("cancelled", None, first, (), True, True, b"")
+            native.export(stage, arm, tools, work)
+        return build.Result("succeeded", 0, None, (), True, True, b"")
+
+    with monkeypatch.context() as mock:
+        mock.setattr(build, "run_command", run_command)
+        mock.setattr(native.compiler, "_verified_nw02_executable", lambda *a, **k: nullcontext())
+        mock.setattr(native.compiler, "compile_package", compile_package)
+        mock.setattr(native.source, "sources", lambda: {"A": b"canonical A", "B": b"canonical B"})
+        mock.setattr(native.source, "lower", lambda arm: ([], {"semantic": "synthetic"}))
+        mock.setattr(proof, "arm_files", check_arm)
+        owner = native.runner_budget.OwnedBuilds(10, 10, 10, proof.CLEANUP)
+        records = {}
+        args = dict(cutoff=owner.work_end, scratch=scratch, owner=owner, records=records)
+        native.run_phase("A", 1, owner.family(), **args)
+        with pytest.raises(native.runner_budget.BoundedCommandFailure, match="synthetic first failure") as failure:
+            native.run_phase("B", 1, owner.family(), **args)
+    assert checked == ["A"] and failure.value.result.primary is first
+    assert records["A"]["safe_to_release"] and records["B"]["safe_to_release"]
+    assert records["B"]["status"] == "cancelled"
+    proof.quota(scratch, retained=False)
+    proof.copy_retired(stage, out, if_empty=True)
+    assert (out / "A/source.nwgraph").read_bytes() == b"canonical A"
+    assert (out / "A/scene.nwp").read_bytes() == b"finalized"
+    assert (out / "A/build.json").read_bytes() == b"{}"
+    assert (out / "B/source.nwgraph").read_bytes() == b"canonical B"
+    assert (out / "B.log").read_bytes() == b"export B\n"
+    assert not (out / "B/scene.nwp").exists() and not (out / "B/build.json").exists()
+    residue = scratch / "worker-B/.nw03-compile-interrupted"
+    assert (residue / "partial.dxil").read_bytes() == b"partial"
+    native.focused.development.validate_focused_evidence(focused_out)
+    (out / "B" / residue.name).mkdir()
+    with pytest.raises(ValueError, match="hidden focused evidence directory"):
+        native.focused.development.validate_focused_evidence(focused_out)
+
+
 def test_artifact_quota_and_paths(tmp_path, monkeypatch):
+    check_export_retirement(tmp_path, monkeypatch)
     stage, out = tmp_path / "source", tmp_path / "destination"
     stage.mkdir()
     out.mkdir()
