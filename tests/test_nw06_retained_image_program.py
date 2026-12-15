@@ -28,12 +28,39 @@ def test_image_program_roundtrip_preserves_each_cumulative_fade():
 
 
 def test_image_program_uses_tint_once_and_rejects_foreign_header_bits():
+    from fractions import Fraction
+
     controls = image.read(recipe(2, [255]*4))
     assert [row[0] for row in image.schedule(controls)][1:4] == ["seed", "add_copy", "add_copy"]
     bad = bytearray(image.payload(controls, 10, 0))
     struct.pack_into("<I", bad, 44, 1)
     with pytest.raises(ValueError, match="header|controls"):
         image.decode(bytes(bad))
+
+    # Exact midpoint powers around an even and an odd lower endpoint.
+    # Include the longest legal recurrence and both closed input endpoints.
+    for lower in (0x3f800000,0x3f800001):
+        a,b=image._floats((lower,lower+1))
+        midpoint=(Fraction(a)+Fraction(b))/2
+        boundary=midpoint**67
+        step=Fraction(1,boundary.denominator)
+        assert image._root_f32(boundary-step,67)==a
+        assert image._root_f32(boundary,67)==(b if lower&1 else a)
+        assert image._root_f32(boundary+step,67)==b
+    assert image._root_f32(.25,1)==.25 and image._root_f32(2.,1)==2.
+    source=recipe(2,[255]*4)
+    repeat=source["transform_mul"]
+    repeat["affine"][1]=.25
+    assert [row[1] for row in image.repeat_affines(image.Repeat(tuple(repeat["affine"]),2,0,0))]==[.5,0.]
+    with pytest.raises(ValueError,match="copy scale becomes singular"):
+        image.read(source)
+    # The direct transform has no repeated delta.
+    assert image.read(dict(source,transform_mul=None,final_affine=repeat["affine"])).final_affine[1]==.25
+    repeat["affine"][1]=-.25
+    repeat["count"]=3
+    negative=image.read(source)
+    assert all(row[1]<=-.25 for row in image.repeat_affines(negative.repeat))
+    assert image.decode(image.payload(negative,10,0))==(10,0,negative)
 
 
 @pytest.mark.parametrize("count", (0, 68))

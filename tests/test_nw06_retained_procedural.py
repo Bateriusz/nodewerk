@@ -65,7 +65,31 @@ def test_synthetic_seed_generates_indexed_init_and_stencil_roles():
     assert wire.decode(packet)==(10,7,assembly)
     assert wire.decode(wire.relocate(packet,{10:81}))==(81,7,assembly)
     assert procedural.verify(assembly)==48
-    assert "RetainedV12OutwardEmitCS" in outward()
+    body=outward()
+    assert "RetainedV12OutwardEmitCS" in body
+    assert "uint3(1u,3u,2u):uint3(1u,0u,3u)" in body
+    assert "normal=crossValue*rsqrt(normalSquare)" in body
+    seed=procedural.seed(assembly.parts[0])
+    from nw06_retained_shell_wire import topology
+    for face,canonical in zip(seed.faces,topology(1).faces,strict=True):
+        triangles=tuple(tuple(canonical.index(i) for i,_ in tri) for tri in procedural.corners_of(face))
+        assert triangles==((1,0,3),(1,3,2))
+
+    # Exact predicate witnesses, independent of the canonical cube positions.
+    # Each outward triangle can collapse with the inward diagonal still safe.
+    def admitted(points,indices):
+        try:
+            procedural.checked_normal(*(points[i] for i in indices))
+        except ValueError as exc:
+            assert "collapsed triangle" in str(exc)
+            return False
+        return True
+
+    for c,d,expected in (((0,1,0),(2,0,0),(True,True,False,True)),
+                         ((0,1,0),(.5,.5,0),(True,True,True,False)),
+                         ((2,0,0),(0,1,0),(False,True,True,True))):
+        points=((0,0,0),(1,0,0),c,d)
+        assert tuple(admitted(points,t) for t in ((0,1,2),(0,2,3),*triangles))==expected
 
 
 def test_palette_owner_and_reference_relocation_are_closed():

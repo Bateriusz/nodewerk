@@ -96,6 +96,44 @@ std::array<float,9> SrtValues(const Reader& word,std::size_t at) {
     return s;
 }
 
+// Positive binary32 endpoints in [.25,2] and all adjacent midpoints are
+// integral in units of 2^-26. Each midpoint numerator is below 2^27, so
+// 57 little-endian limbs hold its exact power through count 67.
+constexpr bool AboveImageMidpoint(Word source,Word midpoint,Word count,Word lower) {
+    std::array<Word,57> power{1u},scaled{};
+    const auto shift=26u*(count-1u);
+    const auto rhs=std::uint64_t{source}<<(shift%32u);
+    scaled[shift/32u]=static_cast<Word>(rhs);
+    scaled[shift/32u+1u]=static_cast<Word>(rhs>>32u);
+    for(Word i=0u;i<count;++i) {
+        std::uint64_t carry=0u;
+        for(auto& limb:power) {
+            const auto product=std::uint64_t{limb}*midpoint+carry;
+            limb=static_cast<Word>(product);
+            carry=product>>32u;
+        }
+    }
+    for(auto i=power.size();i>0u;--i)
+        if(scaled[i-1u]!=power[i-1u]) return scaled[i-1u]>power[i-1u];
+    return (lower&1u)!=0u; // On a tie, choose the even endpoint.
+}
+static_assert(!AboveImageMidpoint(1u<<24u,1u<<25u,2u,0u));
+static_assert(AboveImageMidpoint(1u<<24u,1u<<25u,2u,1u));
+static_assert(!AboveImageMidpoint(1u<<24u,(1u<<25u)+1u,2u,1u));
+static_assert(AboveImageMidpoint(1u<<24u,(1u<<25u)-1u,2u,0u));
+
+float ImageRoot(float magnitude,Word count) {
+    const auto source=static_cast<Word>(double(magnitude)*0x1p26);
+    Word lower=0x3e800000u,upper=0x40000000u;
+    while(lower<upper) {
+        const auto middle=(lower+upper)/2u;
+        const auto midpoint=static_cast<Word>((double(Float(middle))+Float(middle+1u))*0x1p25);
+        if(AboveImageMidpoint(source,midpoint,count,middle)) lower=middle+1u;
+        else upper=middle;
+    }
+    return Float(lower);
+}
+
 bool Image(const ParameterRecord& p,std::uint32_t table,std::size_t ordinal,RetainedV12Image& image) {
     const auto word=[&](auto n){return ReadU32(p.value.data()+4u*n);};
     if(p.value.size()<48u || word(0)!=0x31495052u || word(1)!=1u || word(2)!=table || word(3)!=ordinal ||
@@ -111,17 +149,18 @@ bool Image(const ParameterRecord& p,std::uint32_t table,std::size_t ordinal,Reta
     // The full declared affine box at the largest extent is below 2^31.
     // The separation from the limit does not depend on host pow or LUT bits:
     // |scale| >= .25, each trig term <= 1+2^-16 and normalized center <=2.
-    // At n>=2 a negative signed root crosses zero under the required linear
-    // interpolation; validate each selected intermediate before binding it.
+    // A repeat uses the signed root delta at every copy, with no division
+    // by count. The final direct affine is checked at its original scale.
     auto affine = [&](auto pos, auto count) {
         if(!Values(word,pos,5u,-2,2)||(word(pos+5u)!=0u&&word(pos+5u)!=3u)) return false;
         for(auto j=1u;j<=2u;++j) {
             const auto scale=Float(word(pos+j));
             if(std::abs(scale)<.25f) return false;
-            if(scale<0&&count>1u) {
-                const auto root=-std::pow(-double(scale),1.0/count);
+            if(count) {
+                const auto root=std::copysign(ImageRoot(std::abs(scale),count),scale);
+                const auto delta=Q(double(root)-1.0);
                 for(auto n=1u;n<=count;++n)
-                    if(std::abs(Q(double(Q(double(Q((root-1.0)/count))*n))+1.0))<.25f) return false;
+                    if(std::abs(Q(double(Q(double(delta)*n))+1.0))<.25f) return false;
             }
         }
         return true;
@@ -137,7 +176,7 @@ bool Image(const ParameterRecord& p,std::uint32_t table,std::size_t ordinal,Reta
         at+=9u;
     }
     if(word(9u)) {
-        if(!affine(at,1u)) return false;
+        if(!affine(at,0u)) return false;
         image.stages.emplace_back("RetainedImageProgramAffineCS",area);
     }
     image.stages.emplace_back("RetainedImageProgramStoreCS",area);
@@ -165,6 +204,20 @@ bool ModelSupport(const PoseModel& m,double radius) {
     }
     return m.parent_scale*reserve*peak+reserve*m.parent_move<=128.0 &&
         m.parent_scale*m.inner_scale*reserve*reserve*(std::max)(1.0,std::pow(m.step_scale*reserve,m.count-1u))<=128.0;
+}
+
+// Singular-value bounds for the rounded linear part, independent of the
+// position/radius test. The reserve covers the Euler and dot-product errors.
+struct LinearBounds { float low,high; };
+LinearBounds ScaleBounds(const Reader& word,std::size_t at) {
+    const V scale{Float(word(at)),Float(word(at+1u)),Float(word(at+2u))};
+    const auto [low,high]=std::minmax_element(scale.begin(),scale.end());
+    return {Q(double(*low)*(1.0-0x1p-12)),Q(double(*high)*(1.0+0x1p-12))};
+}
+LinearBounds ThenBounds(LinearBounds a,LinearBounds b) {
+    const auto low=Q(double(a.low)*b.low),high=Q(double(a.high)*b.high);
+    const auto delta=Q(double(high)*0x1p-12);
+    return {Q(double(low)-delta),Q(double(high)+delta)};
 }
 
 bool ReadPose(const ParameterRecord& p,const RetainedV12Shape& shape,Pose& out) {
@@ -242,7 +295,16 @@ bool ReadPose(const ParameterRecord& p,const RetainedV12Shape& shape,Pose& out) 
                         largest_scale(at+25u),translation(at+25u),jump};
         if(!ModelSupport(model,0.0)) return false;
         rows+=count;
-        for(auto j=0u;j<count;++j) out.models.push_back(model);
+        auto stack=ScaleBounds(word,at+1u);
+        const auto step=ScaleBounds(word,at+13u),inner=ScaleBounds(word,at+25u);
+        for(auto j=0u;j<count;++j) {
+            // The Grid translation is linear identity. Its inner transform
+            // applies only to the emitted row, before advancing the prefix.
+            const auto row=cycles?ThenBounds(inner,stack):stack;
+            if(!(row.low>=0x1p-16f&&row.low>=row.high/16.0f&&row.high<=256.0f))return false;
+            out.models.push_back(model);
+            if(j+1u<count)stack=ThenBounds(step,stack);
+        }
     }
     return rows==shape.window.model_count;
 }
@@ -785,6 +847,14 @@ bool ShellPositions(Word levels,std::vector<V>& positions) {
     return true;
 }
 
+// The flat normal stored by ShellEmit uses the emitted fan's own diagonal.
+constexpr std::array<Word,4> ShellFan(const std::array<Word,4>& face,Word kind) {
+    if(kind==5u)return {face[1],face[0],face[3],face[2]};
+    return face;
+}
+static_assert(ShellFan({0,1,2,3},3u)==std::array<Word,4>{0,1,2,3});
+static_assert(ShellFan({0,1,2,3},5u)==std::array<Word,4>{1,0,3,2});
+
 bool Shell(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordinal,Word& levels,Word& aliases,
            double& radius,double& stability) {
     const auto& expected=shape.geometry[ordinal];
@@ -816,7 +886,8 @@ bool Shell(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordinal,W
         radius=(std::max)(radius,std::hypot(double(position[0]),double(position[1]),double(position[2])));
     }
     stability=std::numeric_limits<double>::infinity();
-    for(const auto& face:shellwire::Canonical(levels).faces) {
+    for(const auto& canonical:shellwire::Canonical(levels).faces) {
+        const auto face=ShellFan(canonical,expected.version);
         const auto& a=positions[face[0]],&b=positions[face[1]],&c=positions[face[2]],&d=positions[face[3]];
         if(!FiniteTriangle(a,b,c)||!FiniteTriangle(a,c,d))return false;
         if(expected.version==3u) {

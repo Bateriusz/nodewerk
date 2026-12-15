@@ -32,6 +32,28 @@ def test_unsupported_pose_phase_is_rejected():
     with pytest.raises(ValueError,match="cycles"):
         pose.read(controls(33),32)
 
+    source=controls()
+    model=source["models"][0]
+    model.update(step=[.125,.125,.125,0,0,0,0,0,0],count=6)
+    safe=pose.read(source,32)
+    assert tuple(pose.evaluate(safe,0))[-1].rows[0][0]==2**-15
+    for count in (7,12):
+        model["count"]=count
+        with pytest.raises(ValueError,match="frame pose normal conditioning"):
+            pose.read(source,32)
+    # 1/64 clears the absolute floor but cannot supply the condition ratio.
+    model.update(step=[.125,1,1,0,0,0,0,0,0],count=3)
+    with pytest.raises(ValueError,match="frame pose normal conditioning"):
+        pose.read(source,32)
+    # The active inner is applied once to each row, never accumulated.
+    model.update(step=list(pose.IDENTITY_SRT),inner=[.125,1,1,0,0,0,0,0,0],
+                 translation_term=dict(cycles=1,phase_add=0,gain=1))
+    assert pose.read(source,32).rows==4
+    model["parent"]=[.125,1,1,0,0,0,0,0,0]
+    with pytest.raises(ValueError,match="frame pose normal conditioning"):
+        pose.read(source,32)
+
+
 def test_grid_term_preserves_rounding_order_and_owned_tracks():
     source=controls()
     model=source["models"][0]

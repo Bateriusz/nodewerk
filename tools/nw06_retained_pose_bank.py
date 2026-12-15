@@ -136,6 +136,7 @@ def read(raw, duration, projection=(.125,(.5,1.),(0.,0.))):
             raise ValueError("inactive model translation carries an inner transform")
         model=Model(parent,pg,step,sg,count,inner,repeat_cycles,phase_add,gain_term)
         model_bound(model,jump,0.)
+        _check_normal_support(model)
         models.append(model)
     near,zoom,center=projection
     checked_projection=(curve.control(near,.0625,16,"camera near"),bounded_vector(zoom,2,.125,16,"camera zoom"),
@@ -144,6 +145,31 @@ def read(raw, duration, projection=(.125,(.5,1.),(0.,0.))):
     if bank.rows>ROWS_MAX:
         raise ValueError("frame pose row capacity")
     return bank
+
+
+def _check_normal_support(model):
+    """Enclose every emitted linear transform before the cofactor normal path."""
+    q=curve.stage
+    reserve=2**-12
+
+    def bounds(srt):
+        # Includes the Euler envelope and rounding each scaled row.
+        return q(min(srt[:3])*(1-reserve)),q(max(srt[:3])*(1+reserve))
+
+    def then(a,b):
+        lo,hi=q(a[0]*b[0]),q(a[1]*b[1])
+        delta=q(reserve*hi)
+        return q(lo-delta),q(hi+delta)
+
+    stack,step,inner=map(bounds,(model.parent,model.step,model.inner))
+    for i in range(model.count):
+        # Translation is linear identity. The active inner belongs to this
+        # emitted row only, never to the prefix accumulated for the next row.
+        lo,hi=then(inner,stack) if model.repeat_cycles else stack
+        if not (lo>=2**-16 and lo>=hi/16 and hi<=256):
+            raise ValueError("frame pose normal conditioning exceeds safe support")
+        if i+1<model.count:
+            stack=then(step,stack)
 
 
 def model_bound(model,jump,geometry_radius):

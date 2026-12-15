@@ -110,6 +110,32 @@ def test_complete_program_and_exact_three_owner_boundaries(expected):
     assert len(fades)==2 and fades[0]==fades[1]
 
 
+def _reject_recipe(expected,reader,tmp_path,monkeypatch,name,param,changed,message):
+    assert changed!=param.value and len(changed)==len(param.value)
+    model=replace(expected,parameters=tuple(replace(p,value=bytes(changed)) if p==param else p for p in expected.parameters))
+    bad=encode_invalid(model,monkeypatch)
+    with pytest.raises(wire.PackageValidationError,match=message):
+        wire.decode_package(bad,allow_dev=True)
+    file=tmp_path/(name+".nwp");file.write_bytes(bad)
+    output=tmp_path/(name+"-out.nwp")
+    run=subprocess.run([str(reader),str(file),str(output),"roundtrip"],
+                       capture_output=True,text=True,timeout=20)
+    assert run.returncode==3 and run.stderr.startswith("package_retained_schedule:"),(name,run.stderr)
+    assert not output.exists()
+
+
+def _reject_image_shrink(expected,reader,tmp_path,monkeypatch,count,source_scale):
+    import nw06_retained_image_program as image
+    (param,)=tuple(p for p in expected.parameters if p.type==image.TYPE and image.HEADER.unpack_from(p.value)[8])
+    changed=bytearray(param.value)
+    at=image.HEADER.size+image.HEADER.unpack_from(changed)[7]*image.GLOW.size
+    assert struct.unpack_from("<f",changed,at+4)==(source_scale,)
+    assert struct.unpack_from("<I",changed,at+24)==(count,)
+    struct.pack_into("<f",changed,at+4,.25)
+    _reject_recipe(expected,reader,tmp_path,monkeypatch,"shrink-"+str(count),param,changed,
+                   "copy scale becomes singular")
+
+
 def test_native_reader_and_wrong_frame_pose_owner(expected,retained_public_reader,tmp_path,monkeypatch):
     raw=wire.encode_package(expected)
     assert_public_roundtrip(retained_public_reader,tmp_path/"source.nwp",tmp_path/"roundtrip.nwp","retained-v12",raw)
@@ -117,15 +143,36 @@ def test_native_reader_and_wrong_frame_pose_owner(expected,retained_public_reade
     pose=next(p for p in expected.parameters if p.type=="retained_frame_pose_v1")
     changed=bytearray(pose.value)
     struct.pack_into("<I",changed,8,12)
-    model=replace(expected,parameters=tuple(replace(p,value=bytes(changed)) if p==pose else p for p in expected.parameters))
-    bad=encode_invalid(model,monkeypatch)
-    with pytest.raises(wire.PackageValidationError,match="^RDL12 recipe must belong to exactly one live typed resource"):
-        wire.decode_package(bad,allow_dev=True)
-    file=tmp_path/"foreign.nwp";file.write_bytes(bad)
-    run=subprocess.run([str(retained_public_reader),str(file),str(tmp_path/"foreign-out.nwp"),"roundtrip"],
-                       capture_output=True,text=True,timeout=20)
-    assert run.returncode==3 and run.stderr.startswith("package_retained_schedule:")
-    assert not (tmp_path/"foreign-out.nwp").exists()
+    _reject_recipe(expected,retained_public_reader,tmp_path,monkeypatch,"foreign",pose,changed,
+                   "^RDL12 recipe must belong to exactly one live typed resource")
+    _reject_image_shrink(expected,retained_public_reader,tmp_path,monkeypatch,2,1.)
+
+    # One coherent safe package owns all twelve placements and a three-copy
+    # negative Image scale. Reseal each single-field mutation independently.
+    import nw06_retained_pose_bank as poses
+    doc=document()
+    camera=doc.nodes["render"].params["camera"]
+    bank=json.loads(camera[0])
+    bank["poses"]["models"][0]["count"]=12
+    camera[0]=json.dumps(bank)
+    colors=doc.nodes["flare"].params["recipe"]
+    flare=json.loads(colors[0])
+    flare["transform_mul"]["affine"][1]=-.25
+    flare["transform_mul"]["count"]=3
+    colors[0]=json.dumps(flare)
+    safe=standalone(document=doc)
+    raw=wire.encode_package(safe)
+    assert wire.encode_package(wire.decode_package(raw,allow_dev=True))==raw
+    assert_public_roundtrip(retained_public_reader,tmp_path/"safe.nwp",tmp_path/"safe-out.nwp","signed-repeat",raw)
+    _reject_image_shrink(safe,retained_public_reader,tmp_path,monkeypatch,3,-.25)
+    pose=next(p for p in safe.parameters if p.type==poses.TYPE)
+    changed=bytearray(pose.value)
+    at=len(changed)-poses.MODEL.size
+    assert struct.unpack_from("<I",changed,at)==(12,)
+    assert struct.unpack_from("<3f",changed,at+13*4)==(1.,1.,1.)
+    struct.pack_into("<3f",changed,at+13*4,.125,.125,.125)
+    _reject_recipe(safe,retained_public_reader,tmp_path,monkeypatch,"unsafe-normal",pose,changed,
+                   "frame pose normal conditioning")
 
 
 @pytest.mark.parametrize("kind",["nw11","nw13"])
