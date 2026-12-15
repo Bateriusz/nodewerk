@@ -288,7 +288,7 @@ def _compile_raster_shaders(document, extent, *, dxc_executable, optimization,
                             allow_unpinned_dxc, allow_test_payloads, working_directory):
     raster=raster_backend(document)
     leaf=raster.lower_program(document,extent)
-    draw_versions = {"retained_draws_v7": 7, "retained_draws_v8": 8, "retained_draws_v9": 9}
+    draw_versions = {"retained_draws_v7": 7, "retained_draws_v8": 8, "retained_draws_v9": 9, "retained_draws_v10": 10}
     version = next((draw_versions[p.type] for p in leaf.parameters if p.type in draw_versions), None)
     if version is not None:
         # Direct output retains the ordinary 64 MiB common-profile limit.

@@ -159,19 +159,25 @@ are retained at the exact qualification revisions linked from PR 242; future
 requalification uses the existing explicit focused route with reviewed
 current-source proofs.
 
-## Grid Cascade: source-derived foreground
+## Grid Cascade: foreground and procedural sky
 
-At beats `[64,80)`, `grid_cascade.nwgraph` now contains the source-derived
-foreground: displaced UV grids, the box, a bent white strip, the moving camera
-and model curves, common scene translation, and three shadowed point lights.
-The foreground uses 25 weighted placements and six model owners. Its ordinary
-retained renderer keeps the original 1024×512 source storage and fits the 2:1
-content into the saved FHD output.
+At beats `[64,80)`, `grid_cascade.nwgraph` contains the source-derived
+foreground, moving camera and model curves, three shadowed point lights,
+and the subdivided inward sky shell with its seeded star texture. The
+foreground retains its 25 weighted placements and six model owners. The
+ordinary retained renderer keeps the original 1024×512 source storage and
+fits the 2:1 content into the saved FHD output.
 
-The star texture and inward sky shell are still absent; those are Stage B.
-The original Color/Blur/Merge post effects are Stage C. This foreground is a
-bounded reconstruction increment, with complete-cue rendered fidelity,
-continuous playback, soundtrack/audio and physical GPU acceptance still open.
+The sky uses three ordered subdivision passes over the original six UV
+charts, separate source First groups and physical aliases, face-normal
+accumulation, inverted winding, and the ordered position scales 256 then 33.
+Its editable 1024² Dots recipe uses density 3 and seed 0, with ordered
+last-writer collision behavior and the complete mip chain. Initialization
+generates the geometry and texture from these recipes.
+
+The original Color/Blur/Merge post effects remain Stage C. Complete-cue
+rendered fidelity, continuous playback, soundtrack/audio and physical GPU
+acceptance remain open.
 
 Open these nodes in Studio:
 
@@ -180,7 +186,8 @@ Open these nodes in Studio:
 | Displaced grids, box and bent white strip | `displaced_grid.recipe`, `box_1485.recipe`, `white_strip_bend.recipe` |
 | Foreground model curves | `rotated_0` through `rotated_2`, `pseudoramp_0`, `pseudoramp_1` |
 | Common scene translation | `source_scene_offset.transforms` |
-| Procedural material images | `grid_image.recipe`, `white_flat_equivalent.recipe` |
+| Foreground material images | `grid_image.recipe`, `white_flat_equivalent.recipe` |
+| Subdivided inward shell and ordered seeded stars | `sky_shell.recipe`, `sky_dots.recipe` |
 | Camera curves, source window, lights and material roles | `render.camera`, `render.lights`, `render.surface_program` |
 | Incoming and outgoing subtractive fades | `render.screen_layers` |
 
@@ -191,18 +198,23 @@ same clock. The incoming `[64,66)` and outgoing `[78,80)` subtractive fades
 are unchanged. The other children, all 11 master cue clocks, the two titles,
 marker score and 6,010,435-sample endpoint are unchanged.
 
-The adopted graph is 29,333 bytes with SHA-256
-`4bc24c0844a827c1ed9bc302509bc58d64eb82b90aba0b9ab619ebe2e9580eca`.
-It is the preserved Stage A input, with FHD output settings, rather than a new
-camera fit or resampled trajectory. `timeline.json` records its pinned original
-project and Event 53/1530 provenance under `grid_cascade_source`.
-[PR 265](https://github.com/Bateriusz/nodewerk/pull/265) contains the reusable
-engine qualification and original Windows package/shader reception. The actual
-Grid packages were checked without capturing Grid pixels; the compact analytic
-and finite-camera software observations retain their separate scope. The
-[source-adoption acceptance note](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002)
-defines this foreground increment. [Issue 112](https://github.com/Bateriusz/nodewerk/issues/112)
-remains open for the missing sky, post effects and complete reconstruction.
+The adopted graph is 30,248 bytes with SHA-256
+`b545649546fa14c121bd5eb821aa97c508f185dbf51497b7ccd4157dd7ef17af`.
+It adds the reviewed Stage B recipes to the preserved Stage A foreground
+and camera source. `timeline.json` records its pinned original project and
+Event 53/1530 provenance under `grid_cascade_source`.
+
+[PR 265](https://github.com/Bateriusz/nodewerk/pull/265) and the
+[Stage A adoption note](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002)
+retain the earlier foreground qualification. [PR 272](https://github.com/Bateriusz/nodewerk/pull/272)
+tracks Stage B source/package qualification and the scoped Windows WARP
+shell/Dots observations. The successful [native attempt](https://github.com/Bateriusz/nodewerk/actions/runs/49421266697)
+checks initialized mesh/texture bytes and frozen compact pixel, depth,
+culling and lifetime controls. It does not establish complete Grid playback,
+original-player pixel identity or physical GPU acceptance. The preserved
+failed attempts and their diagnosed repairs remain part of that record.
+[Issue 112](https://github.com/Bateriusz/nodewerk/issues/112) remains open for
+post effects and complete reconstruction.
 
 ## Attribution and license for this sample and its packaged content
 

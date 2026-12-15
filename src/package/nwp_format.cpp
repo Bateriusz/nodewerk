@@ -1,5 +1,7 @@
 #include "nwp_format.h"
 #include "mesh_half_edges.h"
+#include "retained_shell_wire.h"
+#include "retained_dots_wire.h"
 #if NW_PACKAGE_AUDIO
 #include "../audio/nwas_wire.h"
 #include "../audio/trajectory_bank.h"
@@ -1589,7 +1591,7 @@ bool RasterDescriptorShape(const ResourceDescriptor& r) {
 
 bool HasRetainedRecords(const Package& package) {
     return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
-        return IsRetainedDrawsType(p.type) || IsRetainedGeometryRecipeType(p.type) || p.type == kRetainedPrototypeRecipeType;
+        return IsRetainedDrawsType(p.type) || IsRetainedGeometryRecipeType(p.type) || p.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(p.type);
     }) ||
         std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRetainedFamily(r.pass_family); }) ||
         std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRetainedFamily(r.family); }) ||
@@ -1598,7 +1600,13 @@ bool HasRetainedRecords(const Package& package) {
 }
 
 bool RetainedDescriptorShape(const ResourceDescriptor& r) {
-    const bool composition_init = r.pass_family == kRetainedInitV8 || r.pass_family == kRetainedInitV9;
+    const bool composition_init = r.pass_family == kRetainedInitV8 || r.pass_family == kRetainedInitV9 || r.pass_family == kRetainedInitV10;
+    if(r.pass_family==kRetainedInitV10 && (r.binding_slot==15u || r.binding_slot==18u))
+        return !RetainedShellImagePayloadType(r).empty();
+    if(r.pass_family==kRetainedInitV10 && (r.binding_slot==16u || r.binding_slot==17u))
+        return r.name==(r.binding_slot==16u?"shell_work_a":"shell_work_b") && r.kind=="buffer" && r.usage=="uav" &&
+            r.format=="DXGI_FORMAT_R32G32B32A32_FLOAT" && !r.binding_space && !r.flags && !r.width && !r.height && !r.depth &&
+            r.array_size==1u && r.mip_levels==1u && (r.size_bytes==1728u || r.size_bytes==4800u || r.size_bytes==15552u);
     if ((r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || composition_init) &&
         r.binding_slot == kRetainedGeometryRecipeSlot)
         return IsRetainedGeometryRecipeResource(r);
@@ -1649,14 +1657,14 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
         if (slot == 5u || slot == 6u) return size >= 32u && size <= 8u * 1048576u && size % 8u == 0u;
         return size == 20u;
     }
-    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8 || r.pass_family == kRetainedSurfaceV9) {
+    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8 || r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10) {
         constexpr Role static_targets[]{
             {"color", "rtv_srv", rgba}, {"depth", "dsv", d32},
             {"shadow_color", "rtv", rgba}, {"shadow_depth", "dsv_srv", d32},
         };
         if (r.kind != "texture2d" || slot >= std::size(static_targets) || !matches(static_targets[slot]) ||
             r.size_bytes != 4ull * r.width * r.height) return false;
-        if (r.pass_family == kRetainedSurfaceV9 && slot < 2u)
+        if ((r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10) && slot < 2u)
             return r.width >= 2u && r.width <= 1024u && r.height >= 2u && r.height <= 1024u &&
                 std::has_single_bit(r.width) && std::has_single_bit(r.height) && r.width * r.height <= 524288u;
         return slot < 2u ? r.width >= 2u && r.width <= 8192u && r.height >= 2u && r.height <= 8192u
@@ -2596,7 +2604,7 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
         } else if (IsRasterInitializationType(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!raster) error("package_raster_parts", "raster part payload requires a closed multipart bank");
-        } else if (IsRetainedDrawsType(parameter.type) || IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType) {
+        } else if (IsRetainedDrawsType(parameter.type) || IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!retained) error("package_retained_schedule", "retained data requires a proved retained initialization and frame schedule");
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -4630,7 +4638,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     for (const auto& p : package.parameters) {
         if (!parameter_names.insert(p.name).second) return false;
         if (!raster || (!IsRasterInitializationType(p.type) && !IsRetainedDrawsType(p.type) &&
-                       !IsRetainedGeometryRecipeType(p.type) && p.type != kRetainedPrototypeRecipeType)) params.emplace(p.name, &p);
+                       !IsRetainedGeometryRecipeType(p.type) && p.type != kRetainedPrototypeRecipeType && !IsRetainedShellImageType(p.type))) params.emplace(p.name, &p);
     }
     auto param = [&](std::string_view name) -> const ParameterRecord* {
         const auto it = params.find(name);
@@ -4660,7 +4668,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     // from the common present dimensions. Other targets use the CFA1 canvas.
     if (raster) for (const auto& r : package.resources)
         if (raster->resources.count(r.resource_id) && !raster->fixed_source_attachments.count(r.resource_id) &&
-            r.pass_family != kRetainedSurfaceV9 &&
+            r.pass_family != kRetainedSurfaceV9 && r.pass_family != kRetainedSurfaceV10 &&
             (r.pass_family == kRasterSurface ||
              ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8) ? r.binding_slot < 2u :
               (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u)))) &&
@@ -6501,20 +6509,22 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             std::uint32_t value_limit = parameter.type == kRasterSourcePartsType ? kRasterSourceTableBytes :
                 IsRasterPartsType(parameter.type) ? 16u + 64u * 8u :
-                (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType) ? kMaxBlobBytes :
-                (parameter.type == kRetainedDrawsTypeV8 || parameter.type == kRetainedDrawsTypeV9) ? kMaxRetainedDrawBytesV8 :
+                (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type)) ? kMaxBlobBytes :
+                (parameter.type == kRetainedDrawsTypeV8 || parameter.type == kRetainedDrawsTypeV9 || parameter.type == kRetainedDrawsTypeV10) ? kMaxRetainedDrawBytesV8 :
                 parameter.type == kRetainedDrawsTypeV7 ? kMaxRetainedDrawBytesV7 :
                 (parameter.type == kRetainedDrawsTypeV4 || parameter.type == kRetainedDrawsTypeV6) ? kMaxRetainedDrawBytesV4 :
                 IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
 #else
             constexpr std::uint32_t value_limit = 16u;
-            if (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRasterCagePayload(parameter.type) ||
+            if (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type) || IsRasterCagePayload(parameter.type) ||
                 parameter.type == kRasterCagePartsType) return false;
 #endif
 #else
             std::uint32_t value_limit = kMaxBlobBytes;
 #endif
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if(parameter.type==kRetainedShellRecipeType)value_limit=160u*1024u;
+            if(parameter.type==kRetainedDotsRecipeType)value_limit=64u;
             if (IsRasterCagePayload(parameter.type)) {
                 const auto maximum = parameter.type == kRasterCageVerticesType ? kMaxCageVertexBytes : kMaxCageIndexBytes;
                 value_limit = (std::min)(remaining_cage_bytes, maximum);
@@ -6552,7 +6562,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                     resource->size_bytes != parameter.value.size()) return false;
                 // The composition ordinal domain is supplied by the owner
                 // directory after all typed parameters have been decoded.
-                if (resource->pass_family == kRetainedInitV8 || resource->pass_family == kRetainedInitV9) {
+                if (resource->pass_family == kRetainedInitV8 || resource->pass_family == kRetainedInitV9 || resource->pass_family == kRetainedInitV10) {
                     if (parameter.value.size() < 32u) return false;
                 } else if ((parameter.type == kRetainedDeformedRecipeType && resource->pass_family != kRetainedInitV6) ||
                     !ReadRetainedRecipe(parameter, recipe, resource->pass_family == kRetainedInitV6 || resource->pass_family == kRetainedInitV7)) return false;
@@ -6562,6 +6572,8 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         }
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION && NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         if (!ValidateRasterCageBanks(package)) return false;
+        std::map<std::uint32_t,RetainedCompositionShape> shell_owners;
+        if(!ReadRetainedShellImageBindings(package,shell_owners))return false;
         // The frozen player has already authenticated the entire package.
         // Still require its compact raw SRVs to agree with the owning draw
         // table, independent of the serialization order of those parameters.
@@ -6575,10 +6587,10 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
                 [&](const auto& r) { return r.resource_id == raw.parameter_id; });
             if (table == package.parameters.end() || resource == package.resources.end()) return false;
-            if (table->type == kRetainedDrawsTypeV8 || table->type == kRetainedDrawsTypeV9) {
+            if (table->type == kRetainedDrawsTypeV8 || table->type == kRetainedDrawsTypeV9 || table->type == kRetainedDrawsTypeV10) {
                 RetainedCompositionShape shape;
                 RetainedRecipe recipe;
-                const auto family = table->type == kRetainedDrawsTypeV9 ? kRetainedInitV9 : kRetainedInitV8;
+                const auto family = table->type == kRetainedDrawsTypeV10 ? kRetainedInitV10 : table->type == kRetainedDrawsTypeV9 ? kRetainedInitV9 : kRetainedInitV8;
                 if (prototype || resource->pass_family != family || !ReadRetainedCompositionHeader(*table, shape)) return false;
                 const RetainedRecipeOwnerContext context{owner, shape.geometry_count};
                 if (!ReadRetainedRecipe(raw, recipe, true, &context)) return false;

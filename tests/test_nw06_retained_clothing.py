@@ -44,9 +44,10 @@ def test_retained_v2_catalog_matches_authored_ports_and_rejects_other_versions()
         validate_instance(invalid, schema)
     # Select a known source row explicitly: later valid renderer versions must
     # not turn this negative into a no-op on the last appended catalog entry.
-    for identity, rejected in (("nw.render.retained_passes", "14.0.0"),
+    for identity, rejected in (("nw.render.retained_passes", "999.0.0"),
                                ("nw.mesh.assembly", "6.0.0"),
                                ("nw.mesh.assembly", "8.0.0")):
+        assert (identity, rejected) not in records
         invalid = deepcopy(catalog)
         record = next(row for row in invalid["operators"]
                       if (row["operator_id"], row["operator_version"]) == (identity, "2.0.0"))
