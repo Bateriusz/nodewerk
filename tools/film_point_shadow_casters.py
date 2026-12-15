@@ -61,7 +61,7 @@ def parse(raw, object_ids, light_ids=()):
 
 
 def compile_options(*, optimization, target="cs_6_0", feature=KEY):
-    allowed = ("O2", "O3") if feature in ("unlit_uv", "ordered_planar_layers", "finite_patches") else ("O2",)
+    allowed = ("O2", "O3") if feature in ("unlit_uv", "ordered_planar_layers", "finite_patches", "quad_fracture") else ("O2",)
     if optimization not in allowed or target != "cs_6_0":
         raise ValueError(f"{feature}: requires Common cs_6_0 with {'/'.join(allowed)} optimization")
 
@@ -75,11 +75,10 @@ def common_profile(profile_id, requirements_digest, *, feature=KEY):
 def export_options(document, *, profile_id, requirements_digest, optional_profiles=(),
                    allow_optional_profiles=False, inline_ray=False, reconstruction=False):
     import nw03_compiler as compiler
-    from nw13_film import COMMON_SOURCE_KEYS, OPERATOR, parse_production
+    from nw13_film import common_keys, OPERATOR, parse_production
     roots = compiler._reachable_shader_roots(document)
-    used = {key for root in roots if root.operator_id == OPERATOR
-            for key in parse_production(root.params["production"][0]) if key in COMMON_SOURCE_KEYS}
-    feature = next((key for key in COMMON_SOURCE_KEYS if key in used),None)
+    settings = [parse_production(root.params["production"][0]) for root in roots if root.operator_id == OPERATOR]
+    feature = next((key for row in settings for key in common_keys(row) if key in row), None)
     if feature is None:
         return
     common_profile(document.profile_id, document.requirements_digest, feature=feature)
@@ -195,7 +194,14 @@ def require_common_shader(shader, optimization):
     import film_ordered_planar as planar
     import film_finite_patches as patches
 
+    import film_quad_fracture as fracture
+
     require_shader(shader,optimization)
+    if fracture.RADIAL_MARKER in shader.hlsl:
+        compile_options(optimization=optimization, target=shader.target, feature=fracture.KEY)
+        if (shader.entry_point not in ("FilmPrepare", "FilmRefit", "CSMain")
+                or shader.hlsl.count(fracture.RADIAL_MARKER) != 1):
+            raise ValueError("quad_fracture: radial marker requires a unique Common role")
     for marker,feature,entry in ((RECEIVER_MARKER,RECEIVER,"CSMain"),(PRIMARY_MARKER,OPTICS,"CSMain"),
                                  (PREPARE_MARKER,OPTICS,"FilmPrepare"),(lights.PRIMARY_MARKER,lights.KEY,"CSMain"),
                                  (lights.PREPARE_MARKER,lights.KEY,"FilmPrepare"),

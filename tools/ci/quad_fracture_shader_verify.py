@@ -24,6 +24,7 @@ def source_demands(film, frame, shaders):
             selected[ordinal] = cue
     demands = []
     actual_slots = set()
+    radial_slots = set()
     if selected:
         starts = [i for i,op in enumerate(frame) if op.opcode=="frame.select_cue"]
         require(starts and starts[0]==0 and len(starts)==len(film.clips)+(film.credit is not None),
@@ -36,11 +37,19 @@ def source_demands(film, frame, shaders):
                                                known_markers=known_material_markers())
             require(not (slots&actual_slots) and {row.entry for row in rows}==ENTRIES,
                     "quad fracture requires exclusive sample, prepare and refit roles")
+            feature = next(f for f in cue.features if f.name == fracture.KEY)
+            if feature.version == fracture.RADIAL_VERSION:
+                require(slots == {row.slot for row in rows},
+                        "radial grid requires exactly the three scheduled scene roles")
+                radial_slots.update(slots)
             actual_slots.update(slots)
             demands.extend(rows)
     markers = {i for i,shader in enumerate(shaders,1) if fracture.MARKER in shader.hlsl.splitlines()}
     require(markers==actual_slots and all(shaders[i-1].hlsl.count(fracture.MARKER)==1 for i in markers),
             "quad fracture markers disagree with authenticated source and scheduled roles")
+    radial = {i for i, shader in enumerate(shaders, 1) if fracture.RADIAL_MARKER in shader.hlsl.splitlines()}
+    require(radial == radial_slots and all(shaders[i-1].hlsl.count(fracture.RADIAL_MARKER) == 1 for i in radial),
+            "radial marker differs from authored version and scheduled fracture slots")
     return demands
 
 

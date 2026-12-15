@@ -223,12 +223,27 @@ COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, 
 STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
 
 
+def is_radial_grid(settings):
+    recipe = settings.get(film_quad_fracture.KEY) if isinstance(settings, dict) else None
+    return (isinstance(recipe, dict) and type(recipe.get("version")) is int
+            and recipe["version"] == film_quad_fracture.RADIAL_VERSION)
+
+
+def common_keys(settings):
+    # Legacy fracture programs keep their original compiler and receiver routes.
+    if is_radial_grid(settings):
+        return (*COMMON_SOURCE_KEYS, film_quad_fracture.KEY)
+    return COMMON_SOURCE_KEYS
+
+
 def parse_production(raw):
     # Resolve declarations from the same raw source before any opt-in
     # can materialize it. Each feature still admits the actual ordinary clip.
     settings = film_projected_surface.strict_production(
         raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
-    if film_quad_fracture.KEY in settings:
+    if is_radial_grid(settings):
+        settings = film_projected_surface.authored_production(raw, settings, key=film_quad_fracture.KEY)
+    elif film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
     settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
@@ -346,7 +361,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
     scene.film_point_shadow_casters = film_point_shadow_casters.admit(
         settings, scene, dispatch, feedback, emitter, document.settings)
-    for key in COMMON_SOURCE_KEYS:
+    for key in common_keys(settings):
         if key in settings:
             film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest, feature=key)
     scene.film_finite_receivers = film_finite_receivers.admit(
@@ -1069,7 +1084,7 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     path. The caller admits an actual internal-resolution production graph.
     """
     product = parse_production(root.params["production"][0])
-    for feature in COMMON_SOURCE_KEYS:
+    for feature in common_keys(product):
         if feature in product:
             raise ValueError(f"{feature} requires Common, not DLSS/DLAA reconstruction")
     if film_screen_layers.KEY in product:
@@ -1361,7 +1376,7 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
         raise ValueError("inline ray lowering requires one reachable film root")
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
-    for feature in COMMON_SOURCE_KEYS:
+    for feature in common_keys(settings):
         if feature in settings:
             raise ValueError(f"{feature} requires Common, not inline DXR")
     if scene.film_projected_surfaces:

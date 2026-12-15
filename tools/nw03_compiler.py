@@ -3137,7 +3137,7 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
             point_shadow_primary=point_shadow_primary,
         )
         source_settings = nw13_film.parse_production(root.params["production"][0])
-        feature = next((key for key in nw13_film.COMMON_SOURCE_KEYS if key in source_settings),None)
+        feature = next((key for key in nw13_film.common_keys(source_settings) if key in source_settings),None)
         if feature is not None:
             nw13_film.film_point_shadow_casters.compile_options(
                 optimization=document.settings.get("optimization", "O2"), target=target, feature=feature)
@@ -4473,7 +4473,7 @@ def _compile_package_work(
             film_options = dict(thread_group=shader_thread_group, dispatch_groups=dispatch_groups,
                                 width=image_width, height=image_height)
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
-            feature = next((key for key in nw13_film.COMMON_SOURCE_KEYS if key in film_data[4]),None)
+            feature = next((key for key in nw13_film.common_keys(film_data[4]) if key in film_data[4]),None)
             if feature is not None:
                 nw13_film.film_point_shadow_casters.compile_options(optimization=optimization,feature=feature)
             if film_data[3].film_convex_fields:
