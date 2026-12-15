@@ -260,3 +260,7 @@ tools/film_patch_orientation.py text eol=lf
 tests/linked_film_wire_cases.py text eol=lf
 tests/finite_patch_cases.py text eol=lf
 tests/test_nw13_finite_patches.py text eol=lf
+# Actual Debris source ownership and local score are byte-bound evidence.
+samples/debris-village-study/tumble-hund-source-map.json text eol=lf
+samples/debris-village-study/silent-clock.song.json text eol=lf
+samples/debris-village-study/delivery.json text eol=lf
