@@ -55,6 +55,14 @@ def mixed_source(folder, *, hierarchy=False, retained_sampling=False):
         from test_nw06_raster_hierarchy import hierarchy_document
 
         child = hierarchy_document()
+        # Both occurrences keep the leaf's absolute projection origin at zero.
+        # Reentry advances its local clock instead of restarting the same track.
+        child.nodes["render"].params["duration_ticks"] = ["14400"]
+        camera = json.loads(child.nodes["camera"].params["recipe"][0])
+        camera["windows"][0].update(local_end=14400, cut_end_q16=3*65536)
+        child.nodes["camera"].params["recipe"] = [json.dumps(camera)]
+        doc.nodes["color"].params["local_start"] = ["2400"]
+        doc.nodes["wall"].params["local_start"] = ["9600"]
         doc.nodes["neutral"].params["production"] = ["selected.nwgraph"]
         doc.nodes["wall"].params["production"] = ["stock.nwgraph"]
         window = [4800, 9600]  # Two SDF occurrences share one post bank.
@@ -120,6 +128,8 @@ def hierarchy_glare_wire_cases(folder):
     doc = mixed_source(folder, hierarchy=True)
     admission = []
     film = composition.read(doc, observe_budget=admission.append)
+    assert [(film.clips[i].start, film.clips[i].end, film.clips[i].local_start)
+            for i in (1, 4)] == [(2400, 4800, 2400), (9600, 12000, 9600)]
     extent = (1920, 1080)
     receipts = []
     data = whole.lower_program(doc, film, whole.overlay_atlas(film, extent), extent,
