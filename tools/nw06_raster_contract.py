@@ -59,7 +59,7 @@ OPERATOR_VERSIONS = {
     "nw.texture.layered": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.point": frozenset({"1.0.0", "2.0.0"}),
     "nw.material.raster_pass": frozenset({"1.0.0", "2.0.0"}),
-    "nw.texture.channels15": frozenset({"1.0.0", "2.0.0"}),
+    "nw.texture.channels15": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
     "nw.camera.tracked": frozenset({"1.0.0", "2.0.0"}),
     "nw.light.directional": frozenset({"1.0.0", "2.0.0", "3.0.0"}),
     "nw.render.raster_passes": frozenset({"1.0.0", "2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0", "7.0.0", "8.0.0", "9.0.0"}),

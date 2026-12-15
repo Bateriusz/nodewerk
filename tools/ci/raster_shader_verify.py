@@ -102,8 +102,10 @@ def role_contract(entry, target, group, family):
             expected = ("cs_6_0", (64,1,1), retained.V7_INIT)
         elif entry in {"RetainedOpaquePS", "RetainedAdditivePS"}:
             expected = ("ps_6_0", (1,1,1), retained.V7_SURFACE)
-    if family in retained.V8_FAMILIES | retained.V9_FAMILIES:
-        if family in retained.V9_FAMILIES:
+    if family in retained.V8_FAMILIES | retained.V9_FAMILIES | retained.V10_FAMILIES:
+        if family in retained.V10_FAMILIES:
+            prefix, init, surface, output = "RetainedV10", retained.V10_INIT, retained.V10_SURFACE, retained.V10_OUTPUT
+        elif family in retained.V9_FAMILIES:
             prefix, init, surface, output = "RetainedV9", retained.V9_INIT, retained.V9_SURFACE, retained.V9_OUTPUT
         else:
             prefix, init, surface, output = "RetainedV8", retained.V8_INIT, retained.V8_SURFACE, retained.V8_OUTPUT
@@ -118,6 +120,14 @@ def role_contract(entry, target, group, family):
             **{name: ("ps_6_0", (1,1,1), surface) for name in
                (prefix+"BasePS", prefix+"LightPS", prefix+"PostPS", "RetainedShadowPS")},
         }.get(entry)
+        if family in retained.V10_FAMILIES:
+            if entry in {"RetainedV10ShellSeedCS", "RetainedV10ShellEmitCS", "RetainedV10DotsClear15CS",
+                         "RetainedV10ShellStep1CS", "RetainedV10ShellStep2CS", "RetainedV10ShellStep3CS"}:
+                expected = ("cs_6_0", (64,1,1), init)
+            elif entry == "RetainedV10DotsScatter15CS":
+                expected = ("cs_6_0", (1,1,1), init)
+            elif entry == "RetainedV10ShellCameraVS":
+                expected = ("vs_6_0", (1,1,1), surface)
     need(expected==(target,tuple(group),family),
          "unsupported entry, target, thread group or family")
     return entry.encode("ascii")

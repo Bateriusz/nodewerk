@@ -76,7 +76,7 @@ bool ReadRetainedSurfaceHeader(const ParameterRecord& parameter, RetainedSurface
 bool ReadRetainedRows(const ParameterRecord& parameter, std::uint32_t& table,
                       std::vector<RetainedRow>& rows, RetainedImageShape* image = nullptr,
                       RetainedSampledShape* sampled = nullptr) {
-    if (parameter.type == kRetainedDrawsTypeV8 || parameter.type == kRetainedDrawsTypeV9)
+    if (parameter.type == kRetainedDrawsTypeV8 || parameter.type == kRetainedDrawsTypeV9 || parameter.type == kRetainedDrawsTypeV10)
         return ReadRetainedCompositionRows(parameter, table, rows);
     const auto& value = parameter.value;
     const auto version = parameter.type == kRetainedDrawsTypeV7 ? 7u : parameter.type == kRetainedDrawsTypeV6 ? 6u : parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
@@ -197,10 +197,11 @@ struct RetainedProgram {
     const RetainedShaders& shaders;
     std::uint32_t version;
     RasterOwnership proof;
+    std::uint32_t shell_geometry=0xffffffffu;
 
-    std::string_view InitFamily() const { return version == 9u ? kRetainedInitV9 : version == 8u ? kRetainedInitV8 : version == 7u ? kRetainedInitV7 : version == 6u ? kRetainedInitV6 : version == 5u ? kRetainedInitV5 : version == 4u ? kRetainedInitV4 : version == 3u ? kRetainedInitV3 : version == 2u ? kRetainedInitV2 : kRetainedInit; }
-    std::string_view SurfaceFamily() const { return version == 9u ? kRetainedSurfaceV9 : version == 8u ? kRetainedSurfaceV8 : version == 7u ? kRetainedSurfaceV7 : version == 6u ? kRetainedSurfaceV6 : version == 5u ? kRetainedSurfaceV5 : version == 4u ? kRetainedSurfaceV4 : version == 3u ? kRetainedSurfaceV3 : version == 2u ? kRetainedSurfaceV2 : kRetainedSurface; }
-    std::string_view OutputFamily() const { return version == 9u ? kRetainedOutputV9 : version == 8u ? kRetainedOutputV8 : version == 7u ? kRetainedOutputV7 : version == 6u ? kRetainedOutputV6 : version == 5u ? kRetainedOutputV5 : version == 4u ? kRetainedOutputV4 : version == 3u ? kRetainedOutputV3 : version == 2u ? kRetainedOutputV2 : kRetainedOutput; }
+    std::string_view InitFamily() const { return version == 10u ? kRetainedInitV10 : version == 9u ? kRetainedInitV9 : version == 8u ? kRetainedInitV8 : version == 7u ? kRetainedInitV7 : version == 6u ? kRetainedInitV6 : version == 5u ? kRetainedInitV5 : version == 4u ? kRetainedInitV4 : version == 3u ? kRetainedInitV3 : version == 2u ? kRetainedInitV2 : kRetainedInit; }
+    std::string_view SurfaceFamily() const { return version == 10u ? kRetainedSurfaceV10 : version == 9u ? kRetainedSurfaceV9 : version == 8u ? kRetainedSurfaceV8 : version == 7u ? kRetainedSurfaceV7 : version == 6u ? kRetainedSurfaceV6 : version == 5u ? kRetainedSurfaceV5 : version == 4u ? kRetainedSurfaceV4 : version == 3u ? kRetainedSurfaceV3 : version == 2u ? kRetainedSurfaceV2 : kRetainedSurface; }
+    std::string_view OutputFamily() const { return version == 10u ? kRetainedOutputV10 : version == 9u ? kRetainedOutputV9 : version == 8u ? kRetainedOutputV8 : version == 7u ? kRetainedOutputV7 : version == 6u ? kRetainedOutputV6 : version == 5u ? kRetainedOutputV5 : version == 4u ? kRetainedOutputV4 : version == 3u ? kRetainedOutputV3 : version == 2u ? kRetainedOutputV2 : kRetainedOutput; }
 
     const ResourceDescriptor* Storage(std::uint32_t id, std::string_view family,
                                       std::uint32_t slot, std::uint64_t size = 0u) {
@@ -246,7 +247,7 @@ struct RetainedCursor {
         std::vector<std::tuple<std::string_view, std::string_view, std::uint32_t>> expected;
         for (const auto& view : views) expected.emplace_back(view.name, view.usage, view.slot);
         if (!RasterRoot(*program.roots.at(root), family, expected)) return false;
-        if (program.version == 8u || program.version == 9u) {
+        if (program.version == 8u || program.version == 9u || program.version == 10u) {
             std::vector<SerializedRootParameter> parameters;
             std::vector<SerializedDescriptorRange> ranges;
             std::vector<Diagnostic> diagnostics;
@@ -328,11 +329,15 @@ struct RetainedCursor {
 
     bool Draw(std::string_view phase, const RetainedRow& row) {
         using T = RasterType;
-        if (program.version == 8u || program.version == 9u) {
+        if (program.version == 8u || program.version == 9u || program.version == 10u) {
             constexpr std::string_view pixels8[]{"", "RetainedShadowPS", "RetainedV8BasePS", "RetainedV8LightPS", "RetainedV8PostPS"};
             constexpr std::string_view pixels9[]{"", "RetainedShadowPS", "RetainedV9BasePS", "RetainedV9LightPS", "RetainedV9PostPS"};
-            const auto pixel = program.version == 9u ? pixels9 : pixels8;
-            const auto vertex = program.version == 9u ? (row.role == 1u ? "RetainedV9ShadowVS" : "RetainedV9CameraVS") :
+            constexpr std::string_view pixels10[]{"", "RetainedShadowPS", "RetainedV10BasePS", "RetainedV10LightPS", "RetainedV10PostPS"};
+            const auto pixel = program.version == 10u ? pixels10 : program.version == 9u ? pixels9 : pixels8;
+            const bool shell=program.version==10u && row.receiver==program.shell_geometry;
+            if(shell && row.role!=2u && row.role!=4u)return false;
+            const auto vertex = program.version==10u ? (shell ? "RetainedV10ShellCameraVS" : row.role==1u ? "RetainedV10ShadowVS" : "RetainedV10CameraVS") :
+                program.version == 9u ? (row.role == 1u ? "RetainedV9ShadowVS" : "RetainedV9CameraVS") :
                 (row.role == 1u ? "RetainedV8ShadowVS" : "RetainedV8CameraVS");
             return row.role >= 1u && row.role < std::size(pixels8) && program.shaders.count(row.vs) && program.shaders.count(row.ps) &&
                 RasterShader(*program.shaders.at(row.vs), program.SurfaceFamily(), row.root, vertex, "vs_6_0", 1u, 1u, 1u) &&
@@ -1102,17 +1107,24 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         RetainedSampledShape maps;
         RetainedSurfaceShape surfaces;
         RetainedCompositionShape composition;
-        const auto version = parameter.type == kRetainedDrawsTypeV9 ? 9u : parameter.type == kRetainedDrawsTypeV8 ? 8u : parameter.type == kRetainedDrawsTypeV7 ? 7u : parameter.type == kRetainedDrawsTypeV6 ? 6u : parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
+        const auto version = parameter.type == kRetainedDrawsTypeV10 ? 10u : parameter.type == kRetainedDrawsTypeV9 ? 9u : parameter.type == kRetainedDrawsTypeV8 ? 8u : parameter.type == kRetainedDrawsTypeV7 ? 7u : parameter.type == kRetainedDrawsTypeV6 ? 6u : parameter.type == kRetainedDrawsTypeV5 ? 5u : parameter.type == kRetainedDrawsTypeV4 ? 4u : parameter.type == kRetainedDrawsTypeV3 ? 3u : parameter.type == kRetainedDrawsTypeV2 ? 2u : 1u;
         if (!ReadRetainedRows(parameter, table, rows, &image, &maps) || std::count_if(package.parameters.begin(), package.parameters.end(),
             [&](const auto& p) { return p.name == parameter.name; }) != 1 ||
             (version == 7u && !ReadRetainedSurfaceHeader(parameter, surfaces)) ||
-            ((version == 8u || version == 9u) && !ReadRetainedCompositionHeader(parameter, composition)) ||
+            ((version == 8u || version == 9u || version == 10u) && !ReadRetainedCompositionHeader(parameter, composition)) ||
             !tables.emplace(table, Table{version, std::move(rows), image, maps, surfaces, composition}).second) return false;
     }
     if (tables.empty()) return false;
     std::map<std::uint32_t, RetainedRecipeBank> recipes;
     std::map<std::uint32_t, RetainedCompositionRecipes> composition_recipes;
     std::set<std::uint32_t> recipe_ids;
+    std::map<std::uint32_t,RetainedCompositionShape> shell_owners;
+    if(!ReadRetainedShellImageBindings(package,shell_owners))return false;
+    for(const auto& [owner,shape]:shell_owners) {
+        if(!tables.count(owner) || tables.at(owner).version!=10u ||
+           !recipe_ids.insert(shape.shell_resource).second || !recipe_ids.insert(shape.dots_resource).second)return false;
+        tables.at(owner).composition=shape;
+    }
     for (const auto& parameter : package.parameters) {
         if (!IsRetainedGeometryRecipeType(parameter.type)) continue;
         RetainedRecipe recipe;
@@ -1120,14 +1132,14 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         const auto owner = tables.find(ReadU32(parameter.value.data() + 16u));
         if (owner == tables.end()) return false;
         const auto version = owner->second.version;
-        const bool composition = version == 8u || version == 9u;
+        const bool composition = version == 8u || version == 9u || version == 10u;
         const RetainedRecipeOwnerContext context{owner->first, owner->second.composition.geometry_count};
         if ((version != 2u && version != 4u && version != 6u && version != 7u && !composition) ||
             (parameter.type == kRetainedDeformedRecipeType && version != 6u && !composition) ||
             !ReadRetainedRecipe(parameter, recipe, version == 6u || version == 7u || composition,
                                 composition ? &context : nullptr) ||
             !resources.count(recipe.resource) || !IsRetainedGeometryRecipeResource(*resources.at(recipe.resource)) ||
-            (composition && resources.at(recipe.resource)->pass_family != (version == 9u ? kRetainedInitV9 : kRetainedInitV8)) ||
+            (composition && resources.at(recipe.resource)->pass_family != (version == 10u ? kRetainedInitV10 : version == 9u ? kRetainedInitV9 : kRetainedInitV8)) ||
             resources.at(recipe.resource)->size_bytes != parameter.value.size() || !recipe_ids.insert(recipe.resource).second ||
             std::count_if(package.parameters.begin(), package.parameters.end(),
                 [&](const auto& p) { return p.name == parameter.name; }) != 1) return false;
@@ -1190,7 +1202,7 @@ bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
         std::uint32_t fragments = 0u, attenuation = 0u, attributes = 0u;
         std::size_t first = 0u;
         const bool static_bank = record.version == 3u || record.version == 5u;
-        const bool composition_bank = record.version == 8u || record.version == 9u;
+        const bool composition_bank = record.version == 8u || record.version == 9u || record.version == 10u;
         RetainedSurfaceIds surface_ids;
         if (composition_bank) {
             if (!composition_recipes.count(table) ||

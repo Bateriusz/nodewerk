@@ -564,19 +564,24 @@ def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypat
     _exercise_readers(tmp_path, cases)
 
 
-def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path):
+def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path, monkeypatch):
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 frozen feature check")
     nwp = tmp_path / "retained.nwp"
     from test_nw06_retained_sampled_wire import sampled_document, maximum_rows_document
+    from retained_composition_cases import composition_document
+    from test_nw06_retained_source_window import source_window_document
+    from retained_shell_cases import shell_document
     cases = (standalone(), standalone(document=single_receiver_graph()),
              standalone(document=clothing_graph()), standalone(document=sampled_document()),
              standalone(document=maximum_rows_document()),
              standalone(document=compiler.load_graph(
                  ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")),
              standalone(document=static_document("neutral-two-group")),
-             standalone(document=static_document("neutral-ordered-surfaces")))
+             standalone(document=static_document("neutral-ordered-surfaces")),
+             standalone(document=composition_document()), standalone(document=source_window_document()),
+             standalone(document=shell_document()))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
@@ -616,9 +621,25 @@ int main(int argc, char** argv) {
         for model in cases:
             nwp.write_bytes(wire.encode_package(model))
             bank, = nwp_retained.parse_ownership(model).banks
-            # RDL6 runs both groups entirely in the frame phase.
-            first_phase = 1 if bank.version in (6, 7) else 0
+            # Grouped and composition geometry initializes with compute; all
+            # of its raster draws belong to the frame phase.
+            first_phase = 1 if bank.version in (6, 7, 8, 9, 10) else 0
             subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)], check=True, timeout=20)
+            if enabled and bank.version == 10:
+                # The frozen feature still authenticates typed recipes before
+                # interpreting the source-free directory or copying its data.
+                for kind, word, value in (("retained_subdivided_shell_v1", 2, 0),
+                                           ("retained_subdivided_shell_v1", 16, 0xffffffff),
+                                           ("retained_ordered_dots_v1", 11, 0xffffffff)):
+                    selected = next(p for p in model.parameters if p.type == kind)
+                    data = bytearray(selected.value)
+                    struct.pack_into("<I", data, 4*word, value)
+                    changed = replace(model, parameters=[replace(p,value=bytes(data)) if p == selected else p
+                                                        for p in model.parameters])
+                    nwp.write_bytes(encode_invalid(changed, monkeypatch))
+                    rejected = subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)],
+                                              capture_output=True, timeout=20)
+                    assert rejected.returncode == 3, (kind,word,rejected.stderr)
 
 
 def static_document(name="neutral-static-lit"):

@@ -29,6 +29,8 @@ struct RetainedCompositionShape {
     std::uint32_t storage_width = 0u, storage_height = 0u;
     std::uint32_t present_width = 0u, present_height = 0u;
     std::uint32_t active_width = 0u, active_height = 0u;
+    std::uint32_t shell_ordinal=0xffffffffu,dots_ordinal=0xffffffffu;
+    std::uint32_t shell_resource=0u,dots_resource=0u,shell_levels=0u,shell_aliases=0u;
     std::array<RetainedCompositionGeometry, 4u> geometries{};
     std::array<RetainedCompositionImage, 4u> images{};
     std::array<RetainedCompositionMaterial, 4u> materials{};
@@ -38,15 +40,18 @@ struct RetainedCompositionShape {
 
 bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCompositionShape& shape) {
     const auto& bytes = parameter.value;
-    const bool aperture = parameter.type == kRetainedDrawsTypeV9;
-    shape.version = aperture ? 9u : 8u;
+    const bool shell=parameter.type==kRetainedDrawsTypeV10;
+    const bool aperture = parameter.type == kRetainedDrawsTypeV9 || shell;
+    shape.version = shell ? 10u : aperture ? 9u : 8u;
+    shape.shell_ordinal=shape.dots_ordinal=0xffffffffu;
+    shape.shell_resource=shape.dots_resource=shape.shell_levels=shape.shell_aliases=0u;
     if ((!aperture && parameter.type != kRetainedDrawsTypeV8) || !parameter.parameter_id ||
         parameter.name != "nw.buffer.init." + std::to_string(parameter.parameter_id) ||
         parameter.phase != "initialization" || parameter.timeline_start_frame || parameter.timeline_end_frame ||
         parameter.timeline_step || parameter.timeline_interpolation != "none" || bytes.size() < 128u ||
         bytes.size() > kMaxRetainedDrawBytesV8 || bytes.size() % 4u || parameter.component_count != bytes.size() / 4u) return false;
     auto word = [&](std::size_t n) { return ReadU32(bytes.data() + 4u * n); };
-    if (word(0) != (aperture ? 0x394c4452u : 0x384c4452u) || word(1) != shape.version || word(2) != bytes.size() / 4u ||
+    if (word(0) != (shell ? 0x414c4452u : aperture ? 0x394c4452u : 0x384c4452u) || word(1) != shape.version || word(2) != bytes.size() / 4u ||
         word(3) != parameter.parameter_id) return false;
     shape.table = word(3); shape.words = word(2); shape.draws = word(4);
     shape.geometry_count = word(5); shape.image_count = word(6); shape.material_count = word(7);
@@ -94,10 +99,15 @@ bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCom
         g.recipe = word(at + 1u); g.version = word(at + 2u); g.first = word(at + 3u); g.vertices = word(at + 4u);
         g.material = word(at + 7u); g.source_pass = word(at + 8u);
         g.primitives = word(at + 9u); g.placements = word(at + 10u);
-        if (word(at) != i || !g.recipe || (g.version != 1u && g.version != 2u) ||
+        if (word(at) != i || !g.recipe || (g.version != 1u && g.version != 2u && !(shell && g.version==3u)) ||
             g.first != 3u * triangles || word(at + 5u) != g.first || word(at + 6u) != g.vertices ||
             !g.vertices || g.vertices % 3u || g.material > 65535u || g.source_pass > 65535u ||
             !g.primitives || g.primitives > 64u || !g.placements || g.placements > 2048u || word(at + 11u)) return false;
+        if(g.version==3u) {
+            if(shape.shell_ordinal!=0xffffffffu || g.source_pass || g.primitives!=1u || g.placements!=1u ||
+               (g.vertices!=144u && g.vertices!=576u && g.vertices!=2304u))return false;
+            shape.shell_ordinal=i;
+        }
         triangles += g.vertices / 3u; primitives += g.primitives;
         if (triangles > 16384u || primitives > 64u) return false;
     }
@@ -109,8 +119,13 @@ bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCom
         im.shape.width = word(at + 4u); im.shape.height = word(at + 5u); im.shape.branches = word(at + 6u);
         const auto extent = im.shape.width;
         if (word(at) != i || !im.resource || !im.work_a || !im.work_b || extent < 2u || extent > 1024u ||
-            extent != im.shape.height || (extent & (extent - 1u)) || im.shape.branches != 1u ||
+            extent != im.shape.height || (extent & (extent - 1u)) ||
+            (im.shape.branches != 1u && !(shell && im.shape.branches==2u)) ||
             word(at + 7u) != static_cast<std::uint32_t>(std::bit_width(extent))) return false;
+        if(shell && im.shape.branches==2u) {
+            if(shape.dots_ordinal!=0xffffffffu)return false;
+            shape.dots_ordinal=i;
+        }
         im.shape.packed_texels = 0u;
         for (auto side = extent; side; side /= 2u) im.shape.packed_texels += side * side;
         image_bytes += 16ull * extent * extent + 4ull * im.shape.packed_texels;
@@ -154,6 +169,22 @@ bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCom
         if (model >= shape.model_count) return false;
         used_models |= 1u << model; shape.models.push_back(model);
     }
+    if(shell) {
+        if(shape.shell_ordinal==0xffffffffu || shape.dots_ordinal==0xffffffffu)return false;
+        std::uint32_t shell_batches=0u,shell_material=0xffffffffu;
+        for(auto i=0u;i<shape.batch_count;++i) {
+            const auto& b=shape.batches[i];
+            if(b.geometry!=shape.shell_ordinal)continue;
+            if(++shell_batches!=1u || b.caster || b.count!=1u || shape.models[b.first]!=0u)return false;
+            const auto& m=shape.materials[b.material];shell_material=b.material;
+            if(m.role!=1u || m.image!=shape.dots_ordinal || m.sampler!=2u || m.cull)return false;
+        }
+        if(shell_batches!=1u)return false;
+        std::uint32_t material_users=0u,image_users=0u;
+        for(auto i=0u;i<shape.batch_count;++i)material_users+=shape.batches[i].material==shell_material;
+        for(auto i=0u;i<shape.material_count;++i)image_users+=shape.materials[i].image==shape.dots_ordinal;
+        if(material_users!=1u || image_users!=1u)return false;
+    }
     const auto shadows = static_cast<std::uint32_t>(std::popcount(shape.shadow_mask));
     return used_models == (1u << shape.model_count) - 1u && placements == shape.placements && view == shape.view_triangles &&
         6u * shadows * caster + 2u * view + shape.lights * lit == shape.submitted_triangles &&
@@ -175,4 +206,50 @@ bool ReadRetainedCompositionRows(const ParameterRecord& parameter, std::uint32_t
                         w[24], w[25], w[26], w[27], w[28], w[29], w[30]});
     }
     return true;
+}
+
+bool ReadRetainedShellImageBindings(const Package& package,
+                                    std::map<std::uint32_t,RetainedCompositionShape>& owners) {
+    for(const auto& parameter:package.parameters) {
+        if(parameter.type!=kRetainedDrawsTypeV10)continue;
+        RetainedCompositionShape shape;
+        if(!ReadRetainedCompositionHeader(parameter,shape) || !owners.emplace(shape.table,shape).second)return false;
+    }
+    std::set<std::uint32_t> resources;
+    for(const auto& parameter:package.parameters) {
+        if(!IsRetainedShellImageType(parameter.type))continue;
+        if(parameter.value.size()<64u || !parameter.parameter_id ||
+           parameter.name!="nw.buffer.init."+std::to_string(parameter.parameter_id) ||
+           parameter.phase!="initialization" || parameter.timeline_start_frame || parameter.timeline_end_frame ||
+           parameter.timeline_step || parameter.timeline_interpolation!="none" ||
+           parameter.component_count*4ull!=parameter.value.size() ||
+           std::count_if(package.parameters.begin(),package.parameters.end(),
+               [&](const auto& p){return p.name==parameter.name;})!=1 || !resources.insert(parameter.parameter_id).second)return false;
+        const auto owner=ReadU32(parameter.value.data()+8u);
+        const auto found=owners.find(owner);
+        if(found==owners.end())return false;
+        auto& shape=found->second;
+        const auto resource=std::find_if(package.resources.begin(),package.resources.end(),
+            [&](const auto& r){return r.resource_id==parameter.parameter_id;});
+        if(resource==package.resources.end() || RetainedShellImagePayloadType(*resource)!=parameter.type ||
+           resource->size_bytes!=parameter.value.size())return false;
+        if(parameter.type==kRetainedShellRecipeType) {
+            shellwire::Shape packet;
+            if(!shellwire::Decode(parameter.value,packet) || packet.owner!=owner ||
+               packet.ordinal!=shape.shell_ordinal || shape.shell_resource)return false;
+            const auto& g=shape.geometries[packet.ordinal];
+            if(parameter.parameter_id!=g.recipe || packet.material!=g.material || packet.triangles*3u!=g.vertices)return false;
+            shape.shell_resource=parameter.parameter_id;shape.shell_levels=packet.levels;shape.shell_aliases=packet.aliases;
+        } else {
+            dotswire::Shape packet;
+            if(!dotswire::Decode(parameter.value,packet) || packet.owner!=owner ||
+               packet.ordinal!=shape.dots_ordinal || shape.dots_resource)return false;
+            const auto& im=shape.images[packet.ordinal];
+            if(packet.width!=im.shape.width || packet.height!=im.shape.height)return false;
+            shape.dots_resource=parameter.parameter_id;
+        }
+    }
+    return std::all_of(owners.begin(),owners.end(),[](const auto& item){
+        return item.second.shell_resource && item.second.dots_resource;
+    });
 }

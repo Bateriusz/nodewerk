@@ -26,7 +26,7 @@ def test_operator_schema_admits_v2_only_for_channels15():
     schema = json.loads((ROOT / "schemas/nw06-operator-contracts.schema.json").read_text())
     validate_instance(contracts, schema)
     colored = [row for row in contracts["operators"] if row["operator_id"] == "nw.texture.channels15"]
-    assert {row["operator_version"] for row in colored} == {"1.0.0", "2.0.0"}
+    assert {row["operator_version"] for row in colored} == {"1.0.0", "2.0.0", "3.0.0"}
     changed = deepcopy(contracts)
     other = next(row for row in changed["operators"] if row["operator_id"] == "nw.render.multipart")
     other["operator_version"] = "2.0.0"
@@ -77,13 +77,17 @@ def test_colored_source_roundtrip_selects_explicit_version(name):
     assert "version" not in raster.read(document).height_image
 
 
-@pytest.mark.parametrize("version", ["1.0.0", "2.0.1", "3.0.0"])
-def test_colored_grammar_is_never_inferred_from_fields(version):
+@pytest.mark.parametrize("version,code", [
+    ("1.0.0", "invalid_raster_source"),
+    ("2.0.1", "unknown_operator_version"),
+    ("3.0.0", "invalid_retained_source"),
+    ("999.0.0", "unknown_operator_version"),
+], ids=["1.0.0", "2.0.1", "3.0.0", "999.0.0"])
+def test_colored_grammar_is_never_inferred_from_fields(version, code):
     document = compiler.load_graph(FIXTURES / "neutral-colors.nwgraph")
     document.nodes["pattern"].version = version
     diagnostics = compiler.validate_graph_document(document)
-    assert any(d["code"] == ("invalid_raster_source" if version == "1.0.0" else "unknown_operator_version")
-               for d in diagnostics)
+    assert any(d["code"] == code for d in diagnostics)
     with pytest.raises(ValueError):
         raster.read(document)
     legacy = compiler.load_graph(FIXTURES / "legacy-route-control.nwgraph")
