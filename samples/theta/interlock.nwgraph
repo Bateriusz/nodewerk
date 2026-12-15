@@ -91,7 +91,7 @@ layout gate_0_panel_tile_array 524 36
 layout gate_1_panel_tile 766 36
 layout gate_1_panel_tile_array 1008 36
 layout gate_box 40 36
-layout gate_hinge 40 163
+layout gate_hinge 524 417
 layout library 282 417
 layout librarya 524 290
 layout libraryaa 40 290
