@@ -94,6 +94,7 @@ def authored_cues(film):
     import film_quad_fracture as fracture
     import film_camera_optics as optics
     import film_finite_receivers as receiver
+    import film_source_point_lights as source_lights
 
     cache={}
     for clip in film.clips:
@@ -168,6 +169,12 @@ def authored_cues(film):
                 require(type(version) is int and version in (1,2),"unsupported authored optics version")
                 features.append(Feature(optics.KEY,version,_digest(binding),optics.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
+            if source_lights.KEY in options:
+                binding=options[source_lights.KEY]
+                require(type(binding.get("version")) is int and binding["version"]==1,
+                        "unsupported source point light version")
+                features.append(Feature(source_lights.KEY,1,_digest(binding),source_lights.MARKER,
+                                        ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
             if convex.KEY in options:
                 # Selection is derived from the authenticated graph, never a
                 # shader marker. The child digest also binds all stock node
@@ -200,7 +207,8 @@ def known_material_markers():
     from film_quad_fracture import MARKER as FRACTURE
     from film_finite_receivers import MARKER as RECEIVER
     from film_camera_optics import MARKER as OPTICS
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,RECEIVER,OPTICS))
+    from film_source_point_lights import MARKER as SOURCE_LIGHTS
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,RECEIVER,OPTICS,SOURCE_LIGHTS))
 
 
 def require(condition,reason):

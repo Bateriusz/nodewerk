@@ -460,13 +460,25 @@ class Renderer:
             from film_projected_surface import color_at
             eye,basis,tick=projection
             base=color_at(layers,base,eye,basis,hit.position,hit.normal,tick)
-        color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
+        profile = self.scene.film_source_point_lights
+        source_receivers = profile.receivers.get(hit.material,()) if profile is not None else ()
+        if source_receivers:
+            color = [channel*ambient for channel,ambient in zip(base,profile.ambient,strict=True)]
+            from film_source_point_lights import response
+        else:
+            color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
+        source_time = profile.scene_time(self.presentation_tick) if profile is not None else 0.
         policy = self.scene.film_point_shadow_casters
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
                 continue
             at = light.position_track.value_at(self.presentation_tick) if light.position_track else light.position
+            if profile is not None and (move:=profile.movement.get(light.id)) is not None:
+                at = move.position(at,source_time)
+                intensity = move.intensity(intensity,source_time)
+                if intensity == 0.0:
+                    continue
             to_light = _sub(at, hit.position)
             distance = _length(to_light)
             if not self.epsilon <= distance < light.range:
@@ -486,6 +498,14 @@ class Renderer:
             attenuation = falloff * intensity / (1.0 + distance * distance)
             casts = policy is None or policy.lights is None or light.id in policy.lights
             shadow = 0.0 if casts and self._shadowed(hit.position, at, hit.object_id) else 1.0
+            if light.id in source_receivers:
+                half_vector = _normalize(_sub(direction,view_direction))
+                specular = max(0.0, _dot(shading_normal,half_vector)) ** max(2.0,64.0*(1.0-material.roughness))
+                shine = specular*material.specular*(0.25+material.metallic)
+                for channel in range(3):
+                    color[channel] += shadow*response(base[channel]*ndotl,shine,light.color[channel],
+                                                      distance,light.range,intensity)
+                continue
             for channel in range(3):
                 color[channel] += base[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))

@@ -298,6 +298,19 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         optics_work=dict(aperture_pixel_work=rendering["samples"]*APERTURE_WORK,
                          camera_optics_prepare_work=optics_prepare,
                          camera_content_rectangle=optics.rectangle(*dispatch.extent))
+    source_lights=scene.film_source_point_lights
+    source_light_prepare=0
+    source_light_work={}
+    if source_lights is not None:
+        from film_source_point_lights import PREPARE_WORK, RESPONSE_WORK
+        # Both traversal routes can visit every authored light. Charge every
+        # receiver predicate and selected-pair comparison without assuming culling.
+        pairs=sum(map(len,source_lights.receivers.values()))
+        response=rendering["samples"]*(len(source_lights.receivers)
+                                      +len(scene.lights)*(pairs+RESPONSE_WORK))
+        source_light_prepare=len(scene.lights)*len(source_lights.movement)+PREPARE_WORK*len(source_lights.movement)
+        steps+=response
+        source_light_work=dict(source_point_light_pixel_work=response,source_point_light_prepare_work=source_light_prepare)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
     media=scene.film_media
@@ -372,8 +385,9 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 max_bvh_refit_branch_visits=passes*refit_visits,
                 max_bvh_refit_reduction_pairs=passes*(len(objects)-1)*63,
                 refit_group_shared_bytes=2*64*12,
-                max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work+optics_prepare)+len(scene.film_resets).bit_length(),
-                **optics_work,
+                max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work+optics_prepare
+                                                        +source_light_prepare)+len(scene.film_resets).bit_length(),
+                **optics_work,**source_light_work,
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,

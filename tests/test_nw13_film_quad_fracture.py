@@ -491,6 +491,106 @@ def test_source_black_release_preserves_the_grid_as_static_geometry():
     assert film.scene_table.validate(active_wire)
 
 
+def source_point_document():
+    from film_source_point_lights import KEY
+
+    doc=compiler.load_graph(STOCK)
+    root=doc.nodes["film"]
+    scene=json.loads(root.params["scene"][0])
+    scene["materials"][0]["specular"]=0
+    point=scene["lights"][0]
+    point.update(position=[0,0,3],intensity=1,range=4)
+    scene["lights"].append(dict(point,id="fill",position=[0,0,2]))
+    root.params["scene"]=[json.dumps(scene)]
+    edit(doc,lambda raw:raw.update({KEY:{"version":1,"viewport":[.25,.75,2400],"scene_scale":1.5,
+        "ambient":[.125,.25,.5],"receivers":{"receiver":["lamp","fill"]},"movement":{
+            "lamp":{"rate":[0,0,-1.25],"outer":[0,0,.5],"gain":[64,1.0099999904632568,.25,1]},
+            "fill":{"rate":[0,0,-1.25],"outer":[0,0,.5],"gain":[64,.5,.5,1]},
+        }}}))
+    return doc
+
+
+def test_source_point_lights_scoped_gain_spatial_transport_and_range_response(monkeypatch):
+    import film_source_point_lights as source
+
+    doc=source_point_document()
+    root=doc.nodes["film"]
+    edit(doc,lambda raw:raw.update(point_shadow_casters={"version":2,"exclude":["excluded"],"lights":["fill"]}))
+    (_,_,_,scene,_,_),dispatch,report=admit(doc)
+    profile=scene.film_source_point_lights
+    time=profile.scene_time(240)
+    positions=[]
+    for (name,light),want,wrong in zip(scene.lights.items(),("fcc0be3f","21dedc3f"),("d8e2813f","b443463f"),strict=True):
+        move=profile.movement[name]
+        assert struct.pack("<f",move.intensity(1,time)).hex()==want
+        assert struct.pack("<f",move.intensity(1,time/1.5)).hex()==wrong
+        positions.append(move.position(light.position,time))
+    assert report["source_point_light_prepare_work"]>0 and report["source_point_light_pixel_work"]>0
+    for portable in (False,True):
+        actual,table,_=unpack(doc,portable=portable)
+        assert film.scene_table.validate(table)
+        for (low,high),pos in zip(film.scene_table.influence_boxes(actual),positions,strict=True):
+            assert all(a<c-4<c+4<b for a,b,c in zip(low,high,pos,strict=True))
+    renderer=film.FrameOracle(doc,root).renderer
+    renderer.presentation_tick=240
+    ray=SimpleNamespace(material="receiver",normal=(0,0,1),position=(0,0,0),object_id="wall")
+    seen=[]
+    monkeypatch.setattr(renderer,"_shadowed",lambda point,at,owner: seen.append(at) or True)
+    color=renderer._direct(ray,(0,0,-1))
+    assert seen==[positions[1]]
+    distance=positions[0][2]
+    weight=profile.movement["lamp"].intensity(1,time)*(1-(distance/4)**2)
+    assert color==pytest.approx([channel*(ambient+weight) for channel,ambient in zip(
+        (.7,.6,.5),(.125,.25,.5),strict=True)])
+    assert source.response(4,2,1,2,4,2)==source.response(4,2,1,2/32,4/32,2)==1
+    assert source.response(.25,0,1,2,4,1)==source.response(.25,0,1,2/32,4/32,1)==.1875
+    base=film.emit(doc,root,entry_point="CSMain",point_shadow_primary=False)
+    primary=film.specialize_common_role(base,scene,"CSMain",dispatch.extent)
+    prepare=film.specialize_common_role(base,scene,"FilmPrepare",dispatch.extent)
+    assert source.PRIMARY_MARKER in primary and source.PREPARE_MARKER not in primary
+    assert source.PREPARE_MARKER in prepare and source.PRIMARY_MARKER not in prepare
+    assert "1-saturate(ratio*ratio)" in primary and "sourceTime=viewport*1.5" in prepare
+    assert film.specialize_common_role(base,scene,"FilmRefit",dispatch.extent)==base
+    edit(doc,lambda p:p["rendering"].update(resource_budget={"max_pixel_iterations":report["work_units"]}))
+    assert admit(doc)[2]["work_units"]==report["work_units"]
+    edit(doc,lambda p:p["rendering"]["resource_budget"].update(max_pixel_iterations=report["work_units"]-1))
+    with pytest.raises(ValueError,match="pixel traversal|point-shadow"):
+        admit(doc)
+
+
+def test_source_point_lights_closed_edit_and_rollback_without_other_opt_in(tmp_path):
+    from film_source_point_lights import KEY
+
+    doc=source_point_document()
+    editable=tmp_path/"source-point-lights.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(doc),encoding="utf-8")
+    session=editor.GraphEditorSession.open(editable)
+    application=studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior=session.semantic_digest
+    old=session.parameter("film","production")[0]
+    for change,message in (
+            (lambda x:x.update(version=True),"version 1"),
+            (lambda x:x.update(viewport=[.25,.75,2399]),"exact normalized child tick domain"),
+            (lambda x:x.update(receivers={"absent":["lamp"]}),"receiver material"),
+            (lambda x:x.update(receivers={"receiver":["virtual"]}),"existing point owners"),
+            (lambda x:x["movement"]["lamp"].update(gain=[64,0,1,0]),"nonnegative"),
+            (lambda x:x["movement"]["lamp"].update(rate=[0,0,10**400]),"binary32 scalar")):
+        values=json.loads(old)
+        change(values[KEY])
+        with pytest.raises(editor.EditorError,match=message):
+            application.set_parameter("film","production",[json.dumps(values)])
+        assert session.parameter("film","production")[0]==old
+        assert session.semantic_digest==prior and not session.undo_available
+    with pytest.raises(editor.EditorError,match="normal binary32 number or zero"):
+        application.set_parameter("film","production",[old.replace('"scene_scale":1.5','"scene_scale":1e-400')])
+    production=json.loads(old)
+    production[KEY]["movement"]["lamp"]["outer"]=[0,0,.625]
+    assert application.set_parameter("film","production",[json.dumps(production)]).valid
+    saved=session.save(tmp_path/"source-point-lights-edited.nwgraph")
+    assert editor.GraphEditorSession.open(saved).semantic_digest==session.semantic_digest
+    assert session.undo().valid and session.semantic_digest==prior
+
+
 def test_layered_source_camera_uses_pose_aperture_and_closed_order():
     from film_camera_layered import basis
     from nw13_scene import camera_state

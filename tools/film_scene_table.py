@@ -158,6 +158,9 @@ def swept_emitter(e):
 def influence_boxes(scene):
     for light in scene.lights.values():
         positions=[light.position]+([k.value for k in light.position_track.keys] if light.position_track else [])
+        profile=scene.film_source_point_lights
+        if profile is not None:
+            positions.extend(profile.endpoints(light))
         # Interpolants stay between endpoints. Outward slack protects float32 quantization.
         slop=max(1e-5,max(light.range,*[abs(x) for pos in positions for x in pos])*3e-6)
         yield (tuple(min(p[k] for p in positions)-light.range-slop for k in range(3)),

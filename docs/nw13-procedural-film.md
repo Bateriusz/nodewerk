@@ -810,7 +810,48 @@ forward directions separated, including rounding at the stored
 eye-to-target difference. `FilmPrepare` resolves the camera at presentation
 time. Scene action and light clocks remain independent.
 
-Production resolves these roles from the authenticated child and actual cue
-schedule. Common optics, caster and fracture proof share one pinned replay
-per extent. The program and delivered DXIL identity must match before a
-previously verified slot can satisfy a second source feature's receipt.
+## Source point lights
+
+`source_point_lights` selects 1–32 existing opaque materials and 1–8
+existing point lights per material for a range-normalized response. For each named
+material and light pair, the ordinary material response and the light RGB
+are multiplied by `intensity × (1 − saturate((distance/range)²))`. The
+receiver clamps each light contribution before adding it. Its ambient RGB
+multiplies the existing base color. Other material/light pairs use the
+ordinary Common response. The separate `point_shadow_casters` declaration
+still controls ray eligibility and self-ignore.
+
+```json
+"source_point_lights": {
+  "version":1, "viewport":[0.25,0.75,2400], "scene_scale":1.5,
+  "ambient":[0.0625,0.125,0.15625], "receivers":{"concrete":["key","fill"]},
+  "movement":{
+    "key":{"rate":[0,0,-1.25],"outer":[0,0,0.5],"gain":[64,1.01,0.25,1]}
+  }
+}
+```
+
+`viewport` is offset, span and exact child duration at 48 kHz. It agrees
+with any opt-in camera and ordered fracture viewport, with a separately
+scaled scene clock for these lights. Tick duration is at most `2²⁴`,
+normalized phase is in `[0,1]` and `scene_scale` is in `[1/16,2]`.
+`FilmPrepare` first adds `rate × scene_time` to the authored chart position
+and then adds `outer`. The optional gain row is `[frequency,bias,multiplier,
+constant]`. It evaluates `constant + multiplier × (sin(2π × frequency ×
+scene_time) + bias)` with the ordered source operands. Null gain keeps the
+authored intensity. Frequencies are in `[0,64]`, the other gain controls
+are in `[0,4]`, and the gain is nonnegative throughout its domain. A
+light can be static by omitting its movement row. These point owners
+accept no ordinary position track, and their complete swept influence
+spheres must fit the finite light domain. The light bounds cover both the
+ordinary light traversal and its prepared data.
+
+The profile requires stateless opaque Common, `production-v1`, `cs_6_0`
+and O2 or O3. It adds no source-free package bank or player pipeline. It
+models the normalized range and per-light clamp with the authored Nodewerk
+material. Original texture, bump-map and vertex-color passes are outside
+this response. Current generated source distinguishes `CSMain` from
+`FilmPrepare`. `FilmRefit` and the whole-film compositor keep their existing
+roles. Production derives them from the authenticated child and actual cue
+schedule. Common optics, caster, fracture and point-light proof share one
+pinned replay per extent. Reuse requires matching program and DXIL identity.

@@ -230,7 +230,8 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
         scratch+=film_surface_screen.scratch_bytes(*render_extent,bool(screen["depth_of_field"]))
     shaders=[replace(main,entry_point=name,specialization_id=f"cue_{ordinal:02d}.{name}")
              for name in names]
-    if scene.film_point_shadow_casters is not None or scene.film_finite_receivers or scene.film_camera_optics:
+    if (scene.film_point_shadow_casters is not None or scene.film_finite_receivers
+            or scene.film_camera_optics or scene.film_source_point_lights):
         shaders=[replace(shader,hlsl=nw13_film.specialize_common_role(
             shader.hlsl,scene,shader.entry_point,render_extent)) for shader in shaders]
     # A clip label is editable independently of its linked production.

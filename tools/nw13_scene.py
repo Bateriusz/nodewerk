@@ -281,6 +281,7 @@ class Scene:
     film_point_shadow_casters: Any | None = None
     film_finite_receivers: dict = field(default_factory=dict)
     film_camera_optics: Any | None = None
+    film_source_point_lights: Any | None = None
     film_quad_fracture: Any = None
     film_convex_fields: dict = field(default_factory=dict)
     film_convex_inverse_norms: dict = field(default_factory=dict)

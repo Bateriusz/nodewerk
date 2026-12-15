@@ -18,6 +18,7 @@ import film_surfaces
 import film_solid_surface
 import film_point_shadow_casters
 import film_camera_optics
+import film_source_point_lights
 import film_finite_receivers
 import film_projected_surface
 import film_projected_surface_hlsl
@@ -212,7 +213,8 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
-COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY)
+COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY,
+                      film_source_point_lights.KEY)
 STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
 
 
@@ -223,7 +225,7 @@ def parse_production(raw):
         raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
     if film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
-    return settings
+    return film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
 
 
 def section_scene_inputs(document,root):
@@ -339,6 +341,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     scene.film_finite_receivers = film_finite_receivers.admit(
         settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
     scene.film_camera_optics = film_camera_optics.admit(settings,scene,dispatch,feedback,emitter,document.settings)
+    scene.film_source_point_lights = film_source_point_lights.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
@@ -1012,6 +1015,7 @@ def specialize_common_role(source, scene, entry, extent):
     if entry == "CSMain":
         source = film_finite_receivers.specialize(source,scene.film_finite_receivers,TEMPLATE.parent)
     source = film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry)
+    source = film_source_point_lights.specialize(source,scene,entry)
     return film_camera_optics.specialize(source,scene.film_camera_optics,entry,extent,TEMPLATE.parent)
 
 

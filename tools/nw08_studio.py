@@ -213,7 +213,8 @@ class StudioApplication:
     def set_parameter(self, node_id: str, name: str, value: Any) -> EditResult:
         node = self.session.node(node_id)
         if node.operator_id == "nw.shader.film" and name in ("scene","production"):
-            from nw13_film import admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters, film_quad_fracture
+            from nw13_film import (admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters,
+                                   film_quad_fracture, film_source_point_lights)
 
             def selected(tokens):
                 try:
@@ -224,7 +225,8 @@ class StudioApplication:
                     return False
                 casters=options.get(film_point_shadow_casters.KEY)
                 return (any(feature in options for feature in
-                            (film_quad_fracture.KEY,film_camera_optics.KEY,film_finite_receivers.KEY)) or
+                            (film_quad_fracture.KEY,film_camera_optics.KEY,film_finite_receivers.KEY,
+                             film_source_point_lights.KEY)) or
                         (isinstance(casters,dict) and casters.get("version")==2))
 
             tokens = [value] if isinstance(value,str) else value
