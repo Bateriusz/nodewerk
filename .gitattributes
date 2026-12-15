@@ -264,3 +264,7 @@ tests/test_nw13_finite_patches.py text eol=lf
 samples/debris-village-study/tumble-hund-source-map.json text eol=lf
 samples/debris-village-study/silent-clock.song.json text eol=lf
 samples/debris-village-study/delivery.json text eol=lf
+# The neutral finite witness is received as exact source on Windows and Linux.
+tools/ci/finite_material_*.py text eol=lf
+tests/focused_windows_finite_material.py text eol=lf
+tests/test_ci_finite_material.py text eol=lf
