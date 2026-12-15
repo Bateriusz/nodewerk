@@ -3,11 +3,13 @@ from __future__ import annotations
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 import sys
+from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from nw08_export_form import ExportSettingsForm, SettingsSnapshot  # noqa: E402
+from nw08_export_form import ExportSettingsForm, SettingsSnapshot, show_export_settings  # noqa: E402
 from nw08_export_request import (  # noqa: E402
     DeveloperPreflight,
     ExportAction,
@@ -179,6 +181,339 @@ class ExportSettingsFormTests(unittest.TestCase):
         wrong = ExportSettingsForm(replace(form.before, package=inherited))
         with self.assertRaisesRegex(ValueError, "different action or graph kind"):
             wrong.values(ExportAction.PACKAGE)
+
+
+class _TclError(RuntimeError):
+    pass
+
+
+class _Widget:
+    def __init__(self, world, owner=None, kind="widget", **options):
+        self.world = world
+        self.owner = owner
+        self.kind = kind
+        self.options = options
+        self.children = []
+        self.bindings = {}
+        self.live = True
+        self.visible = kind != "window"
+        if owner is not None:
+            owner.children.append(self)
+        world.widgets.append(self)
+
+    def title(self, title):
+        if self.world.title_failure is not None:
+            raise self.world.title_failure
+
+    def transient(self, parent):
+        self.transient_owner = parent
+
+    def resizable(self, x, y):
+        self.resizable_axes = (x, y)
+
+    def pack(self, **args):
+        self.options.update(args)
+
+    grid = pack
+
+    def columnconfigure(self, column, **args):
+        self.weighted_column = (column, args)
+
+    def configure(self, **args):
+        self.options.update(args)
+
+    def state(self, args):
+        self.states = args
+
+    def bind(self, event, callback):
+        self.bindings[event] = callback
+
+    protocol = bind
+
+    def call(self, kind, event_widget=None):
+        return self.bindings[kind](SimpleNamespace(widget=event_widget or self, width=350))
+
+    def winfo_children(self):
+        return [child for child in self.children if child.live]
+
+    def winfo_exists(self):
+        return self.live
+
+    def winfo_viewable(self):
+        return self.live and self.visible and (self.owner is None or self.owner.winfo_viewable())
+
+    def focus_get(self):
+        return self.world.focus
+
+    def focus_set(self):
+        if self.world.focus_failure is not None and self.owner is not self.world.parent:
+            raise self.world.focus_failure
+        self.world.focus = self
+        self.world.focus_log.append(self)
+
+    def grab_current(self):
+        return self.world.grab
+
+    def grab_set(self):
+        self.world.grab = self
+        self.world.grab_count += 1
+
+    def grab_release(self):
+        self.world.release_count += 1
+        self.world.grab = None
+
+    def after(self, delay, callback):
+        self.world.deadlines.append(delay)
+        self.world.timer = callback
+        return "owned-timer"
+
+    def after_cancel(self, timer):
+        if timer != "owned-timer":
+            raise AssertionError("foreign timer")
+        self.world.timer = None
+
+    def wait_window(self, dialog):
+        self.world.events(self.world, dialog)
+        if dialog.live:
+            raise AssertionError("test script returned with a live modal")
+
+    def destroy(self):
+        for child in self.winfo_children():
+            child.destroy()
+        if self.world.focus is self:
+            self.world.focus = None
+        if self.world.grab is self:
+            self.world.grab = None  # Tk retires a grab on destruction.
+        self.live = False
+
+
+class _Variable:
+    def __init__(self, _dialog, *, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class _TkFixture:
+    def __init__(self, events=None):
+        self.widgets = []
+        self.focus_log = []
+        self.focus_failure = self.title_failure = None
+        self.grab = self.timer = None
+        self.deadlines = []
+        self.grab_count = self.release_count = 0
+        self.browse_calls = []
+        self.browse_result = ""
+        self.parent = _Widget(self, kind="parent")
+        self.focus = self.original_focus = _Widget(self, self.parent, "previous_focus")
+        self.events = events
+        tk = ModuleType("tkinter")
+        self.tk = tk
+        tk.TclError = _TclError
+        tk.StringVar = _Variable
+        tk.Toplevel = lambda parent: _Widget(self, parent, "window")
+        tk.filedialog = SimpleNamespace(askopenfilename=self.browse)
+        tk.ttk = SimpleNamespace(**{
+            kind: self._factory(kind) for kind in ("Frame", "Label", "Button", "Entry", "Combobox")
+        })
+
+    def _factory(self, kind):
+        return lambda owner, **args: _Widget(self, owner, kind, **args)
+
+    def browse(self, **args):
+        self.browse_calls.append(args)
+        return self.browse_result
+
+    def find(self, kind, **options):
+        return next(w for w in self.widgets if w.live and w.kind == kind
+                    and all(w.options.get(k) == v for k, v in options.items()))
+
+    def map(self, dialog):
+        dialog.visible = True
+        dialog.call("<Map>")
+
+    def choose(self, action):
+        control = self.find("Combobox", values=("package", "exe"))
+        control.options["textvariable"].set(action.value)
+        control.call("<<ComboboxSelected>>")
+
+    def run(self, form):
+        with patch.dict(sys.modules, {"tkinter": self.tk}):
+            return show_export_settings(self.parent, form)
+
+    def assert_retired(self, tester):
+        tester.assertIsNone(self.timer)
+        tester.assertIsNone(self.grab)
+        tester.assertFalse(any(w.live for w in self.widgets if w.kind == "window"))
+
+
+class ExportSettingsModalTests(unittest.TestCase):
+    def test_bad_initial_action_graph_or_saved_value_allocates_no_toplevel(self):
+        base = settings(GraphKind.SCENE)
+        r = plan_export(ExportAction.PACKAGE, GraphKind.SCENE)
+        invalid = (
+            replace(base.before, selected_action="package"),
+            replace(base.before, graph_kind="scene"),
+            replace(base.before, package=plan_export(ExportAction.PACKAGE, GraphKind.COMPOSITION)),
+            replace(base.before, package=replace(r, optimization="O7")),
+        )
+        for before in invalid:
+            fixture = _TkFixture()
+            with self.subTest(before=before), self.assertRaises(ValueError):
+                fixture.run(ExportSettingsForm(before))
+            self.assertFalse(any(widget.kind == "window" for widget in fixture.widgets))
+
+    def test_nonviewable_parent_and_foreign_grab_do_not_allocate_a_window(self):
+        fixture = _TkFixture()
+        fixture.parent.visible = False
+        self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+        fixture.parent.visible = True
+        fixture.grab = fixture.original_focus
+        self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+        self.assertIs(fixture.grab, fixture.original_focus)
+        self.assertIs(fixture.focus, fixture.original_focus)
+        self.assertFalse(any(widget.kind == "window" for widget in fixture.widgets))
+
+    def test_destroy_before_map_returns_cancel_and_cancels_the_startup_timer(self):
+        def interact(fixture, dialog):
+            self.assertIsNotNone(fixture.timer)
+            self.assertEqual(dialog.call("<Control-Return>"), "break")
+            self.assertTrue(dialog.live)
+            dialog.destroy()
+
+        fixture = _TkFixture(interact)
+        self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+        fixture.assert_retired(self)
+        self.assertEqual(fixture.grab_count, 0)
+        self.assertIs(fixture.focus, fixture.original_focus)
+
+    def test_unmapped_startup_times_out_without_grab_or_focus_transfer(self):
+        def interact(fixture, dialog):
+            # A descendant map event does not make the toplevel viewable.
+            dialog.call("<Map>", fixture.find("Frame"))
+            timer, fixture.timer = fixture.timer, None
+            self.assertTrue(callable(timer))
+            timer()
+
+        fixture = _TkFixture(interact)
+        self.assertIsNone(fixture.run(settings(GraphKind.SCENE)))
+        fixture.assert_retired(self)
+        self.assertEqual(len(fixture.deadlines), 1)
+        self.assertGreater(fixture.deadlines[0], 0)
+        self.assertLessEqual(fixture.deadlines[0], 2000)
+        self.assertEqual(fixture.grab_count, 0)
+        self.assertFalse(fixture.focus_log)
+
+    def test_parent_becoming_hidden_during_startup_retires_window(self):
+        def interact(fixture, dialog):
+            fixture.parent.visible = False
+            fixture.map(dialog)
+
+        fixture = _TkFixture(interact)
+        self.assertIsNone(fixture.run(settings(GraphKind.COMPOSITION)))
+        fixture.assert_retired(self)
+        self.assertEqual(fixture.grab_count, 0)
+
+    def test_construction_tcl_error_propagates_and_destroys_partial_window(self):
+        fixture = _TkFixture()
+        fault = _TclError("distinct title failure")
+        fixture.title_failure = fault
+        with self.assertRaises(_TclError) as raised:
+            fixture.run(settings(GraphKind.SCENE))
+        self.assertIs(raised.exception, fault)
+        fixture.assert_retired(self)
+        self.assertEqual(fixture.grab_count, 0)
+
+    def test_synchronous_wait_error_does_not_replace_error_or_leak_grab_or_focus(self):
+        fault = _TclError("unrelated wait error")
+
+        def interact(fixture, dialog):
+            fixture.map(dialog)
+            self.assertIs(fixture.grab, dialog)
+            raise fault
+
+        fixture = _TkFixture(interact)
+        with self.assertRaises(_TclError) as raised:
+            fixture.run(settings(GraphKind.SCENE))
+        self.assertIs(raised.exception, fault)
+        fixture.assert_retired(self)
+        self.assertEqual(fixture.grab_count, 1)
+        self.assertEqual(fixture.release_count, 1)
+        self.assertIs(fixture.focus, fixture.original_focus)
+
+    def test_focus_failure_in_modal_startup_is_rethrown_to_caller(self):
+        fault = _TclError("unrelated focus error")
+        fixture = _TkFixture(lambda fixture, dialog: fixture.map(dialog))
+        fixture.focus_failure = fault
+        with self.assertRaises(_TclError) as raised:
+            fixture.run(settings(GraphKind.SCENE))
+        self.assertIs(raised.exception, fault)
+        fixture.assert_retired(self)
+        self.assertEqual(fixture.grab_count, 1)
+        self.assertIs(fixture.focus, fixture.original_focus)
+
+    def test_apply_validation_keeps_dialog_open_then_keyboard_cancel_is_unchanged(self):
+        form = settings(GraphKind.SCENE)
+
+        def interact(fixture, dialog):
+            fixture.map(dialog)
+            self.assertIsNone(fixture.timer)
+            field = fixture.find("Combobox", values=("O0", "O1", "O2", "O3"))
+            field.options["textvariable"].set("O7")
+            self.assertEqual(dialog.call("<Control-Return>"), "break")
+            self.assertTrue(dialog.live)
+            fixture.find("Label", text="Choose a supported optimization: O0, O1, O2, O3.")
+            self.assertEqual(dialog.call("<Escape>"), "break")
+
+        fixture = _TkFixture(interact)
+        self.assertIsNone(fixture.run(form))
+        self.assertIsNone(form.before.package)
+        fixture.assert_retired(self)
+        self.assertIs(fixture.focus, fixture.original_focus)
+
+    def test_cancelled_browse_keeps_field_and_keyboard_apply_only_returns_new_snapshot(self):
+        form = settings(GraphKind.SCENE, DeveloperPreflight.READY)
+
+        def interact(fixture, dialog):
+            fixture.map(dialog)
+            fixture.choose(ExportAction.EXE)
+            control = fixture.find("Entry")
+            variable = control.options["textvariable"]
+            variable.set("entered-player.exe")
+            fixture.find("Button", text="Browse…").options["command"]()
+            self.assertEqual(variable.get(), "entered-player.exe")
+            self.assertIs(fixture.browse_calls[0]["parent"], dialog)
+            fixture.browse_result = "selected-player.exe"
+            fixture.find("Button", text="Browse…").options["command"]()
+            self.assertEqual(variable.get(), "selected-player.exe")
+            self.assertEqual(dialog.call("<Control-Return>"), "break")
+
+        fixture = _TkFixture(interact)
+        snapshot = fixture.run(form)
+        self.assertEqual(snapshot.executable.player_template, "selected-player.exe")
+        self.assertIsNone(form.before.executable)
+        fixture.assert_retired(self)
+
+    def test_unrelated_browse_error_is_not_treated_as_cancel(self):
+        fault = _TclError("unrelated picker error")
+
+        def interact(fixture, dialog):
+            fixture.map(dialog)
+            fixture.choose(ExportAction.EXE)
+            fixture.browse = lambda **_: (_ for _ in ()).throw(fault)
+            fixture.tk.filedialog.askopenfilename = fixture.browse
+            fixture.find("Button", text="Browse…").options["command"]()
+
+        fixture = _TkFixture(interact)
+        with self.assertRaises(_TclError) as raised:
+            fixture.run(settings(GraphKind.SCENE, DeveloperPreflight.READY))
+        self.assertIs(raised.exception, fault)
+        fixture.assert_retired(self)
+        self.assertIs(fixture.focus, fixture.original_focus)
 
 
 if __name__ == "__main__":

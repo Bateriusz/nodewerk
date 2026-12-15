@@ -145,110 +145,231 @@ def _parse_bytes(caption: str, text: str) -> int | None:
     return int(digits)
 
 
+_MODAL_MAP_TIMEOUT_MS = 1000
+
+
 def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot | None:
     """Run one isolated form. Return an accepted snapshot or None on cancel."""
+    # Resolve both in-memory drafts and the initial selection before touching
+    # Tk. Malformed incoming state must never leave a partial Toplevel.
+    current = form.before.selected_action
+    form.fields(current)
+    fields = {action: form.fields(action) for action in ExportAction}
+    draft = {action: form.values(action) for action in ExportAction}
+    notes = {action: form.media_note(action) for action in ExportAction}
+    statuses = {action: form.availability(action) for action in ExportAction}
+    for action, spec in fields.items():
+        for field in spec:
+            raw = draft[action][field.name]
+            if field.choices and raw not in field.choices:
+                raise ValueError(f"{field.caption}: choose a supported value.")
+            if field in (_BYTE_CEILING, _MEMORY_BUDGET):
+                _parse_bytes(field.caption, raw)
+            if field.browse is not None and raw and (not raw.strip() or "\0" in raw):
+                raise ValueError(f"{field.caption}: select a nonempty file reference.")
+
     import tkinter as tk
     from tkinter import filedialog, ttk
 
+    if not parent.winfo_exists() or not parent.winfo_viewable() or parent.grab_current() is not None:
+        return None
+    original_focus = parent.focus_get()
     dialog = tk.Toplevel(parent)
-    dialog.title("Plan Studio export settings")
-    dialog.transient(parent)
-    dialog.resizable(True, True)
-    body = ttk.Frame(dialog, padding=12)
-    body.pack(fill="both", expand=True)
-    body.columnconfigure(1, weight=1)
-
-    ttk.Label(body, text=f"Graph: {form.before.graph_kind.value}").grid(row=0, column=0, columnspan=3, sticky="w")
-    ttk.Label(body, text="Action").grid(row=1, column=0, sticky="w")
-    action_text = tk.StringVar(dialog, value=form.before.selected_action.value)
-    action_box = ttk.Combobox(body, textvariable=action_text, state="readonly",
-                              values=tuple(action.value for action in ExportAction))
-    action_box.grid(row=1, column=1, columnspan=2, sticky="ew")
-
-    options = ttk.Frame(body)
-    options.columnconfigure(1, weight=1)
-    options.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=6)
-    note = ttk.Label(body, justify="left")
-    note.grid(row=3, column=0, columnspan=3, sticky="ew")
-    availability = ttk.Label(body, justify="left")
-    availability.grid(row=4, column=0, columnspan=3, sticky="ew")
-    problem = ttk.Label(body, justify="left")
-    problem.grid(row=5, column=0, columnspan=3, sticky="ew")
-    buttons = ttk.Frame(body)
-    buttons.grid(row=6, column=0, columnspan=3, sticky="e", pady=(8, 0))
-
-    draft = {action: form.values(action) for action in ExportAction}
-    current = form.before.selected_action
-    inputs: dict[str, tk.StringVar] = {}
+    map_deadline = None
+    active = False
+    closing = False
     result = None
+    callback_error = None
+    primary = None
 
-    def capture() -> None:
-        if inputs:
-            draft[current] = {name: variable.get() for name, variable in inputs.items()}
+    def stop_startup_timer() -> None:
+        nonlocal map_deadline
+        if map_deadline is not None:
+            timer, map_deadline = map_deadline, None
+            parent.after_cancel(timer)
 
-    def browse(variable: tk.StringVar, field: SettingsField) -> None:
-        picked = filedialog.askopenfilename(parent=dialog, title=field.caption,
-                                            filetypes=(field.browse, ("All files", "*")))
-        if picked:
-            variable.set(picked)
-
-    def redraw(_event=None) -> None:
-        nonlocal current
-        capture()
-        current = ExportAction(action_text.get())
-        for widget in options.winfo_children():
-            widget.destroy()
-        inputs.clear()
-        for row, field in enumerate(form.fields(current)):
-            ttk.Label(options, text=field.caption).grid(row=row, column=0, sticky="w", padx=(0, 6), pady=2)
-            variable = tk.StringVar(dialog, value=draft[current][field.name])
-            inputs[field.name] = variable
-            if field.choices:
-                control = ttk.Combobox(options, textvariable=variable, values=field.choices, state="readonly")
-            else:
-                control = ttk.Entry(options, textvariable=variable)
-            control.grid(row=row, column=1, sticky="ew", pady=2)
-            if field.browse is not None:
-                ttk.Button(options, text="Browse…", command=lambda v=variable, f=field: browse(v, f)).grid(
-                    row=row, column=2, padx=(6, 0), pady=2,
-                )
-        state = form.availability(current)
-        note.configure(text=form.media_note(current))
-        availability.configure(text=state.message)
-        problem.configure(text="")
-        apply_button.state(("!disabled",) if state.apply_allowed else ("disabled",))
-
-    def apply(_event=None) -> str:
-        nonlocal result
-        capture()
-        try:
-            result = form.apply(current, draft[current])
-        except ValueError as exc:
-            problem.configure(text=str(exc))
-            return "break"
-        dialog.destroy()
+    def close() -> str:
+        nonlocal closing
+        if not closing and dialog.winfo_exists():
+            closing = True
+            try:
+                dialog.destroy()
+            except tk.TclError:
+                closing = False
+                raise
         return "break"
 
-    def cancel(_event=None) -> str:
-        dialog.destroy()
-        return "break"
+    def guarded(callback):
+        def run(*args):
+            nonlocal callback_error
+            try:
+                return callback(*args)
+            except Exception as exc:
+                # Tk normally reports callback errors and keeps waiting. Close
+                # this window, then re-raise the original error to its caller.
+                if callback_error is None:
+                    callback_error = exc
+                try:
+                    close()
+                except tk.TclError:
+                    exc.add_note("Could not close the settings window in its callback.")
+                return "break"
 
-    def resize(event) -> None:
-        wrap = max(120, event.width - 12)
-        for label in (note, availability, problem):
-            label.configure(wraplength=wrap)
+        return run
 
-    ttk.Button(buttons, text="Cancel", command=cancel).pack(side="left", padx=(0, 6))
-    apply_button = ttk.Button(buttons, text="Apply settings", command=apply)
-    apply_button.pack(side="left")
-    action_box.bind("<<ComboboxSelected>>", redraw)
-    body.bind("<Configure>", resize)
-    dialog.bind("<Escape>", cancel)
-    dialog.bind("<Control-Return>", apply)
-    dialog.protocol("WM_DELETE_WINDOW", cancel)
-    redraw()
-    dialog.wait_visibility()
-    dialog.grab_set()
-    action_box.focus_set()
-    parent.wait_window(dialog)
-    return result
+    def release_owned_grab() -> None:
+        if dialog.winfo_exists() and parent.grab_current() is dialog:
+            dialog.grab_release()
+
+    def restore_focus() -> None:
+        if (original_focus is not None and parent.winfo_exists() and parent.winfo_viewable()
+                and original_focus.winfo_exists() and original_focus.winfo_viewable()
+                and parent.focus_get() is None):
+            original_focus.focus_set()
+
+    try:
+        dialog.title("Plan Studio export settings")
+        dialog.transient(parent)
+        dialog.resizable(True, True)
+        body = ttk.Frame(dialog, padding=12)
+        body.pack(fill="both", expand=True)
+        body.columnconfigure(1, weight=1)
+
+        ttk.Label(body, text=f"Graph: {form.before.graph_kind.value}").grid(row=0, column=0, columnspan=3, sticky="w")
+        ttk.Label(body, text="Action").grid(row=1, column=0, sticky="w")
+        action_text = tk.StringVar(dialog, value=current.value)
+        action_box = ttk.Combobox(body, textvariable=action_text, state="readonly",
+                                  values=tuple(action.value for action in ExportAction))
+        action_box.grid(row=1, column=1, columnspan=2, sticky="ew")
+
+        options = ttk.Frame(body)
+        options.columnconfigure(1, weight=1)
+        options.grid(row=2, column=0, columnspan=3, sticky="nsew", pady=6)
+        note = ttk.Label(body, justify="left")
+        note.grid(row=3, column=0, columnspan=3, sticky="ew")
+        availability = ttk.Label(body, justify="left")
+        availability.grid(row=4, column=0, columnspan=3, sticky="ew")
+        problem = ttk.Label(body, justify="left")
+        problem.grid(row=5, column=0, columnspan=3, sticky="ew")
+        buttons = ttk.Frame(body)
+        buttons.grid(row=6, column=0, columnspan=3, sticky="e", pady=(8, 0))
+
+        inputs: dict[str, tk.StringVar] = {}
+
+        def capture() -> None:
+            if inputs:
+                draft[current] = {name: variable.get() for name, variable in inputs.items()}
+
+        def browse(variable: tk.StringVar, field: SettingsField) -> None:
+            picked = filedialog.askopenfilename(parent=dialog, title=field.caption,
+                                                filetypes=(field.browse, ("All files", "*")))
+            if picked and dialog.winfo_exists():
+                variable.set(picked)
+
+        def redraw(_event=None) -> None:
+            nonlocal current
+            capture()
+            current = ExportAction(action_text.get())
+            for widget in options.winfo_children():
+                widget.destroy()
+            inputs.clear()
+            for row, field in enumerate(fields[current]):
+                ttk.Label(options, text=field.caption).grid(row=row, column=0, sticky="w", padx=(0, 6), pady=2)
+                variable = tk.StringVar(dialog, value=draft[current][field.name])
+                inputs[field.name] = variable
+                if field.choices:
+                    control = ttk.Combobox(options, textvariable=variable, values=field.choices, state="readonly")
+                else:
+                    control = ttk.Entry(options, textvariable=variable)
+                control.grid(row=row, column=1, sticky="ew", pady=2)
+                if field.browse is not None:
+                    ttk.Button(options, text="Browse…", command=guarded(lambda v=variable, f=field: browse(v, f))).grid(
+                        row=row, column=2, padx=(6, 0), pady=2,
+                    )
+            state = statuses[current]
+            note.configure(text=notes[current])
+            availability.configure(text=state.message)
+            problem.configure(text="")
+            apply_button.state(("!disabled",) if state.apply_allowed else ("disabled",))
+
+        def apply(_event=None) -> str:
+            nonlocal result
+            if not active:
+                return "break"
+            capture()
+            try:
+                result = form.apply(current, draft[current])
+            except ValueError as exc:
+                problem.configure(text=str(exc))
+                return "break"
+            return close()
+
+        def cancel(_event=None) -> str:
+            return close()
+
+        def resize(event) -> None:
+            wrap = max(120, event.width - 12)
+            for label in (note, availability, problem):
+                label.configure(wraplength=wrap)
+
+        def activate(event=None) -> None:
+            nonlocal active
+            if (event is not None and event.widget is not dialog) or active or not dialog.winfo_exists():
+                return
+            if not parent.winfo_exists() or not parent.winfo_viewable():
+                close()
+            elif dialog.winfo_viewable():
+                if parent.grab_current() is not None:
+                    close()
+                    return
+                dialog.grab_set()
+                active = True
+                action_box.focus_set()
+                stop_startup_timer()
+
+        def on_unmap(event) -> None:
+            if event.widget is dialog and active:
+                close()
+
+        def on_startup_timeout() -> None:
+            nonlocal map_deadline
+            map_deadline = None
+            activate()
+            if not active:
+                close()
+
+        ttk.Button(buttons, text="Cancel", command=guarded(cancel)).pack(side="left", padx=(0, 6))
+        apply_button = ttk.Button(buttons, text="Apply settings", command=guarded(apply))
+        apply_button.pack(side="left")
+        action_box.bind("<<ComboboxSelected>>", guarded(redraw))
+        body.bind("<Configure>", guarded(resize))
+        dialog.bind("<Escape>", guarded(cancel))
+        dialog.bind("<Control-Return>", guarded(apply))
+        dialog.bind("<Map>", guarded(activate))
+        dialog.bind("<Visibility>", guarded(activate))
+        dialog.bind("<Unmap>", guarded(on_unmap))
+        dialog.protocol("WM_DELETE_WINDOW", guarded(cancel))
+        redraw()
+        map_deadline = parent.after(_MODAL_MAP_TIMEOUT_MS, guarded(on_startup_timeout))
+        activate()
+        # The startup timer retires windows that never map. The ordinary wait
+        # after activation is for the user's Apply/Cancel, not a visibility wait.
+        if dialog.winfo_exists():
+            parent.wait_window(dialog)
+        if callback_error is not None:
+            raise callback_error
+        return result
+    except BaseException as exc:
+        primary = exc
+        raise
+    finally:
+        errors = []
+        for retire in (stop_startup_timer, release_owned_grab, close, restore_focus):
+            try:
+                retire()
+            except tk.TclError as exc:
+                errors.append(exc)
+        if errors:
+            if primary is None:
+                raise errors[0]
+            primary.add_note("Tk also reported a settings-modal cleanup error.")
