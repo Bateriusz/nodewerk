@@ -417,6 +417,23 @@ class FilmRetimeDialog:
         self.on_apply(result, len(refs))
 
 
+@dataclass(frozen=True)
+class _GraphCanvasView:
+    session: Any
+    document: Any
+    geometry: Any
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class _GraphCanvasDrag:
+    view: _GraphCanvasView
+    node_id: str
+    x: Any
+    y: Any
+
+
 class StudioWindow:
     """Interactive editor window over :class:`StudioApplication`."""
 
@@ -428,7 +445,8 @@ class StudioWindow:
         self.ttk = ttk
         self.root = root
         self.application = application
-        self._dragged: str | None = None
+        self._graph_view = None
+        self._graph_drag = None
         self.curve_editor = CurveEditorBinding(application)
         self.dispatcher = PreviewDispatcher(application)
         self.actions = GuiActions(application)
@@ -470,8 +488,23 @@ class StudioWindow:
         outer.add(graph_frame, weight=3)
         outer.add(inspector, weight=2)
 
-        self.canvas = tk.Canvas(graph_frame, background="#111827", highlightthickness=0)
-        self.canvas.pack(fill=tk.BOTH, expand=True)
+        graph_controls = ttk.Frame(graph_frame)
+        graph_controls.pack(fill=tk.X)
+        ttk.Button(graph_controls, text="Center selected", command=self.center_graph_selection).pack(side=tk.LEFT)
+        self._graph_status = ttk.Label(graph_controls, text="")
+        self._graph_status.pack(side=tk.LEFT, padx=8)
+
+        graph_view = ttk.Frame(graph_frame)
+        graph_view.pack(fill=tk.BOTH, expand=True)
+        graph_view.rowconfigure(0, weight=1)
+        graph_view.columnconfigure(0, weight=1)
+        self.canvas = tk.Canvas(graph_view, background="#111827", highlightthickness=0)
+        horizontal = ttk.Scrollbar(graph_view, orient=tk.HORIZONTAL, command=self.canvas.xview)
+        vertical = ttk.Scrollbar(graph_view, orient=tk.VERTICAL, command=self.canvas.yview)
+        self.canvas.configure(xscrollcommand=horizontal.set, yscrollcommand=vertical.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        vertical.grid(row=0, column=1, sticky="ns")
         self.canvas.bind("<ButtonPress-1>", self._canvas_press)
         self.canvas.bind("<B1-Motion>", self._canvas_drag)
         self.canvas.bind("<ButtonRelease-1>", self._canvas_release)
@@ -764,56 +797,96 @@ class StudioWindow:
             return
         self._after_edit(result)
 
+    def _canvas_size_for(self, geometry) -> tuple[int, int]:
+        # Tk 8.6 stores scroll bounds and viewport origins as C ints
+        # (generic/tkCanvas.h). Translate the world bounds to zero for display
+        # and leave room for the viewport. Never clamp a persisted coordinate.
+        bounds = geometry.scroll_region
+        width = math.ceil(bounds.right - bounds.left)
+        height = math.ceil(bounds.bottom - bounds.top)
+        limit = (1 << 31) - 1
+        if width + self.canvas.winfo_width() > limit or height + self.canvas.winfo_height() > limit:
+            raise ValueError("Graph is too wide or tall for the Tk canvas; saved positions are unchanged.")
+        return width, height
+
     def refresh_graph(self) -> None:
-        self.canvas.delete("all")
+        from fractions import Fraction
+
+        from nw08_graph_layout import resolve_layout
+
         session = self.application.session
-        layout = session.layout()
-        positions: dict[str, tuple[float, float]] = {}
-        for index, node_id in enumerate(session.node_ids):
-            x, y = layout.get(node_id, (40.0 + (index % 4) * 220.0, 40.0 + (index // 4) * 120.0))
-            positions[node_id] = (x, y)
+        previous = self._graph_view
+        self.canvas.delete("all")
+        try:
+            geometry = resolve_layout(session.node_ids, session.layout())
+            width, height = self._canvas_size_for(geometry)
+        except (ValueError, OverflowError) as exc:
+            self._graph_view = self._graph_drag = None
+            self.canvas.configure(scrollregion="")
+            self._graph_status.configure(text=str(exc))
+            return
+
+        bounds = geometry.scroll_region
+        same_session = previous is not None and previous.session is session
+        same_geometry = (same_session and previous.document is session.document
+                         and previous.geometry == geometry)
+        if not same_geometry:
+            self._graph_drag = None
+        if same_session:
+            old_bounds = previous.geometry.scroll_region
+            left = old_bounds.left + Fraction(self.canvas.canvasx(0))
+            top = old_bounds.top + Fraction(self.canvas.canvasy(0))
+        else:
+            left, top = bounds.left, bounds.top
+        if not same_geometry:
+            self._graph_view = _GraphCanvasView(session, session.document, geometry, width, height)
+        self._graph_status.configure(text="")
+        self.canvas.configure(scrollregion=(0, 0, width, height))
+        if not same_session or (old_bounds.left, old_bounds.top) != (bounds.left, bounds.top):
+            # Limit only the viewport fraction, not world geometry. A previous
+            # view can be arbitrarily far from the new compact world bounds.
+            self.canvas.xview_moveto(float(min(1, max(0, (left - bounds.left) / width))))
+            self.canvas.yview_moveto(float(min(1, max(0, (top - bounds.top) / height))))
+
+        # One resolved geometry snapshot supplies the visible rectangles, wire
+        # endpoints, and the coordinate space used by hit tests and dragging.
+        positions = {
+            node_id: (float(rect.left - bounds.left), float(rect.top - bounds.top),
+                      float(rect.right - bounds.left), float(rect.bottom - bounds.top))
+            for node_id, rect in geometry.rectangles.items()
+        }
         for connection in session.connections():
             source = positions.get(connection["source_node"])
             target = positions.get(connection["target_node"])
-            if not source or not target:
-                continue
-            self.canvas.create_line(
-                source[0] + 170,
-                source[1] + 26,
-                target[0],
-                target[1] + 26,
-                fill="#64748b",
-                arrow=self.tk.LAST,
-            )
+            if source is not None and target is not None:
+                self.canvas.create_line(source[2], (source[1] + source[3]) / 2,
+                                        target[0], (target[1] + target[3]) / 2,
+                                        fill="#64748b", arrow=self.tk.LAST)
+
         selection = set(session.selection)
-        for node_id, (x, y) in positions.items():
+        for node_id in geometry.draw_order:
             node = session.node(node_id)
+            x, y, right, bottom = positions[node_id]
             fill = "#1d4ed8" if node_id in selection else "#1f2937"
-            self.canvas.create_rectangle(
-                x,
-                y,
-                x + 170,
-                y + 52,
-                fill=fill,
-                outline="#93c5fd",
-                tags=(f"node:{node_id}",),
-            )
-            self.canvas.create_text(
-                x + 8,
-                y + 8,
-                anchor="nw",
-                fill="#e5e7eb",
-                text=node_id,
-                tags=(f"node:{node_id}",),
-            )
-            self.canvas.create_text(
-                x + 8,
-                y + 28,
-                anchor="nw",
-                fill="#94a3b8",
-                text=node.operator_id,
-                tags=(f"node:{node_id}",),
-            )
+            tags = (f"node:{node_id}",)
+            self.canvas.create_rectangle(x, y, right, bottom, fill=fill, outline="#93c5fd", tags=tags)
+            self.canvas.create_text(x + 8, y + 8, anchor="nw", fill="#e5e7eb", text=node_id, tags=tags)
+            self.canvas.create_text(x + 8, y + 28, anchor="nw", fill="#94a3b8",
+                                    text=node.operator_id, tags=tags)
+
+    def center_graph_selection(self) -> None:
+        view = self._active_graph_view()
+        if view is None:
+            return
+        selected = view.session.selection
+        rect = view.geometry.rectangles.get(selected[0]) if selected else None
+        if rect is None:
+            return
+        bounds = view.geometry.scroll_region
+        left = (rect.left + rect.right - self.canvas.winfo_width()) / 2 - bounds.left
+        top = (rect.top + rect.bottom - self.canvas.winfo_height()) / 2 - bounds.top
+        self.canvas.xview_moveto(float(left / view.width))
+        self.canvas.yview_moveto(float(top / view.height))
 
     def refresh_diagnostics(self) -> None:
         self.diagnostics_list.delete(0, self.tk.END)
@@ -1362,34 +1435,97 @@ class StudioWindow:
         self.refresh_state()
 
     # -- layout dragging -------------------------------------------------
-    def _node_at(self, x: float, y: float) -> str | None:
+    def _active_graph_view(self) -> _GraphCanvasView | None:
+        view = self._graph_view
         session = self.application.session
-        layout = session.layout()
-        for index, node_id in enumerate(session.node_ids):
-            nx, ny = layout.get(
-                node_id,
-                (40.0 + (index % 4) * 220.0, 40.0 + (index // 4) * 120.0),
-            )
-            if nx <= x <= nx + 170 and ny <= y <= ny + 52:
-                return node_id
+        if view is not None and view.session is session and view.document is session.document:
+            return view
         return None
 
+    def _world_point(self, view: _GraphCanvasView, x: float, y: float):
+        from fractions import Fraction
+
+        bounds = view.geometry.scroll_region
+        return (bounds.left + Fraction(self.canvas.canvasx(x)),
+                bounds.top + Fraction(self.canvas.canvasy(y)))
+
+    def _node_at(self, x: float, y: float) -> str | None:
+        view = self._active_graph_view()
+        if view is None:
+            return None
+        return view.geometry.hit_test(*self._world_point(view, x, y))
+
     def _canvas_press(self, event: Any) -> None:
+        self.canvas.delete("graph-drag")
+        self._graph_drag = None
+        view = self._active_graph_view()
         node_id = self._node_at(event.x, event.y)
-        if node_id:
-            self._dragged = node_id
-            self.application.select(node_id)
-            self.refresh_graph()
+        if view is None or node_id is None:
+            return
+        x, y = self._world_point(view, event.x, event.y)
+        self.application.select(node_id)
+        self.refresh_graph()
+        if self._active_graph_view() is view:
+            self._graph_drag = _GraphCanvasDrag(view, node_id, x, y)
+
+    def _dragged_origin(self, drag: _GraphCanvasDrag, event: Any):
+        view = self._active_graph_view()
+        if view is not drag.view:
+            return None
+        x, y = self._world_point(view, event.x, event.y)
+        rect = view.geometry.rectangles[drag.node_id]
+        return rect.left + (x - drag.x), rect.top + (y - drag.y)
 
     def _canvas_drag(self, event: Any) -> None:
-        if not self._dragged:
+        self.canvas.delete("graph-drag")
+        drag = self._graph_drag
+        if drag is None:
             return
-        self.application.set_layout(self._dragged, event.x, event.y)
-        self.refresh_graph()
+        point = self._dragged_origin(drag, event)
+        if point is None:
+            return
+        x, y = point
+        rect = drag.view.geometry.rectangles[drag.node_id]
+        bounds = drag.view.geometry.scroll_region
+        lx, ly = x - bounds.left, y - bounds.top
+        right, bottom = lx + rect.right - rect.left, ly + rect.bottom - rect.top
+        limit_x = (1 << 31) - 1 - self.canvas.winfo_width()
+        limit_y = (1 << 31) - 1 - self.canvas.winfo_height()
+        if -limit_x <= lx <= right <= limit_x and -limit_y <= ly <= bottom <= limit_y:
+            self.canvas.create_rectangle(float(lx), float(ly), float(right), float(bottom),
+                                         outline="#93c5fd", dash=(3, 3), tags=("graph-drag",))
 
-    def _canvas_release(self, _event: Any) -> None:
-        self._dragged = None
+    def _canvas_release(self, event: Any) -> None:
+        from fractions import Fraction
+
+        from nw08_graph_layout import resolve_layout
+
+        drag, self._graph_drag = self._graph_drag, None
+        self.canvas.delete("graph-drag")
+        problem = ""
+        point = self._dragged_origin(drag, event) if drag is not None else None
+        if point is not None:
+            rect = drag.view.geometry.rectangles[drag.node_id]
+            if point != (rect.left, rect.top):
+                session = drag.view.session
+                try:
+                    x, y = map(float, point)
+                    # GraphEditor stores floats. A real drop in an extreme world
+                    # region must not silently round to a different canvas pixel.
+                    if any(abs(Fraction(v) - exact) >= Fraction(1, 2)
+                           for v, exact in zip((x, y), point, strict=True)):
+                        raise ValueError("The drop cannot be represented in saved layout coordinates.")
+                    positions = session.layout()
+                    if resolve_layout(session.node_ids, positions) != drag.view.geometry:
+                        raise ValueError("The graph layout changed during the drag.")
+                    positions[drag.node_id] = (x, y)
+                    self._canvas_size_for(resolve_layout(session.node_ids, positions))
+                    self.application.set_layout(drag.node_id, x, y)
+                except (EditorError, OverflowError, ValueError):
+                    problem = "Cannot place the node at that canvas position; saved positions are unchanged."
         self.refresh()
+        if problem:
+            self._graph_status.configure(text=problem)
 
     def _on_diagnostic_select(self, _event: Any = None) -> None:
         selection = self.diagnostics_list.curselection()
