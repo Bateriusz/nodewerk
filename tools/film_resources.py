@@ -13,9 +13,9 @@ GROUP_CACHE_TARGET = 8192
 MAX_GROUPS = 65535
 
 def group_cache_plan(radius, object_count, light_count, largest_emitter,
-                     frame_setup_work, candidate_work):
+                     frame_setup_work, candidate_work, *, extra_shared=0):
     tile_slots = (8 + 2 * radius) ** 2
-    shared = tile_slots * (20 if largest_emitter else 16)
+    shared = tile_slots * (20 if largest_emitter else 16) + extra_shared
     # Each lane owns its tile and coverage slots; no shared append list.
     # Conservative aligned record sizes, including optional shared state.
     plan = {"cache_camera": False, "cache_frames": False, "cache_bvh": False,
@@ -245,9 +245,13 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     if fracture:
         frame_cohort=sum(cost.values())
     frame_limit=max(cost.values())
+    unlit=scene.film_unlit_uv
+    planes=scene.film_ordered_planar
+    uv_shared=8*len(unlit.animated) if unlit else 0
+    plane_shared=4*(8+2*radius)**2 if planes else 0
     cache=group_cache_plan(radius,len(objects),len(scene.lights),
                            max((e.count for e in emitters),default=0),
-                           sum(cost.values()),frame_cohort)
+                           sum(cost.values()),frame_cohort,extra_shared=uv_shared+plane_shared)
     require("group shared bytes",cache["group_shared_bytes"],TGSM,
             "reduce bloom halo/active tile particles or split the pass")
     # Keep the existing per-ray work envelope conservative even when frames
@@ -326,6 +330,22 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         ribbon_work=dict(ordered_ribbon_count=count,ordered_ribbon_candidate_triangles=triangles,
                          ordered_ribbon_centers=count*POINTS,ordered_ribbon_pixel_work=ribbon_pixel,
                          ordered_ribbon_prepare_work=ribbon_prepare)
+    material_work={}
+    if unlit:
+        from film_unlit_uv import PHASE_WORK
+        response=rendering["samples"]*unlit.work
+        phase_work=PHASE_WORK*len(unlit.animated)
+        steps+=response
+        material_work.update(unlit_uv_materials=len(unlit.materials),unlit_uv_objects=len(unlit.ordinals),
+                             unlit_uv_pixel_work=response,unlit_uv_phase_group_work=phase_work,
+                             unlit_uv_phase_shared_bytes=uv_shared,
+                             unlit_uv_dispatch_work=passes*(report["scene_samples_per_pass"]*response
+                                                           +math.prod(dispatch.groups)*phase_work))
+    if planes:
+        steps+=planes.work
+        material_work.update(ordered_planar_count=len(planes.planes),ordered_planar_pixel_work=planes.work,
+                             ordered_planar_tag_shared_bytes=plane_shared,
+                             ordered_planar_dispatch_work=passes*dispatch.width*dispatch.height*planes.work)
     # Admission is per output pixel per pass. The dispatched compositor is a
     # separate pass and reads the camera at both current and predecessor time.
     media=scene.film_media
@@ -403,7 +423,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 refit_group_shared_bytes=2*64*12,
                 max_frame_preparation_iterations=passes*(sum(cost.values())+sum(light_costs)+camera_work+optics_prepare
                                                         +source_light_prepare+ribbon_prepare)+len(scene.film_resets).bit_length(),
-                **optics_work,**source_light_work,**ribbon_work,
+                **optics_work,**source_light_work,**ribbon_work,**material_work,
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,

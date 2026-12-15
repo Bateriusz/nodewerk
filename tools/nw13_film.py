@@ -20,6 +20,8 @@ import film_point_shadow_casters
 import film_camera_optics
 import film_source_point_lights
 import film_ordered_ribbons
+import film_unlit_uv
+import film_ordered_planar
 import film_finite_receivers
 import film_projected_surface
 import film_projected_surface_hlsl
@@ -215,7 +217,8 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 
 
 COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY,
-                      film_source_point_lights.KEY, film_ordered_ribbons.KEY)
+                      film_source_point_lights.KEY, film_ordered_ribbons.KEY,
+                      film_unlit_uv.KEY, film_ordered_planar.KEY)
 STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
 
 
@@ -227,7 +230,9 @@ def parse_production(raw):
     if film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
     settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
-    return film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
+    settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
+    settings=film_projected_surface.authored_production(raw,settings,key=film_unlit_uv.KEY)
+    return film_projected_surface.authored_production(raw,settings,key=film_ordered_planar.KEY)
 
 
 def section_scene_inputs(document,root):
@@ -345,6 +350,8 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     scene.film_camera_optics = film_camera_optics.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_source_point_lights = film_source_point_lights.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_ordered_ribbons = film_ordered_ribbons.admit(settings,scene,dispatch,feedback,emitter,document.settings)
+    scene.film_unlit_uv = film_unlit_uv.admit(settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
+    scene.film_ordered_planar = film_ordered_planar.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
@@ -387,8 +394,13 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         # The v2 radiance envelope counts ordinary light contributions under
         # its explicit legacy operand premise; it does not exclude stock
         # receivers geometrically or substitute their canonical transforms.
+        sky_objects=scene.film_unlit_uv.sky_objects if scene.film_unlit_uv else ()
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
-                        material_instances=patterned,receiver_instances=scene.film_finite_receivers)
+                        material_instances=(*patterned,*sky_objects),receiver_instances=scene.film_finite_receivers)
+        if scene.film_unlit_uv:
+            workload["unlit_sky_proof"]=film_unlit_uv.certify(scene.film_unlit_uv,scene,packed,epsilon)
+        if scene.film_ordered_planar:
+            workload["ordered_planar_proof"]=film_ordered_planar.certify(scene.film_ordered_planar,scene,rendering)
         if scene.film_finite_receivers or scene.film_camera_optics:
             swept=tuple(_swept_candidate_bounds(scene,bounds,epsilon))
             film_finite_receivers.certify(scene.film_finite_receivers,scene,packed,swept)
@@ -1023,7 +1035,9 @@ def specialize_common_role(source, scene, entry, extent):
     source = film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry)
     source = film_source_point_lights.specialize(source,scene,entry)
     source = film_camera_optics.specialize(source,scene.film_camera_optics,entry,extent,TEMPLATE.parent)
-    return film_ordered_ribbons.specialize(source,scene,entry,extent,TEMPLATE.parent)
+    source = film_ordered_ribbons.specialize(source,scene,entry,extent,TEMPLATE.parent)
+    source = film_unlit_uv.specialize(source,scene,entry,TEMPLATE.parent)
+    return film_ordered_planar.specialize(source,scene,entry,extent)
 
 
 def reconstruction_jitter_source():
@@ -1152,8 +1166,10 @@ class FrameOracle:
                                  min(self.width,x1+radius), min(self.height,y1+radius))
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
+        tags=[] if self.scene.film_ordered_planar else None
         image, depth = self.renderer.render_region(tick, expanded, action_tick=action,
-                                                   light_gain=self.light_gains(tick), media_work=media_work)
+                                                   light_gain=self.light_gains(tick), media_work=media_work,
+                                                   **({"primary_tags":tags} if tags is not None else {}))
         for emitter in film_effects.lanes(self.emitter):
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
@@ -1166,9 +1182,17 @@ class FrameOracle:
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
             depth = [depth[i] for i in indexes]
+            if tags is not None:
+                tags = [tags[i] for i in indexes]
         image=film_screen_layers.apply_crop(self.scene.film_screen_layers,image,(x0,y0,x1,y1),
                                             self.width,self.height,tick)
         camera=scenes.camera_state(self.scene,tick,action_tick=action)
+        if self.scene.film_ordered_planar:
+            extent=self.width,self.height
+            optics=self.scene.film_camera_optics
+            aperture=optics.rectangle(*extent) if optics else (0,0,*extent)
+            image=film_ordered_planar.apply_crop(self.scene.film_ordered_planar,image,depth,tags,
+                                                (x0,y0,x1,y1),extent,camera,aperture)
         if self.scene.film_ordered_ribbons:
             extent=self.width,self.height
             optics=self.scene.film_camera_optics

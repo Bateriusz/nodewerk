@@ -431,6 +431,9 @@ class Renderer:
     def _direct(self,hit,view_direction,*,projection=None):
         material = self.scene.materials[hit.material]
         normal = hit.normal
+        unlit = self.scene.film_unlit_uv
+        if unlit and hit.material in unlit.materials:
+            return unlit.materials[hit.material].at(hit.object_id,hit.local_point,self.presentation_tick)
         if self.scene.film_surfaces is not None:
             config = self.scene.film_surfaces
             if config.get("layer_blend"):
@@ -562,6 +565,7 @@ class Renderer:
         camera_tick: float | None = None,
         light_gain: Mapping[str, float] | None = None,
         media_work=None,
+        primary_tags=None,
     ) -> tuple[list[float], list[float]]:
         """Render a compact crop at this renderer's full-raster pixel centers."""
         x0, y0, x1, y1 = region
@@ -590,6 +594,10 @@ class Renderer:
         left,top,content_width,content_height = optics.rectangle(width,height) if optics else (0,0,width,height)
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
+        if primary_tags is not None:
+            if self.scene.film_ordered_planar is None or self.samples != 1:
+                raise RenderError("primary tags require an admitted one-sample planar layer profile")
+            primary_tags[:] = [0] * (region_width * region_height)
         for row, y in enumerate(range(y0, y1)):
             for column, x in enumerate(range(x0, x1)):
                 local_pixel=row*region_width+column
@@ -616,6 +624,8 @@ class Renderer:
                     if hit is None:
                         color = self._miss(direction)
                     else:
+                        if primary_tags is not None:
+                            primary_tags[local_pixel] = 2 if hit.material == self.scene.film_ordered_planar.sky else 1
                         color = (self.shade(hit,direction) if projection is None else
                                  self.shade(hit,direction,projection=projection))
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)

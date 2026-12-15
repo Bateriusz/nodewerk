@@ -45,8 +45,8 @@ def program(doc,film,extent=(1920,1080)):
     return whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
 
 
-def structural_package(doc,film,extent=(1920,1080)):
-    resources,params,init,frame,selected,generated,maximum=program(doc,film,extent)
+def structural_package(doc,film,extent=(1920,1080),*,program_data=None):
+    resources,params,init,frame,selected,generated,maximum=(program_data if program_data is not None else program(doc,film,extent))
     roots=whole.program_roots(selected)
     root_ids=whole.shader_root_ids(init)
     shaders=[nwp.ShaderRecord(i,s.entry_point,s.target,make_dxil_container(),root_ids[i],s.family,*s.thread_group)

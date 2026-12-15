@@ -283,6 +283,8 @@ class Scene:
     film_camera_optics: Any | None = None
     film_source_point_lights: Any | None = None
     film_ordered_ribbons: Any | None = None
+    film_unlit_uv: Any | None = None
+    film_ordered_planar: Any | None = None
     film_quad_fracture: Any = None
     film_convex_fields: dict = field(default_factory=dict)
     film_convex_inverse_norms: dict = field(default_factory=dict)

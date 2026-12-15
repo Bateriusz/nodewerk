@@ -9,10 +9,12 @@ from types import SimpleNamespace
 import film_point_shadow_casters as casters
 import film_camera_optics as optics
 import film_finite_receivers as receiver
+import film_unlit_uv as unlit
+import film_ordered_planar as planar
 from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block, split_global_glare
 
 
-SELECTED_MARKERS = (casters.MARKER,casters.MARKER_V2,receiver.MARKER,optics.MARKER)
+SELECTED_MARKERS = (casters.MARKER,casters.MARKER_V2,receiver.MARKER,optics.MARKER,unlit.MARKER,planar.MARKER)
 
 
 def source_demands(film, frame, shaders):
