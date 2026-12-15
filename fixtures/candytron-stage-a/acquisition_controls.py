@@ -50,9 +50,9 @@ class Calls:
         elif kind == "setup_detail_size":
             status, value = "ERROR_INSUFFICIENT_BUFFER", 128
         elif kind == "setup_detail":
-            if a[2:] != (128, 8, 4):
+            if a[2:] != (128, 8, 4, 32):
                 raise AssertionError("incorrect detail ABI")
-            value = (PATH, 7) if a[1] == 1 else (PATH + "-other", 8)
+            value = (8, 4, 32, 128, PATH, 7) if a[1] == 1 else (8, 4, 32, 128, PATH + "-other", 8)
         elif kind == "D3DKMTOpenAdapterFromDeviceName":
             status = "STATUS_SUCCESS"
             value = (102, LUID) if a == (PATH,) else (101, (1, 2))
@@ -126,10 +126,13 @@ class Contract(unittest.TestCase):
             p.preflight()
         return p, f
 
-    def refuses(self, p, code, operation=None):
+    def refuses(self, p, code, operation=None, *, cleanup=False):
         with self.assertRaisesRegex(Refusal, f"^{code}$"):
             (operation or p.preflight)()
-        self.assertEqual(p.public_receipt(), {"predicate": code, "historical_runtime_match": "unknown"})
+        expected = {"predicate": code, "historical_runtime_match": "unknown"}
+        if cleanup:
+            expected["cleanup_predicate"] = "retirement"
+        self.assertEqual(p.public_receipt(), expected)
 
     def test_explicit_zero_and_distinct_nonzero_domains_with_high_luid_words(self):
         for segment in (0, 1, 65535):
@@ -207,8 +210,9 @@ class Contract(unittest.TestCase):
                 self.assertEqual(f.count("setup_destroy"), 1)
 
     def test_duplicate_path_and_short_or_wrong_detail_data(self):
-        for args, detail in (((17, 0), (PATH, 7)), ((17, 1), ("\x00", 7)),
-                             ((17, 1), (PATH * 48, 7))):
+        for args, detail in (((17, 0), (8, 4, 32, 128, PATH, 7)),
+                             ((17, 1), (8, 4, 32, 128, "\x00", 7)),
+                             ((17, 1), (8, 4, 32, 128, PATH * 48, 7))):
             p, f = self.parent()
             f.patch(lambda q: q.kind == "setup_detail" and q.args[:2] == args, detail)
             self.refuses(p, "invalid_abi")
@@ -247,7 +251,7 @@ class Contract(unittest.TestCase):
                     return replace(r, data=2)
                 return r
             f.change = change
-            self.refuses(p, expected)
+            self.refuses(p, expected, cleanup=True)
             self.assertEqual(f.count("D3DKMTCloseAdapter", (102,)), 1)
             self.assertEqual(f.count("setup_destroy"), 1)
 
@@ -342,8 +346,10 @@ class Contract(unittest.TestCase):
                         f.now = r.cleanup_stop_ms + 1
                     expected = {"probe": "budget", "cleanup": "retirement", "retired": "retirement",
                                 "control": "control_failed"}[reason]
-                    self.refuses(p, expected, lambda: p.complete_case(r, observed_stop_ms=f.now,
-                                 result_accepted=(reason != "control"), retired=(reason != "retired")))
+                    observed_stop = r.work_stop_ms if reason == "cleanup" else f.now
+                    self.refuses(p, expected, lambda: p.complete_case(r, observed_stop_ms=observed_stop,
+                                 result_accepted=(reason != "control"), retired=(reason != "retired")),
+                                 cleanup=reason in ("cleanup", "retired"))
                 with self.assertRaisesRegex(Refusal, "^invalid_phase$"):
                     p.recheck_and_consume("A2", A2, 1000, 1000)
 
@@ -365,6 +371,88 @@ class Contract(unittest.TestCase):
         p, f = self.parent(preflight=True)
         f.now -= 1
         self.refuses(p, "invalid_clock", lambda: p.recheck_and_consume("A1", A1, 1000, 1000))
+
+    def test_invalid_success_handles_are_neither_used_nor_closed(self):
+        for handle in (0, -1, (1 << 64) - 1, True, (17,)):
+            with self.subTest(handle=handle):
+                p, f = self.parent()
+                f.patch(lambda q: q.kind == "setup_open_present_display", handle)
+                self.refuses(p, "invalid_abi")
+                self.assertEqual(f.count("setup_enum"), 0)
+                self.assertEqual(f.count("setup_destroy"), 0)
+
+        for handle in (0, -1, (1 << 32) - 1, True):
+            with self.subTest(kmt_handle=handle):
+                p, f = self.parent()
+                f.patch(lambda q: q.kind == "D3DKMTOpenAdapterFromDeviceName" and
+                        q.args == (PATH,), (handle, LUID))
+                self.refuses(p, "invalid_abi")
+                self.assertEqual(f.count("D3DKMTCloseAdapter"), 1)
+                self.assertEqual(f.count("D3DKMTQueryAdapterInfo"), 0)
+                self.assertEqual(f.count("setup_destroy"), 1)
+
+    def test_exact_detail_and_independent_devinfo_cbsize_are_required(self):
+        for detail in ((32, 4, 8, 128, PATH, 7), (8, 8, 32, 128, PATH, 7),
+                       (8, 4, 0, 128, PATH, 7), (8, 4, 32, 130, PATH, 7),
+                       (8, 4, 128, PATH, 7), (8, 4, True, 128, PATH, 7)):
+            with self.subTest(detail=detail):
+                p, f = self.parent()
+                f.patch(lambda q: q.kind == "setup_detail" and q.args[:2] == (17, 1), detail)
+                self.refuses(p, "invalid_abi")
+                self.assertEqual(f.count("D3DKMTOpenAdapterFromDeviceName", (PATH,)), 0)
+                self.assertEqual(f.count("setup_destroy"), 1)
+
+    def test_late_acquisition_retirement_preserves_work_fault_and_probe_reserve(self):
+        for probe_ms, expected_tail in ((1000, 5200), (39_000, 1000)):
+            p, f = self.parent(preflight=True)
+            start = f.now
+            def delay(q, r):
+                if q.kind == "D3DKMTQueryAdapterInfo" and q.args[-1] == 4:
+                    return replace(r, data=2)
+                if q.kind == "D3DKMTCloseAdapter" and q.args == (102,):
+                    self.assertEqual(q.deadline_ms, start + expected_tail)
+                    f.now = q.deadline_ms + 1
+                return r
+            f.change = delay
+            self.refuses(p, "ambiguous_adapter",
+                         lambda: p.recheck_and_consume("A1", A1, 200, probe_ms), cleanup=True)
+            self.assertLess(f.now, start + 45_000)
+            with self.assertRaisesRegex(Refusal, "^invalid_phase$"):
+                p.recheck_and_consume("A2", A2, 200, 1000)
+
+    def test_acquisition_tail_is_not_more_work_time(self):
+        for after_tail in (False, True):
+            p, f = self.parent(preflight=True)
+            start = f.now
+            def delay(q, r):
+                if q.kind == "D3DKMTCloseAdapter" and q.args == (102,):
+                    f.now = q.deadline_ms + 1 if after_tail else start + 201
+                return r
+            f.change = delay
+            self.refuses(p, "retirement" if after_tail else "budget",
+                         lambda: p.recheck_and_consume("A1", A1, 200, 1000),
+                         cleanup=after_tail)
+            self.assertLess(f.now, start + 45_000)
+            self.assertEqual(f.count("independent_nvidia"), 1)
+
+    def test_late_probe_retirement_inside_case_keeps_exact_first_cause(self):
+        for accepted, late_work, retired in ((True, False, True), (False, False, True),
+                                              (True, True, True), (False, False, False)):
+            with self.subTest(accepted=accepted, late_work=late_work, retired=retired):
+                p, f = self.parent(preflight=True)
+                start = f.now
+                release = p.recheck_and_consume("A1", A1, 200, 1000)
+                self.assertEqual(release.cleanup_stop_ms, release.work_stop_ms + 5000)
+                f.now = release.cleanup_stop_ms + 1 if retired else release.work_stop_ms
+                self.assertLess(f.now, start + 45_000)
+                expected = "budget" if late_work else ("retirement" if accepted else "control_failed")
+                self.refuses(p, expected,
+                             lambda: p.complete_case(release,
+                                                     observed_stop_ms=release.work_stop_ms + late_work,
+                                                     result_accepted=accepted, retired=retired),
+                             cleanup=True)
+                with self.assertRaisesRegex(Refusal, "^invalid_phase$"):
+                    p.recheck_and_consume("A2", A2, 200, 1000)
 
     def test_public_predicates_dont_expose_raw_request_or_reply_errors(self):
         p, f = self.parent(preflight=True)

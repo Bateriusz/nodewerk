@@ -17,6 +17,10 @@ from candytron_stage_a_identity import (
 from hardware_evidence_devices import PHYSICAL_DEVICE_TIERS
 
 BOUND = 64
+# Pinned Windows x64 ABI; these are distinct inputs, not one inferred size.
+DETAIL_CB_SIZE, DETAIL_PATH_OFFSET, DEVINFO_CB_SIZE = 8, 4, 32
+INVALID_HDEVINFO = (1 << 64) - 1
+INVALID_KMT_HANDLE = (1 << 32) - 1
 ROOT_IDS = frozenset((r"ACPI\PNP0A03", r"ACPI\PNP0A08", "*PNP0A03", "*PNP0A08"))
 NV_FIELDS = ("pci", "bus", "gpu_uuid", "driver", "nonvirtual")
 CODES = (
@@ -95,6 +99,7 @@ class _Collector:
         self.exchange, self.now = exchange, now
         self.work_stop, self.cleanup_stop = work_stop, cleanup_stop
         self.phase = generation
+        self.cleanup_fault = None
 
     def call(self, kind, *args, status="OK", cleanup=False, owned=None):
         deadline = self.cleanup_stop if cleanup else self.work_stop
@@ -112,9 +117,10 @@ class _Collector:
         # rejection or parsing of its remaining output fields.
         if owned is not None and reply.status == status:
             data = reply.data
-            handle = data[0] if type(data) is tuple and data else data
-            check(uint(handle, owned[1], 1), "invalid_abi")
-            owned[0].append(handle)
+            if kind == "D3DKMTOpenAdapterFromDeviceName":
+                data = data[0] if type(data) is tuple and data else None
+            check(uint(data, owned[1] - 1, 1), "invalid_abi")
+            owned[0].append(data)
         check(self.now() <= deadline, "retirement" if cleanup else "budget")
         if status is not None:
             check(reply.status == status, "retirement" if cleanup else "call_failed")
@@ -136,6 +142,7 @@ class _Collector:
                     check(self.call(closing, owned[0], status=status, cleanup=True) is None,
                           "retirement")
                 except Refusal:
+                    self.cleanup_fault = "retirement"
                     if first is None:
                         raise Refusal("retirement") from None
 
@@ -213,22 +220,26 @@ class _Collector:
         witnesses = []
         with self.held("setup_open_present_display", "setup_destroy",
                        ("GUID_DISPLAY_DEVICE_ARRIVAL", "DIGCF_PRESENT|DIGCF_DEVICEINTERFACE"),
-                       "OK", 0xFFFFFFFFFFFFFFFF) as info_set:
-            check(uint(info_set, 0xFFFFFFFFFFFFFFFF, 1), "invalid_abi")
+                       "OK", INVALID_HDEVINFO) as info_set:
             seen, paths = set(), set()
             for item in self.rows("setup_enum", "ERROR_NO_MORE_ITEMS", info_set):
                 check(uint(item, 0xFFFFFFFF) and item not in seen, "invalid_abi")
                 seen.add(item)
                 size = self.call("setup_detail_size", info_set, item, status="ERROR_INSUFFICIENT_BUFFER")
-                check(uint(size, 4096, 8), "invalid_abi")
-                detail = self.call("setup_detail", info_set, item, size, 8, 4)
-                check(type(detail) is tuple and len(detail) == 2, "invalid_abi")
-                path, devinst = detail
-                check(text(path, 2045) and 4 + 2 * (len(path) + 1) <= size and
+                check(uint(size, 4096, DETAIL_CB_SIZE), "invalid_abi")
+                detail = self.call("setup_detail", info_set, item, size,
+                                   DETAIL_CB_SIZE, DETAIL_PATH_OFFSET, DEVINFO_CB_SIZE)
+                check(type(detail) is tuple and len(detail) == 6, "invalid_abi")
+                header, offset, devinfo, used, path, devinst = detail
+                check(all(uint(x, y, y) for x, y in (
+                    (header, DETAIL_CB_SIZE), (offset, DETAIL_PATH_OFFSET),
+                    (devinfo, DEVINFO_CB_SIZE), (used, size),
+                )), "invalid_abi")
+                check(text(path, 2045) and offset + 2 * (len(path) + 1) <= used and
                       uint(devinst, 0xFFFFFFFF, 1) and path not in paths, "invalid_abi")
                 paths.add(path)
                 with self.held("D3DKMTOpenAdapterFromDeviceName", "D3DKMTCloseAdapter",
-                               (path,), "STATUS_SUCCESS", 0xFFFFFFFF) as opened:
+                               (path,), "STATUS_SUCCESS", INVALID_KMT_HANDLE) as opened:
                     check(type(opened) is tuple and len(opened) == 2 and
                           words(opened[1], (0xFFFFFFFF, 0xFFFFFFFF), nonzero=False) and
                           any(opened[1]), "invalid_abi")
@@ -294,7 +305,7 @@ class Parent:
         self._busy = False
         self._used = {session}
         self._index = 0
-        self._fault = None
+        self._fault = self._cleanup_fault = None
         self._state = "not_checked"
 
     def _now(self):
@@ -319,7 +330,12 @@ class Parent:
             self._busy = False
 
     def _collect(self, phase, stop, clean):
-        return _Collector(self._exchange, self._now, phase, stop, clean).collect(self._session)
+        collector = _Collector(self._exchange, self._now, phase, stop, clean)
+        try:
+            return collector.collect(self._session)
+        finally:
+            if collector.cleanup_fault is not None:
+                self._cleanup_fault = collector.cleanup_fault
 
     def preflight(self):
         with self._transition():
@@ -336,18 +352,23 @@ class Parent:
                   match(TOKEN, token) and token not in self._used, "invalid_phase")
             start = self._now()
             work = CASE_MS - CLEANUP_MS
-            check(uint(acquisition_ms, work, 1) and uint(probe_ms, work, 1) and
-                  acquisition_ms + probe_ms <= work and
-                  start + (len(CASES) - self._index) * CASE_MS + FINALIZATION_MS <= SESSION_MS,
-                  "budget")
-            stop, cleanup_stop = start + acquisition_ms, start + CASE_MS
+            remaining = len(CASES) - self._index - 1
+            outer_case_stop = SESSION_MS - FINALIZATION_MS - remaining * CASE_MS
+            case_stop = min(start + CASE_MS, outer_case_stop)
+            check(case_stop == start + CASE_MS and
+                  uint(acquisition_ms, work, 1) and uint(probe_ms, work, 1) and
+                  acquisition_ms + probe_ms <= work, "budget")
+            stop = start + acquisition_ms
+            acquisition_tail = min(stop + CLEANUP_MS, case_stop - probe_ms - CLEANUP_MS)
             phase = _Generation(self._session, role, token, start)
-            current = self._collect(phase, stop, cleanup_stop)
+            current = self._collect(phase, stop, acquisition_tail)
             check(current == self._baseline, "identity_mismatch")
             now = self._now()
-            check(now <= stop and now + probe_ms + CLEANUP_MS <= cleanup_stop, "budget")
+            check(now <= stop and now + probe_ms + CLEANUP_MS <= case_stop, "budget")
+            work_stop = now + probe_ms
+            cleanup_stop = min(work_stop + CLEANUP_MS, case_stop, outer_case_stop)
             self._used.add(token)
-            self._pending = Release(role, token, now, now + probe_ms, cleanup_stop,
+            self._pending = Release(role, token, now, work_stop, cleanup_stop,
                                     current.pins, current.digest)
             self._state = "case_released"
             return self._pending
@@ -355,15 +376,29 @@ class Parent:
     def complete_case(self, release, *, observed_stop_ms, result_accepted, retired):
         with self._transition():
             check(self._pending is not None and release is self._pending, "invalid_phase")
-            now = self._now()
-            check(retired is True and now <= release.cleanup_stop_ms, "retirement")
-            check(uint(observed_stop_ms, min(now, release.work_stop_ms), release.released_ms), "budget")
-            check(result_accepted is True, "control_failed")
+            if not uint(observed_stop_ms, release.work_stop_ms, release.released_ms):
+                work_fault = "budget"
+            else:
+                work_fault = None if result_accepted is True else "control_failed"
+            try:
+                now = self._now()
+            except Refusal as fault:
+                self._cleanup_fault = "retirement"
+                raise Refusal(work_fault or fault.code) from None
+            if type(observed_stop_ms) is int and observed_stop_ms > now:
+                work_fault = "budget"
+            if retired is not True or now > release.cleanup_stop_ms:
+                self._cleanup_fault = "retirement"
+            if work_fault or self._cleanup_fault:
+                raise Refusal(work_fault or self._cleanup_fault)
             self._pending = None
             self._index += 1
             self._state = "case_retired"
 
     def public_receipt(self):
         code = self._fault or self._state
-        return {"predicate": code if code in CODES else "transport",
-                "historical_runtime_match": "unknown"}
+        receipt = {"predicate": code if code in CODES else "transport",
+                   "historical_runtime_match": "unknown"}
+        if self._cleanup_fault == "retirement":
+            receipt["cleanup_predicate"] = "retirement"
+        return receipt
