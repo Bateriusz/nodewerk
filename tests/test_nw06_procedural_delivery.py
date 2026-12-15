@@ -194,12 +194,15 @@ def test_isolated_helper_reads_procedural_program(isolated_unit_box,kind,tmp_pat
 import pathlib
 import sys
 sys.path.insert(0,str(pathlib.Path.cwd() / 'tools'))
-assert importlib.util.find_spec('nw03_compiler') is None
+for name in ('nw03_compiler', 'nw06_raster_shaders', 'nw06_retained_shell_shaders', 'nw06_retained_composition_v12'):
+    assert importlib.util.find_spec(name) is None
 import nwp_package
 raw=pathlib.Path('test.nwp').read_bytes()
-assert 'nw06_retained_geometry_recipe' not in sys.modules
+shared = ('nw06_retained_geometry_recipe', 'nw06_retained_shell', 'nw06_raster')
+assert all(name not in sys.modules for name in shared)
 assert nwp_package.encode_package(nwp_package.decode_package(raw, allow_dev=True))==raw
-assert pathlib.Path(sys.modules['nw06_retained_geometry_recipe'].__file__).parent == pathlib.Path.cwd() / 'tools'
+for name in shared:
+    assert pathlib.Path(sys.modules[name].__file__).resolve() == pathlib.Path.cwd()/'tools'/(name+'.py')
 """
     run=subprocess.run([sys.executable,"-I","-c",code],capture_output=True,text=True,cwd=tmp_path,timeout=12)
     assert run.returncode==0,run.stderr

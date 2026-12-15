@@ -1,4 +1,5 @@
 #include "nwp_format.h"
+#include "film_transform_wire.h"
 #include "mesh_half_edges.h"
 #include "retained_shell_wire.h"
 #include "retained_dots_wire.h"

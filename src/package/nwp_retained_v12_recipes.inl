@@ -282,7 +282,7 @@ bool ReadPose(const ParameterRecord& p,const RetainedV12Shape& shape,Pose& out) 
         for(auto k=0u;k<3u;++k) if(std::abs(Float(word(at+4u+k))+Float(word(at+10u+k)))>16.0f||
             std::abs(Float(word(at+16u+k))+Float(word(at+22u+k)))>16.0f) return false;
         const auto largest_scale = [&](auto a){return std::max({Float(word(a)),Float(word(a+1u)),Float(word(a+2u))});};
-        const auto translation = [&](auto a){return std::hypot(double(Float(word(a+6u))),double(Float(word(a+7u))),double(Float(word(a+8u))));};
+        const auto translation = [&](auto a){return filmwire::VectorNorm3(double(Float(word(a+6u))),double(Float(word(a+7u))),double(Float(word(a+8u))));};
         if(cycles) {
             if(word(12)!=9u||!Values(word,at+35u,1u,-16,16)||!Values(word,at+36u,1u,-4,4)||
                 !(word(at+36u)&0x7fffffffu)) return false;
@@ -290,7 +290,7 @@ bool ReadPose(const ParameterRecord& p,const RetainedV12Shape& shape,Pose& out) 
             if(word(at+25u)!=0x3f800000u||word(at+26u)!=0x3f800000u||word(at+27u)!=0x3f800000u||
                 !Zero(word,at+28u,6u)||word(at+35u)||word(at+36u))return false;
         }
-        const auto jump=std::abs(Float(word(at+36u)))*std::hypot(hull[6],hull[7],hull[8])*(1.0+0x1p-12);
+        const auto jump=std::abs(Float(word(at+36u)))*filmwire::VectorNorm3(hull[6],hull[7],hull[8])*(1.0+0x1p-12);
         PoseModel model{count,largest_scale(at+1u),translation(at+1u),largest_scale(at+13u),translation(at+13u),
                         largest_scale(at+25u),translation(at+25u),jump};
         if(!ModelSupport(model,0.0)) return false;
@@ -334,7 +334,7 @@ V Normal(const Seed& seed,const Face& face) {
 bool CheckFaces(const Seed& seed,double& radius) {
     for(const auto& position:seed.positions) {
         if(!Bounded(position,128.0f))return false;
-        radius=(std::max)(radius,std::hypot(double(position[0]),double(position[1]),double(position[2])));
+        radius=(std::max)(radius,filmwire::VectorNorm3(double(position[0]),double(position[1]),double(position[2])));
     }
     for(const auto& face:seed.faces) {
         if(face.center!=0xffffffffu) {
@@ -758,7 +758,7 @@ bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordina
                             if(!Bounded(position,128.0f))return false;
                         }
                         points.push_back(position);
-                        radius=(std::max)(radius,std::hypot(double(position[0]),double(position[1]),double(position[2])));
+                        radius=(std::max)(radius,filmwire::VectorNorm3(double(position[0]),double(position[1]),double(position[2])));
                     }
                     for(auto j=1u;j+1u<points.size();++j)
                         if(!FiniteTriangle(points[0],points[j],points[j+1u]))return false;
@@ -883,7 +883,7 @@ bool Shell(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordinal,W
             for(auto& v:position)v=Q(double(Q(double(v)*Float(word(8))))*Float(word(9)));
         else position=Apply(position,transform);
         if(!Bounded(position,expected.version==3u?65536.0f:128.0f))return false;
-        radius=(std::max)(radius,std::hypot(double(position[0]),double(position[1]),double(position[2])));
+        radius=(std::max)(radius,filmwire::VectorNorm3(double(position[0]),double(position[1]),double(position[2])));
     }
     stability=std::numeric_limits<double>::infinity();
     for(const auto& canonical:shellwire::Canonical(levels).faces) {
@@ -892,7 +892,7 @@ bool Shell(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordinal,W
         if(!FiniteTriangle(a,b,c)||!FiniteTriangle(a,c,d))return false;
         if(expected.version==3u) {
             for(const auto& n : {Cross(Delta(b,a),Delta(c,a)),Cross(Delta(c,a),Delta(d,a))}) {
-                const auto length=std::hypot(double(n[0]),double(n[1]),double(n[2]));
+                const auto length=filmwire::VectorNorm3(double(n[0]),double(n[1]),double(n[2]));
                 stability=(std::min)(stability,std::abs(double(Dot(a,n)))/length);
             }
         }

@@ -97,7 +97,7 @@ bool ReadRetainedV12Header(const ParameterRecord& parameter, RetainedV12Shape& s
         RetainedV12Image im{word(at+1u),word(at+4u),word(at+5u),word(at+6u),word(at+7u)};
         if (word(at) != i || !im.id || !resource_ids.insert(im.id).second ||
             word(at+2u) != shape.image_a || word(at+3u) != shape.image_b || !power(im.width) || im.width != im.height ||
-            !props(im.kind, 1, 2) || im.levels != std::bit_width(im.width)) return false;
+            !props(im.kind, 1, 2) || im.levels != static_cast<std::uint32_t>(std::bit_width(im.width))) return false;
         for (auto n = im.width; n; n >>= 1u) image_bytes += 4ull*n*n;
         if (im.kind == 2u) ++dots;
         shape.images.push_back(std::move(im));
