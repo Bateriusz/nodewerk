@@ -37,7 +37,7 @@ class ExportRequestTests(unittest.TestCase):
         self.assertIsNone(plan.audio_song_path)
         self.assertIsNone(plan.memory_budget)
         self.assertIsNone(plan.byte_ceiling)
-        self.assertIs(plan.score_route, ScoreRoute.SCENE_GRAPH)
+        self.assertIs(plan.score_route, ScoreRoute.SCENE_NO_SCORE)
 
     def test_composition_package_defaults_preserve_linked_score(self):
         plan = plan_export(ExportAction.PACKAGE, GraphKind.COMPOSITION)
@@ -65,12 +65,12 @@ class ExportRequestTests(unittest.TestCase):
         self.assertEqual(plan.audio_song_path, song)
         self.assertIsNone(plan.render_profile)
 
-    def test_scene_exe_without_song_is_not_a_song_override(self):
+    def test_scene_exe_without_external_song_adds_no_score(self):
         plan = plan_export(
             ExportAction.EXE, GraphKind.SCENE, {"player_template": "player.exe"},
             developer_preflight=DeveloperPreflight.READY,
         )
-        self.assertIs(plan.score_route, ScoreRoute.SCENE_GRAPH)
+        self.assertIs(plan.score_route, ScoreRoute.SCENE_NO_SCORE)
         self.assertIsNone(plan.audio_song_path)
 
     def test_composition_exe_uses_its_own_player_and_same_profiles_as_package(self):
@@ -196,17 +196,20 @@ class ExportRequestTests(unittest.TestCase):
 
     def test_optional_positive_budgets_are_snapshotted_without_int_conversion(self):
         max_bytes = 2**63 - 1
+        plan = plan_export(ExportAction.PACKAGE, GraphKind.SCENE,
+                           {"byte_ceiling": max_bytes, "memory_budget": 1})
+        self.assertEqual(plan.byte_ceiling, max_bytes)
+        self.assertEqual(plan.memory_budget, 1)
+        plan = plan_export(ExportAction.EXE, GraphKind.SCENE,
+                           {"player_template": "player.exe", "memory_budget": 1},
+                           developer_preflight=DeveloperPreflight.READY)
+        self.assertIsNone(plan.byte_ceiling)
+        self.assertEqual(plan.memory_budget, 1)
         for action in ExportAction:
-            args = {"byte_ceiling": max_bytes, "memory_budget": 1}
-            if action is ExportAction.EXE:
-                args["player_template"] = "player.exe"
             with self.subTest(action=action):
-                plan = plan_export(action, GraphKind.SCENE, args,
+                plan = plan_export(action, GraphKind.COMPOSITION, {"byte_ceiling": 1},
                                    developer_preflight=DeveloperPreflight.READY)
-                self.assertEqual(plan.byte_ceiling, max_bytes)
-                self.assertEqual(plan.memory_budget, 1)
-        plan = plan_export(ExportAction.PACKAGE, GraphKind.COMPOSITION, {"byte_ceiling": 1})
-        self.assertEqual(plan.byte_ceiling, 1)
+                self.assertEqual(plan.byte_ceiling, 1)
         for field in ("byte_ceiling", "memory_budget"):
             for value in (True, 1.0, "1", 0, -1, 2**63):
                 with self.subTest(field=field, value=value):
@@ -214,6 +217,15 @@ class ExportRequestTests(unittest.TestCase):
                         RequestProblem.INVALID_SETTING, ExportAction.PACKAGE, GraphKind.SCENE,
                         {field: value}, field=field,
                     )
+
+    def test_scene_exe_rejects_an_explicit_byte_ceiling_before_claiming_enforcement(self):
+        for value in (1, 2**63 - 1, None):
+            with self.subTest(value=value):
+                self.assert_rejection(
+                    RequestProblem.INAPPLICABLE_SETTING, ExportAction.EXE, GraphKind.SCENE,
+                    {"player_template": "player.exe", "byte_ceiling": value}, field="byte_ceiling",
+                    status=DeveloperPreflight.READY,
+                )
 
     def test_legacy_and_dev_only_settings_are_not_implicitly_forwarded(self):
         for name in (

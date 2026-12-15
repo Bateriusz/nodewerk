@@ -32,7 +32,7 @@ class ExportRoute(Enum):
 
 
 class ScoreRoute(Enum):
-    SCENE_GRAPH = "scene_graph"
+    SCENE_NO_SCORE = "scene_no_score"
     SCENE_EXTERNAL = "scene_external"
     COMPOSITION_OWNED = "composition_owned"
 
@@ -180,6 +180,7 @@ def plan_export(
     host preview. Since compile-package has no external-song option, a
     requested song for this route is rejected, never silently dropped.
     Scene EXE uses the stock specialized route and requires a template hint.
+    Neither scene route adds a score unless Scene EXE requests an external one.
     Composition EXE supplies its own player, so no scene template is allowed.
     """
     if type(action) is not ExportAction:
@@ -206,11 +207,16 @@ def plan_export(
             "memory_budget": "A composition does not accept a stand-alone memory budget override.",
         } if composition else {"render_profile": "A scene uses authored dimensions, not a composition render profile."}
     )
-    if not composition and not executable:
-        exclusions.update({
-            "player_template": "Scene Package does not use a player template.",
-            "audio_song_path": "Scene Package cannot apply an external song; use the supported Scene EXE route instead.",
-        })
+    if not composition:
+        if executable:
+            # export_graph suppresses this setting for a reachable nw.shader.film.
+            # This route-only policy cannot promise enforcement for a scene.
+            exclusions["byte_ceiling"] = "Scene EXE cannot guarantee enforcement of an explicit byte ceiling."
+        else:
+            exclusions.update({
+                "player_template": "Scene Package does not use a player template.",
+                "audio_song_path": "Scene Package cannot apply an external song; use the supported Scene EXE route instead.",
+            })
     for name in _FIELDS:
         if name in values and name in exclusions:
             raise ExportRequestError(RequestProblem.INAPPLICABLE_SETTING, exclusions[name], field=name)
@@ -225,7 +231,7 @@ def plan_export(
             field="player_template",
         )
     score_route = ScoreRoute.COMPOSITION_OWNED if composition else (
-        ScoreRoute.SCENE_EXTERNAL if song is not None else ScoreRoute.SCENE_GRAPH
+        ScoreRoute.SCENE_EXTERNAL if song is not None else ScoreRoute.SCENE_NO_SCORE
     )
     return ExportIntent(
         action=action, graph_kind=graph_kind, route=_ROUTES[(graph_kind, action)],
