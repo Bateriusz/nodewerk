@@ -136,6 +136,8 @@ SHADER_OPERATIONS = {
 # Authored composition graphs use the ordinary logical node/port contract.
 # These types are deliberately not ShaderExpr producers or GPU passes.
 FILM_COMPOSITION_ROOT = "nw.film.compose"
+FILM_COMPOSE_VERSIONS = ("1.0.0", "2.0.0")
+_FILM_COMPOSE_V2_PARAMS = {"glare": {"kind": "string", "optional": True}}
 _FILM_COMPOSITION_TYPES = {
     "nw.film.clock": ("film_clock", {}),
     "nw.film.clip_begin": ("film_clips", {}),
@@ -720,7 +722,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
         "fade_out": {"kind": "float", "min": 0, "max": 1, "optional": True},
     },
     "nw.film.title_mirror": {"source": {"kind": "string"}, "text": {"kind": "string"}},
-    FILM_COMPOSITION_ROOT: {"glare": {"kind": "string", "optional": True}},
+    FILM_COMPOSITION_ROOT: {},
     "nw.film.score": {"source": {"kind": "string"}, "sha256": {"kind": "string"}},
     "nw.film.coda": {
         "duration": {"kind": "int", "min": 1, "max": _MAX_FILM_ENDPOINT, "optional": True},
@@ -1668,10 +1670,17 @@ def _shader_number_text(value: float) -> str:
     return text
 
 
+def parameter_rules(node: GraphNode) -> dict[str, dict[str, Any]]:
+    """Select authoring metadata by the complete operator identity."""
+    if node.operator_id == FILM_COMPOSITION_ROOT and node.version == "2.0.0":
+        return _FILM_COMPOSE_V2_PARAMS
+    return PARAM_RULES.get(node.operator_id, {})
+
+
 def _apply_clamp01_normalisation(nodes: dict[str, GraphNode]) -> None:
     """Apply NW-02's clamp01 parameter normalization before evaluation."""
     for node in nodes.values():
-        rules = PARAM_RULES.get(node.operator_id, {})
+        rules = parameter_rules(node)
         for name, rule in rules.items():
             if not rule.get("clamp01"):
                 continue
@@ -2027,7 +2036,7 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
 
 
 def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
-    rules = PARAM_RULES.get(node.operator_id, {})
+    rules = parameter_rules(node)
     values = dict(FILM_COMPOSITION_DEFAULTS.get(node.operator_id, {}))
     diagnostics: list[dict[str, Any]] = []
 
@@ -2550,8 +2559,10 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                         node.operator_id in _retained_contract.V11_OPERATORS or
                         node.version in _retained_contract.COMPOSITION_VERSIONS and
                         node.operator_id in _retained_contract.V12_OPERATORS)
+        film_compose_version = (node.operator_id == FILM_COMPOSITION_ROOT
+                                and node.version in FILM_COMPOSE_VERSIONS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
-                and not retained_v2 and not retained_new):
+                and not retained_v2 and not retained_new and not film_compose_version):
             diagnostics.append(
                 _diagnostic(
                     "unknown_operator_version",

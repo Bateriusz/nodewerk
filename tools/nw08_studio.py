@@ -213,6 +213,8 @@ class StudioApplication:
     def set_parameter(self, node_id: str, name: str, value: Any) -> EditResult:
         node = self.session.node(node_id)
         if node.operator_id == "nw.film.compose" and name == "glare":
+            if node.version != "2.0.0":
+                raise EditorError("glare requires an explicit nw.film.compose@2.0.0 node")
             from film_glare_wire import parse
             from nw20_composition import authored_duration
 

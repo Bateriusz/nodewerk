@@ -1396,7 +1396,14 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         add("nw.film.compose", "Single editable film composition", LogicalType::FilmComposition,
             {logical("clock", LogicalType::FilmClock), logical("clips", LogicalType::FilmClips),
              logical("titles", LogicalType::FilmTitles), logical("score", LogicalType::FilmScore),
-             logical("coda", LogicalType::FilmCoda)}, {OptionalAuthoredParam(StringParam("glare", ""))});
+             logical("coda", LogicalType::FilmCoda)}, {});
+        // Optional parameters still contribute to the operator contract digest.
+        // Preserve the complete v1 schema for existing compositions.
+        auto compose_v2 = *registry.Find("nw.film.compose", SemanticVersion{1, 0, 0});
+        compose_v2.version = SemanticVersion{2, 0, 0};
+        compose_v2.lowering_hook_version = "2.0.0";
+        compose_v2.params = {OptionalAuthoredParam(StringParam("glare", ""))};
+        registry.Register(std::move(compose_v2));
     }
 
     // ---- CPU control / math ------------------------------------------------

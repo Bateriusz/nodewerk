@@ -42,6 +42,16 @@ def is_composition(document):
     return any(node.operator_id.startswith(PREFIX) for node in document.nodes.values())
 
 
+def _require_root_contract(root):
+    # Direct edited documents and metadata callers need the same boundary as
+    # the parser, before opening or preparing any referenced source.
+    require(root.version in compiler.FILM_COMPOSE_VERSIONS,
+            f"unknown composition root version '{root.version}'")
+    errors = compiler._validate_film_composition_params(root)
+    if errors:
+        raise ValueError(errors[0]["message"])
+
+
 def authored_duration(document, *, primary=False):
     """Read the UI timeline extent without opening referenced assets."""
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
@@ -49,6 +59,7 @@ def authored_duration(document, *, primary=False):
         return None
     root = roots[0]
     try:
+        _require_root_contract(root)
         node = document.nodes[root.inputs["clips"][0]]
         coda = document.nodes[root.inputs["coda"][0]] if "coda" in root.inputs else None
         end = int(_param(coda, "duration", 2*RATE)) if coda and not primary else 0
@@ -71,6 +82,7 @@ def release_sample_end(document):
     roots=[n for n in document.nodes.values() if n.operator_id==PREFIX+"compose"]
     require(len(roots)==1,"release sample requires one composition")
     root=roots[0]
+    _require_root_contract(root)
     require("coda" not in root.inputs,"release sample cannot have a silent coda")
     require(document.profile_id==nwp.COMMON_PROFILE_ID
             and document.requirements_digest==nwp.COMMON_REQUIREMENTS_DIGEST,
@@ -284,6 +296,7 @@ def read(document, *, observe_source=None):
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     require(len(roots) == 1 and all(node.operator_id.startswith(PREFIX) for node in document.nodes.values()),
             "composition requires exactly one root and only typed film composition nodes")
+    _require_root_contract(roots[0])
     require(document.profile_id == nwp.COMMON_PROFILE_ID
             and document.requirements_digest == nwp.COMMON_REQUIREMENTS_DIGEST,
             "composition currently lowers only to the Common film profile")

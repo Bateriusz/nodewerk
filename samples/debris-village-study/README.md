@@ -1131,6 +1131,11 @@ cuts through 6,815,940. It runs after each selected scene, before the
 ordinary title/presentation pass. The older retained cue does not overlap
 that post interval.
 
+The sequence explicitly selects `nw.film.compose@2.0.0` for this authored
+control. Its Glare recipe remains version 1 and its linked package remains
+NWP 1.3. Existing compositions without this control keep the original
+`compose@1.0.0` schema and identity; Studio does not upgrade them implicitly.
+
 The ordinary full-scene admissions and three source roles per cut passed
 without raising geometry, per-scene, prepared or shader limits. Tumble's
 primary source is 3,414,144 bytes; Hund's is 3,024,842 bytes. The measured

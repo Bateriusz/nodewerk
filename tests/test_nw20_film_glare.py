@@ -1,4 +1,5 @@
 """Neutral authored post ownership; synthetic containers do not claim GPU output."""
+from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -34,6 +35,7 @@ def document(folder, *, selected=True, fracture=False):
         edit(child,lambda p:p["rendering"].update(width=1920,height=1080))
         child.settings.update(nw05_output_width="1920",nw05_output_height="1080")
         (folder/"selected.nwgraph").write_text(editor.emit_graph_text(child),encoding="utf-8")
+    doc.nodes["sequence"].version="2.0.0"
     doc.nodes["sequence"].params["glare"]=[json.dumps(recipe())]
     path=folder/"neutral-film.nwgraph"
     path.write_text(editor.emit_graph_text(doc),encoding="utf-8")
@@ -122,6 +124,62 @@ def wire_cases(folder):
     wrong_version=bytearray(data);struct.pack_into("<H",wrong_version,10,2)
     wrong_version[-32:]=sha256(wrong_version[:-32]).digest()
     yield "glare-mixed-version",bytes(wrong_version),"package_linked_film_extension_mismatch"
+
+
+def test_compose_versions_preserve_legacy_identity_and_reject_downgrades(monkeypatch):
+    # This reads graph metadata only. It never admits a Cube scene or exports
+    # the production; the full UHD promotion predicate remains unchanged.
+    monkeypatch.delenv("NODEWERK_NW03_TEST_DIGEST",raising=False)
+    cube=compiler.load_graph(ROOT/composition.GRAPH).semantic_identity()
+    assert not cube.is_test
+    assert cube.digest=="sha256:v1:95c78a5332aeaa44b5e5bcf17352b63c48863ec1dc107d41b8ece99174bdf891"
+    legacy=compiler.load_graph(ROOT/"fixtures/nw08/linked-film/sequence.nwgraph")
+    before=legacy.semantic_identity()
+    explicit=deepcopy(legacy)
+    explicit.nodes["sequence"].version="2.0.0"
+    current=explicit.semantic_identity()
+    assert not current.is_test and current.digest!=before.digest
+    reopened,diagnostics=compiler.parse_graph_text(editor.emit_graph_text(explicit))
+    assert not diagnostics and reopened.nodes["sequence"].version=="2.0.0"
+    assert reopened.semantic_identity()==current and not reopened.nodes["sequence"].params
+
+    for node_id,version,params,code in (
+            ("sequence","1.0.0",{"glare":[json.dumps(recipe())]},"unknown_parameter"),
+            ("sequence","3.0.0",{},"unknown_operator_version"),
+            ("clock","2.0.0",{},"unknown_operator_version")):
+        invalid=deepcopy(legacy)
+        invalid.nodes[node_id].version=version
+        invalid.nodes[node_id].params=params
+        _,diagnostics=compiler.parse_graph_text(editor.emit_graph_text(invalid))
+        assert any(row["code"]==code for row in diagnostics)
+        with pytest.raises(compiler.CanonicalSourceRejected) as rejected:
+            invalid.semantic_identity()
+        assert any(row["code"]==code for row in rejected.value.diagnostics)
+
+
+def test_compose_root_contract_precedes_source_and_metadata_work(monkeypatch):
+    legacy=compiler.load_graph(ROOT/"fixtures/nw08/linked-film/sequence.nwgraph")
+    for version in ("1.0.0","2.0.0"):
+        valid=deepcopy(legacy)
+        valid.nodes["sequence"].version=version
+        assert composition.authored_duration(valid,primary=True)==12000
+        assert composition.release_sample_end(valid)==12000
+
+    def forbidden(*args,**kwargs):
+        pytest.fail("invalid composition root reached source preparation")
+    monkeypatch.setattr(composition,"_source_folder",forbidden)
+    monkeypatch.setattr(composition,"_source_graph",forbidden)
+    for version,params in (("1.0.0",{"glare":[json.dumps(recipe())]}),
+                           ("3.0.0",{}),("2.0.0",{"foreign":["1"]}),
+                           ("2.0.0",{"glare":["{}"]})):
+        invalid=deepcopy(legacy)
+        invalid.nodes["sequence"].version=version
+        invalid.nodes["sequence"].params=params
+        assert composition.authored_duration(invalid) is None
+        with pytest.raises(ValueError):
+            composition.release_sample_end(invalid)
+        with pytest.raises(ValueError):
+            composition.read(invalid,observe_source=forbidden)
 
 
 def test_glare_recipe_has_closed_finite_authored_and_wire_domains():
@@ -240,13 +298,27 @@ def test_glare_roles_preserve_independent_scene_receiver_ownership(tmp_path):
 def test_glare_studio_edit_save_reopen_and_invalid_change_rollback(tmp_path):
     from nw08_studio import StudioApplication
     from types import SimpleNamespace
+    legacy=StudioApplication(editor.GraphEditorSession.open(
+        ROOT/"fixtures/nw08/linked-film/sequence.nwgraph"),SimpleNamespace(apply_edit=lambda value:value))
+    session=legacy.session
+    original=(session.source_text,session.semantic_digest,session.snapshot_generation)
+    assert session.node("sequence").version=="1.0.0"
+    assert "glare" not in session.parameter_names("sequence")
+    with pytest.raises(editor.EditorError,match="explicit nw.film.compose@2.0.0"):
+        legacy.set_parameter("sequence","glare",json.dumps(recipe()))
+    assert (session.source_text,session.semantic_digest,session.snapshot_generation)==original
+
     doc,film=document(tmp_path)
     app=StudioApplication(editor.GraphEditorSession.open(tmp_path/"neutral-film.nwgraph"),
                           SimpleNamespace(apply_edit=lambda value:value))
+    assert app.session.node("sequence").version=="2.0.0"
+    assert "glare" in app.session.parameter_names("sequence")
     before=app.session.source_text
     assert app.set_parameter("sequence","glare",json.dumps(recipe(threshold=128))).valid
     path=app.session.save(tmp_path/"edited.nwgraph")
-    updated=composition.read(compiler.load_graph(path))
+    reopened=compiler.load_graph(path)
+    assert reopened.nodes["sequence"].version=="2.0.0"
+    updated=composition.read(reopened)
     assert updated.glare.threshold==128 and updated.score==film.score and updated.clips==film.clips
     fixed=app.session.source_text
     for invalid in (recipe(interval=[12000,12100]),recipe(flags=1),recipe(gains=[0,1e-100])):
@@ -254,4 +326,5 @@ def test_glare_studio_edit_save_reopen_and_invalid_change_rollback(tmp_path):
             app.set_parameter("sequence","glare",json.dumps(invalid))
         assert app.session.source_text==fixed
     assert app.session.undo().valid and app.session.source_text==before
+    assert app.session.node("sequence").version=="2.0.0"
     assert composition.read(app.session.document).glare==film.glare
