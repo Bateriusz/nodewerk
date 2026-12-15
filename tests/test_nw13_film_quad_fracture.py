@@ -875,7 +875,10 @@ def test_radial_grid_bind_clock_normals_and_primary():
         assert runtime.dot(normal, v[tri[0]].normal) > .99
     cross = (0., -.16405993700027466, -.6562464237213135)
     assert numeric.unit(numeric.unit(cross))[1] == -.24253329634666443
-    assert f(cross[1]*f(1/math.sqrt(runtime.dot(cross,cross)))) == -.24253331124782562
+    # The legacy one-pass path rounds the length before component division.
+    xx, yy, zz = (f(c*c) for c in cross)
+    length = f(math.sqrt(f(f(xx+yy)+zz)))
+    assert f(cross[1]/length) == runtime.unit(cross, (1.,0.,0.))[1] == -.24253331124782562
     target = tuple(sum(axis)/3 for axis in zip(*(p.position for p in v[:3]), strict=True))
     origin, ray = (target[0], target[1]+.05, target[2]), (0.,-1.,0.)
     hit = runtime.intersect(rank, origin, ray, 0., .1)
