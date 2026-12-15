@@ -2473,6 +2473,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             if (!binding_usage_matches || binding->slot != resource->binding_slot ||
                 binding->space != resource->binding_space) {
                 bool allow_nw06_combined_binding = false;
+                bool allow_v12_pose_binding = false;
 #if NW06_COMPILE_COMBINED_BINDINGS
                 const bool nw06_family =
                     root_record != nullptr &&
@@ -2487,8 +2488,18 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                       (binding->usage == "rtv" || binding->usage == "srv")) ||
                      (resource->usage == "dsv_srv" && binding->usage == "srv"));
                 allow_nw06_combined_binding = nw06_family && combined_compatible;
+                // The admitted V12 pose SRV has a storage role at slot 20
+                // and a shader-local register at t0. Recording uses its handle.
+                allow_v12_pose_binding =
+                    type == FrameOp::Type::SetDescriptorTable &&
+                    op.heap_name == "cbv_srv_uav" && root_record != nullptr &&
+                    root_record->family == package::kRetainedOutputV12 &&
+                    op.root_parameter == 1u && binding != nullptr &&
+                    binding->name == "frame_pose_recipe" && binding->usage == "srv" &&
+                    binding->slot == 0u && binding->space == 0u &&
+                    package::RetainedV12PayloadType(*resource) == package::kRetainedPoseTypeV12;
 #endif
-                if (!allow_nw06_combined_binding) {
+                if (!allow_nw06_combined_binding && !allow_v12_pose_binding) {
                     Fail(ExitCode::PackageValidationFailed, "package_validation",
                          "package_descriptor_table_binding", "root_parameter",
                          std::to_string(op.root_parameter),
