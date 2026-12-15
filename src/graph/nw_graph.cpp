@@ -2183,6 +2183,10 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         registry.Register(schema);
         schema.version = SemanticVersion{14, 0, 0};
         schema.summary = "Retained composition with a canonical inward shell and ordered Dots image";
+        registry.Register(schema);
+        schema.version = SemanticVersion{15, 0, 0};
+        schema.summary = "Retained composition with exact ordered spatial post-processing";
+        schema.params.push_back(RequiredParam(StringParam("spatial_post", "")));
         registry.Register(std::move(schema));
     }
 
@@ -5802,7 +5806,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 node.operator_version == SemanticVersion{10, 0, 0};
             const bool deformed = node.operator_id == "nw.render.retained_passes" &&
                 node.operator_version == SemanticVersion{11, 0, 0};
-            const bool shell_source=node.operator_id=="nw.render.retained_passes" && node.operator_version==SemanticVersion{14,0,0};
+            const bool shell_source=node.operator_id=="nw.render.retained_passes" && (node.operator_version==SemanticVersion{14,0,0} || node.operator_version==SemanticVersion{15,0,0});
             const bool source_aperture = shell_source || (node.operator_id == "nw.render.retained_passes" &&
                 node.operator_version == SemanticVersion{13, 0, 0});
             const bool composition = source_aperture || (node.operator_id == "nw.render.retained_passes" &&
@@ -6099,7 +6103,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 port.id == "bank") continue;
             if (schema->id == "nw.scene.affine" && schema->version == SemanticVersion{7, 0, 0} && port.id == "parent") continue;
             if (schema->id == "nw.render.retained_passes" &&
-                (schema->version == SemanticVersion{12, 0, 0} || schema->version == SemanticVersion{13, 0, 0} || schema->version == SemanticVersion{14, 0, 0}) &&
+                (schema->version == SemanticVersion{12, 0, 0} || schema->version == SemanticVersion{13, 0, 0} || schema->version == SemanticVersion{14, 0, 0} || schema->version == SemanticVersion{15, 0, 0}) &&
                 port.id != "geometry_0" && port.id != "image_0" && port.id != "model_0") continue;
             // Legacy authored films can opt in to a distinct coda. The score endpoint
             // alone is sufficient for a normal full-length film.
@@ -6365,7 +6369,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
     const bool has_group_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
         return node.operator_id == "nw.render.retained_passes" &&
             (node.operator_version == SemanticVersion{7, 0, 0} || node.operator_version == SemanticVersion{10, 0, 0} ||
-             node.operator_version == SemanticVersion{12, 0, 0} || node.operator_version == SemanticVersion{13, 0, 0} || node.operator_version == SemanticVersion{14, 0, 0});
+             node.operator_version == SemanticVersion{12, 0, 0} || node.operator_version == SemanticVersion{13, 0, 0} || (node.operator_version == SemanticVersion{14, 0, 0} || node.operator_version == SemanticVersion{15, 0, 0}));
     });
     if (!has_group_renderer) for (const auto& node : document.nodes) {
         if (node.operator_id != "nw.mesh.assembly" || node.operator_version != SemanticVersion{3, 0, 0}) continue;
@@ -6389,7 +6393,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
     const bool has_deformed_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
         return node.operator_id == "nw.render.retained_passes" &&
             (node.operator_version == SemanticVersion{11, 0, 0} || node.operator_version == SemanticVersion{12, 0, 0} ||
-             node.operator_version == SemanticVersion{13, 0, 0} || node.operator_version == SemanticVersion{14, 0, 0});
+             node.operator_version == SemanticVersion{13, 0, 0} || (node.operator_version == SemanticVersion{14, 0, 0} || node.operator_version == SemanticVersion{15, 0, 0}));
     });
     if (!has_deformed_renderer) for (const auto& node : document.nodes) {
         if (node.operator_id != "nw.mesh.assembly" || node.operator_version != SemanticVersion{5, 0, 0}) continue;
@@ -6413,7 +6417,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
     }
 
     const bool has_aperture_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
-        return node.operator_id == "nw.render.retained_passes" && (node.operator_version == SemanticVersion{13, 0, 0} || node.operator_version == SemanticVersion{14, 0, 0});
+        return node.operator_id == "nw.render.retained_passes" && (node.operator_version == SemanticVersion{13, 0, 0} || (node.operator_version == SemanticVersion{14, 0, 0} || node.operator_version == SemanticVersion{15, 0, 0}));
     });
     if (!has_aperture_renderer) for (const auto& node : document.nodes) {
         if (node.operator_id != "nw.scene.affine" || node.operator_version != SemanticVersion{4, 0, 0}) continue;
@@ -6424,20 +6428,20 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             "affine v4 requires an owned retained renderer v13 model", source));
     }
     const bool has_shell_renderer=std::any_of(document.nodes.begin(),document.nodes.end(),[](const auto& node){
-        return node.operator_id=="nw.render.retained_passes" && node.operator_version==SemanticVersion{14,0,0};
+        return node.operator_id=="nw.render.retained_passes" && (node.operator_version==SemanticVersion{14,0,0} || node.operator_version==SemanticVersion{15,0,0});
     });
     if(!has_shell_renderer)for(const auto& node:document.nodes) {
         if(node.operator_id!="nw.mesh.subdivided_shell" &&
            !(node.operator_id=="nw.texture.channels15" && node.operator_version==SemanticVersion{3,0,0}))continue;
         DiagnosticSource source;source.node_id=node.id;source.operator_id=node.operator_id;
         diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-            "subdivided shell and ordered Dots require retained renderer v14 ownership",source));
+            "subdivided shell and ordered Dots require retained renderer v14 or v15 ownership",source));
     }
 
     // Composition owns dense, live producer directories. JSON recipe and table
     // semantics remain Python's; this native boundary checks exact graph roles.
     for (const auto& render : document.nodes) {
-        const bool shell_source=render.operator_version==SemanticVersion{14,0,0};
+        const bool shell_source=(render.operator_version==SemanticVersion{14,0,0} || render.operator_version==SemanticVersion{15,0,0});
         const bool source_aperture = shell_source || render.operator_version == SemanticVersion{13, 0, 0};
         if (render.operator_id != "nw.render.retained_passes" ||
             (!source_aperture && render.operator_version != SemanticVersion{12, 0, 0})) continue;

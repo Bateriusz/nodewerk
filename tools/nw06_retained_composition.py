@@ -10,6 +10,8 @@ import math
 import struct
 
 import nw06_retained as retained
+import nw06_retained_contract as contract
+import nwp_retained_spatial as spatial
 from nw06_retained_aperture import Aperture
 import nw06_retained_layout as abi
 import nw06_retained_composition_layout as layout
@@ -42,6 +44,7 @@ class CompositionScene:
     screen_layers: tuple = ()
     version: int = 8
     output_view: str = "receiver"
+    spatial_post: spatial.Control | None = None
 
     @property
     def model_transform(self):
@@ -163,9 +166,9 @@ def read(document):
         reached.add(node.node_id)
         return node
 
-    render = upstream(present, "image", "nw.render.retained_passes", ("12.0.0", "13.0.0", "14.0.0"), "image", "gpu")
-    source_aperture = render.version in ("13.0.0","14.0.0")
-    shell_enabled = render.version == "14.0.0"
+    render = upstream(present, "image", "nw.render.retained_passes", contract.COMPOSITION_VERSIONS, "image", "gpu")
+    source_aperture = render.version != contract.V12
+    shell_enabled = render.version in (contract.V14, contract.V15)
     ports = {}
     for prefix, maximum in (("geometry", 4), ("image", 4), ("model", 8)):
         selected = tuple(f"{prefix}_{i}" for i in range(maximum) if f"{prefix}_{i}" in render.inputs)
@@ -177,6 +180,7 @@ def read(document):
             or render.frequency != "frame" or render.residency != "gpu"):
         retained.fail("composition closure", "undeclared port or renderer residency/frequency")
     values = retained.node_values(render)
+    post = spatial.Control.from_source(strict_json(values["spatial_post"], "spatial_post")) if render.version == contract.V15 else None
     if values["output_view"] != "receiver":
         retained.fail("output_view", "composition has only the ordinary receiver view")
     duration = integer(values["duration_ticks"], 1, 0xfffffffe, "duration")
@@ -242,6 +246,15 @@ def read(document):
         camera = motion.scalar_camera(motion.scalar_json(values["camera"], "camera"))
         if scalar_curve.LANE_WORK * sum(scalar_work(models, camera, plan)) > scalar_curve.MAX_WORK:
             retained.fail('composition motion', 'additional scalar evaluation exceeds the admitted work budget')
+    width, height = effective_render_extent(document)
+    integer(width, 2, 8192, "width"); integer(height, 2, 8192, "height")
+    aspect = vector(values["content_aspect"], 2, 1, 65535, "aspect", True)
+    if math.gcd(*aspect) != 1:
+        retained.fail("aspect", "must be reduced")
+    if source_aperture:
+        aperture = Aperture(camera['storage'], (width, height), aspect)
+        if post is not None:
+            spatial.Bank.plan(spatial.RESOURCE, abi.TABLE, aperture.storage, aperture.viewport[2:], post)
     # Count/work gates precede expensive exact finite geometry evaluation.
     radii = tuple(None if g.get('shell') else group.checked_radius(g) for g in geometries)
     for batch in batches:
@@ -254,11 +267,6 @@ def read(document):
     grade = strict_json(values["grade"], "grade"); object_exact(grade, ("c0", "c1", "gain"), "grade")
     grade = dict(c0=retained._rgb(grade["c0"], "grade"), c1=retained._rgb(grade["c1"], "grade"),
                  gain=f32(grade["gain"], 0, 4, "grade"))
-    width, height = effective_render_extent(document)
-    integer(width, 2, 8192, "width"); integer(height, 2, 8192, "height")
-    aspect = vector(values["content_aspect"], 2, 1, 65535, "aspect", True)
-    if math.gcd(*aspect) != 1:
-        retained.fail("aspect", "must be reduced")
     layers = ()
     if values.get("screen_layers"):
         import film_screen_layers
@@ -270,9 +278,7 @@ def read(document):
             retained.fail("screen_layers", "one full-frame linear same-channel subtract v2 layer required")
     scene = CompositionScene(render.node_id, tuple(sorted(nodes)), width, height, duration, aspect, geometries, images,
                              models, common, materials, batches, camera, lights, grade, plan, layers,
-                             version=10 if shell_enabled else (9 if source_aperture else 8))
-    if source_aperture:
-        Aperture(camera['storage'], (width, height), aspect)
+                             version=10 if shell_enabled else (9 if source_aperture else 8), spatial_post=post)
     if shell_enabled:
         shell.certify(next(g for g in geometries if g.get('shell')),camera,common,scene.viewport)
     return scene

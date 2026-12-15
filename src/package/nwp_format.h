@@ -218,6 +218,10 @@ inline constexpr std::string_view kRetainedInitV10 = "compute.nw06.retained_init
 inline constexpr std::string_view kRetainedSurfaceV10 = "graphics.nw06.retained_surface.v10";
 inline constexpr std::string_view kRetainedOutputV10 = "compute.nw06.retained_output.v10";
 inline constexpr std::string_view kRetainedDrawsTypeV10 = "retained_draws_v10";
+inline constexpr std::string_view kRetainedDrawsTypeV11 = "retained_draws_v11";
+inline constexpr std::string_view kRetainedSpatialType = "retained_spatial_post_v1";
+inline constexpr std::uint32_t kMaxRetainedSpatialBytes = 393408u;
+inline constexpr std::uint32_t kRetainedSpatialSlot = 9u;
 inline constexpr std::string_view kRetainedShellRecipeType = "retained_subdivided_shell_v1";
 inline constexpr std::string_view kRetainedDotsRecipeType = "retained_ordered_dots_v1";
 inline constexpr bool IsRetainedShellImageType(std::string_view type) noexcept {
@@ -243,7 +247,7 @@ inline constexpr bool IsRetainedFamily(std::string_view family) noexcept {
 }
 
 inline constexpr bool IsRetainedDrawsType(std::string_view type) noexcept {
-    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2 || type == kRetainedDrawsTypeV3 || type == kRetainedDrawsTypeV4 || type == kRetainedDrawsTypeV5 || type == kRetainedDrawsTypeV6 || type == kRetainedDrawsTypeV7 || type == kRetainedDrawsTypeV8 || type == kRetainedDrawsTypeV9 || type == kRetainedDrawsTypeV10;
+    return type == kRetainedDrawsType || type == kRetainedDrawsTypeV2 || type == kRetainedDrawsTypeV3 || type == kRetainedDrawsTypeV4 || type == kRetainedDrawsTypeV5 || type == kRetainedDrawsTypeV6 || type == kRetainedDrawsTypeV7 || type == kRetainedDrawsTypeV8 || type == kRetainedDrawsTypeV9 || type == kRetainedDrawsTypeV10 || type == kRetainedDrawsTypeV11;
 }
 
 inline constexpr std::array<std::string_view, 7u> kRetainedInitGraphics = {
@@ -333,6 +337,14 @@ inline std::string_view RetainedShellImagePayloadType(const ResourceDescriptor& 
         (r.size_bytes==10848u || r.size_bytes==40832u || r.size_bytes==138784u)) return kRetainedShellRecipeType;
     if (r.binding_slot==18u && r.name=="ordered_dots_recipe" && r.size_bytes==64u) return kRetainedDotsRecipeType;
     return {};
+}
+
+inline bool IsRetainedSpatialResource(const ResourceDescriptor& r) noexcept {
+    return r.pass_family == kRetainedInitV10 && r.binding_slot == kRetainedSpatialSlot &&
+        r.name == "retained_spatial_post" && r.kind == "buffer" && r.usage == "srv" &&
+        r.format == "DXGI_FORMAT_R32_UINT" && !r.binding_space && !r.flags &&
+        !r.width && !r.height && !r.depth && r.array_size == 1u && r.mip_levels == 1u &&
+        r.size_bytes >= 80u && r.size_bytes <= kMaxRetainedSpatialBytes && r.size_bytes % 16u == 0u;
 }
 
 // RDL7 prototypes are immutable raw SRVs; only a closed owner admits them.

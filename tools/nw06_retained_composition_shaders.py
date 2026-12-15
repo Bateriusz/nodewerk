@@ -131,8 +131,12 @@ float4 RetainedV{version}PostPS(RetainedVarying i):SV_Target0{{
     return source
 
 
-def output(scene):
-    source = _once(surface.output(scene), "void RetainedOutputCS(", f"void RetainedV{scene.version}OutputCS(", "output entry")
+def output(scene, *, spatial_post=False):
+    entry = 'RetainedSpatialOutputCS' if spatial_post else f'RetainedV{scene.version}OutputCS'
+    source = _once(surface.output(scene), 'void RetainedOutputCS(', f'void {entry}(', 'output entry')
+    if spatial_post:
+        source = _once(source, 'Texture2D<float4> Color:register(t0);',
+                       'Texture2D<float4> Color:register(t1);', 'merged color binding')
     aperture = scene.aperture
     if aperture is None:
         return source

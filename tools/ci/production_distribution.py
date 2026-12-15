@@ -846,7 +846,7 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
     expected = {}
     owners = {}
     compositions = {}
-    versions = {abi.V6_TABLE_TYPE: 6, abi.V7_TABLE_TYPE: 7, abi.V8_TABLE_TYPE: 8, abi.V9_TABLE_TYPE: 9, abi.V10_TABLE_TYPE: 10}
+    versions = {abi.V6_TABLE_TYPE: 6, abi.V7_TABLE_TYPE: 7, abi.V8_TABLE_TYPE: 8, abi.V9_TABLE_TYPE: 9, abi.V10_TABLE_TYPE: 10, abi.V11_TABLE_TYPE: 11}
     for p in parameters:
         if p.type not in versions:
             continue
@@ -855,7 +855,7 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
              "grouped draw type/version differs")
         need(owner == p.parameter_id and owner not in owners, "foreign or duplicate grouped draw owner")
         owners[owner] = p.type
-        if p.type in (abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE):
+        if p.type in (abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE, abi.V11_TABLE_TYPE):
             import nwp_retained_v8
             shape = nwp_retained_v8.read_header(p.value, versions[p.type])
             compositions[owner] = shape
@@ -933,7 +933,7 @@ def _verified_retained_fingerprints(parameters, initialization, roots):
             else:
                 need(len(p.value) >= geometry.wire.HEADER.size, "truncated geometry recipe header")
                 role, ordinal, owner = struct.unpack_from("<3I", p.value, 8)
-                need(p.type != geometry.wire.DEFORMED_TYPE or owners.get(owner) in (abi.V6_TABLE_TYPE, abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE),
+                need(p.type != geometry.wire.DEFORMED_TYPE or owners.get(owner) in (abi.V6_TABLE_TYPE, abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE, abi.V11_TABLE_TYPE),
                      "deformed geometry requires an RDL6, RDL8, RDL9 or RDL10 owner")
             if is_prototype or role == 3 or owner in owners or root.family in (abi.V6_INIT, abi.V7_INIT, abi.V8_INIT, abi.V9_INIT, abi.V10_INIT):
                 if is_prototype:
@@ -995,9 +995,9 @@ def _verified_composition_fingerprints(parameters):
     import nwp_retained_v8
     entries, owners = [], set()
     for p in parameters:
-        if p.type not in (abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE):
+        if p.type not in (abi.V8_TABLE_TYPE, abi.V9_TABLE_TYPE, abi.V10_TABLE_TYPE, abi.V11_TABLE_TYPE):
             continue
-        shape = nwp_retained_v8.read_header(p.value,{abi.V8_TABLE_TYPE:8,abi.V9_TABLE_TYPE:9,abi.V10_TABLE_TYPE:10}[p.type])
+        shape = nwp_retained_v8.read_header(p.value,{abi.V8_TABLE_TYPE:8,abi.V9_TABLE_TYPE:9,abi.V10_TABLE_TYPE:10,abi.V11_TABLE_TYPE:11}[p.type])
         owner = shape.header[3]
         need(owner == p.parameter_id and owner not in owners and
              (p.name, p.phase, p.component_count*4, p.timeline_start_frame, p.timeline_end_frame,
@@ -1006,7 +1006,7 @@ def _verified_composition_fingerprints(parameters):
              "retained composition parameter owner or shape differs")
         owners.add(owner)
         entry={"owner_table_id":owner,"table_sha256":rs.sha(p.value)}
-        if shape.version==10:
+        if shape.version>=10:
             recipes=[]
             expected={(5 if row[2]==3 else 3,i) for i,row in enumerate(shape.geometries) if row[2]==3}
             expected|={(6,i) for i,row in enumerate(shape.images) if row[6]==2}
@@ -1022,6 +1022,22 @@ def _verified_composition_fingerprints(parameters):
                                     ordinal=decoded.ordinal,recipe_sha256=rs.sha(recipe.value)))
             need(seen==expected,'RDL10 source recipe fingerprint is incomplete')
             entry['recipes']=sorted(recipes,key=lambda row:row['resource_id'])
+        if shape.version == 11:
+            from nw06_retained_composition_layout import frame_computes
+            spatial = nwp_retained_v8.spatial
+            candidates = [parameter for parameter in parameters
+                          if parameter.type == spatial.TYPE and parameter.parameter_id == shape.header[30]]
+            need(len(candidates) == 1, 'RDLB exact spatial post fingerprint parameter')
+            parameter = candidates[0]
+            bank = spatial.decode(parameter.value)
+            need((bank.resource,bank.owner,bank.storage,bank.active) ==
+                 (shape.header[30],owner,shape.aperture.storage,shape.aperture.viewport[2:]),
+                 'RDLB spatial post fingerprint association')
+            entry['spatial_post'] = dict(resource_id=bank.resource,owner_table_id=owner,
+                bank_sha256=rs.sha(parameter.value),storage=list(bank.storage),active=list(bank.active),
+                control=dict(vars(bank.control)),frame_budget=bank.frame_budget(),stages=[list(bank.stage_fields(i)) for i in range(len(bank.stages))],
+                ordered_roles=[[spec.id,spec.root,spec.entry,list(spec.resources)] for spec in
+                               frame_computes(10,shape.aperture.present,bank)])
         entries.append(entry)
     return sorted(entries, key=lambda row: row["owner_table_id"])
 

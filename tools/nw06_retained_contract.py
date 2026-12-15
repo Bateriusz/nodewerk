@@ -109,9 +109,15 @@ V12_OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset(
 V12_OPTIONAL_PARAMETERS = frozenset(("screen_layers",))
 V13 = "13.0.0"
 V14 = "14.0.0"
+V15 = "15.0.0"
+COMPOSITION_VERSIONS = (V12, V13, V14, V15)
+V15_OPERATORS = {name: (output, residency, ports, dict(params, spatial_post="string"))
+                 for name, (output, residency, ports, params) in V12_OPERATORS.items()}
 
 
 def operator_specs(version):
+    if version == V15:
+        return V15_OPERATORS
     if version in (V12, V13, V14):
         return V12_OPERATORS
     if version == V11:

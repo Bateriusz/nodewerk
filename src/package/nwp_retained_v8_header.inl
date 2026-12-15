@@ -19,7 +19,9 @@ struct RetainedCompositionBatch {
 };
 
 struct RetainedCompositionShape {
+    // RDLB extends the v10 shader ABI with an independently typed post bank.
     std::uint32_t version = 0u;
+    std::uint32_t spatial_resource = 0u, spatial_stages = 0u;
     std::uint32_t table = 0u, words = 0u, draws = 0u;
     std::uint32_t geometry_count = 0u, image_count = 0u, material_count = 0u;
     std::uint32_t model_count = 0u, batch_count = 0u, instance_count = 0u;
@@ -40,7 +42,8 @@ struct RetainedCompositionShape {
 
 bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCompositionShape& shape) {
     const auto& bytes = parameter.value;
-    const bool shell=parameter.type==kRetainedDrawsTypeV10;
+    const bool spatial = parameter.type == kRetainedDrawsTypeV11;
+    const bool shell = parameter.type == kRetainedDrawsTypeV10 || spatial;
     const bool aperture = parameter.type == kRetainedDrawsTypeV9 || shell;
     shape.version = shell ? 10u : aperture ? 9u : 8u;
     shape.shell_ordinal=shape.dots_ordinal=0xffffffffu;
@@ -51,7 +54,8 @@ bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCom
         parameter.timeline_step || parameter.timeline_interpolation != "none" || bytes.size() < 128u ||
         bytes.size() > kMaxRetainedDrawBytesV8 || bytes.size() % 4u || parameter.component_count != bytes.size() / 4u) return false;
     auto word = [&](std::size_t n) { return ReadU32(bytes.data() + 4u * n); };
-    if (word(0) != (shell ? 0x414c4452u : aperture ? 0x394c4452u : 0x384c4452u) || word(1) != shape.version || word(2) != bytes.size() / 4u ||
+    if (word(0) != (spatial ? 0x424c4452u : shell ? 0x414c4452u : aperture ? 0x394c4452u : 0x384c4452u) ||
+        word(1) != (spatial ? 11u : shape.version) || word(2) != bytes.size() / 4u ||
         word(3) != parameter.parameter_id) return false;
     shape.table = word(3); shape.words = word(2); shape.draws = word(4);
     shape.geometry_count = word(5); shape.image_count = word(6); shape.material_count = word(7);
@@ -77,7 +81,10 @@ bool ReadRetainedCompositionHeader(const ParameterRecord& parameter, RetainedCom
     if (word(18) != geometry || word(19) != image || word(20) != material ||
         word(21) != batch || word(22) != instance || word(23) != draw || total != shape.words) return false;
     shape.draw_offset = draw;
-    for (auto i = aperture ? 30u : 24u; i < 32u; ++i) if (word(i)) return false;
+    shape.spatial_resource = spatial ? word(30u) : 0u;
+    shape.spatial_stages = 0u;
+    if (spatial && (!shape.spatial_resource || shape.spatial_resource == shape.table)) return false;
+    for (auto i = spatial ? 31u : aperture ? 30u : 24u; i < 32u; ++i) if (word(i)) return false;
     if (aperture) {
         shape.storage_width = word(24); shape.storage_height = word(25);
         shape.present_width = word(26); shape.present_height = word(27);
@@ -211,13 +218,13 @@ bool ReadRetainedCompositionRows(const ParameterRecord& parameter, std::uint32_t
 bool ReadRetainedShellImageBindings(const Package& package,
                                     std::map<std::uint32_t,RetainedCompositionShape>& owners) {
     for(const auto& parameter:package.parameters) {
-        if(parameter.type!=kRetainedDrawsTypeV10)continue;
+        if (parameter.type != kRetainedDrawsTypeV10 && parameter.type != kRetainedDrawsTypeV11) continue;
         RetainedCompositionShape shape;
         if(!ReadRetainedCompositionHeader(parameter,shape) || !owners.emplace(shape.table,shape).second)return false;
     }
     std::set<std::uint32_t> resources;
     for(const auto& parameter:package.parameters) {
-        if(!IsRetainedShellImageType(parameter.type))continue;
+        if (!IsRetainedShellImageType(parameter.type) && parameter.type != kRetainedSpatialType) continue;
         if(parameter.value.size()<64u || !parameter.parameter_id ||
            parameter.name!="nw.buffer.init."+std::to_string(parameter.parameter_id) ||
            parameter.phase!="initialization" || parameter.timeline_start_frame || parameter.timeline_end_frame ||
@@ -225,14 +232,25 @@ bool ReadRetainedShellImageBindings(const Package& package,
            parameter.component_count*4ull!=parameter.value.size() ||
            std::count_if(package.parameters.begin(),package.parameters.end(),
                [&](const auto& p){return p.name==parameter.name;})!=1 || !resources.insert(parameter.parameter_id).second)return false;
-        const auto owner=ReadU32(parameter.value.data()+8u);
+        const bool spatial = parameter.type == kRetainedSpatialType;
+        const auto owner = ReadU32(parameter.value.data() + (spatial ? 16u : 8u));
         const auto found=owners.find(owner);
         if(found==owners.end())return false;
         auto& shape=found->second;
         const auto resource=std::find_if(package.resources.begin(),package.resources.end(),
             [&](const auto& r){return r.resource_id==parameter.parameter_id;});
-        if(resource==package.resources.end() || RetainedShellImagePayloadType(*resource)!=parameter.type ||
-           resource->size_bytes!=parameter.value.size())return false;
+        if (resource == package.resources.end() || resource->size_bytes != parameter.value.size()) return false;
+        if (spatial) {
+            spatialwire::Shape packet;
+            if (shape.spatial_stages || !shape.spatial_resource || shape.spatial_resource != parameter.parameter_id ||
+                !IsRetainedSpatialResource(*resource) || !spatialwire::Decode(parameter.value, packet) ||
+                packet.resource != parameter.parameter_id || packet.owner != owner || packet.width != shape.storage_width ||
+                packet.height != shape.storage_height || packet.active_width != shape.active_width ||
+                packet.active_height != shape.active_height) return false;
+            shape.spatial_stages = packet.stages;
+            continue;
+        }
+        if (RetainedShellImagePayloadType(*resource) != parameter.type) return false;
         if(parameter.type==kRetainedShellRecipeType) {
             shellwire::Shape packet;
             if(!shellwire::Decode(parameter.value,packet) || packet.owner!=owner ||
@@ -250,6 +268,7 @@ bool ReadRetainedShellImageBindings(const Package& package,
         }
     }
     return std::all_of(owners.begin(),owners.end(),[](const auto& item){
-        return item.second.shell_resource && item.second.dots_resource;
+        const auto& shape = item.second;
+        return shape.shell_resource && shape.dots_resource && bool(shape.spatial_resource) == bool(shape.spatial_stages);
     });
 }

@@ -117,7 +117,7 @@
       "end": 80,
       "scene": "cp1, roataiont1",
       "start": 64,
-      "status": "The source-derived Grid Cascade foreground uses the retained renderer with displaced UV grids, the box and bent white strip, original camera/model scalar curves, common scene translation and three shadowed point lights. The incoming [64,66) and outgoing [78,80) subtractive fades are unchanged. Stage B star texture/shell and Stage C original Color/Blur/Merge remain absent; full-cue rendered fidelity, playback/audio and physical GPU acceptance remain open."
+      "status": "The source-derived Grid Cascade foreground uses the retained renderer with displaced UV grids, the box and bent white strip, original camera/model scalar curves, common scene translation and three shadowed point lights. The incoming [64,66) and outgoing [78,80) subtractive fades are unchanged. Stage B supplies the seeded star texture and subdivided sky shell. Stage C adds source-derived Color/Blur/Merge. The ordinary non-release FHD packages have a scoped midpoint WARP observation. Full-cue rendered fidelity, playback/audio and physical GPU acceptance remain open."
     },
     {
       "end": 112,
@@ -934,10 +934,19 @@
     ],
     "event_sha256": "2218d8d9ea852d5d924a9d77edc22b64e80ab6d847eea41880ac4654d24e6bb2",
     "authored_graph": "grid_cascade.nwgraph",
-    "authored_graph_bytes": 30248,
-    "authored_graph_sha256": "b545649546fa14c121bd5eb821aa97c508f185dbf51497b7ccd4157dd7ef17af",
-    "canonical_source_identity": "sha256:v1:b41a6a94c699fc4f81ac0a6fd2a2806a1af9b28662e41360ae429df5a44a0d18",
-    "renderer": "nw.render.retained_passes@14.0.0",
+    "authored_graph_bytes": 30469,
+    "authored_graph_sha256": "783b79681f398051a96e0def4707d513fa14341d3c7b797503f0890d80127d5e",
+    "canonical_source_identity": "sha256:v1:ed5c9b26ef2af84fa534bf9d4922c83b75612f4876421f5ad28362fa3c484358",
+    "renderer": "nw.render.retained_passes@15.0.0",
+    "spatial_post": {
+      "select": 512,
+      "direct_route": [514, 518],
+      "color": {"record": 513, "tint_rgb8": [96, 96, 96], "gain_rgb8": [64, 64, 64]},
+      "blur": {"record": 519, "radius_word": "410e6666", "amplify_word": "40800000", "stage_limit": 4},
+      "merge": {"record": 523, "mode": "smooth", "gain_rgb8": [64, 64, 64]},
+      "source_boundary": "The modern partial-target path clamps the valid source rectangle. The full-active FHD selection has identical source and working extents.",
+      "design": "https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7720574789"
+    },
     "master_samples": [
       1335653,
       1669566
@@ -987,9 +996,13 @@
     ],
     "qualification": "https://github.com/Bateriusz/nodewerk/pull/272",
     "source_adoption": "https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002",
-    "scope": "Source/CPU/package reconstruction with scoped Windows WARP shell/Dots initialization and compact pixel/depth/cull/lifetime observations. Full Grid playback, original-player pixels and physical GPU acceptance remain unqualified.",
+    "scope": "Stage B supplies scoped Windows WARP shell/Dots initialization and compact pixel/depth/cull/lifetime evidence. Stage C adds source-derived post processing and exact typed ownership. At the ordinary non-release FHD midpoint, the v14 and v15 Scene textures matched each other. The full v15 Merge texture and both presented outputs matched the frozen reference.",
+    "stage_c_native_midpoint": {
+      "local_tick": 166956,
+      "master_sample": 1502609,
+      "qualification": "https://github.com/Bateriusz/nodewerk/pull/280#issuecomment-7724059682"
+    },
     "remaining": [
-      "Original Color/Blur/Merge post effects (Stage C).",
       "Complete-cue rendered fidelity, continuous playback, soundtrack/audio and physical GPU acceptance."
     ],
     "sky_shell": {
