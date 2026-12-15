@@ -14,6 +14,7 @@ from nw08_developer_preflight import (  # noqa: E402
     CheckOutcome,
     CheckPhase,
     CheckTicket,
+    CheckWindow,
     DeveloperCheck,
     DeveloperFacts,
     Evidence,
@@ -22,7 +23,10 @@ from nw08_developer_preflight import (  # noqa: E402
     Gate,
     HostRoute,
     MemberFact,
+    MemberIdentity,
+    MemberReceipt,
     Subject,
+    WindowSample,
     assess_developer_check,
     assess_members,
     expected_subjects,
@@ -44,13 +48,43 @@ def good_facts():
 
 
 def check_context(**values):
-    return replace(CheckContext(ExportAction.EXE, GraphKind.SCENE, 9, "scene-exe",
+    return replace(CheckContext(ExportAction.EXE, GraphKind.SCENE, 9, "scene-owner-A", "scene-exe",
                                 "checkout-A", "pins-A", "activation-A", "window-A"), **values)
 
 
-def observed(ticket, facts=None, *, outcome=CheckOutcome.OBSERVED, retired=True, context=None):
+def window(ctx):
+    return CheckWindow(ctx.window_identity, 10, 30)
+
+
+def start(lane, ctx):
+    return lane.begin_check(ctx, window=window(ctx))
+
+
+def point(ctx, tick=20):
+    return WindowSample(ctx.window_identity, tick)
+
+
+def receipt(ticket, sample):
+    return MemberReceipt(ticket, sample, tuple(
+        MemberIdentity(subject, f"exact-observed-instance:{subject.value}")
+        for subject in expected_subjects(Gate.CHECK, ticket.context.graph_kind)
+    ))
+
+
+def observed(ticket, facts=None, *, outcome=CheckOutcome.OBSERVED, retired=True, context=None, sample=None):
     value = good_facts() if facts is None and outcome is CheckOutcome.OBSERVED else facts
-    return CheckObservation(ticket, context or ticket.context, outcome, retired, value)
+    return CheckObservation(ticket, context if context is not None else ticket.context, outcome, retired, value,
+                            receipt(ticket, sample) if sample is not None else None)
+
+
+def finish(lane, ctx, ticket, facts=None, **kw):
+    sample = point(ticket.context)
+    return lane.complete_check(ctx, observed(ticket, facts, sample=sample, **kw), sample=sample)
+
+
+def proceed(lane, ctx, ticket, *, explicit=True):
+    sample = point(ctx, 22)
+    return lane.continue_exe(ctx, ticket, explicit=explicit, sample=sample, receipt=receipt(ticket, sample))
 
 
 class DeveloperFactTests(unittest.TestCase):
@@ -174,35 +208,35 @@ class DeveloperFactTests(unittest.TestCase):
 class DeveloperCheckTests(unittest.TestCase):
     def test_passive_status_does_not_make_a_check_or_enable_exe(self):
         lane, ctx = DeveloperCheck(), check_context()
-        status = lane.status(ctx)
+        status = lane.status(ctx, sample=point(ctx))
         self.assertIs(status.phase, CheckPhase.NOT_CHECKED)
         self.assertIsNone(status.ticket)
         self.assertIs(status.developer_status, DeveloperPreflight.NOT_CHECKED)
-        forged = CheckTicket(ctx)
-        no = lane.complete_check(ctx, observed(forged))
+        forged = CheckTicket(ctx, window(ctx))
+        no = finish(lane, ctx, forged)
         self.assertIs(no.finding.fault, Fault.STALE_OPERATION)
-        self.assertEqual(lane.status(ctx), status)
+        self.assertEqual(lane.status(ctx, sample=point(ctx)), status)
 
     def test_explicit_check_returns_pending_then_ready_without_automatic_continuation(self):
         lane, ctx = DeveloperCheck(), check_context()
-        begin = lane.begin_check(ctx)
+        begin = start(lane, ctx)
         self.assertIs(begin.phase, CheckPhase.CHECK_PENDING)
         self.assertIs(begin.developer_status, DeveloperPreflight.NOT_CHECKED)
-        self.assertIs(lane.begin_check(ctx).finding.fault, Fault.CHECK_ALREADY_PENDING)
-        pending = lane.continue_exe(ctx, begin.ticket, explicit=True)
+        self.assertIs(start(lane, ctx).finding.fault, Fault.CHECK_ALREADY_PENDING)
+        pending = proceed(lane, ctx, begin.ticket, explicit=True)
         self.assertIs(pending.finding.fault, Fault.CHECK_REQUIRED)
-        checked = lane.complete_check(ctx, observed(begin.ticket))
+        checked = finish(lane, ctx, begin.ticket)
         self.assertIs(checked.phase, CheckPhase.CHECK_PASSED)
         self.assertIs(checked.developer_status, DeveloperPreflight.READY)
-        self.assertEqual(lane.status(ctx), checked)
-        self.assertIs(lane.continue_exe(ctx, begin.ticket, explicit=False).finding.fault,
+        self.assertEqual(lane.status(ctx, sample=point(ctx)), checked)
+        self.assertIs(proceed(lane, ctx, begin.ticket, explicit=False).finding.fault,
                       Fault.EXPLICIT_CONTINUATION_REQUIRED)
-        self.assertIs(lane.continue_exe(ctx, begin.ticket, explicit=True).phase, CheckPhase.CONTINUATION_ELIGIBLE)
-        self.assertIs(lane.continue_exe(ctx, begin.ticket, explicit=True).finding.fault, Fault.CHECK_REQUIRED)
+        self.assertIs(proceed(lane, ctx, begin.ticket, explicit=True).phase, CheckPhase.CONTINUATION_ELIGIBLE)
+        self.assertIs(proceed(lane, ctx, begin.ticket, explicit=True).finding.fault, Fault.CHECK_REQUIRED)
 
     def test_package_bypasses_every_entry_and_does_not_touch_pending_exe(self):
         lane, ctx = DeveloperCheck(), check_context()
-        pending = lane.begin_check(ctx)
+        pending = start(lane, ctx)
         package = replace(ctx, action=ExportAction.PACKAGE, activation_identity="", window_identity="")
         for result in (
             lane.begin_check(package), lane.status(package), lane.complete_check(package, object()),
@@ -210,133 +244,340 @@ class DeveloperCheckTests(unittest.TestCase):
         ):
             self.assertIs(result.phase, CheckPhase.PACKAGE_BYPASS)
             self.assertIsNone(result.ticket)
-        self.assertEqual(lane.status(ctx), pending)
+        self.assertEqual(lane.status(ctx, sample=point(ctx)), pending)
 
     def test_cancel_before_or_after_ready_revokes_late_observation(self):
         for pass_first in (False, True):
             with self.subTest(pass_first=pass_first):
                 lane, ctx = DeveloperCheck(), check_context()
-                ticket = lane.begin_check(ctx).ticket
+                ticket = start(lane, ctx).ticket
                 if pass_first:
-                    lane.complete_check(ctx, observed(ticket))
+                    finish(lane, ctx, ticket)
                 self.assertIs(lane.cancel(ticket, retirement_confirmed=True).phase, CheckPhase.CANCELLED)
-                self.assertIs(lane.complete_check(ctx, observed(ticket)).finding.fault, Fault.STALE_OPERATION)
-                self.assertIs(lane.continue_exe(ctx, ticket, explicit=True).finding.fault, Fault.CHECK_REQUIRED)
-                self.assertIs(lane.begin_check(ctx).phase, CheckPhase.CHECK_PENDING)
+                self.assertIs(finish(lane, ctx, ticket).finding.fault, Fault.STALE_OPERATION)
+                self.assertIs(proceed(lane, ctx, ticket, explicit=True).finding.fault, Fault.CHECK_REQUIRED)
+                self.assertIs(start(lane, ctx).phase, CheckPhase.CHECK_PENDING)
 
     def test_changed_context_before_ready_blocks_duplicate_check_until_retirement(self):
         lane, ctx = DeveloperCheck(), check_context()
-        ticket = lane.begin_check(ctx).ticket
+        ticket = start(lane, ctx).ticket
         other = replace(ctx, graph_generation=12)
-        self.assertIs(lane.begin_check(other).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
-        self.assertIs(lane.complete_check(other, observed(ticket)).finding.fault, Fault.STALE_OPERATION)
-        self.assertIs(lane.confirm_retirement(CheckTicket(ctx), confirmed=True).finding.fault, Fault.STALE_OPERATION)
-        self.assertIs(lane.confirm_retirement(ticket, confirmed=False).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
-        self.assertIs(lane.confirm_retirement(ticket, confirmed=True).phase, CheckPhase.NOT_CHECKED)
-        self.assertIs(lane.begin_check(other).phase, CheckPhase.CHECK_PENDING)
+        self.assertIs(start(lane, other).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+        self.assertIs(finish(lane, other, ticket).revocation.fault, Fault.STALE_OPERATION)
+        self.assertIs(lane.confirm_retirement(CheckTicket(ctx, window(ctx)), confirmed=True).finding.fault, Fault.STALE_OPERATION)
+        self.assertTrue(lane.confirm_retirement(ticket, confirmed=False).retirement_unconfirmed)
+        self.assertFalse(lane.confirm_retirement(ticket, confirmed=True).retirement_unconfirmed)
+        self.assertIs(start(lane, other).phase, CheckPhase.CHECK_PENDING)
 
     def test_refusal_is_actionable_and_old_callback_cannot_invalidate_retried_check(self):
         lane, ctx = DeveloperCheck(), check_context()
-        ticket = lane.begin_check(ctx).ticket
+        ticket = start(lane, ctx).ticket
         missing = replace(good_facts(), installation=Evidence.ABSENT)
-        denied = lane.complete_check(ctx, observed(ticket, missing))
+        denied = finish(lane, ctx, ticket, missing)
         self.assertIs(denied.phase, CheckPhase.REFUSED)
         self.assertIs(denied.developer_status, DeveloperPreflight.MISSING)
         self.assertTrue(denied.finding.remedy)
         updated = replace(ctx, activation_identity="activation-B")
-        second = lane.begin_check(updated)
-        self.assertIs(lane.complete_check(ctx, observed(ticket)).finding.fault, Fault.STALE_OPERATION)
-        self.assertIs(lane.continue_exe(ctx, ticket, explicit=True).finding.fault, Fault.STALE_OPERATION)
-        self.assertEqual(lane.status(updated), second)
-        self.assertIs(lane.complete_check(updated, observed(second.ticket)).phase, CheckPhase.CHECK_PASSED)
+        second = start(lane, updated)
+        self.assertIs(finish(lane, ctx, ticket).finding.fault, Fault.STALE_OPERATION)
+        self.assertIs(proceed(lane, ctx, ticket, explicit=True).finding.fault, Fault.STALE_OPERATION)
+        self.assertEqual(lane.status(updated, sample=point(updated)), second)
+        self.assertIs(finish(lane, updated, second.ticket).phase, CheckPhase.CHECK_PASSED)
 
     def test_changed_activation_route_window_checkout_pins_or_generation_revokes_ready(self):
         current = check_context()
         for key, changed in (
-            ("graph_kind", GraphKind.COMPOSITION), ("graph_generation", 10), ("route_identity", "scene-other"),
+            ("graph_kind", GraphKind.COMPOSITION), ("graph_generation", 10), ("graph_owner_identity", "new-session"),
+            ("route_identity", "scene-other"),
             ("checkout_identity", "checkout-B"), ("pin_identity", "pins-B"),
             ("activation_identity", "activation-B"), ("window_identity", "window-B"),
         ):
             with self.subTest(key=key):
                 lane = DeveloperCheck()
-                ticket = lane.begin_check(current).ticket
-                self.assertIs(lane.complete_check(current, observed(ticket)).phase, CheckPhase.CHECK_PASSED)
+                ticket = start(lane, current).ticket
+                self.assertIs(finish(lane, current, ticket).phase, CheckPhase.CHECK_PASSED)
                 fresh = replace(current, **{key: changed})
-                self.assertIs(lane.continue_exe(fresh, ticket, explicit=True).finding.fault, Fault.STALE_OPERATION)
-                self.assertIs(lane.status(current).phase, CheckPhase.SUPERSEDED)
+                self.assertIs(proceed(lane, fresh, ticket, explicit=True).finding.fault, Fault.STALE_OPERATION)
+                self.assertIs(lane.status(current, sample=point(current)).phase, CheckPhase.SUPERSEDED)
                 self.assertIs(lane.status(fresh).phase, CheckPhase.NOT_CHECKED)
-                self.assertIs(lane.begin_check(fresh).phase, CheckPhase.CHECK_PENDING)
+                self.assertIs(start(lane, fresh).phase, CheckPhase.CHECK_PENDING)
 
     def test_facts_from_changed_observation_context_do_not_make_ready(self):
         lane, ctx = DeveloperCheck(), check_context()
-        ticket = lane.begin_check(ctx).ticket
+        ticket = start(lane, ctx).ticket
         other = replace(ctx, window_identity="another")
-        bad = lane.complete_check(ctx, observed(ticket, context=other))
+        bad = finish(lane, ctx, ticket, context=other)
         self.assertIs(bad.phase, CheckPhase.SUPERSEDED)
-        self.assertIs(lane.begin_check(ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+        self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
 
     def test_forged_and_foreign_lane_ticket_are_rejected_without_state_change(self):
         lane, peer, ctx = DeveloperCheck(), DeveloperCheck(), check_context()
-        pending = lane.begin_check(ctx)
-        for external in (CheckTicket(ctx), peer.begin_check(ctx).ticket):
+        pending = start(lane, ctx)
+        for external in (CheckTicket(ctx, window(ctx)), start(peer, ctx).ticket):
             with self.subTest(external=external):
-                refused = lane.complete_check(ctx, observed(external))
+                refused = finish(lane, ctx, external)
                 self.assertIs(refused.finding.fault, Fault.STALE_OPERATION)
-                self.assertEqual(lane.status(ctx), pending)
+                self.assertEqual(lane.status(ctx, sample=point(ctx)), pending)
 
     def test_retirement_unconfirmed_blocks_retry_even_when_observations_otherwise_pass(self):
         for outcome, retired in ((CheckOutcome.OBSERVED, False), (CheckOutcome.OBSERVED, 1),
                                  (CheckOutcome.RETIREMENT_UNCONFIRMED, True)):
             with self.subTest(outcome=outcome, retired=retired):
                 lane, ctx = DeveloperCheck(), check_context()
-                ticket = lane.begin_check(ctx).ticket
-                denied = lane.complete_check(ctx, observed(ticket, outcome=outcome, retired=retired))
+                ticket = start(lane, ctx).ticket
+                denied = finish(lane, ctx, ticket, outcome=outcome, retired=retired)
                 self.assertIs(denied.finding.fault, Fault.RETIREMENT_UNCONFIRMED)
-                self.assertIs(lane.begin_check(ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
-                self.assertIs(lane.confirm_retirement(ticket, confirmed=True).phase, CheckPhase.NOT_CHECKED)
-                self.assertIs(lane.begin_check(ctx).phase, CheckPhase.CHECK_PENDING)
+                self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+                self.assertFalse(lane.confirm_retirement(ticket, confirmed=True).retirement_unconfirmed)
+                self.assertIs(start(lane, ctx).phase, CheckPhase.CHECK_PENDING)
 
     def test_probe_timeout_and_cancel_with_unknown_retirement_remain_distinct(self):
         for outcome, fault in ((CheckOutcome.PROBE_FAILED, Fault.PROBE_FAILED),
                                (CheckOutcome.TIMED_OUT, Fault.TIMED_OUT)):
             lane, ctx = DeveloperCheck(), check_context()
-            ticket = lane.begin_check(ctx).ticket
-            denied = lane.complete_check(ctx, observed(ticket, outcome=outcome))
+            ticket = start(lane, ctx).ticket
+            denied = finish(lane, ctx, ticket, outcome=outcome)
             self.assertIs(denied.finding.fault, fault)
-            self.assertIs(lane.status(ctx).phase, CheckPhase.REFUSED)
+            self.assertIs(lane.status(ctx, sample=point(ctx)).phase, CheckPhase.REFUSED)
         lane, ctx = DeveloperCheck(), check_context()
-        ticket = lane.begin_check(ctx).ticket
-        self.assertIs(lane.cancel(ticket, retirement_confirmed=False).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
-        self.assertIs(lane.begin_check(ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+        ticket = start(lane, ctx).ticket
+        cancelled = lane.cancel(ticket, retirement_confirmed=False)
+        self.assertIs(cancelled.phase, CheckPhase.CANCELLED)
+        self.assertIs(cancelled.first_cause.fault, Fault.CANCELLED)
+        self.assertIsNone(cancelled.revocation)
+        self.assertTrue(cancelled.retirement_unconfirmed)
+        self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+        self.assertEqual(lane.confirm_retirement(ticket, confirmed=1), cancelled)
+        self.assertIs(finish(lane, ctx, ticket, outcome=CheckOutcome.TIMED_OUT).finding.fault, Fault.STALE_OPERATION)
+        self.assertIs(lane.confirm_retirement(ticket, confirmed=True).first_cause.fault, Fault.CANCELLED)
+
+    def test_explicit_cancellation_after_revocation_keeps_both_reasons_and_quarantine(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        ticket = start(lane, ctx).ticket
+        other = replace(ctx, graph_owner_identity="reopened")
+        self.assertIs(lane.status(other).phase, CheckPhase.NOT_CHECKED)
+        cancelled = lane.cancel(ticket, retirement_confirmed=False)
+        self.assertIs(cancelled.phase, CheckPhase.CANCELLED)
+        self.assertIs(cancelled.first_cause.fault, Fault.CANCELLED)
+        self.assertIs(cancelled.revocation.fault, Fault.STALE_OPERATION)
+        self.assertTrue(cancelled.retirement_unconfirmed)
+        self.assertIs(start(lane, other).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+        self.assertIs(lane.confirm_retirement(ticket, confirmed=True).first_cause.fault, Fault.CANCELLED)
+        self.assertIs(start(lane, other).phase, CheckPhase.CHECK_PENDING)
 
     def test_first_probe_fault_is_preserved_when_retirement_is_unconfirmed(self):
         for outcome, fault in ((CheckOutcome.PROBE_FAILED, Fault.PROBE_FAILED),
                                (CheckOutcome.TIMED_OUT, Fault.TIMED_OUT)):
             with self.subTest(outcome=outcome):
                 lane, ctx = DeveloperCheck(), check_context()
-                ticket = lane.begin_check(ctx).ticket
-                denied = lane.complete_check(ctx, observed(ticket, outcome=outcome, retired=False))
+                ticket = start(lane, ctx).ticket
+                denied = finish(lane, ctx, ticket, outcome=outcome, retired=False)
                 self.assertIs(denied.finding.fault, fault)
                 self.assertTrue(denied.retirement_unconfirmed)
-                self.assertIs(lane.begin_check(ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+                self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
 
     def test_expired_checked_result_is_not_reusable(self):
         lane, ctx = DeveloperCheck(), check_context()
-        ticket = lane.begin_check(ctx).ticket
-        lane.complete_check(ctx, observed(ticket))
+        ticket = start(lane, ctx).ticket
+        finish(lane, ctx, ticket)
         self.assertIs(lane.expire(ticket, retirement_confirmed=True).finding.fault, Fault.TIMED_OUT)
-        self.assertIs(lane.continue_exe(ctx, ticket, explicit=True).finding.fault, Fault.CHECK_REQUIRED)
+        self.assertIs(proceed(lane, ctx, ticket, explicit=True).finding.fault, Fault.CHECK_REQUIRED)
 
     def test_invalid_operation_identity_and_fabricated_facts_do_not_become_ready(self):
         lane, ctx = DeveloperCheck(), check_context()
         for invalid in (replace(ctx, activation_identity=""), replace(ctx, pin_identity=2),
                         replace(ctx, graph_generation=True), replace(ctx, graph_kind="scene")):
             with self.subTest(context=invalid):
-                self.assertIs(lane.begin_check(invalid).finding.fault, Fault.INVALID_OBSERVATION)
-                self.assertIs(lane.status(ctx).phase, CheckPhase.NOT_CHECKED)
-        ticket = lane.begin_check(ctx).ticket
-        err = lane.complete_check(ctx, CheckObservation(ticket, ctx, "observed", True, good_facts()))
+                self.assertIs(start(lane, invalid).finding.fault, Fault.INVALID_OBSERVATION)
+                self.assertIs(lane.status(ctx, sample=point(ctx)).phase, CheckPhase.NOT_CHECKED)
+        ticket = start(lane, ctx).ticket
+        err = lane.complete_check(ctx, CheckObservation(ticket, ctx, "observed", True, good_facts()), sample=point(ctx))
         self.assertIs(err.finding.fault, Fault.INVALID_OBSERVATION)
+
+    def test_expired_same_window_rejects_late_observation_without_expire_callback(self):
+        for tick in (30, 31):
+            with self.subTest(tick=tick):
+                lane, ctx = DeveloperCheck(), check_context()
+                ticket = start(lane, ctx).ticket
+                late = point(ctx, tick)
+                denied = lane.complete_check(ctx, observed(ticket, sample=late), sample=late)
+                self.assertIs(denied.phase, CheckPhase.SUPERSEDED)
+                self.assertIs(denied.revocation.fault, Fault.TIMED_OUT)
+                self.assertIsNone(denied.receipt)
+                self.assertFalse(denied.retirement_unconfirmed)
+                self.assertIs(proceed(lane, ctx, ticket).finding.fault, Fault.CHECK_REQUIRED)
+
+    def test_stale_ready_rejects_continuation_without_expire_callback_or_explicit_probe_failure(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        ticket = start(lane, ctx).ticket
+        self.assertIs(finish(lane, ctx, ticket).phase, CheckPhase.CHECK_PASSED)
+        late = point(ctx, 30)
+        denied = lane.continue_exe(ctx, ticket, explicit=True, sample=late, receipt=receipt(ticket, late))
+        self.assertIs(denied.revocation.fault, Fault.TIMED_OUT)
+        self.assertIsNone(denied.first_cause)
+        self.assertIsNone(denied.receipt)
+        self.assertIs(proceed(lane, ctx, ticket).finding.fault, Fault.CHECK_REQUIRED)
+
+    def test_supplied_window_shape_and_sample_domain_fail_closed(self):
+        ctx = check_context()
+        for bad in (None, window(check_context(window_identity="other")), CheckWindow("window-A", True, 30),
+                    CheckWindow("window-A", 10, True), CheckWindow("window-A", 30, 30),
+                    CheckWindow("window-A", -1, 30)):
+            with self.subTest(window=bad):
+                lane = DeveloperCheck()
+                denied = lane.begin_check(ctx, window=bad)
+                self.assertIs(denied.finding.fault, Fault.INVALID_OBSERVATION)
+                self.assertIsNone(denied.ticket)
+        for bad in (None, object(), point(ctx, True), point(ctx, 9), WindowSample("foreign", 22)):
+            with self.subTest(sample=bad):
+                lane = DeveloperCheck()
+                ticket = start(lane, ctx).ticket
+                denied = lane.complete_check(ctx, observed(ticket, sample=bad), sample=bad)
+                self.assertIs(denied.revocation.fault, Fault.INVALID_OBSERVATION)
+                self.assertIsNone(denied.receipt)
+                lane = DeveloperCheck()
+                ticket = start(lane, ctx).ticket
+                finish(lane, ctx, ticket)
+                denied = lane.continue_exe(ctx, ticket, explicit=True, sample=bad)
+                self.assertIs(denied.revocation.fault, Fault.INVALID_OBSERVATION)
+                self.assertIsNone(denied.receipt)
+
+    def test_ready_status_uses_current_window_and_detects_rollback(self):
+        for sample, fault in ((None, Fault.INVALID_OBSERVATION), (30, Fault.TIMED_OUT), (21, Fault.INVALID_OBSERVATION)):
+            with self.subTest(sample=sample):
+                lane, ctx = DeveloperCheck(), check_context()
+                ticket = start(lane, ctx).ticket
+                finish(lane, ctx, ticket)
+                self.assertIs(lane.status(ctx, sample=point(ctx, 24)).phase, CheckPhase.CHECK_PASSED)
+                stale = lane.status(ctx, sample=point(ctx, sample) if sample is not None else None)
+                self.assertIs(stale.revocation.fault, fault)
+                self.assertIs(proceed(lane, ctx, ticket).finding.fault, Fault.CHECK_REQUIRED)
+
+    def test_context_validation_checks_types_before_equality_for_observed_and_current(self):
+        ctx = check_context(graph_generation=1)
+        for invalid in (replace(ctx, graph_generation=True), replace(ctx, graph_owner_identity=" "),
+                        replace(ctx, action="exe"), replace(ctx, pin_identity=1), object()):
+            for invalid_observed in (False, True):
+                with self.subTest(invalid=invalid, invalid_observed=invalid_observed):
+                    lane = DeveloperCheck()
+                    ticket = start(lane, ctx).ticket
+                    if invalid_observed:
+                        denied = finish(lane, ctx, ticket, context=invalid)
+                    else:
+                        denied = finish(lane, invalid, ticket)
+                    self.assertIs(denied.phase, CheckPhase.SUPERSEDED)
+                    self.assertIs(denied.revocation.fault, Fault.INVALID_OBSERVATION)
+                    self.assertIsNone(denied.receipt)
+                    self.assertIs(denied.retirement_unconfirmed, invalid_observed)
+        lane = DeveloperCheck()
+        ticket = start(lane, ctx).ticket
+        finish(lane, ctx, ticket)
+        sample = point(ctx, 24)
+        denied = lane.continue_exe(replace(ctx, graph_generation=True), ticket, explicit=True,
+                                   sample=sample, receipt=receipt(ticket, sample))
+        self.assertIs(denied.revocation.fault, Fault.INVALID_OBSERVATION)
+
+    def test_check_receipt_is_immutable_and_requires_exact_all_member_observed_identity(self):
+        ctx = check_context()
+        for malform in (
+            lambda checked: None,
+            lambda checked: replace(checked, sample=replace(checked.sample)),
+            lambda checked: replace(checked, ticket=CheckTicket(ctx, window(ctx))),
+            lambda checked: replace(checked, members=checked.members[:-1]),
+            lambda checked: replace(checked, members=checked.members + checked.members[:1]),
+            lambda checked: replace(checked, members=(MemberIdentity(Subject.HELPER_IMAGE, "extra"),) + checked.members),
+            lambda checked: replace(checked, members=(replace(checked.members[0], identity=True),) + checked.members[1:]),
+        ):
+            with self.subTest(malform=malform):
+                lane = DeveloperCheck()
+                ticket = start(lane, ctx).ticket
+                sample = point(ctx)
+                genuine = observed(ticket, sample=sample)
+                with self.assertRaises(FrozenInstanceError):
+                    genuine.receipt.members[0].identity = "changed"
+                denied = lane.complete_check(ctx, replace(genuine, receipt=malform(genuine.receipt)), sample=sample)
+                self.assertIs(denied.first_cause.fault, Fault.INVALID_OBSERVATION)
+                self.assertIsNone(denied.receipt)
+
+    def test_continuation_rejects_missing_stale_or_changed_member_receipt_with_same_activation(self):
+        ctx = check_context()
+        for arm in ("missing", "old receipt", "same tick", "changed linker", "changed SDK"):
+            with self.subTest(arm=arm):
+                lane = DeveloperCheck()
+                ticket = start(lane, ctx).ticket
+                checked = finish(lane, ctx, ticket).receipt
+                sample = point(ctx, 20 if arm == "same tick" else 22)
+                fresh = receipt(ticket, sample)
+                if arm == "missing":
+                    fresh = None
+                elif arm == "old receipt":
+                    fresh = checked
+                elif arm.startswith("changed"):
+                    subject = Subject.LINKER if arm == "changed linker" else Subject.SDK_UCRT
+                    fresh = replace(fresh, members=tuple(
+                        replace(row, identity="different-effective-instance") if row.subject is subject else row
+                        for row in fresh.members
+                    ))
+                refused = lane.continue_exe(ctx, ticket, explicit=True, sample=sample, receipt=fresh)
+                self.assertIs(refused.phase, CheckPhase.SUPERSEDED)
+                self.assertIs(refused.revocation.fault,
+                              Fault.STALE_OPERATION if arm.startswith("changed") else Fault.INVALID_OBSERVATION)
+                self.assertIsNone(refused.receipt)
+                self.assertIs(proceed(lane, ctx, ticket).finding.fault, Fault.CHECK_REQUIRED)
+
+    def test_matching_independently_sampled_receipt_uses_inventory_not_row_order(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        ticket = start(lane, ctx).ticket
+        checked = finish(lane, ctx, ticket)
+        sample = point(ctx, 29)
+        fresh = replace(receipt(ticket, sample), members=tuple(reversed(checked.receipt.members)))
+        self.assertIs(lane.continue_exe(ctx, ticket, explicit=True, sample=sample, receipt=fresh).phase,
+                      CheckPhase.CONTINUATION_ELIGIBLE)
+
+    def test_authenticated_stale_context_timeout_survives_revocation_and_retirement(self):
+        for changed_before_callback, retired in ((False, True), (False, False), (True, False)):
+            with self.subTest(prior=changed_before_callback, retired=retired):
+                lane, ctx = DeveloperCheck(), check_context()
+                ticket = start(lane, ctx).ticket
+                other = replace(ctx, graph_owner_identity="reopened-same-kind-and-generation")
+                if changed_before_callback:
+                    self.assertIs(lane.status(other).phase, CheckPhase.NOT_CHECKED)
+                result = finish(lane, other, ticket, outcome=CheckOutcome.TIMED_OUT, retired=retired)
+                self.assertIs(result.phase, CheckPhase.SUPERSEDED)
+                self.assertIs(result.first_cause.fault, Fault.TIMED_OUT)
+                self.assertIs(result.revocation.fault, Fault.STALE_OPERATION)
+                self.assertIs(result.retirement_unconfirmed, not retired)
+                self.assertIsNone(result.receipt)
+                if not retired:
+                    self.assertIs(start(lane, other).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+                    after = lane.confirm_retirement(ticket, confirmed=True)
+                    self.assertIs(after.first_cause.fault, Fault.TIMED_OUT)
+                    self.assertIs(after.revocation.fault, Fault.STALE_OPERATION)
+                self.assertIs(start(lane, other).phase, CheckPhase.CHECK_PENDING)
+
+    def test_foreign_member_first_cause_survives_uncertain_retirement(self):
+        lane, ctx = DeveloperCheck(), check_context()
+        ticket = start(lane, ctx).ticket
+        facts = replace(good_facts(), members=change_member(Gate.CHECK, GraphKind.SCENE, Subject.LINKER,
+                                                           Evidence.FOREIGN))
+        fault = Finding(Fault.FOREIGN_FIRST_MATCH, subject=Subject.LINKER)
+        refused = finish(lane, ctx, ticket, facts, retired=False)
+        self.assertEqual(refused.first_cause, fault)
+        self.assertIsNone(refused.revocation)
+        self.assertTrue(refused.retirement_unconfirmed)
+        self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
+        self.assertIs(finish(lane, ctx, ticket, outcome=CheckOutcome.TIMED_OUT).finding.fault, Fault.STALE_OPERATION)
+        self.assertEqual(lane.confirm_retirement(ticket, confirmed=True).first_cause, fault)
+
+    def test_untrusted_context_does_not_supply_first_cause_or_retirement_for_original(self):
+        lane, ctx = DeveloperCheck(), check_context(graph_generation=1)
+        ticket = start(lane, ctx).ticket
+        malformed = replace(ctx, graph_generation=True)
+        refused = finish(lane, ctx, ticket, context=malformed, outcome=CheckOutcome.TIMED_OUT)
+        self.assertIsNone(refused.first_cause)
+        self.assertIs(refused.revocation.fault, Fault.INVALID_OBSERVATION)
+        self.assertTrue(refused.retirement_unconfirmed)
+        self.assertIs(start(lane, ctx).finding.fault, Fault.RETIREMENT_UNCONFIRMED)
 
 
 if __name__ == "__main__":
