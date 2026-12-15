@@ -7,7 +7,7 @@ this opt-in proof only after its source/code and current-main prerequisites.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from hashlib import sha256
 import json
@@ -32,6 +32,7 @@ SELECTOR = "tests/focused_windows_rpt7_hierarchy.py::test_rpt7_hierarchy_post_re
 ROLE = "focused-rpt7-hierarchy.v1"
 VERSION = "1.8.2407.7"
 MIB, GIB = 1024**2, 1024**3
+MEMORY_BUDGET = 16*MIB
 WORK, CLEANUP, RUNTIME, PREPARE, NATIVE, SEAL = 480, 20, 90, 240, 120, 30
 # focused_native_setup's envelope includes its cleanup reserve. This is the
 # same runtime90 + preparation240 + cleanup20, not another setup allowance.
@@ -71,9 +72,24 @@ def read(path, maximum=4*MIB):
     return object_json(regular_bytes(path, maximum))
 
 
+def ordinary_member(path):
+    info = path.lstat()
+    need(not stat.S_ISLNK(info.st_mode) and not getattr(path, "is_junction", lambda: False)()
+         and not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT),
+         "linked evidence path: " + str(path))
+    return info
+
+
+def ordinary_directory(path):
+    # Check every hop before a walk. A junction can look like a real directory
+    # to lstat and is_symlink on Windows.
+    for part in (*reversed(path.absolute().parents), path.absolute()):
+        need(stat.S_ISDIR(ordinary_member(part).st_mode), "ordinary evidence directory required")
+
+
 def regular_bytes(path, maximum):
     path = Path(path)
-    info = path.lstat()
+    info = ordinary_member(path)
     need(stat.S_ISREG(info.st_mode) and info.st_size <= maximum, "missing, linked or over-limit file: " + str(path))
     raw = path.read_bytes()
     need(len(raw) == info.st_size, "file size changed during reception: " + str(path))
@@ -83,17 +99,21 @@ def regular_bytes(path, maximum):
 def quota(directory, *, retained):
     """Transition/copy checks, not OS write quotas or Windows RSS limits."""
     directory = Path(directory)
-    need(directory.is_dir() and not directory.is_symlink(), "ordinary evidence directory required")
+    ordinary_directory(directory)
     total = files = 0
     names = set()
-    for path in directory.rglob("*"):
-        info = path.lstat()
+    pending = list(directory.iterdir())
+    while pending:
+        path = pending.pop()
+        info = ordinary_member(path)
         relative = path.relative_to(directory).as_posix()
-        need(not path.is_symlink() and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)),
+        need(stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and (not retained or info.st_nlink == 1)),
              "nonordinary evidence member: " + relative)
         need(relative.casefold() not in names, "case-aliased evidence member: " + relative)
         names.add(relative.casefold())
-        if stat.S_ISREG(info.st_mode):
+        if stat.S_ISDIR(info.st_mode):
+            pending.extend(path.iterdir())
+        else:
             files += 1
             total += info.st_size
             if path.suffix in (".log", ".jsonl"):
@@ -103,6 +123,24 @@ def quota(directory, *, retained):
     need(total <= (256*MIB if retained else 4*GIB), "evidence disk envelope exceeded")
     need(not retained or files <= 4096, "retained member count exceeds 4096")
     return {"regular_files": files, "regular_bytes": total}
+
+
+def copy_retired(stage, output):
+    # The failure path can encounter a partially copied destination.
+    quota(stage, retained=True)
+    quota(output, retained=True)
+    shutil.copytree(stage, output, dirs_exist_ok=True)
+
+
+def phase_owner(cutoff, hard_end, *, clock=time.monotonic):
+    import runner_budget
+    left = cutoff - clock()
+    need(left > 0, "phase expired before admission")
+    bounded = runner_budget.OwnedBuilds(left, left, left, CLEANUP, clock=clock,
+        hard_end=min(hard_end, cutoff+CLEANUP))
+    # (cutoff + CLEANUP) - CLEANUP can round up by one ULP.
+    bounded.work_end = min(bounded.work_end, cutoff)
+    return bounded
 
 
 def private_seconds(started_ms, now):
@@ -214,6 +252,20 @@ by the ordinary exporter, compared to the package, then regenerated on Linux.
             "custody": "actual ordinary export report; options/relative names bound to the exact exporter source, not a DXC subprocess transcript"}
 
 
+def allocation_limits(resources, uploads):
+    # Headless Studio allocates at most two views per resource (including
+    # UAV/SRV and RTV/DSV with SRV), plus the presented-output descriptor.
+    descriptors = 2*len(resources) + 1
+    need(descriptors <= 256, "pre-render descriptor ceiling exceeds 256")
+    need(all(resources[r].kind == "buffer" for r in uploads), "unexpected nonbuffer upload")
+    payload = sum(resources[r].size_bytes for r in uploads)
+    need(0 < payload <= 65536, "uploads exceed the declared one-slot payload")
+    # Seven buffer uploads fit the 64 KiB stride. No history or texture
+    # staging in the seven-section neutral package. Two ordinary frame slots.
+    return {"descriptor_ceiling": descriptors, "upload_payload_bytes": payload,
+            "engine_upload_bytes": 2*65536, "memory_budget_bytes": MEMORY_BUDGET}
+
+
 def package_ledger(path, report_path, tools):
     import nwp_package as nwp
     import nwp_raster_hierarchy as wire
@@ -249,7 +301,7 @@ def package_ledger(path, report_path, tools):
     need(sum(len(root.bindings) for root in model.root_signatures) == 71, "root binding declaration count differs")
     uploads = [_operands(i)[0] for i in model.initialization if i.opcode == "init.upload_resource"]
     need(uploads == [24, 60, 61, 62, 63, 64, 65], "wrong immutable upload owners")
-    need(sum(resources[rid].size_bytes for rid in uploads) <= 65536, "uploads exceed the declared one-slot payload")
+    admission = allocation_limits(resources, uploads)
     shaders = {s.shader_id: s for s in model.shaders}
     frame_roles, draw_bindings = [], []
     current_graphics = None
@@ -287,22 +339,40 @@ def package_ledger(path, report_path, tools):
               "init_identity_sha256": sha256(encoded(init_identity)).hexdigest(),
               "init_dispatch_shader_ids": sorted(init_ids), "frame_opcodes": [i.opcode for i in model.frame],
               "ordered_draws": draw_bindings, "ordered_post": frame_roles,
-              "root_binding_declarations": 71, "upload_payload_bytes": sum(resources[r].size_bytes for r in uploads),
-              "engine_upload_bytes": 131072, "submitted_triangles_per_frame": 728,
+              "root_binding_declarations": 71, **admission, "submitted_triangles_per_frame": 728,
               "covered_sample_ceiling_per_frame": 14680064,
               "post_pixels_per_frame": 3*2048, "output_pixels_per_frame": 6144,
               "compilation": compilation}
     return model, ledger
 
 
-def reload_compatibility(a, b, left, right):
-    need(a.resources == b.resources and a.parameters == b.parameters and a.root_signatures == b.root_signatures
-         and a.initialization == b.initialization and a.frame == b.frame, "hot variants differ in typed ownership or schedule")
-    need(left["init_identity_sha256"] == right["init_identity_sha256"], "hot INIT dependency identity differs")
-    changes = [(x, y) for x, y in zip(a.shaders, b.shaders, strict=True) if x != y]
-    need(len(changes) == 1 and changes[0][0].entry_point == changes[0][1].entry_point == "RasterOutputCS"
-         and changes[0][0].shader_id == changes[0][1].shader_id, "A-to-B must change only output specialization")
-    return {"changed_shader": changes[0][0].shader_id, "init_identity_sha256": left["init_identity_sha256"],
+def reload_compatibility(models, ledgers):
+    """Check all ordinary packages before any reader and again on reception."""
+    a, left = models["a"], ledgers["a"]
+    seed, _, _, output = (row["shader"] for row in left["ordered_post"])
+    for variant, permitted in (("off", {seed, output}), ("b", {output})):
+        other, right = models[variant], ledgers[variant]
+        # The compiler fingerprint includes graph/role hashes. The profile
+        # fingerprint is derived from it. Neither is a common capability.
+        cap = replace(other.capability, compiler_fingerprint=a.capability.compiler_fingerprint,
+                      profile_fingerprint=a.capability.profile_fingerprint)
+        need(cap == a.capability and other.resources == a.resources and other.parameters == a.parameters
+             and other.root_signatures == a.root_signatures and other.initialization == a.initialization
+             and other.frame == a.frame, variant + " differs in capabilities, typed ownership or schedule")
+        need(left["init_identity_sha256"] == right["init_identity_sha256"], variant + " INIT identity differs")
+        changed = set()
+        for x, y, source_x, source_y in zip(a.shaders, other.shaders, left["compilation"]["roles"],
+                                           right["compilation"]["roles"], strict=True):
+            need(x == replace(y, blob=x.blob), variant + " shader metadata differs")
+            if x.blob != y.blob:
+                changed.add(x.shader_id)
+            else:
+                need(source_x["hlsl_sha256"] == source_y["hlsl_sha256"], variant + " common shader source differs")
+        need(changed == permitted, variant + " shader changes differ from the selected post specializations")
+    need(next(s.blob for s in models["off"].shaders if s.shader_id == output)
+         != next(s.blob for s in models["b"].shaders if s.shader_id == output),
+         "off and B must have distinct output specializations")
+    return {"changed_shader": output, "init_identity_sha256": left["init_identity_sha256"],
             "reused_resources": 29, "reused_root_signatures": 32, "reused_pipelines": 34,
             "recreated_resources": 0, "recreated_root_signatures": 0, "recreated_pipelines": 15,
             "executed_init_dispatches": 0, "skipped_init_dispatches": 31}
@@ -321,7 +391,8 @@ def frame_stats(stats, ledger, package_sha, render_count, *, hot, adapter):
     fields = ("engine_resource_bytes", "peak_engine_resource_bytes", "engine_cumulative_resource_bytes",
               "engine_upload_bytes", "engine_descriptor_count", "engine_heap_count", "package_plan_bytes", "allocation_calls")
     need(all(type(stats.get(key)) is int and stats[key] > 0 for key in fields), "missing actual allocation statistics")
-    need(stats["engine_upload_bytes"] == 131072 and stats["engine_descriptor_count"] <= 256
+    need(stats["engine_upload_bytes"] == ledger["engine_upload_bytes"]
+         and stats["engine_descriptor_count"] <= ledger["descriptor_ceiling"] <= 256
          and stats["package_plan_bytes"] <= 16*MIB
          and stats["peak_engine_resource_bytes"] + stats["engine_upload_bytes"] + 64*stats["engine_descriptor_count"] <= 16*MIB,
          "actual allocation exceeds neutral 16 MiB/256-descriptor/128-KiB-upload limits")
@@ -377,7 +448,8 @@ def verify_captures(stage, report, ledgers):
         command = session["command"]
         need(command == [command[0], "--package", command[2], "--session", "--allow-software-adapter",
                          "--width", "96", "--height", "64", "--stats-json", command[10], "--capture-dir", command[12],
-                         "--validation", "--software-adapter-only"], "nonordinary capture command")
+                         "--validation", "--software-adapter-only", "--memory-budget", str(MEMORY_BUDGET)],
+             "nonordinary capture command or memory budget")
         need(PureWindowsPath(command[0]).name == "nodewerk-studio-preview.exe"
              and PureWindowsPath(command[2]).name == first+".nwp", "capture selected another reader/package")
         if name == "hot":
@@ -426,7 +498,7 @@ def capture_worker(scratch, context, cutoff):
         need(ledgers[variant] == read(stage / "packages" / (variant+"-ledger.json")), "export predecessor ledger changed")
     need(sum(l["compilation"]["ordinary_unique_compile_calls"] for l in ledgers.values()) <= 189,
          "ordinary neutral export count exceeded")
-    compatibility = reload_compatibility(models["a"], models["b"], ledgers["a"], ledgers["b"])
+    compatibility = reload_compatibility(models, ledgers)
     inputs = stage / "reader-inputs"
     inputs.mkdir()
     for key in ("reader", "nw02"):
@@ -483,7 +555,8 @@ def capture_worker(scratch, context, cutoff):
             options = {"reload_after_first": (stage / "packages/b.nwp", 31), "reload_expected_init_counts": (0, 31)} if name == "hot" else {}
             native.capture_session(Path(bound["tools"]["reader"]["path"]), stage / "packages" / (first+".nwp"),
                 (reference.TICK,)*len(labels), folder, report, limit, validation=True, warp_only=True,
-                extent=reference.EXTENT, frame_budget=4, record_stdout=True, on_frame=on_frame, **options)
+                extent=reference.EXTENT, frame_budget=4, record_stdout=True, on_frame=on_frame,
+                memory_budget_bytes=MEMORY_BUDGET, **options)
             report["session_seconds"][name] = time.monotonic()-began
             need(report["session_seconds"][name] <= seconds and at == len(labels), "session budget/count differs")
             # Keep original bytes while restoring the existing session validator's
@@ -575,8 +648,9 @@ def produce():
         (stage / directory).mkdir(parents=True)
     # Include setup bookkeeping in the unchanged job-relative deadline.
     remaining = 980 - (time.time()-int(os.environ["NW_CI_FOCUSED_STARTED_MS"])/1000)
-    owner = runner_budget.OwnedBuilds(seconds, PREPARE, PREPARE, CLEANUP,
-        hard_end=min(started+seconds+CLEANUP, time.monotonic()+remaining+CLEANUP))
+    cutoff = min(started+seconds, time.monotonic()+remaining)
+    owner = runner_budget.OwnedBuilds(seconds, PREPARE, PREPARE, CLEANUP, hard_end=cutoff+CLEANUP)
+    owner.work_end = min(owner.work_end, cutoff)
     observations, durations, host = {}, {}, {}
     phase = "runtime"
 
@@ -584,9 +658,8 @@ def produce():
         private = scratch / ("worker-"+name)
         private.mkdir()
         cutoff = min(cutoff, owner.work_end)
-        left = cutoff-time.monotonic()
-        need(left > 0, "phase expired before admission: " + name)
-        bounded = runner_budget.OwnedBuilds(left, left, left, CLEANUP, hard_end=min(owner.hard_end, cutoff+CLEANUP))
+        bounded = phase_owner(cutoff, owner.hard_end)
+        cutoff = bounded.work_end
         argv = [sys.executable, "-B", str(Path(__file__).resolve()), "_windows", name, str(scratch), str(cutoff)]
         record = {"name": name, "slots": slots, "arguments": argv, "work_cutoff": cutoff,
                   "hard_cutoff": bounded.hard_end, "started": time.monotonic(), "safe_to_release": False}
@@ -648,7 +721,6 @@ def produce():
              and all(row["safe_to_release"] and row["status"] == "succeeded" for row in observations.values()),
              "not all owned process trees retired successfully")
         quota(scratch, retained=False)
-        quota(stage, retained=True)
         record = {"identity": context, "status": "passed", "entry_elapsed_seconds": elapsed,
                   "private_work_seconds": seconds, "cleanup_seconds": CLEANUP,
                   "work_cutoff": owner.work_end, "hard_cutoff": owner.hard_end,
@@ -657,7 +729,7 @@ def produce():
                   "capture_sha256": sha256(regular_bytes(stage / "capture.json", 4*MIB)).hexdigest(),
                   "scope": "neutral RPT7 typed execution, rational post/output and hot reload; no native geometry parity, full Candy fidelity, physical RTX or performance claim"}
         save(stage / "receipt.json", record)
-        terminal.call("copy evidence only after process retirement", shutil.copytree, stage, output, dirs_exist_ok=True)
+        terminal.call("copy evidence only after process retirement", copy_retired, stage, output)
         quota(output, retained=True)
         record["phase_seconds"]["seal"] = time.monotonic()-began
         record["total_work_seconds"] = time.monotonic()-started
@@ -672,8 +744,7 @@ def produce():
                    "quarantined": not observations or not all(row["safe_to_release"] for row in observations.values())}
         try:
             if not failure["quarantined"]:
-                quota(stage, retained=True)
-                shutil.copytree(stage, output, dirs_exist_ok=True)
+                copy_retired(stage, output)
             focused.guard.save_failure(output / "failure.json", failure)
         except BaseException as secondary:
             first.add_note("RPT7 failure custody: " + str(secondary))
@@ -790,7 +861,7 @@ def receive_worker(evidence, focused_receipt, expected, scratch, cutoff):
              and argv[6] == "--report" and PureWindowsPath(argv[7]).name == variant+"-build.json"
              and argv[8:] == ["--dxc", tools["dxc"]["path"], "--optimization", "O2"], "nonordinary export command or graph custody")
     need(capture["packages"] == {k:v["package_sha256"] for k,v in ledgers.items()}, "captured packages differ")
-    need(capture["reload_compatibility"] == reload_compatibility(models["a"], models["b"], ledgers["a"], ledgers["b"]),
+    need(capture["reload_compatibility"] == reload_compatibility(models, ledgers),
          "hot reload compatibility differs")
     source = work.call("regenerate the three neutral source programs once", source_receive, evidence, ledgers, models)
     observations = work.call("recompute every independent pixel/statistics check", verify_captures, evidence, capture, ledgers)
@@ -812,6 +883,7 @@ def receive(evidence, receipt, expected):
     need(sys.platform == "linux", "independent reception requires the Linux owner")
     scratch = Path(mkdtemp(prefix="rpt7-hierarchy-receive-")).resolve()
     need(not scratch.is_relative_to(ROOT), "receiver work must be outside the checkout")
+    ordinary_directory(evidence)
     owner = LinuxOwner(120, CLEANUP)
     argv = [sys.executable, "-B", str(Path(__file__).resolve()), "_receive", str(evidence.resolve(strict=True)),
             str(receipt.resolve(strict=True)), json.dumps(expected), str(scratch), str(owner.work_end)]

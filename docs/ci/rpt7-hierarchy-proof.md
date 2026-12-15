@@ -7,16 +7,13 @@ ordinary Studio `PackagePlayer.readbackPresentedOutput` reader with validation
 and WARP-only selection. Its implementation does not add a workflow, a player
 variant, an automatic per-demo CI gate or a physical-device requirement.
 
-This implementation has not received a native run. Source inspection at the
-parent revision found an ordinary authoring-overlay prerequisite: its upload
-reuse classifier recognizes texture seeds, but not the seven immutable typed
-table/cage uploads. Those identical uploads would be recreated and would dirty
-seven argument INIT dispatches. A separate High amendment proposes using the
-existing once-computed parameter equality for already validated raster parts
-tables and indexed-cage buffers. The proof keeps its strict29-reused/0-executed/
-31-skipped requirement; native execution is held until that change receives
-its own design, implementation and code qualification. The portable controls
-below do not claim to resolve or execute this runtime boundary.
+The ordinary authoring overlay now retains validated, read-only raster parts
+and cage uploads when all descriptors and parameters are unchanged. The old
+texture-seed comparison could not identify these seven uploads. Resource 1,
+retained recipes and texture seeds retain their original rules. Dirty resources,
+INIT dispatch signatures and complete-bank checks still govern replay.
+The 29 reused resources and 0 executed / 31 skipped INIT dispatches remain
+native acceptance conditions. No native run has qualified this change yet.
 
 ## What the proof receives
 
@@ -49,6 +46,13 @@ table, canonical aspect3:2, viewport0,0,96,64 and reduced sampling denominator
 image/mip owners. Each frame has14 indirect draws followed by seed, quarter,
 tint and output. The49 PSOs comprise35 compute and14 graphics. The71 root
 binding declarations are recorded separately from actual descriptor allocation.
+
+Before starting any reader, compare the off, A and B records, including typed
+parameters, roots, resource descriptors, INIT, frame schedule, capabilities and
+shader metadata. Only seed and output bytecode can differ for off versus A.
+Only output bytecode can differ for A versus B. Graph-specific compiler and
+derived profile fingerprints vary by design. Linux repeats these checks and
+regenerates the source identities independently.
 
 Native sequence: Off cold, A cold→B hot, B cold, all at source tick2400. This is
 four rendered frames in three sessions. The default ordinary reader is
@@ -114,7 +118,11 @@ Memory admission uses the ordinary hosted allocator,2GiB per selected slot and
 another2GiB host headroom. It is a scheduling reservation, not an enforced
 Windows process RSS limit. The actual native package/allocation observations
 must fit16MiB including aligned resources/uploads and256 descriptors. The
-ordinary two-slot upload ring is131072 bytes. Logical resources are
+ordinary two-slot upload ring is 131072 bytes. Each package must fit the
+64 KiB buffer upload stride. Two views per resource plus the output bound
+headless descriptor use at 59. Each session passes the 16 MiB limit through
+the ordinary Studio `--memory-budget` option, checked at initialization and
+reload before rendering. Per-frame statistics retain the actual checks. Logical resources are
 8507888+cage bytes, at most8519744. Each package is at most16MiB; SHDR at most8MiB,
 each DXIL128KiB and decoded unique plus referenced blobs16MiB. The existing
 source guard keeps512KiB per role and8MiB per leaf. Three exports have at most
@@ -125,7 +133,8 @@ members64MiB and final evidence256MiB/4096 files. The four captures total393216
 bytes. These are explicit transition/copy checks, not OS write quotas. Copying
 requires confirmed process-tree and output retirement; unconfirmed trees retain
 their private workspace for diagnosis. Received paths must be regular,
-nonlinked and free of case aliases.
+nonlinked and free of case aliases. Check both source and destination trees
+for junctions and other reparse points before copying success or failure evidence.
 
 ## Separate Linux reception
 
@@ -139,9 +148,10 @@ records, roles, source hashes and compiler fingerprint, and rechecks every
 frame/statistic/negative. It does not build, execute the Windows helper, invoke
 DXC, reconstruct the production pair/master or start a device.
 
-The local eight portable tests cover document edits, independent rounding,
+The twelve portable tests cover document edits, independent rounding,
 quarter stores, exhaustive small numerator bins, fixed-row/stale/store negatives,
-fixture validity, budget refusals and package-bound frame statistics. Only the
+fixture validity, budget refusals, package-bound frame statistics, cross-package
+mutations, the Studio budget argument, junctions and fractional cutoffs. Only the
 fixture-edit test intercepts the exact settings-template `load_graph` using the
 existing record-only parser; that test performs no admission, bake or lowering.
 Its success is not a native qualification. Hosted execution still requires the

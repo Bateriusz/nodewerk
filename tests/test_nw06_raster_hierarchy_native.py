@@ -174,7 +174,8 @@ def test_owned_budget_and_evidence_limits_fail_before_work(tmp_path):
 
 def test_per_frame_stats_bind_current_package_and_schedule():
     adapter = {"adapter_is_software": True, "adapter_vendor_id": 0x1414, "driver_version": "test-control"}
-    ledger = {"frame_opcodes": ["frame.execute_indirect", "frame.dispatch", "frame.present"]}
+    ledger = {"descriptor_ceiling": 59, "engine_upload_bytes": 131072,
+              "frame_opcodes": ["frame.execute_indirect", "frame.dispatch", "frame.present"]}
     hot = {"changed_shader": 63, "init_identity_sha256": "0"*64, "reused_resources": 29,
            "reused_root_signatures": 32, "reused_pipelines": 34, "recreated_resources": 0,
            "recreated_root_signatures": 0, "recreated_pipelines": 15,
@@ -184,17 +185,130 @@ def test_per_frame_stats_bind_current_package_and_schedule():
              "width": 96, "height": 64, "post_initialization_allocation_violation": False,
              "frame_instructions": list(ledger["frame_opcodes"]), "engine_resource_bytes": 9*native.MIB,
              "peak_engine_resource_bytes": 9*native.MIB, "engine_cumulative_resource_bytes": 9*native.MIB,
-             "engine_upload_bytes": 131072, "engine_descriptor_count": 64, "engine_heap_count": 1,
+             "engine_upload_bytes": 131072, "engine_descriptor_count": 52, "engine_heap_count": 1,
              "package_plan_bytes": 9*native.MIB, "allocation_calls": 31,
              **{"authoring_"+key: value for key, value in hot.items() if key not in ("changed_shader", "init_identity_sha256")}}
     assert native.frame_stats(stats, ledger, "b"*64, 2, hot=hot, adapter=adapter)["frames_presented"] == 0
     for field, value, reason in (("package_sha256", "a"*64, "package"),
                                   ("frame_instructions", ["frame.present"], "opcode"),
                                   ("engine_upload_bytes", 65536, "allocation"),
-                                  ("engine_descriptor_count", 257, "allocation"),
+                                  ("engine_descriptor_count", 60, "allocation"),
                                   ("authoring_executed_init_dispatches", 1, "reload"),
                                   ("authoring_skipped_init_dispatches", 30, "reload")):
         changed = deepcopy(stats)
         changed[field] = value
         with pytest.raises(ValueError, match=reason):
             native.frame_stats(changed, ledger, "b"*64, 2, hot=hot, adapter=adapter)
+
+
+def test_common_packages_stop_off_only_changes_before_reader(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import bunt_raster_native as reader
+    import focused_native_setup as focused
+    import nwp_package as nwp
+    import time
+
+    # Small decoded records only. No package generation, DXC or device.
+    entries = ("InitCS", "MeshVS", "RasterSpatialSeedCS", "RasterSpatialTapCS",
+               "RasterSpatialTintCS", "RasterOutputCS")
+    models, ledgers = {}, {}
+    for variant in ("off", "a", "b"):
+        shaders = [nwp.ShaderRecord(i, entry, "vs_6_0" if i == 1 else "cs_6_0",
+                    bytes((i,)), i, "common") for i, entry in enumerate(entries)]
+        if variant == "off":
+            shaders[2] = replace(shaders[2], blob=b"off-seed")
+        shaders[5] = replace(shaders[5], blob=variant.encode())
+        models[variant] = nwp.NwpPackage(shaders=shaders)
+        ledgers[variant] = {"init_identity_sha256": "0"*64,
+            "ordered_post": [{"shader": i} for i in range(2, 6)],
+            "compilation": {"ordinary_unique_compile_calls": 6,
+                            "roles": [{"hlsl_sha256": s.blob.hex()} for s in shaders]}}
+    assert native.reload_compatibility(models, ledgers)["changed_shader"] == 5
+    with pytest.raises(ValueError, match="shader metadata"):
+        b = deepcopy(models["b"])
+        b.shaders[5] = replace(b.shaders[5], flags=1)
+        native.reload_compatibility({**models, "b": b}, ledgers)
+
+    def read(path):
+        if path.name == "setup.json":
+            return {"identity": {}, "tools": {"nw02": {}}}
+        if path.name == "runtime.json":
+            return {"nw02": {}}
+        return ledgers[path.name.split("-")[0]]
+
+    monkeypatch.setattr(native, "read", read)
+    monkeypatch.setattr(focused.guard, "verify_tools", lambda *_: None)
+    monkeypatch.setattr(native, "compiler_tools", lambda *_: {})
+    monkeypatch.setattr(native, "package_ledger", lambda path, *_: (models[path.stem], ledgers[path.stem]))
+    monkeypatch.setattr(reader, "capture_session", lambda *_a, **_kw: pytest.fail("reader launched"))
+    for i in (0, 1):
+        previous = models["off"].shaders[i]
+        models["off"].shaders[i] = replace(previous, blob=b"foreign")
+        with pytest.raises(ValueError, match="off shader changes"):
+            native.capture_worker(tmp_path, {}, time.monotonic()+1)
+        models["off"].shaders[i] = previous
+    assert not (tmp_path / "evidence/reader-inputs").exists()
+
+
+def test_memory_admission_and_ordinary_session_budget(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import bunt_raster_native as reader
+    import time
+
+    resource = SimpleNamespace(kind="buffer", size_bytes=65536)
+    resources = dict.fromkeys(range(29), resource)
+    assert native.allocation_limits(resources, [0]) == {
+        "descriptor_ceiling": 59, "engine_upload_bytes": 131072, "upload_payload_bytes": 65536,
+        "memory_budget_bytes": 16777216}
+    with pytest.raises(ValueError, match="descriptor ceiling"):
+        native.allocation_limits(dict.fromkeys(range(128), resource), [0])
+    with pytest.raises(ValueError, match="one-slot"):
+        native.allocation_limits(resources, [0, 1])
+    resource.kind = "texture2d"
+    with pytest.raises(ValueError, match="nonbuffer"):
+        native.allocation_limits(resources, [0])
+
+    def stop_at_launch(argv, **kwargs):
+        assert argv[-4:] == ["--validation", "--software-adapter-only", "--memory-budget", "16777216"]
+        raise RuntimeError("controlled stop before any actual process")
+
+    monkeypatch.setattr(reader.subprocess, "Popen", stop_at_launch)
+    with pytest.raises(RuntimeError, match="controlled stop"):
+        reader.capture_session(Path(__file__), Path(__file__), (2400,), tmp_path / "session",
+            {"sessions": []}, time.monotonic()+2, warp_only=True, validation=True,
+            memory_budget_bytes=native.MEMORY_BUDGET)
+
+
+def test_refuse_junction_before_evidence_descent_or_copy(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    stage, output = tmp_path / "stage", tmp_path / "output"
+    stage.mkdir()
+    output.mkdir()
+    member = stage / "folder"
+    member.mkdir()
+    lstat, iterdir = Path.lstat, Path.iterdir
+
+    def flagged(path, *args, **kwargs):
+        if path == linked:
+            return SimpleNamespace(st_mode=native.stat.S_IFDIR, st_file_attributes=0x400)
+        return lstat(path, *args, **kwargs)
+
+    def visit(path):
+        assert path != linked
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "lstat", flagged)
+    monkeypatch.setattr(Path, "iterdir", visit)
+    monkeypatch.setattr(native.shutil, "copytree", lambda *_a, **_kw: pytest.fail("copy attempted"))
+    for linked in (stage, member, output):
+        with pytest.raises(ValueError, match="linked evidence"):
+            native.copy_retired(stage, output)
+
+
+def test_phase_owner_keeps_original_fractional_cutoff():
+    cutoff = 238.937872606
+    assert (cutoff + 20) - 20 > cutoff
+    owner = native.phase_owner(cutoff, 500, clock=lambda: 205.0)
+    assert owner.work_end == cutoff and owner.hard_end == cutoff + 20
+    clipped = native.phase_owner(cutoff, 235, clock=lambda: 205.0)
+    assert clipped.work_end == 215 and clipped.hard_end == 235
