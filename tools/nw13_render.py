@@ -94,6 +94,7 @@ class Hit:
     local_normal: tuple[float, float, float] | None = None
     quad_ordinal: int | None = None
     uv: tuple[float,float] | None = None
+    patch_ordinal: int | None = None
 
 
 @dataclass
@@ -309,18 +310,33 @@ class Renderer:
             sphere = self._ray_sphere(origin, ray, obj.center, obj.radius + self.epsilon)
             if sphere is None or sphere[1] <= 0.0:
                 continue
-            local_origin, local_direction = self._local_ray(obj, origin, ray)
-            if local_direction == (0.0, 0.0, 0.0):
-                continue
-            # Normalizing the transformed ray makes its parameter local distance.
-            raw_local = transform_direction(obj.inverse, ray)
-            scale = _length(raw_local)
-            local_limit = min(limit * scale, sphere[1] * scale + 1.0)
+            patches = self.scene.film_finite_patches
+            patch = patches.prototypes.get(obj.node["id"]) if patches else None
+            if patch:
+                import film_patch_runtime as patch_fp
+                local_origin = patch_fp.point(obj.inverse, origin, True)
+                raw_local = patch_fp.point(obj.inverse, ray, False)
+            else:
+                local_origin, local_direction = self._local_ray(obj, origin, ray)
+                if local_direction == (0.0, 0.0, 0.0):
+                    continue
+                # Normalizing an ordinary transformed ray makes its parameter local distance.
+                raw_local = transform_direction(obj.inverse, ray)
+                scale = _length(raw_local)
+                local_limit = min(limit * scale, sphere[1] * scale + 1.0)
             surface = self.scene.film_surfaces
             selected = self.scene.film_convex_fields.get(obj.node["id"])
             receiver = self.scene.film_finite_receivers.get(obj.object_id)
             uv = None
-            if receiver is not None:
+            patch_ordinal = None
+            if patch is not None:
+                intersection = patch_fp.intersect(patch,local_origin,raw_local,0.,limit,
+                    patches.parity[self.object_indices[obj.object_id]],occlusion=point_occlusion,inverse=obj.inverse)
+                if intersection is None:
+                    continue
+                world_distance,local_point,normal,patch_ordinal = (intersection.distance,intersection.point,
+                    intersection.normal,intersection.face)
+            elif receiver is not None:
                 from film_finite_receivers import intersect as intersect_receiver
                 intersection = intersect_receiver(receiver,local_origin,raw_local,0.,limit)
                 if intersection is None:
@@ -344,15 +360,17 @@ class Renderer:
                 local_distance, local_point = march
                 world_distance = local_distance / scale
             key = (world_distance, self.object_indices[obj.object_id])
-            ray_end = film_convex_runtime.f32(limit) if selected is not None else limit
+            ray_end = film_convex_runtime.f32(limit) if selected is not None or patch is not None else limit
             if not world_distance < ray_end or key >= best_key:
                 continue
             if selected is not None:
                 normal = film_convex_fields.gradient(selected, local_point, self.epsilon)
-            elif surface is None and receiver is None:
+            elif surface is None and receiver is None and patch is None:
                 normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
-            if selected is not None:
+            if patch is not None:
+                world_normal = intersection.world_normal
+            elif selected is not None:
                 # Preserve raw differences through inverse transpose. Local
                 # metadata reuses the same six samples and cannot add work.
                 world_normal = film_convex_runtime.normal(transform_direction(inverse_transpose, normal))
@@ -364,7 +382,10 @@ class Renderer:
                 origin[1] + ray[1] * world_distance,
                 origin[2] + ray[2] * world_distance,
             )
-            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal,uv=uv)
+            if patch is not None:
+                position = tuple(patch_fp.add(x,patch_fp.mul(r,world_distance)) for x,r in zip(origin,ray,strict=True))
+            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal,
+                       uv=uv,patch_ordinal=patch_ordinal)
             best_key = key
             if point_occlusion and self.scene.film_quad_fracture:
                 return best

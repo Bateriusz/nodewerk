@@ -23,6 +23,7 @@ import film_ordered_ribbons
 import film_unlit_uv
 import film_ordered_planar
 import film_finite_receivers
+import film_finite_patches
 import film_projected_surface
 import film_projected_surface_hlsl
 import film_screen_layers
@@ -218,7 +219,7 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 
 COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY,
                       film_source_point_lights.KEY, film_ordered_ribbons.KEY,
-                      film_unlit_uv.KEY, film_ordered_planar.KEY)
+                      film_unlit_uv.KEY, film_ordered_planar.KEY, film_finite_patches.KEY)
 STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
 
 
@@ -232,7 +233,8 @@ def parse_production(raw):
     settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_unlit_uv.KEY)
-    return film_projected_surface.authored_production(raw,settings,key=film_ordered_planar.KEY)
+    settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_planar.KEY)
+    return film_projected_surface.authored_production(raw,settings,key=film_finite_patches.KEY)
 
 
 def section_scene_inputs(document,root):
@@ -266,9 +268,11 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
               geometry.prepare({"schema_version": 1, "root": counted_tree(tree), "budget": budget},historical=True))
     fracture = None
     if film_quad_fracture.KEY in settings:
+        patch_fields = frozenset(film_finite_patches.selectors(settings))
         carrier = next((o.get("geometry") for o in scene_doc.get("objects",[])
                         if isinstance(o,dict) and o.get("geometry") in recipes
-                        and o["geometry"] not in settings.get(film_convex_fields.KEY,{}).get("roots",[])),None)
+                        and o["geometry"] not in settings.get(film_convex_fields.KEY,{}).get("roots",[])
+                        and o["geometry"] not in patch_fields),None)
         if not production or carrier is None:
             film_quad_fracture.fail("requires the ordinary production route and an ordinary stock field")
         scene_doc, fracture = film_quad_fracture.lower(
@@ -358,6 +362,8 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     scene.film_convex_fields = film_convex_fields.prepare(settings, scene, dispatch, prepared, recipes)
+    scene.film_finite_patches = film_finite_patches.admit(
+        settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings,prepared.budget)
     if fracture:
         film_quad_fracture.admit(scene,settings,feedback,emitter,document.settings)
     if scene.film_convex_fields:
@@ -397,6 +403,8 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         sky_objects=scene.film_unlit_uv.sky_objects if scene.film_unlit_uv else ()
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
                         material_instances=(*patterned,*sky_objects),receiver_instances=scene.film_finite_receivers)
+        if scene.film_finite_patches:
+            workload["finite_patch_proof"] = scene.film_finite_patches.certificate
         if scene.film_unlit_uv:
             workload["unlit_sky_proof"]=film_unlit_uv.certify(scene.film_unlit_uv,scene,packed,epsilon)
         if scene.film_ordered_planar:
@@ -1037,7 +1045,8 @@ def specialize_common_role(source, scene, entry, extent):
     source = film_camera_optics.specialize(source,scene.film_camera_optics,entry,extent,TEMPLATE.parent)
     source = film_ordered_ribbons.specialize(source,scene,entry,extent,TEMPLATE.parent)
     source = film_unlit_uv.specialize(source,scene,entry,TEMPLATE.parent)
-    return film_ordered_planar.specialize(source,scene,entry,extent)
+    source = film_ordered_planar.specialize(source,scene,entry,extent)
+    return film_finite_patches.specialize(source,scene,entry,TEMPLATE.parent)
 
 
 def reconstruction_jitter_source():

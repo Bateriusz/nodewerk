@@ -775,6 +775,10 @@ def certify(fields,recipes,bounds,scene,rendering,*,budget,portable=False):
     """
     if not fields: return {},{}
     p=_Proof(fields,budget,rendering)
+    if scene.film_finite_patches:
+        # Coexisting consumers share the actual host construction allowance.
+        p.work += scene.film_finite_patches.construction_work
+        p.reserve(scene.film_finite_patches.construction_bytes)
     epsilon=Q(rendering["epsilon"]);native_epsilon=_shader_word(rendering["epsilon"])
     if epsilon <= 0 or native_epsilon <= 0: _fail("epsilon must be positive")
     pi=_pi(p)

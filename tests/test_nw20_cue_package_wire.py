@@ -300,6 +300,8 @@ def test_whole_film_package_rejects_bad_cues_and_atlas_in_both_readers(tmp_path,
     cases.extend(wire_cases(tmp_path/"glare"))
     from linked_film_wire_cases import wire_cases as section_cases
     cases.extend(section_cases())
+    from finite_patch_cases import wire_cases as finite_cases
+    cases.extend(finite_cases(tmp_path/"finite"))
     _exercise_readers(tmp_path, cases)
 
 

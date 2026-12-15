@@ -253,3 +253,10 @@ tools/ci/raster_shader_verify.py text eol=lf
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
 tools/ci/theta_film_native.py text eol=lf
+# Finite-patch compiler inputs and neutral byte-bound controls are portable.
+tools/film_finite_patches.py text eol=lf
+tools/film_patch_runtime.py text eol=lf
+tools/film_patch_orientation.py text eol=lf
+tests/linked_film_wire_cases.py text eol=lf
+tests/finite_patch_cases.py text eol=lf
+tests/test_nw13_finite_patches.py text eol=lf

@@ -229,7 +229,7 @@ class StudioApplication:
         if node.operator_id == "nw.shader.film" and name in ("scene","production"):
             from nw13_film import (admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters,
                                    film_ordered_ribbons, film_quad_fracture, film_source_point_lights,
-                                   film_unlit_uv, film_ordered_planar)
+                                   film_unlit_uv, film_ordered_planar, film_finite_patches)
 
             def selected(tokens):
                 try:
@@ -242,7 +242,7 @@ class StudioApplication:
                 return (any(feature in options for feature in
                             (film_quad_fracture.KEY,film_camera_optics.KEY,film_finite_receivers.KEY,
                              film_ordered_ribbons.KEY,film_source_point_lights.KEY,
-                             film_unlit_uv.KEY,film_ordered_planar.KEY)) or
+                             film_unlit_uv.KEY,film_ordered_planar.KEY,film_finite_patches.KEY)) or
                         (isinstance(casters,dict) and casters.get("version")==2))
 
             tokens = [value] if isinstance(value,str) else value

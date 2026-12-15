@@ -182,6 +182,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
     fracture=scene.film_quad_fracture
     ribbons=scene.film_ordered_ribbons
     receivers=scene.film_finite_receivers
+    patches=scene.film_finite_patches
     optics=scene.film_camera_optics
     if fracture:
         from film_quad_fracture import CANDIDATE_WORK, SELECTOR_WORK
@@ -198,6 +199,29 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
         field_work=sum(candidate_weights) if fracture else cohort(boxes,candidate_weights,reach)
         if fracture:
             field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
+    patch_work={}
+    if patches:
+        stock=objects[:fracture.first_object] if fracture else objects
+        def candidate(obj):
+            if obj.geometry in patches.prototypes:
+                return patches.prototypes[obj.geometry].work
+            # The direct field lookup is also visited by disjoint stock peers.
+            if obj.id in receivers:
+                return 8+receiver_work+RECEIVER_WORK
+            base=(convex[obj.geometry].candidate_work(fields[obj.geometry]) if obj.geometry in convex else
+                  fields[obj.geometry]*(rendering["max_steps"]+6))
+            return 8+base+(receiver_work if receivers else 0)
+        weights=tuple(candidate(obj) for obj in stock)
+        field_work=sum(weights) if fracture else cohort(boxes,weights,reach)
+        if fracture:
+            field_work+=len(fracture.ranks)*CANDIDATE_WORK+len(objects)*SELECTOR_WORK
+        patch_work=dict(finite_patch_prototypes=len(patches.prototypes),finite_patch_faces=patches.face_count,
+                        finite_patch_objects=sum(o.geometry in patches.prototypes for o in stock),
+                        finite_patch_candidate_tests=sum(len(patches.prototypes[o.geometry].faces)
+                            for o in stock if o.geometry in patches.prototypes),
+                        finite_patch_candidate_work=field_work,
+                        finite_patch_construction_bytes=patches.construction_bytes,
+                        finite_patch_construction_work=patches.construction_work)
     import film_effects
     batch,enabled,lights=scene.film_lanes
     emitters=film_effects.lanes(batch)
@@ -427,7 +451,7 @@ def admit(dispatch,scene,recipes,bounds,rendering,emitter,effects,history,report
                 group_cache_frame_loads_per_group=len(objects) if cache["cache_frames"] else 0,
                 cached_frame_setup_iterations_per_group=frame_setup,
                 max_cached_frame_setup_iterations=0,
-                dispatch_shading_samples=samples,**cache,**media_work,
+                dispatch_shading_samples=samples,**cache,**media_work,**patch_work,
                 **(dict(fracture.frame_counts(),quad_fracture_slab_work=node_work,
                         quad_fracture_ray_candidates=len(objects)) if fracture else {}),
                 **({"convex_field_candidate_work":field_work,

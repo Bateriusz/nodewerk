@@ -4486,7 +4486,7 @@ def _compile_package_work(
         scene=film_data[3]
         specialized=(scene.film_point_shadow_casters is not None or scene.film_finite_receivers
                      or scene.film_camera_optics or scene.film_source_point_lights or scene.film_ordered_ribbons
-                     or scene.film_unlit_uv or scene.film_ordered_planar)
+                     or scene.film_unlit_uv or scene.film_ordered_planar or scene.film_finite_patches)
         if specialized and generated_shaders_override is not None:
             # The supplied primary was already source-authenticated above.
             # Derive the original translation unit for the unchanged helpers.

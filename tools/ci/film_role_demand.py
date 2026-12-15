@@ -99,6 +99,7 @@ def authored_cues(film):
     import film_ordered_ribbons as ribbons
     import film_unlit_uv as unlit
     import film_ordered_planar as planar
+    import film_finite_patches as patches
     from film_glare_wire import STAGES as glare_stages
 
     cache={}
@@ -188,7 +189,7 @@ def authored_cues(film):
                         "unsupported authored ordered ribbon version")
                 features.append(Feature(ribbons.KEY,1,_digest(binding),ribbons.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
-            for module in (unlit,planar):
+            for module in (unlit,planar,patches):
                 if module.KEY in options:
                     binding=options[module.KEY]
                     require(type(binding.get("version")) is int and binding["version"]==1,
@@ -232,8 +233,9 @@ def known_material_markers():
     from film_ordered_ribbons import MARKER as RIBBONS
     from film_unlit_uv import MARKER as UNLIT
     from film_ordered_planar import MARKER as PLANAR
+    from film_finite_patches import MARKER as PATCHES
     return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,
-                      RECEIVER,OPTICS,SOURCE_LIGHTS,RIBBONS,UNLIT,PLANAR))
+                      RECEIVER,OPTICS,SOURCE_LIGHTS,RIBBONS,UNLIT,PLANAR,PATCHES))
 
 
 def require(condition,reason):
