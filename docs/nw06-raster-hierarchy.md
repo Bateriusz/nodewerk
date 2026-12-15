@@ -123,7 +123,96 @@ Every added helper joins the existing export/runtime dependency lists when
 introduced. General package-version and linked PARM-limit work belongs to the
 parallel Debris author; RPT7-specific hooks have this task's single writer.
 
-Actual complete-source/compiled/driver budgets, independent final code review,
+## Whole-film source reservations
+
+A whole film containing RPT7 opts into a 16 MiB source catalog and a 4,096-role
+limit. Its complete reservation is computed at the public composition read,
+before parsing can invoke raster admission and refine the first child's mesh.
+An internal record-only parser retains graph/port checks and defers source
+consumers during this scan. Captured peer bytes are then supplied unchanged to
+the normal complete admission. The linker independently rebuilds its complete
+reservation before source emission. Ordinary parse/validate defaults continue
+to perform full source admission.
+RPT7 uses the exact finite role charges above, with grammar inspection but
+without cage refinement, source emission or point-path preparation. Legacy
+raster banks reserve 1 MiB and 256 roles each; each legacy SDF occurrence
+reserves 256 KiB and 32 roles; the master compositor reserves 64 KiB and one
+role. These are explicit restrictions of this mixed mode, not proven maxima
+of older emitters. Non-RPT7 films retain their existing admission.
+
+The legacy raster quota contains the received retained catalog, whose largest
+bank has 624,169 source bytes and whose largest role count is 119. The retained
+SDF occurrences have three roles and approximately 100 KiB each. Quotas apply
+to operator families and every selected profile, without a Candy-name or hash
+allowlist. If a valid older leaf exceeds its mixed-mode quota, that composition
+is rejected; it is not silently assigned more source memory. All roles count,
+including preparation, refit, graphics and post. Repeated source strings count
+for every owned role. A/B/A shares the same raster bank exactly as the existing
+linker does; repeated SDF occurrences remain separately owned.
+
+Before each global append, actual role count and UTF-8 bytes must fit the
+reserved bank and complete catalog. A separate 8 MiB active-child construction
+budget includes intermediate GeneratedShader objects and copies made with
+`replace`, even when they share the same source string. This bounds accepted
+child source storage without mistaking the smaller 1 MiB final reservation
+for a pre-construction allocation limit. The source ledger keeps the retained
+prefix plus active-child allowance separate from one additional inherited
+8 MiB in-flight role allowance. These string-budget bounds are not claims
+about Python object overhead or total process RSS; preparation still requires
+its independent worker/time/process-memory envelope. A diagnostic observer
+can receive the immutable preflight and final count receipts without changing
+the shipping program or package metadata.
+
+The helper is enrolled by the existing `tools/nw06_raster_*.py` compiler
+fingerprint; it has no source-free package-reader or physical-bundle role.
+Its LF checkout authority is the existing hierarchy-helper pattern. The
+portable owner covers early complete overbooking, unique-bank reuse, the
+exact legacy quota boundary, repeated/nonprimary-role charges and transient
+scope cleanup. Public composition controls place RPT7 after legacy leaves and
+prove that overbooking is refused before any raster reader is invoked. The
+first attempted scanner used normal parse and the control exposed its hidden
+source admission; that failed result is retained. Existing linked A/B/A
+controls exercise the ordinary integration.
+
+### Complete retained Candy catalog
+
+The corrected public-entry preparation receives the actual complete FHD film
+in 33.68 seconds on one CPU, with peak process RSS 147,572 KiB. Independent
+Python and native C++ readers roundtrip the structural package. All twenty
+clips remain, with nine unique raster banks. The 445 retained source roles,
+including the compositor, have exactly their prior authenticated source hashes;
+the six removed placeholder roles are replaced by the 186 paired-cue roles.
+
+| Complete FHD catalog | Actual | Limit or reservation |
+| --- | ---: | ---: |
+| Resources | 212 | 4,096 records |
+| Parameters | 42 | 4,096 records |
+| Initialization instructions | 2,363 | 4,096 records |
+| Frame instructions | 1,398 | 4,096 records |
+| Roots | 202 | 4,096 records |
+| Shader roles | 631 | 2,139 reserved; 4,096 maximum |
+| Every owned HLSL role, including shared strings | 3,841,963 bytes | 14,197,248 reserved; 16,777,216 maximum |
+| Linked cage payloads | 5,457,744 bytes | 8,388,608 maximum |
+| Logical resource bytes | 178,332,036 | 178,334,004 conservative design reserve |
+
+The retained SDF scratch maximum is 1,776 bytes, below the prior 3,744-byte
+reserve. This explains the 1,968-byte reduction from the design forecast.
+Read-only projection of the actual descriptors gives 45,621,636 fixed bytes
+plus `64*output_width*output_height`: QHD 281,551,236 and UHD 576,463,236.
+These are mathematical resource sizes, not driver allocations or receipts
+of full QHD/UHD package preparation. Both larger profiles independently pass
+the complete source-only reservation. The earlier neutral linked control
+also exercises all three profiles through both readers.
+
+The first whole-master attempt is retained as nonqualifying: composition
+validation could prepare meshes before the then-linker-only reservation.
+It also used an exact-resource-size expectation against a conservative
+reserve. Public-entry tests exposed and closed the admission-order gap;
+the corrected receipt accepts the smaller measured scratch allocation.
+The structural shader containers used here do not predict production DXIL,
+compiled package size, PSO memory, device initialization or native pixels.
+
+Actual compiled/driver budgets, independent final code review,
 Ready synthetic-merge CI and later qualification remain required. This
 increment does not claim compiled or rendered native output. Physical
 RTX validation remains deferred under the owner decision.

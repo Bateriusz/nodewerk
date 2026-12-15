@@ -1229,6 +1229,7 @@ def parse_graph_text(
     text: str,
     *,
     source_name: str = "<memory>",
+    _defer_source_admission: bool = False,
 ) -> tuple[GraphDocument | None, list[dict[str, Any]]]:
     diagnostics: list[dict[str, Any]] = []
     schema_version = 1
@@ -1532,7 +1533,7 @@ def parse_graph_text(
         source_text=text,
         layout=layout,
     )
-    diagnostics.extend(validate_graph_document(document))
+    diagnostics.extend(validate_graph_document(document, _defer_source_admission=_defer_source_admission))
     return document, diagnostics
 
 
@@ -2437,7 +2438,7 @@ def history_declarations(
     }
 
 
-def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
+def validate_graph_document(document: GraphDocument, *, _defer_source_admission=False) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
     try:
         normalise_nw06_settings(document.settings)
@@ -2834,7 +2835,11 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
            (n.operator_id=='nw.texture.channels15' and n.version=='3.0.0') for n in document.nodes.values()):
         if not any(n.operator_id=='nw.render.retained_passes' and n.version=='14.0.0' for n in document.nodes.values()):
             diagnostics.append(_diagnostic('invalid_retained_source','subdivided shell and ordered Dots require retained_passes v14 ownership'))
-    if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
+    # Internal catalog scanning still validates graph records and ports, but
+    # defers source consumers which can materialize geometry. All ordinary
+    # parse/validate callers retain full admission by default; the actual
+    # composition/leaf lowering performs it after complete reservation.
+    if not _defer_source_admission and not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
         import nw13_film
         for n in document.nodes.values():
             if n.operator_id=="nw.shader.film":
@@ -2842,14 +2847,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
-    if (not diagnostics and any(_raster_contract.is_raster_value(n) for n in document.nodes.values())
+    if (not _defer_source_admission and not diagnostics and any(_raster_contract.is_raster_value(n) for n in document.nodes.values())
             and not any(n.operator_id in _retained_contract.RENDER_OPERATORS for n in document.nodes.values())):
         import nw06_raster
         try:
             nw06_raster.read(document)
         except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
             diagnostics.append(_diagnostic("invalid_raster_source", str(exc)))
-    if not diagnostics and any(n.operator_id in _retained_contract.RETAINED_OPERATORS for n in document.nodes.values()):
+    if not _defer_source_admission and not diagnostics and any(n.operator_id in _retained_contract.RETAINED_OPERATORS for n in document.nodes.values()):
         import nw06_retained
         try:
             nw06_retained.read(document)
@@ -2901,6 +2906,35 @@ def load_graph(path: str | os.PathLike[str]) -> GraphDocument:
 # ---------------------------------------------------------------------------
 
 
+_GENERATED_SOURCE_BUDGET = ContextVar("nw03-generated-source-budget", default=None)
+
+
+def generated_source_bytes(source: str) -> int:
+    """Count UTF-8 bytes without allocating a second full source buffer."""
+    if source.isascii():
+        return len(source)
+    return sum(len(source[i:i+4096].encode("utf-8")) for i in range(0, len(source), 4096))
+
+
+@contextmanager
+def generated_source_budget(byte_limit: int, label: str):
+    """Opt-in finite construction budget, including intermediate role copies.
+
+    An inactive scope preserves the historical compiler behavior. Every new
+    GeneratedShader, including replace() of a shared HLSL string, is charged;
+    this conservative construction sum bounds retained child source strings.
+    The caller separately admits the final role catalog before global append.
+    """
+    if type(byte_limit) is not int or byte_limit <= 0 or _GENERATED_SOURCE_BUDGET.get() is not None:
+        raise CompilerError("invalid or nested generated-source construction budget")
+    budget = {"limit": byte_limit, "bytes": 0, "roles": 0, "label": label}
+    token = _GENERATED_SOURCE_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        _GENERATED_SOURCE_BUDGET.reset(token)
+
+
 @dataclass(frozen=True)
 class GeneratedShader:
     specialization_id: str
@@ -2917,6 +2951,15 @@ class GeneratedShader:
     output_region: int = 0
     region_count: int = 1
     unfused: bool = False
+
+    def __post_init__(self):
+        budget = _GENERATED_SOURCE_BUDGET.get()
+        if budget is not None:
+            size = generated_source_bytes(self.hlsl)
+            if size > budget["limit"] - budget["bytes"]:
+                raise CompilerError(f'{budget["label"]}: transient source construction exceeds {budget["limit"]} bytes')
+            budget["bytes"] += size
+            budget["roles"] += 1
 
     @property
     def hlsl_sha256(self) -> str:

@@ -38,6 +38,8 @@ void RasterArgumentsCS(uint3 id:SV_DispatchThreadID){{
 
 
 def lower(scene, document, extent):
+    if not scene.admission:
+        fail(scene.node_id, "hierarchy emission requires complete geometry and path admission")
     if extent is not None:
         width, height = vector(extent, 2, 2, 8192, "output extent", True)
         scene = replace(scene, width=width, height=height)

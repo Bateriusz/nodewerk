@@ -22,8 +22,9 @@ python tools/nodewerkc.py export samples/candytron/candytron.nwgraph out/candytr
 
 The Windows command is the ordinary [whole-film build path](../../docs/whole-film-export.md).
 Linux can export to NWP, not link or play the Windows executable. The
-ordinary Linux export and Studio round trip below cover the current 20-cue
-draft. A prior [physical run of the diagnostic baseline](https://github.com/Bateriusz/nodewerk/pull/122#issuecomment-7474929565)
+historical Linux exports and Studio round trips below cover their recorded
+source revisions. The paired blue-room section describes the current CPU
+qualification boundary. A prior [physical run of the diagnostic baseline](https://github.com/Bateriusz/nodewerk/pull/122#issuecomment-7474929565)
 completed transport, but its visuals were rejected. That run does not
 qualify the current image or executable.
 
@@ -125,9 +126,11 @@ These source-derived graphs bring the current draft to 15 raster intervals
 out of 20. Five environment-study intervals, nine later source intervals,
 the original song and final visual acceptance remain open. The fresh
 `farb`/`rausch` polygon outlines approximate the original Arial/GDI text.
-Current evidence covers source geometry and finite CPU preparation; full
-linked-catalog, shader compilation and native observation qualification
-continue separately. [Paired blue-room source mapping](SOURCE-MAP.md#paired-blue-room-source-schedule)
+Current evidence covers source geometry, finite CPU preparation and both
+independent readers of the complete FHD structural catalog. The film retains
+all twenty intervals and 445 unchanged peer/compositor source roles. Production
+shader compilation and native observation qualification continue separately.
+[Paired blue-room source mapping](SOURCE-MAP.md#paired-blue-room-source-schedule)
 
 ## Opening cue: procedural Bunt raster, beats 0–8
 

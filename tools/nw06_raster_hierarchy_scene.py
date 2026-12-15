@@ -157,7 +157,12 @@ def forecast(scene):
                 resources=resources, bindings=bindings, placements=placements, draws=draws)
 
 
-def read_scene(document):
+def plan_scene(document, extent):
+    """Closed count/source reservation without cage refinement or emission."""
+    return read_scene(document, _plan_only=True, _extent=extent)
+
+
+def read_scene(document, *, _plan_only=False, _extent=None):
     nodes = document.nodes
     presents = [node for node in nodes.values() if node.operator_id == "nw.render.present"]
     if len(presents) != 1:
@@ -192,7 +197,8 @@ def read_scene(document):
     aspect = vector(settings["content_aspect"], 2, 1, 65535, "content aspect", True)
     if gcd(*aspect) != 1:
         fail(render.node_id, "content aspect must be a reduced rational")
-    width, height = vector(effective_render_extent(document), 2, 2, 8192, "output extent", True)
+    width, height = vector(effective_render_extent(document) if _extent is None else _extent,
+                           2, 2, 8192, "output extent", True)
     camera_node = source(render, "camera", "nw.camera.tracked", "4.0.0")
     camera = read_camera(strict_json(values[camera_node.node_id]["recipe"], camera_node.node_id), duration, camera_node.node_id)
     post_recipe = post.read_recipe(strict_json(settings["rgb_filter"], "rgb_filter"))
@@ -222,10 +228,12 @@ def read_scene(document):
         recipes.append(recipe); versions.append(version)
     if sum(len(row.encode("utf-8")) for row in recipes) > 2*MIB or prospective_bytes > 8*MIB:
         fail(render.node_id, "prospective cage recipe/payload budget exceeded")
-    prototypes = tuple(cage.bake(recipe, version=version) for recipe, version in zip(recipes, versions, strict=True))
-    if sum(len(p.vertex_bytes)+len(p.index_bytes) for p in prototypes) > 8*MIB or any(
-            p.vertices > 65536 or p.index_count > 98304 for p in prototypes):
-        fail(render.node_id, "baked cage exceeds hierarchy geometry capacity")
+    prototypes = (None,) * len(recipes)
+    if not _plan_only:
+        prototypes = tuple(cage.bake(recipe, version=version) for recipe, version in zip(recipes, versions, strict=True))
+        if sum(len(p.vertex_bytes)+len(p.index_bytes) for p in prototypes) > 8*MIB or any(
+                p.vertices > 65536 or p.index_count > 98304 for p in prototypes):
+            fail(render.node_id, "baked cage exceeds hierarchy geometry capacity")
 
     textures, texture_versions, image_owner, materials, images = [], [], {}, [], []
     for port in material_ports:
@@ -338,5 +346,7 @@ def read_scene(document):
                            prototypes, tuple(versions), tuple(scenes), tuple(groups), tuple(banks), tuple(materials),
                            tuple(images), tuple(textures), tuple(texture_versions), tuple(lights), layers, post_recipe, {})
     scene = replace(scene, forecast=forecast(scene))
+    if _plan_only:
+        return scene.forecast
     from nw06_raster_hierarchy_bounds import admit
     return replace(scene, admission=admit(scene))

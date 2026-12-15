@@ -544,8 +544,16 @@ channels. The first expectation incorrectly retained negative zero in three
 coordinates; the corrected expectation follows Cage3's canonical positive
 zero rule. Both results are preserved. An outward interval certificate
 admits every placement and its point-light distance over the entire cut.
-This evidence does not compile shaders, execute a device or qualify the
-complete linked film. Full catalog and compiled/native checks remain open.
+This evidence does not compile shaders or execute a device. A subsequent
+complete FHD source/structural receipt retains all twenty clips, with 212
+resources, 202 roots and 631 shader roles. Both independent readers accept
+the package, and all 445 retained peer/compositor roles match their prior
+source hashes. The 3,841,963 HLSL bytes fit the complete mixed-mode reservation
+and 16 MiB cap. The public composition entry reserves the entire catalog
+before any source validation can refine a mesh. [Full catalog and first-result
+disposition](../../docs/nw06-raster-hierarchy.md#complete-retained-candy-catalog)
+Production compilation and native comparison remain open; the structural
+shader containers do not predict production DXIL sizes.
 
 The pair raises this draft to 15 source-derived raster intervals of 20.
 Five current environment-study intervals, nine later original intervals,

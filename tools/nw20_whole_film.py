@@ -9,6 +9,7 @@ typed initialization and stage roots; SDF entries share prepared scratch.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -317,7 +318,7 @@ def raster_inputs(film):
     documents = {}
     for i, clip in enumerate(film.clips):
         if clip.graph not in documents:
-            child, issues = compiler.parse_graph_text(clip.graph, source_name=clip.target)
+            child, issues = compiler.parse_graph_text(clip.graph, source_name=clip.target, _defer_source_admission=True)
             require(child is not None and not issues, f"unusable linked clip: {clip.label}")
             documents[clip.graph] = child
         child = documents[clip.graph]
@@ -347,18 +348,18 @@ def shader_root_ids(initialization):
     return result
 
 
-def lower_program(document,film,atlas,render_extent,*,observer=False):
+def lower_program(document,film,atlas,render_extent,*,observer=False,observe_budget=None):
     """Lower an ordinary whole film; preserve the all-SDF program literally."""
     raster = raster_inputs(film)
     if raster:
         require(not observer, "stock observer requires one SDF scene")
         require(render_extent in RENDER_PROFILES.values(),
                 "linked raster films require a supported FHD/QHD/UHD render profile")
-        return _lower_raster_program(document,film,atlas,render_extent,raster)
+        return _lower_raster_program(document,film,atlas,render_extent,raster,observe_budget=observe_budget)
     return _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
 
 
-def _lower_raster_program(document,film,atlas,render_extent,raster):
+def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     from nw06_export import raster_backend
     import nwp_retained
@@ -367,7 +368,11 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     import nwp_raster_grouped as grouped
     import nwp_raster_hierarchy as hierarchy
     import nwp_raster_cage as cage
+    from nw06_raster_hierarchy_catalog import make_plan
 
+    source_plan=make_plan(film,raster,render_extent)
+    if source_plan is not None and observe_budget is not None:
+        observe_budget(source_plan.receipt())
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
                gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
@@ -388,10 +393,13 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     for ordinal,clip in enumerate(film.clips):
         if ordinal not in raster:
             resource=16+ordinal
-            data,scratch,shaders,frame=scene_program(
-                clip,ordinal,resource,len(generated)+1,render_extent,
-                partition_stack=False,near_first=False,height_cache=False,
-                pre_height_cache=False,portable_scene=True)
+            with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
+                data,scratch,shaders,frame=scene_program(
+                    clip,ordinal,resource,len(generated)+1,render_extent,
+                    partition_stack=False,near_first=False,height_cache=False,
+                    pre_height_cache=False,portable_scene=True)
+            if source_plan is not None:
+                source_plan.accept(ordinal,shaders)
             resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
             parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
             maximum=max(maximum,scratch)
@@ -402,7 +410,10 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
         key=(clip.graph,render_extent)
         if key not in banks:
             child=raster[ordinal]
-            leaf=raster_backend(child).lower_program(child, extent=render_extent)
+            with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
+                leaf=raster_backend(child).lower_program(child, extent=render_extent)
+            if source_plan is not None:
+                source_plan.accept(ordinal,[row.generated for row in leaf.shaders])
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
                     and not any(p.name.startswith("nw06.params.") for p in leaf.parameters),
                     "linked raster leaf must use the shared first time parameter without a scalar bank")
@@ -488,6 +499,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                     and not any(op.opcode=="frame.present" for op in body),
                     "linked raster body must own its local clock and leave Present to the master")
             banks[key]=(body,leaf.duration,leaf.projection_windows)
+        if source_plan is not None:
+            source_plan.reused(ordinal)
         body,duration,projection_windows=banks[key]
         local_end=clip.local_start+clip.end-clip.start
         require(0<=clip.local_start<local_end<=duration,
@@ -508,7 +521,11 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
         prepared=gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1)
         resources.insert(2,prepared)
         legacy_resources.insert(2,prepared)
-    generated.append(linked_overlay(film,render_extent,False))
+    with source_plan.preparing("compositor") if source_plan is not None else nullcontext():
+        overlay=linked_overlay(film,render_extent,False)
+    if source_plan is not None:
+        source_plan.accept("compositor",[overlay])
+    generated.append(overlay)
     legacy_shaders.append(len(generated))
     init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in legacy_resources]
     init.append(ins("init.create_root_signature",("root_signature_ref",1)))
@@ -534,6 +551,11 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                     f"exceeding {nwp.MAX_RECORD_COUNT}")
     nwp.check_geometry_recipe_parameter_budget(parameters)
     nwp.check_cage_parameter_budget(parameters)
+    if source_plan is not None:
+        receipt=source_plan.finish(dict(RES=len(resources),PARM=len(parameters),INIT=len(init),
+                                        FRAM=len(frame),RSIG=len(roots),SHDR=len(generated)))
+        if observe_budget is not None:
+            observe_budget(receipt)
     return resources,parameters,init,frame,tuple(roots),generated,maximum
 
 

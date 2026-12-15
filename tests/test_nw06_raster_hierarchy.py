@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 import struct
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,7 @@ import nw03_compiler as compiler
 import nw06_export as export
 import nw06_raster as raster
 import nw06_raster_hierarchy_post as post
+import nw06_raster_hierarchy_catalog as catalog
 import nwp_package as nwp
 import nwp_raster as parser
 import nwp_raster_hierarchy as wire
@@ -94,6 +96,141 @@ def structural_model(document=None):
                  hlsl_sha256=g.hlsl_sha256, blob=export._test_dxil_container(stage[g.target]))
             for row in leaf.shaders for g in (row.generated,)]
     return raster.build_package(document, rows, None, semantic_digest="structure-only", allow_test_payloads=True)
+
+
+def test_hierarchy_catalog_reserves_all_roles_and_unique_banks_before_preparation(monkeypatch):
+    import nw06_indexed_cage as cage
+    first, second, legacy = hierarchy_document(), hierarchy_document(), _source_document()
+    settings = json.loads(second.nodes["render"].params["rgb_filter"][0])
+    settings["merge"] = "add"
+    second.nodes["render"].params["rgb_filter"] = [json.dumps(settings)]
+    texts = [compiler.emit_semantic_graph_text(doc) for doc in (first, second, first, legacy)]
+    film = SimpleNamespace(clips=[SimpleNamespace(graph=text) for text in texts])
+    def forbidden(*args, **kwargs):
+        raise AssertionError("prospective catalog must not bake geometry")
+    monkeypatch.setattr(cage, "bake", forbidden)
+    plan = catalog.make_plan(film, {0: first, 1: second, 2: first, 3: legacy}, (1920,1080))
+    assert [row.family for row in plan.rows] == ["hierarchy_rpt7", "hierarchy_rpt7", "legacy_raster", "master_compositor"]
+    assert plan.rows[0].occurrences == (0,2)
+    assert plan.owners[0] == plan.owners[2]
+    assert plan.reserved_roles == 2*63 + catalog.LEGACY_RASTER_QUOTA[1] + 1
+    assert plan.reserved_bytes < catalog.MASTER_SOURCE_LIMIT
+    assert catalog.make_plan(SimpleNamespace(clips=[]), {0:legacy}, (1920,1080)) is None
+
+
+def test_hierarchy_catalog_refuses_complete_overbooking_before_any_bake(monkeypatch):
+    import nw06_indexed_cage as cage
+    first, legacy = hierarchy_document(), _source_document()
+    text = compiler.emit_semantic_graph_text(legacy)
+    clips = [SimpleNamespace(graph=compiler.emit_semantic_graph_text(first))]
+    clips += [SimpleNamespace(graph=text+f"# distinct authored owner {i}\n") for i in range(17)]
+    def forbidden(*args, **kwargs):
+        raise AssertionError("no child may prepare before the complete catalog fits")
+    monkeypatch.setattr(cage, "bake", forbidden)
+    with pytest.raises(compiler.CompilerError, match="prospective source reservation exceeds"):
+        catalog.make_plan(SimpleNamespace(clips=clips), {0:first, **{i:legacy for i in range(1,18)}}, (3840,2160))
+
+
+def test_hierarchy_catalog_counts_duplicate_and_nonprimary_roles_before_append():
+    def planned(limit, roles):
+        return catalog.CatalogPlan((1920,1080), (catalog.Reservation(0,"legacy_sdf","",limit,roles,(0,)),), {0:0})
+    make = lambda name, text: compiler.GeneratedShader(name,name,"cs_6_0","neutral",text,(),name,())
+    # Three ordinary entry points all own the same source string. Counting only
+    # CSMain or discounting shared text would incorrectly admit this catalog.
+    plan = planned(256*1024, 32)
+    with plan.preparing(0):
+        rows = [make(name,"x"*(100*1024)) for name in ("CSMain","FilmPrepare","FilmRefit")]
+    with pytest.raises(compiler.CompilerError, match="source bytes above"):
+        plan.accept(0,rows)
+    assert not plan.accepted and plan.actual_bytes == 0
+    limit = catalog.LEGACY_RASTER_QUOTA[0]
+    plan = planned(limit,2)
+    with plan.preparing(0): rows = [make("RasterVS","x"*limit)]
+    plan.accept(0,rows)
+    assert plan.actual_bytes == limit
+    rejected = planned(limit,2)
+    with rejected.preparing(0): rows = [make("RasterVS","x"*(limit+1))]
+    with pytest.raises(compiler.CompilerError, match="source bytes above"):
+        rejected.accept(0,rows)
+    assert not rejected.accepted
+    count = planned(limit,2)
+    with count.preparing(0): rows = [make(name,"x") for name in ("VS","PS","post")]
+    with pytest.raises(compiler.CompilerError, match="roles above"):
+        count.accept(0,rows)
+
+
+def test_hierarchy_transient_source_budget_counts_intermediate_copies_and_resets():
+    make = lambda text: compiler.GeneratedShader("role","entry","cs_6_0","neutral",text,(),"node",())
+    with compiler.generated_source_budget(64,"neutral active leaf") as receipt:
+        first = make("é"*16)
+        second = replace(first,entry_point="second")
+        assert receipt["bytes"] == 64 and receipt["roles"] == 2
+        with pytest.raises(compiler.CompilerError, match="transient source construction"):
+            replace(second,entry_point="third")
+    assert make("x"*65).hlsl == "x"*65  # Legacy callers outside the opt-in scope.
+
+
+def _catalog_master(directory, texts):
+    directory.mkdir()
+    lines = ["nwgraph 1", f"profile {nwp.COMMON_PROFILE_ID} {nwp.COMMON_REQUIREMENTS_DIGEST}",
+             "node clock nw.film.clock@1.0.0 frequency=initialization residency=logical",
+             "node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical"]
+    previous = "clips"
+    for i, text in enumerate(texts):
+        (directory/f"child{i}.nwgraph").write_text(text)
+        lines += [f"node clip{i} nw.film.clip@1.0.0 frequency=initialization residency=logical",
+                  f'  param production "child{i}.nwgraph"', f'  param label "neutral source {i}"',
+                  "  param local_start 0", "  param duration 4800", f"  input previous {previous}.out"]
+        previous = f"clip{i}"
+    # Both controls stop at/before the first child reader. An absent score is
+    # intentional: it must never be reached to reject catalog overbooking.
+    lines += ["node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical",
+              "node score nw.film.score@1.0.0 frequency=initialization residency=logical",
+              '  param source "unread.song.json"', '  param sha256 "'+'0'*64+'"',
+              "node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical",
+              f"  input clips {previous}.out", "  input titles titles.out", "  input clock clock.out", "  input score score.out"]
+    path = directory/"master.nwgraph"
+    path.write_text("\n".join(lines)+"\n")
+    return compiler.load_graph(path)
+
+
+def test_hierarchy_composition_reserves_later_rpt7_before_first_legacy_reader(monkeypatch, tmp_path):
+    import nw20_composition as composition
+    first, later = _source_document(), hierarchy_document()
+    for document in (first,later):
+        document.settings.update(nw06_output_width="1920",nw06_output_height="1080")
+    a,b = map(compiler.emit_semantic_graph_text,(first,later))
+    receipts = []
+    class FirstReaderReached(RuntimeError): pass
+    def receiver(document):
+        assert receipts and receipts[0]["actual_roles"] == 0
+        assert receipts[0]["banks"][0]["occurrences"] == [0,2]
+        assert [row["family"] for row in receipts[0]["banks"]] == ["legacy_raster","hierarchy_rpt7","master_compositor"]
+        raise FirstReaderReached
+    monkeypatch.setattr(raster,"read",receiver)
+    document = _catalog_master(tmp_path/"mixed",(a,b,a))
+    with pytest.raises(FirstReaderReached): composition.read(document,observe_budget=receipts.append)
+    receipts.clear()
+    def legacy_receiver(document):
+        assert not receipts
+        raise FirstReaderReached
+    monkeypatch.setattr(raster,"read",legacy_receiver)
+    document = _catalog_master(tmp_path/"legacy",(a,))
+    with pytest.raises(FirstReaderReached): composition.read(document,observe_budget=receipts.append)
+
+
+def test_hierarchy_composition_refuses_overbooking_before_any_child_reader(monkeypatch, tmp_path):
+    import nw20_composition as composition
+    first, later = _source_document(), hierarchy_document()
+    for document in (first,later):
+        document.settings.update(nw06_output_width="1920",nw06_output_height="1080")
+    a,b = map(compiler.emit_semantic_graph_text,(first,later))
+    document = _catalog_master(tmp_path/"overbooked",tuple(a+f"# unique owner {i}\n" for i in range(17))+(b,))
+    def forbidden(*args, **kwargs):
+        raise AssertionError("public composition preflight must precede every raster reader")
+    monkeypatch.setattr(raster,"read",forbidden)
+    with pytest.raises(compiler.CompilerError, match="prospective role reservation exceeds"):
+        composition.read(document)
 
 
 def test_hierarchy_scene_has_fourteen_ordered_draws_and_private_placement_owners():

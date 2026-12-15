@@ -278,7 +278,7 @@ class Composition:
     credit: str | None
 
 
-def read(document, *, observe_source=None):
+def read(document, *, observe_source=None, observe_budget=None):
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     require(len(roots) == 1 and all(node.operator_id.startswith(PREFIX) for node in document.nodes.values()),
             "composition requires exactly one root and only typed film composition nodes")
@@ -287,9 +287,19 @@ def read(document, *, observe_source=None):
             "composition currently lowers only to the Common film profile")
     folder = _source_folder(document)
     used = set()
+    inspected_sources = {}
+
+    def inspect_peer(name, suffix):
+        key = name, suffix
+        if key not in inspected_sources:
+            inspected_sources[key] = _file(folder, name, suffix)
+        return inspected_sources[key]
 
     def read_peer(name, suffix, *, max_bytes=None):
-        data = _file(folder, name, suffix, max_bytes=max_bytes)
+        key = name, suffix
+        data = (inspected_sources[key] if key in inspected_sources
+                else _file(folder, name, suffix, max_bytes=max_bytes))
+        require(max_bytes is None or len(data) <= max_bytes, f"oversized composition source: {name}")
         if observe_source is not None:
             observe_source(SourceDependency(name, suffix, len(data), sha256(data).hexdigest()))
         return data
@@ -322,9 +332,19 @@ def read(document, *, observe_source=None):
         ("rate", "width", "height"), (RATE, *CANVAS), strict=True))
     require(rate == RATE and (width, height) == CANVAS,
             "composition requires Common 48 kHz and Full HD")
+    clip_nodes = tuple(lane(root, "clips", "clip"))
+    # This boundary precedes _source_graph -> _linked_graph -> raster.read,
+    # which can already refine meshes during ordinary composition admission.
+    # The scan never calls a raster reader, imports a production scene or emits
+    # HLSL. Non-RPT7 catalogs receive no new source quota.
+    from nw06_raster_hierarchy_catalog import scan_sources
+    source_plan = scan_sources((_param(node, "production") for node in clip_nodes),
+                               inspect_peer, (width, height))
+    if source_plan is not None and observe_budget is not None:
+        observe_budget(source_plan.receipt())
     clips, cursor, subgraphs = [], 0, {}
     labels = set()
-    for node in lane(root, "clips", "clip"):
+    for node in clip_nodes:
         label, name = (_param(node,k) for k in ("label","production"))
         require(label not in labels and 1 <= len(label) <= 96 and label.isascii()
                 and all(0x20 <= ord(c) <= 0x7E for c in label), f"invalid or repeated clip label: {label}")
