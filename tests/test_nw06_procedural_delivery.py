@@ -40,12 +40,13 @@ def document(*, unit_box=False):
     def assembly(material,*parts):
         return dict(version=6,material=material,source_pass=0,parts=list(parts))
 
-    leaf("cylinder","nw.mesh.assembly@6.0.0",assembly(31,part("capped_cylinder",dict(segments=3,bottom_origin=True),[])))
+    cylinder_parts=[part("capped_cylinder",dict(segments=3,bottom_origin=True),[])]
+    if unit_box:
+        cylinder_parts.append(part("unit_box",dict(flags=11),[]))
+    leaf("cylinder","nw.mesh.assembly@6.0.0",assembly(31,*cylinder_parts))
     leaf("sky","nw.mesh.subdivided_shell@1.0.0",dict(version=1,levels=1,position_scale=[256,32],material=32,source_pass=0))
     shell_parts=[part("subdivided_box",dict(levels=1,orientation="outward"),
                      [dict(op="position_srt",srt=[1,1,1,0,0,0,0,0,2],mask=0)])]
-    if unit_box:
-        shell_parts.append(part("unit_box",dict(flags=11),[]))
     leaf("shell","nw.mesh.assembly@6.0.0",assembly(33,*shell_parts))
     leaf("sphere","nw.mesh.assembly@6.0.0",assembly(34,part("capped_sphere",dict(sectors=8,stacks=4),
         [dict(op="repeat_normal_offset",srt=[1,1,1,0,0,.25,0,0,0],count=2,offset=.003)])))
