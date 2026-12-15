@@ -1,6 +1,6 @@
 # NW-58: developer EXE preflight and stock compiler handoff
 
-Status: proposed High-risk design addendum for [#277](https://github.com/Bateriusz/nodewerk/issues/277), not
+Status: proposed High-risk DESIGN R2.1 addendum for [#277](https://github.com/Bateriusz/nodewerk/issues/277), not
 implementation readiness. Extends [R2 §B/C](studio-export-design.md) only where
 an admission predicate or a stock boundary needs specifying. Source baseline:
 main `22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3` and Draft
@@ -12,12 +12,11 @@ change a CI/workflow gate, or qualify Studio, a display, or a release.
 ## 1. Explicit routes and authority
 
 The request policy already separates four action/kind routes. Run no compiler
-probe from Settings, startup, graph open, or route inspection. Use the existing
-status for a known portable session; for a developer EXE without a result show
-**not checked**, not **toolchain missing**. Probe only from the future explicit
-EXE operation, after routing and before entering any exporter that can create
-a package or specialized build. This is separate from target/source admission
-and grants neither.
+probe from Settings open, startup, graph open, route inspection or selecting
+EXE. Use the existing status for a known portable session; for a developer EXE
+without a result show **not checked**, not **toolchain missing**. Only the
+explicit non-building Check below can initiate developer tool observations.
+It is separate from target/source admission and grants neither.
 
 | Authority | What the first Studio developer route requires |
 | --- | --- |
@@ -42,6 +41,67 @@ unsupported. No fetch, install, updater request, inherited override or
 permission elevation is part of preflight. Do not claim that a path/hash
 sample alone freezes an external installation.
 
+### Pre-configure custody: a cache readback is not admission
+
+Stock [`project(... LANGUAGES CXX)`](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/CMakeLists.txt#L1-L13) runs
+before `ToolchainManifest.cmake`. Compiler-ID/try-compile code and toolchain
+scripts can already execute by the time the manifest checks run. Scene
+export also [inherits configured toolchain fields](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/tools/nw05_export.py#L1832-L1890).
+Authorize no configure until a separate pre-launch record identifies:
+
+- **Exact stock source and CMake modules.** Admit the selected checkout
+  revision and `nw07-release` Ninja preset, with an application-owned source
+  view whose reachable scripts and declared inputs cannot drift during use.
+  Bind root `CMakeLists.txt`, reviewed project modules and their transitive
+  includes/subdirectories, deferred commands and resources (including the
+  manifest, profile, shader-generation and dependency modules), the exact repo
+  `cmake/toolchains/msvc-x64.cmake` and manifests. Bind CMake itself and its
+  matching module/data tree. The stock `nw07-release` preset has no includes
+  or inheritance; refuse unexpected executable inputs or any
+  `CMakeUserPresets.json` in the actual configure source view
+  ([CMake preset inputs](https://cmake.org/cmake/help/v3.30/manual/cmake-presets.7.html)).
+  A live checkout HEAD, clean-status flag or post-configure cache hash is
+  not proof of executed bytes. No unreviewed includes, package registry,
+  dependency bootstrap or network fetching. Refuse when input custody
+  cannot be proved; this document does not authorize creating an owned
+  Windows source view.
+- **Fresh invocation, no inherited code.** Bind the exact stock command recipe,
+  fixed allowlisted `-D` values and captured child environment before launch.
+  Reject caller argv, `-C` scripts, foreign toolchain, project/include hooks
+  (`CMAKE_PROJECT_*INCLUDE*`), rule overrides, compiler launchers, dependency
+  providers, and uncontrolled module/registry/program search. Use a fresh
+  exclusive build root without inherited cache, generated scripts, Ninja
+  rules or response files. For a scene, the existing template cache is only
+  comparison evidence; it never chooses what to execute. Reject foreign,
+  unresolved, fast/test, inconsistent or unexpected template/build settings
+  before running CMake or a shader; do not silently substitute, and never
+  configure inside the template tree. An opt-in stock adapter will be
+  needed where the current path cannot express these checks.
+- **Actual executable child closure.** Bind absolute `CMAKE_COMMAND`,
+  `CMAKE_MAKE_PROGRAM`, selected MSVC `CMAKE_CXX_COMPILER`/`CMAKE_LINKER`,
+  and the versioned SDK's x64 `CMAKE_RC_COMPILER` and `CMAKE_MT`
+  (`mt.exe`). Bind `CMAKE_AR` to `lib.exe` from the same
+  `Hostx64/x64` MSVC package. CMake 3.30.2
+  [finds the MSVC helpers](https://github.com/Kitware/CMake/blob/v3.30.2/Modules/CMakeFindBinUtils.cmake#L62-L83)
+  and its [MSVC rules](https://github.com/Kitware/CMake/blob/v3.30.2/Modules/Platform/Windows-MSVC.cmake#L340-L355)
+  can invoke manifest/resource tools via `vs_link_exe` and archive
+  static targets with `CMAKE_AR`. Stock [Nodewerk declares static
+  targets](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/CMakeLists.txt#L295-L339). Include effective aliases
+  (such as compiler-specific archiver), the approved Windows system command
+  processor where invoked, DXC trio and the exact `Python3_EXECUTABLE` and
+  scripts where the [shader/header](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/cmake/CompileShaders.cmake#L1-L57)
+  or [dependency rules](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/cmake/DependencyCheck.cmake#L1-L33) use them.
+  Omit a helper only with route-specific proof of non-use across configure,
+  try-compile, regeneration and build; a failed lookup or one run without it
+  is not proof. For the first narrow route require the known MT/AR tools.
+
+Reject a missing/foreign helper, unexpected executable input, unknown module
+or stale receipt before launching even stock CMake. Retain the effective
+cache/child-command check as a second guard after admitted configure. Bind
+the same tool and script origins before building or regenerating; do not
+compile when the effective MT/AR or any other relevant tool differs. Absolute
+argv and the existing post-configure checks are not a pre-launch boundary.
+
 ### Clean Windows Package is a separate capability
 
 Package never calls the developer resolver, CMake/Ninja, VS/SDK discovery,
@@ -62,6 +122,41 @@ from R2 §B, not that preview exporter or the template-based scene exporter.
 
 ## 2. Staged preflight and exact handoff
 
+### Explicit Check entry (no export action)
+
+The existing form refuses EXE Apply under `NOT_CHECKED`; Apply cannot be the
+only way to start preflight. Provide a separate explicit **Check developer EXE
+prerequisites** intent. Do not start it on settings open, startup, selecting
+EXE or graph changes. The first implementation-sized increment models only
+this handoff using fake typed observations:
+
+- Explicit Check enters a fresh EXE-only `CHECK_PENDING` operation, including
+  a deliberate retry after a terminal refusal. Bind operation ID, action/
+  graph kind, active graph/edit generation, exact route selection, checkout/
+  manifest and activation observation identities, work window and
+  cancellation. It may carry an unopened or not-yet-selected template hint;
+  it is not acceptance of a template, target or export request.
+- Pending can observe tool metadata and later perform only bounded,
+  admitted **non-building** probes. It must not compile a helper or shader,
+  configure CMake, create a package, or request publish. Refusal, timeout,
+  cancellation or supersession is terminal and revokes pending READY
+  regardless of a later probe response; a check cannot mark cancellation
+  clean when child/pipe retirement is unconfirmed.
+- Successful observations bind an operation-bound check receipt to that exact operation.
+  Map to the advisory `DeveloperPreflight.READY` only for validating that
+  request, not as a global or persistent ready state and not as authority
+  to compile. Reject stale or changed generation, route, activation, pins,
+  identity, receipt or work window and require another Check. A separate
+  explicit EXE continuation may then validate all required options, admit
+  the selected source/template and proceed to helper preparation below.
+  A valid Check never starts that continuation automatically; real EXE still
+  refuses a required template that is missing or not admitted.
+- Package does not enter this state machine. Pending/cancelled/unsupported
+  EXE checks neither block Package nor grant it any EXE capability; Package
+  does not invoke or consume the developer check.
+
+### Admission and future execution stages
+
 1. **Pure decision surface first.** A private request-policy adapter consumes
    typed observations supplied by an observation-only test seam (launch kind,
    graph kind, pin contract digest, registered selection, first-match/PE/
@@ -78,7 +173,7 @@ from R2 §B, not that preview exporter or the template-based scene exporter.
    failure, timeout, cancellation and uncertain retirement separately. Map
    them to the existing settings statuses without forging readiness. Package
    bypasses this admission entirely.
-2. **Later bounded worker observations.** An explicitly started local worker
+2. **Later bounded Check observations.** The explicitly started Check worker
    captures one case-insensitive Windows environment and ordered search
    lists, using only reviewed absolute source/tool paths. Disable or reject
    tool argument/env injection (`CL`/`_CL_`, `LINK`/`_LINK_`, external
@@ -92,13 +187,15 @@ from R2 §B, not that preview exporter or the template-based scene exporter.
    with the exact native banner. Use the checkout's exact DXC report
    identities and checked sibling DLLs; the [stock DXC verifier](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/tools/nw03_compiler.py#L3834-L3851)
    alone uses a substring pin and is not authority for this check.
-3. **Prove the canonical helper before shaders.** Use the [stock explicit
+3. **Prove the canonical helper before shaders, only after explicit EXE
+   continuation.** Use the [stock explicit
    compile/link arguments and golden check](https://github.com/Bateriusz/nodewerk/blob/22e1e687e3e4def3ddb2cd44a6a90b4dce5eafc3/tools/nw03_compiler.py#L1819-L1848)
    where supported, in private scratch: no ambient PATH helper,
    inherited process-global cache, CI-delivered helper, or caller's template
    directory. A cold helper build is the only allowed preflight
    compilation; it creates private object/EXE/golden-check files and
-   must be described as preparation, never as a successful package.
+   must be described as preparation, never as a successful Check or package.
+   The check-only worker is never allowed to build the helper.
    Reuse one verified helper within the operation; do not repeat its golden
    check through both wrapper layers. Bind source/golden bytes, helper
    SHA-256, active tool/SDK evidence and the digest runner context.
@@ -156,12 +253,19 @@ from R2 §B, not that preview exporter or the template-based scene exporter.
   portable wrong/missing bundled DLL/helper; exact owned x64 positive
   observations and lookalike PortableGit shadow; missing versus inactive
   versus unverifiable; wrong SDK/UCRT/headers, foreign resource compiler,
-  a forged same-version executable, wrong versions/ABI, identity change
-  between snapshot and handoff, stock checked effective-cache mismatch,
-  and timeout/cancel/first-fault/job-retirement fakes. Assertions must show
-  no compiler, fixture writer, package stage, or native launch in this
-  portable scope. Fresh private dummy inputs only; no neutral test can
-  stand in for native command/loader evidence.
+  a forged same-version executable, wrong versions/ABI and identity change
+  between snapshot and handoff. Negative configure inputs: user presets or
+  foreign include/toolchain/hook, reused build cache, wrong CMake modules,
+  unknown or foreign template configure field, missing/foreign x64 MT and
+  MSVC AR, and post-configure effective MT/AR mismatch despite an admitted
+  launch. Distinguish **refused before configure** from **configured, no
+  build**. Exercise explicit NOT_CHECKED → CHECK_PENDING → success without
+  auto-continuation, no worker on form open, refusal/timeout and cancellation
+  including late READY, stale operation/activation and independent Package
+  bypass. Capture first fault and unconfirmed retirement from fakes.
+  Assertions must show no compiler, fixture writer, package stage or
+  native launch in this portable scope. Fresh private dummy inputs only;
+  no neutral test can stand in for native command/loader evidence.
 - **Later Windows proof, not requested here:** read live CI classifications
   and adopt the smallest already-supported exact-source focused lane after
   independent DESIGN review, ownership and launch authorization. Use a
