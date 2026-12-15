@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import struct
 from zipfile import ZipFile
 
 from candytron_stage_a import PROFILE
@@ -17,6 +18,7 @@ ROUTE = ".github/workflows/diagnostic-artifacts.yml"
 CLAIM = "diagnostic-build-only"
 HEX = re.compile(r"[0-9a-f]{64}")
 GIT_SHA = re.compile(r"[0-9a-f]{40}")
+LOCAL_HEADER = struct.Struct("<4s5H3I2H")
 COMPONENTS = frozenset({"probe", "launcher", "plan", "schema"})
 
 
@@ -81,6 +83,24 @@ def validate_pin(pin):
     return names
 
 
+def check_zip_metadata(raw, z):
+    """No comments or opaque extra fields in the current small build envelope."""
+    entries = z.infolist()
+    need(not z.comment and all(not i.comment for i in entries),
+         "diagnostic build ZIP comments are not allowed")
+    for item in entries:
+        need(not item.extra, "diagnostic build ZIP extra fields are not allowed")
+        at = item.header_offset
+        need(0 <= at <= len(raw) - LOCAL_HEADER.size, "invalid diagnostic local ZIP header")
+        marker, *_, name_size, extra_size = LOCAL_HEADER.unpack_from(raw, at)
+        need(marker == b"PK\x03\x04", "invalid diagnostic local ZIP header")
+        need(extra_size == 0, "diagnostic build ZIP extra fields are not allowed")
+        start = at + LOCAL_HEADER.size
+        name = item.orig_filename.encode("ascii")
+        need(name_size == len(name) and raw[start:start + name_size] == name,
+             "diagnostic local ZIP member mismatch")
+
+
 def receive_build(path, pin: BuildPin):
     """Output metadata only. Caller authenticates artifact metadata and toolchain."""
     names = validate_pin(pin)
@@ -88,9 +108,8 @@ def receive_build(path, pin: BuildPin):
         raw = stream.read(pin.zip_size + 1)
     need(len(raw) == pin.zip_size and digest(raw) == pin.zip_sha256, "diagnostic build ZIP identity")
     with ZipFile(BytesIO(raw)) as z:
-        need(not z.comment and all(not i.comment for i in z.infolist()),
-             "diagnostic build ZIP comments are not allowed")
         need(zip_inventory(z) == names | {MANIFEST}, "diagnostic build ZIP inventory")
+        check_zip_metadata(raw, z)
         need(sum(i.file_size for i in z.infolist()) <= CAP, "diagnostic build ZIP expansion limit")
         need(z.getinfo(MANIFEST).file_size <= 128 * 1024, "diagnostic build receipt extent")
         raw_manifest = z.read(MANIFEST)

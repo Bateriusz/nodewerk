@@ -2,6 +2,7 @@
 from dataclasses import replace
 from io import BytesIO
 import json
+import struct
 from pathlib import Path
 import sys
 import tempfile
@@ -79,3 +80,35 @@ class BuildReceiptTests(unittest.TestCase):
                 z.writestr("build-receipt.json", json.dumps(manifest_for(PIN, FILES)))
             with self.subTest(location=location), self.assertRaisesRegex(ValueError, "ZIP comments"):
                 self.check_bytes(raw.getvalue())
+
+    def test_exact_pins_do_not_allow_opaque_local_or_central_extra(self):
+        for location in ("local", "central"):
+            base = BytesIO()
+            extra = struct.pack("<HH", 0xF00D, 4) + b"note"
+            with ZipFile(base, "w") as z:
+                for name, payload in BYTES.items():
+                    z.writestr(name, payload)
+                final = ZipInfo("build-receipt.json")
+                final.extra = extra
+                z.writestr(final, json.dumps(manifest_for(PIN, FILES)))
+            raw = bytearray(base.getvalue())
+            end = len(raw) - 22
+            directory = struct.unpack_from("<I", raw, end + 16)[0]
+            with ZipFile(BytesIO(raw)) as z:
+                local = z.getinfo("build-receipt.json").header_offset
+            if location == "central":
+                at = local + 30 + len(b"build-receipt.json")
+                del raw[at:at + len(extra)]
+                end -= len(extra)
+                struct.pack_into("<H", raw, local + 28, 0)
+                struct.pack_into("<I", raw, end + 16, directory - len(extra))
+            else:
+                central = raw.rfind(b"PK\x01\x02", directory, end)
+                assert central >= directory
+                at = central + 46 + len(b"build-receipt.json")
+                del raw[at:at + len(extra)]
+                end -= len(extra)
+                struct.pack_into("<H", raw, central + 30, 0)
+                struct.pack_into("<I", raw, end + 12, end - directory)
+            with self.subTest(location=location), self.assertRaisesRegex(ValueError, "ZIP extra"):
+                self.check_bytes(bytes(raw))
