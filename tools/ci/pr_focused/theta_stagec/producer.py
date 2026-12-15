@@ -25,6 +25,7 @@ SHIPPING = "c8f15fe9eab0158d1cb485bac89e160fee8e0e50"
 REVIEWED_PREDECESSOR = "c596552adc8752da47a1cbec8cc2a464faec9387"
 FAILED_CHECKOUT_PREDECESSOR = "faacb480720355353a8e1d75d420296d82b26539"
 FAILED_LINK_PREDECESSOR = "ca5f56d879032e9583556b4033f1bfa454e7da9c"
+FAILED_OPERAND_PREDECESSOR = "f18b53db9bcbe0bf647d2e73a981a8d198f1950a"
 DESIGN = "e94685b79577e50a9b5ae973e84bf992db44ccbf65d352bfe40f5c9bfc980b28"
 INPUTS = {
     "v14": (1322288, "2816911161c2a1d81bf829bb1915c127720982f7eb6575e0a38affd86322bc32",
@@ -36,7 +37,7 @@ CONTROL = "9eeeaf7797793057ea33df63c51b3d505a1088376cf71219a09733194550789e"
 AXIS_BYTES = 196608
 PROOF_FILES = (
     "capture.cmake", "capture.cpp", "capture_contract.h", "counterexamples.json", "oracle.cpp",
-    "producer.py", "operands/v14.nwp", "operands/v15.nwp",
+    "producer.py", "operand_binding.h", "operands/v14.nwp", "operands/v15.nwp",
 )
 COPY_FIELDS = ("local_id", "row_pitch", "offset", "copy_bytes", "allocation_bytes", "alignment", "prior_state",
                "target_fence", "completed_fence", "width", "rows", "row_bytes", "live", "uploads",
@@ -75,11 +76,13 @@ def emit_record(record, path):
 def preflight(context):
     need(context["pr_number"] == 280 and context["base_sha"] == MAIN, "wrong PR or actual main")
     git = setup.development.git
-    lineage = git(ROOT, "rev-parse", "HEAD^", "HEAD^^", "HEAD^^^", "HEAD^^^^").splitlines()
-    need(lineage == [FAILED_LINK_PREDECESSOR, FAILED_CHECKOUT_PREDECESSOR, REVIEWED_PREDECESSOR, SHIPPING],
+    lineage = git(ROOT, "rev-parse", "HEAD^", "HEAD^^", "HEAD^^^", "HEAD^^^^", "HEAD^^^^^").splitlines()
+    need(lineage == [FAILED_OPERAND_PREDECESSOR, FAILED_LINK_PREDECESSOR, FAILED_CHECKOUT_PREDECESSOR,
+                     REVIEWED_PREDECESSOR, SHIPPING],
          "proof repair lineage differs from reviewed source")
     paths = [HERE.relative_to(ROOT).as_posix() + "/" + path for path in PROOF_FILES]
     paths.extend([".gitattributes", "src/player/package_player.cpp", "src/player/package_player.h",
+                  "src/player/capability_requirements.cpp", "src/player/capability_requirements.h",
                   SELECTOR.split("::")[0]])
     changed = git(ROOT, "diff", "--no-renames", "--name-only", SHIPPING, "HEAD").splitlines()
     need(set(changed) == set(paths) and len(paths) == len(changed), "proof source roster differs")
@@ -90,6 +93,7 @@ def preflight(context):
         inputs[alias] = {**measured, "terminal_dxil_sha256": terminal}
     need(digest(HERE / "counterexamples.json")["sha256"] == CONTROL, "source counterexamples digest differs")
     return {"shipping": SHIPPING, "repaired_predecessor": REVIEWED_PREDECESSOR,
+            "failed_operand_predecessor": FAILED_OPERAND_PREDECESSOR,
             "failed_link_predecessor": FAILED_LINK_PREDECESSOR,
             "failed_checkout_predecessor": FAILED_CHECKOUT_PREDECESSOR, "current_main": MAIN,
             "r1_sha256": DESIGN, "tick": 166956,

@@ -258,3 +258,5 @@ tools/ci/theta_film_native.py text eol=lf
 tools/ci/pr_focused/theta_stagec/* text eol=lf
 tools/ci/pr_focused/theta_stagec/operands/*.nwp -text
 tests/pr_focused/focused_theta_stagec_native.py text eol=lf
+src/player/capability_requirements.cpp text eol=lf
+src/player/capability_requirements.h text eol=lf

@@ -235,6 +235,7 @@ public:
     // established frame.present resource contract.
     ExitCode readbackDisplayOutput(std::vector<std::uint8_t>* bytes);
 #if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+    ExitCode initializeThetaStageCWitness(int version, const std::uint8_t* bytes, std::size_t size);
     enum class RetainedAttachmentRole { Scene, Merged };
     ExitCode readbackRetainedAttachment(RetainedAttachmentRole role, std::vector<std::uint8_t>* bytes);
     ExitCode retireThetaStageCWitness();
@@ -457,6 +458,7 @@ private:
     bool shutting_down_ = false;
 #if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
     theta_stagec_proof::CleanupGate theta_stagec_cleanup_;
+    ExitCode InitializePackage(const package::Package& package, const theta_stagec_proof::OperandIdentity* bound_operand);
     ExitCode ReadbackRgba8ForThetaProof(const RetainedAttachmentRole* role, std::vector<std::uint8_t>* bytes);
     [[noreturn]] void ThetaStageCQuarantine(const char* operation, ExitCode code,
                                             const PlayerDiagnostic* diagnostic = nullptr) const noexcept;

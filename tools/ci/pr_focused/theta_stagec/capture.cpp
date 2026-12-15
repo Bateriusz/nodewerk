@@ -2,7 +2,7 @@
 #include "player/package_player.h"
 #include "package/nwp_format.h"
 #include "capture_contract.h"
-#include <array>
+#include "operand_binding.h"
 #include <cstdlib>
 #include <cstdio>
 #include <filesystem>
@@ -24,10 +24,6 @@ using nw::player::ExitCode;
 using nw::player::PackagePlayer;
 using namespace std::string_view_literals;
 constexpr auto kTick = 166956ull;
-constexpr std::array kPrograms{
-    std::pair{1322288u, "2816911161c2a1d81bf829bb1915c127720982f7eb6575e0a38affd86322bc32"sv},
-    std::pair{1563318u, "7ac025c08f21dc37a32098e82759d42ebc7d886621e67d36ce256d8290ba3ff4"sv},
-};
 
 void phase(const char* record, const char* operation) {
     if (record == "begin"sv) {
@@ -118,7 +114,10 @@ void freeze_file(const std::filesystem::path& out, const char* label, std::size_
 
 void capture(int version, const std::filesystem::path& input, const std::filesystem::path& out) {
 #ifdef _WIN32
-    const auto& [size, hash] = kPrograms[version - 14];
+    const auto* operand = nw::player::theta_stagec_proof::FindOperand(version);
+    require(operand != nullptr, "package_role", ExitCode::InvalidArguments);
+    const auto size = operand->bytes;
+    const auto hash = operand->sha256;
     phase("begin", "startup");
     std::ifstream file(input, std::ios::binary | std::ios::ate);
     require(file.good() && file.tellg() == static_cast<std::streamoff>(size), "package_size", ExitCode::PackageValidationFailed);
@@ -143,7 +142,7 @@ void capture(int version, const std::filesystem::path& input, const std::filesys
     // Intentionally operator-new without an automatic owner. Only fully proved
     // retirement and a successful stock shutdown authorize deletion.
     auto* player = new PackagePlayer(config);
-    success(*player, player->initialize(package.data(), package.size()), "initialize");
+    success(*player, player->initializeThetaStageCWitness(version, package.data(), package.size()), "initialize");
     const auto& live = player->queried_capabilities();
     require(live.queried && live.vendor_id == warp.desc.VendorId && live.device_id == warp.desc.DeviceId &&
             live.feature_level_queried && live.shader_model_queried, "actual_warp_adapter");
@@ -152,7 +151,7 @@ void capture(int version, const std::filesystem::path& input, const std::filesys
                 static_cast<long>(warp.desc.AdapterLuid.HighPart), live.windows_build_number,
                 live.max_feature_level, live.max_shader_model);
     std::printf("THETA_DRIVER %s\n", live.driver_version.c_str());
-    std::printf("THETA_PACKAGE %d %u %s %llu\n", version, size, hash.data(), kTick);
+    std::printf("THETA_PACKAGE %d %zu %s %llu\n", version, size, hash.data(), kTick);
     std::fflush(stdout);
     phase("end", "startup");
     phase("begin", "render");

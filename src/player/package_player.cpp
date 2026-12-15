@@ -1,5 +1,9 @@
 #include "package_player.h"
 
+#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+#include "../../tools/ci/pr_focused/theta_stagec/operand_binding.h"
+#endif
+
 #if defined(_WIN32) && defined(NW_ENABLE_DLSS) && NW_ENABLE_DLSS
 #define NW_PLAYER_DLSS 1
 #ifndef NOMINMAX
@@ -8672,7 +8676,39 @@ ExitCode PackagePlayer::readbackDisplayOutput(
 #endif
 }
 
+#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+ExitCode PackagePlayer::initializeThetaStageCWitness(int version, const std::uint8_t* bytes, std::size_t size) {
+    if (initialized_ || initialization_count_ != 0u || !config_.headless || config_.create_window ||
+        config_.presentation_window || !config_.allow_software_adapter || !config_.diagnostic_software_adapter_only ||
+        !config_.wait_for_gpu_each_frame || !config_.enable_validation || config_.diagnostic_dispatch_cutoff != UINT32_MAX ||
+        config_.memory_budget_bytes != theta_stagec_proof::kMemoryBudget || config_.width != 1920u || config_.height != 1080u) {
+        return Fail(ExitCode::InvalidArguments, "package_validation", "theta_operand_route", "capture_config",
+                    "fresh ordinary headless WARP witness", "invalid", "package_load", "invalid Theta proof route");
+    }
+    package::Package decoded;
+    std::vector<package::Diagnostic> diagnostics;
+    if (!theta_stagec_proof::DecodeOperand(version, bytes, size, decoded, diagnostics)) {
+        const auto* first = diagnostics.empty() ? nullptr : &diagnostics.front();
+        return Fail(ExitCode::PackageValidationFailed, "package_validation",
+                    first ? first->code.c_str() : "theta_operand_invalid", "operand",
+                    "exact bounded ordinary Grid package", "invalid", "package_load",
+                    first ? first->message : "Theta operand rejected");
+    }
+    const auto* operand = theta_stagec_proof::FindOperand(version);
+    const ExitCode code = InitializePackage(decoded, operand);
+    if (code == ExitCode::Success) package_sha256_ = operand->sha256;
+    return code;
+}
+
 ExitCode PackagePlayer::initialize(const package::Package& pkg) {
+    return InitializePackage(pkg, nullptr);
+}
+
+ExitCode PackagePlayer::InitializePackage(const package::Package& pkg,
+                                          const theta_stagec_proof::OperandIdentity* bound_operand) {
+#else
+ExitCode PackagePlayer::initialize(const package::Package& pkg) {
+#endif
     if (initialized_ || initialization_count_ != 0u) {
         return Fail(ExitCode::InvalidArguments, "lifecycle",
                     "initialization_already_performed", "initialization",
@@ -8771,7 +8807,11 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 #endif
 #endif
-    if ((package_.flags & 1u) == 0u) {
+    if ((package_.flags & 1u) == 0u
+#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+        && !(bound_operand && package_.flags == 0u)
+#endif
+    ) {
         return Fail(ExitCode::PackageValidationFailed, "package_validation",
                     "package_release_flag_required", "release_flag", "1",
                     std::to_string(package_.flags), "package_contract",
@@ -8822,7 +8862,11 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 
     const PackageCapabilityEvaluation exact =
-        ValidateEmittedRequirementsAgainstPackage(package_);
+        ValidateEmittedRequirementsAgainstPackage(package_
+#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+                                                  , bound_operand
+#endif
+        );
     if (!exact.ok()) {
         return FailEvaluation(exact, "package_contract");
     }
@@ -8869,7 +8913,11 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     }
 #endif
     const PackageCapabilityEvaluation capability_result =
-        EvaluatePackageCapabilities(package_, capabilities_);
+        EvaluatePackageCapabilities(package_, capabilities_
+#if defined(NW_THETA_STAGEC_PROOF) && NW_THETA_STAGEC_PROOF
+                                    , bound_operand
+#endif
+        );
     if (!capability_result.ok()) {
         code = FailEvaluation(capability_result, "capability_validation");
         ReleasePlatform();
