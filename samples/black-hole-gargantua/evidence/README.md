@@ -1,5 +1,29 @@
 # The Bent Horizon: source-bound CPU evidence
 
+## Current reauthoring: five 640 × 360 preview frames
+
+[preview-sheet.png](preview-sheet.png) tiles five stock CPU oracle frames of
+the current source at ticks 540000, 3606800, 8106000, 14470800 and 20472656.
+The individual files are [preview-01.png](preview-01.png) through
+[preview-05.png](preview-05.png). They are the ordinary 16:9 preview raster
+(640 × 360) from the unchanged 1920 × 1080 production profile; screenshots and
+sampled stills are not full playback acceptance. Reproduce one with:
+
+```sh
+python samples/black-hole-gargantua/project.py capture \
+  build/gargantua-edit/black-hole-gargantua.nwgraph build/gargantua-preview \
+  --width 640 --height 360 --tick 3606800
+```
+
+The reauthoring keeps the exact NW-25 score, the three score-aligned clips,
+the fifteen shot cuts, the rigid twelve-module wheel and the open docking
+spine. It layers a bright photon-ring assembly and lensed-star arc fragments
+in the camera-facing frame, 24 differentially rotating displaced filament
+rings, an ecliptic star band and eight point lights over rounded pressure
+pods, twelve radial trusses, cabin windows and hub beacons. The older
+receipts and comparisons below remain historical source-bound records of the
+earlier composition; their hashes are not claims about this revision.
+
 ## Refinement: gas and docking shape
 
 [Refinement comparison](refinement.png) alternates rows: the first complete

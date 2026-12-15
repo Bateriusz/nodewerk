@@ -13,22 +13,37 @@ children, one score and no prerecorded picture or audio.
 | Redshift | [afterlight.nwgraph](afterlight.nwgraph) | 16,720,800–21,702,113 |
 
 Picture and score conclude at the same tick, **7:32.127354**, with no added
-silent tail. Nine camera moves follow the shadow as the line of sight crosses
-the disk. Six shots retain the orbital flyby paths with revised framing.
-The original ship and orbit carry through the three chapters.
+silent tail. Fifteen shots cut on the score ledger: wide landscapes around
+the shadow, close orbital passes with the Endurance in the foreground and
+macro inspections of the docking hub. The original ship and orbit carry
+through the three chapters.
 
-![Six timeline samples](evidence/light-in-orbit.png)
+![Five reauthored preview frames](evidence/preview-sheet.png)
 
-The six CPU previews above sample the master at ticks 2700000, 3900000,
-5500000, 10300000, 15900000 and 21000000. Reproduce them with project.py
-capture at 144 × 81. Older captures in the evidence directory document the
-previous composition.
+The contact sheet above collects five CPU previews rendered at 640 × 360:
+ticks 540000, 3606800, 8106000, 14470800 and 20472656 (The Edge of Night,
+The Bent Horizon, Inspection Pass, On the Night Side and The Last Image).
+Reproduce them with `project.py capture --width 640 --height 360 --tick ...`.
+Individual frames are stored as [preview-01.png](evidence/preview-01.png),
+[preview-02.png](evidence/preview-02.png),
+[preview-03.png](evidence/preview-03.png),
+[preview-04.png](evidence/preview-04.png) and
+[preview-05.png](evidence/preview-05.png). Older captures in the evidence
+directory document previous compositions.
 
-Two moving volumes model emission and absorption. The disk includes 24
-differentially rotating strands and 36 orbiting highlights. The apparent
-upper and lower arcs use displaced, clipped tori in a frame following the
-camera. This geometric approximation does not solve Kerr geodesics.
-The Common film path uses bloom and Reinhard tone mapping.
+Two moving volumes model emission and absorption. The disk carries 24
+differentially rotating displaced filament rings and 36 orbiting embers.
+Around the shadow, layered photon-ring shells, clipped upper and lower arcs
+and softer veils share a camera-facing frame; eight thin lensed-star arcs and
+a dense ecliptic star band complete the sky. This geometric approximation
+does not solve Kerr geodesics. The Common film path uses bloom and Reinhard
+tone mapping.
+
+The Endurance keeps its rigid twelve-fold pressure wheel and open docking
+spine. Rounded pressure pods, twelve radial trusses, cabin window strips, hub
+beacons and eight point lights provide editable silhouette and lighting
+detail. The camera paths use eased dense tracks with a few deliberate dutch
+tilts for close inspection passes.
 
 ## Open, inspect or build
 
