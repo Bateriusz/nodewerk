@@ -66,7 +66,7 @@ def _tokens(node, name):
 
 
 def _directional_numbers(raw, size, label):
-    # Match the native reader's finite numeric spellings for this new version.
+    # Match the native reader's finite numeric spellings for directional lights.
     # Only vectors split commas; a scalar such as "1," is not one number.
     # Quoted whitespace is retained, just as in ParseDouble/SplitCommaTokens.
     tokens = [part for token in raw for part in token.split(",") if part] if size > 1 else raw
@@ -90,7 +90,8 @@ def node_values(node):
         fail(node.node_id, "unsupported operator version")
     descriptor = contract.operator_spec(node)
     spec = descriptor[3]
-    if node.operator_id == "nw.light.directional" and node.version in ("2.0.0", "3.0.0") and node.inputs:
+    directional = node.operator_id == "nw.light.directional" and node.version in ("2.0.0", "3.0.0", "4.0.0")
+    if directional and node.inputs:
         fail(node.node_id, f"directional v{node.version[0]} does not accept input ports")
     optional = contract.optional_parameters(node)
     object_exact(node.params, tuple(k for k in spec if k not in optional), node.node_id, optional)
@@ -114,7 +115,7 @@ def node_values(node):
             values[name] = packed if size != 1 else packed[0]
         else:
             size = int(typ[3:]) if typ.startswith("vec") else 1
-            if node.operator_id == "nw.light.directional" and node.version in ("2.0.0", "3.0.0"):
+            if directional:
                 packed = _directional_numbers(node.params[name], size, label)
             else:
                 if len(tokens) != size: fail(label, f"expected {size} components")
@@ -477,6 +478,11 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
+    if any(n.operator_id == "nw.render.raster_passes" and n.version == contract.SOURCE_SCENE_VERSION
+           for n in nodes.values()):
+        from nw06_raster_source_scene import read_source_scene
+
+        return read_source_scene(document)
     grouped = any(n.operator_id == "nw.render.raster_passes" and n.version in contract.GROUPED_VERSIONS
                   for n in nodes.values())
     if not grouped and any(n.operator_id == "nw.scene.affine" and n.version != "1.0.0" for n in nodes.values()):
@@ -599,8 +605,8 @@ def read(document):
     return scene
 
 
-def _material_chain(render, port, source, values, duration, revised):
-    version = "2.0.0" if revised else "1.0.0"
+def _material_chain(render, port, source, values, duration, revised, *, source_material=False):
+    version = "3.0.0" if source_material else "2.0.0" if revised else "1.0.0"
     chain=[];current=source(render,port,"nw.material.raster_pass",version)
     while True:
         if len(chain)>=2 or current.node_id in {n.node_id for n in chain}: fail("passes","expected one or two acyclic passes")
@@ -611,11 +617,16 @@ def _material_chain(render, port, source, values, duration, revised):
     for index,node in enumerate(reversed(chain)):
         pas=values[node.node_id].copy()
         tg=source(node,"texture","nw.residency.generate_texture", "1.0.0")
-        tex=source(tg,"texture","nw.texture.layered", version)
+        tex=source(tg,"texture","nw.texture.layered", None if source_material else version)
         texture = strict_json(values[tex.node_id]["recipe"], tex.node_id)
         if revised:
-            from nw06_raster_noise import texture_recipe as gradient_recipe
-            textures.append(gradient_recipe(texture, tex.node_id))
+            from nw06_raster_noise import source_texture_recipe, texture_recipe as gradient_recipe
+            if source_material and tex.version == "3.0.0":
+                textures.append(source_texture_recipe(texture, tex.node_id))
+            elif tex.version == "2.0.0":
+                textures.append(gradient_recipe(texture, tex.node_id))
+            else:
+                fail(tex.node_id, "raster material requires a bounded layered texture v2 or v3")
         else:
             textures.append(texture_recipe(texture, tex.node_id))
         for key in ("diffuse","ambient","emissive"): pas[key]=_rgb(pas[key],node.node_id+"."+key)
@@ -630,10 +641,16 @@ def _material_chain(render, port, source, values, duration, revised):
             pas["specular_power"] = f32(pas["specular_power"], 0, 128, node.node_id + ".specular_power")
             if pas["specular_mode"] not in ("off", "camera_local"):
                 fail(node.node_id, "unsupported specular mode")
+        if source_material:
+            if pas["normal_mode"] not in ("unit", "source"):
+                fail(node.node_id, "expected unit or source normal magnitude")
+            pas["light_mask"] = integer(pas["light_mask"], 0, 0xffffff, node.node_id + ".light_mask")
         for key,choices in (("coordinates",coordinates),("blend",blends),("depth",("off","read","read_write")),("cull",("back","front","none"))):
             if pas[key] not in choices: fail(node.node_id+"."+key,"unsupported value")
         if projection.FIELD in pas:
             label = node.node_id + "." + projection.FIELD
+            if source_material:
+                fail(label, "source-scene materials use their declared projection and affine owners")
             if index != 1 or pas["coordinates"] != "camera_position" or pas["blend"] != "add":
                 fail(label, "requires additive camera-position pass 1")
             pas[projection.FIELD] = projection.read_track(
@@ -687,6 +704,10 @@ def lower_program(document, extent=None):
     import nwp_package as nwp
     from nw06_export import _root_signature
     scene=read(document)
+    from nw06_raster_source_scene import SourceScene, lower_source_scene
+
+    if isinstance(scene, SourceScene):
+        return lower_source_scene(scene, document, extent)
     if hasattr(scene, "geometry"):
         import nw06_multipart
         return nw06_multipart.lower(document, scene, extent)

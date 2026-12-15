@@ -74,9 +74,16 @@ def read_primary(render, source, values, duration, box, camera):
 
     mesh = source(render, "mesh", "nw.residency.generate_mesh", "1.0.0")
     is_cage = render.version in INDEXED_VERSIONS
-    selected = source(mesh, "mesh", indexed.OPERATOR if is_cage else section.OPERATOR, "1.0.0")
+    selected = source(mesh, "mesh", indexed.OPERATOR if is_cage else section.OPERATOR,
+                      None if is_cage else "1.0.0")
     recipe = values[selected.node_id]["recipe"]
-    surface = indexed.bake(recipe) if is_cage else section.read_text(recipe, len(box.positions), len(box.faces) * 6)
+    if is_cage:
+        version = {"1.0.0": 1, "2.0.0": 2}.get(selected.version)
+        if version is None:
+            fail(selected.node_id, "unsupported indexed cage authoring version")
+        surface = indexed.bake(recipe, version=version)
+    else:
+        surface = section.read_text(recipe, len(box.positions), len(box.faces) * 6)
     instances = source(render, "scene", "nw.residency.generate_instances", "1.0.0")
     scene = source(instances, "scene", "nw.scene.affine")
     raw = strict_json(values[scene.node_id]["transforms"], scene.node_id)
