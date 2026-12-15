@@ -56,8 +56,10 @@ are bound to the exact ordinary exporter source and recorded CLI. The receipt
 does **not** claim it intercepted each DXC subprocess or retained its temporary
 shader files. No old Candy production shader cache is imported.
 
-Each package has29 resources,15 parameters,32 roots,63 shader roles,
-217 INIT records and112 FRAME records. RPT7rev2 has a144-byte header and2128-byte
+Each package has 29 resources, 15 parameters, 32 roots, 63 shader roles,
+217 INIT records and 113 FRAME records. The standalone package appends one
+terminal `frame.present` for output resource 2 to the 112-record leaf body.
+RPT7rev2 has a144-byte header and2128-byte
 table, canonical aspect3:2, viewport0,0,96,64 and reduced sampling denominator
 6×2=12. Its31 INIT dispatches have four bank, seven private argument and twenty
 image/mip owners. Each frame has14 indirect draws followed by seed, quarter,

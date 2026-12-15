@@ -45,8 +45,9 @@ EXTRA_INPUTS = (
     "tests/test_nw06_raster_package.py", "tests/test_nw03_package_contract.py",
     "tests/test_nw02_graph_semantics.py", "fixtures/nw06/raster-spatial/neutral-filter-a.nwgraph",
 )
+FRAME_BODY = 112
 COUNTS = {"resources": 29, "parameters": 15, "roots": 32, "roles": 63,
-          "initialization": 217, "frame": 112, "init_dispatches": 31,
+          "initialization": 217, "frame": FRAME_BODY + 1, "init_dispatches": 31,
           "compute_pipelines": 35, "graphics_pipelines": 14, "uploads": 7, "draws": 14}
 SESSIONS = (("off", "off", "off", ("off",), 30),
             ("hot", "a", "b", ("a", "b-hot"), 60),
@@ -292,6 +293,16 @@ def allocation_limits(resources, uploads):
             "engine_upload_bytes": 2*65536, "memory_budget_bytes": MEMORY_BUDGET}
 
 
+def standalone_frame_count(frame):
+    """The standalone package appends one presentation to the neutral leaf."""
+    import nwp_package as nwp
+    present = nwp.Instruction("frame.present", (nwp.InstructionOperand("resource_ref", 2),))
+    need(len(frame) == FRAME_BODY + 1 and frame[-1] == present
+         and all(i.opcode != "frame.present" for i in frame[:-1]),
+         "expected 112 body records and one terminal presentation of resource 2")
+    return len(frame)
+
+
 def package_ledger(path, report_path, tools):
     import nwp_package as nwp
     import nwp_raster_hierarchy as wire
@@ -306,7 +317,7 @@ def package_ledger(path, report_path, tools):
          and model.capability.toolchain_identity == "dxc:"+VERSION, "ordinary release/report identity differs")
     counts = {"resources": len(model.resources), "parameters": len(model.parameters),
               "roots": len(model.root_signatures), "roles": len(model.shaders),
-              "initialization": len(model.initialization), "frame": len(model.frame)}
+              "initialization": len(model.initialization), "frame": standalone_frame_count(model.frame)}
     for name, opcode in (("init_dispatches", "init.dispatch"), ("compute_pipelines", "init.create_pipeline"),
                          ("graphics_pipelines", "init.create_graphics_pipeline_state"), ("uploads", "init.upload_resource")):
         counts[name] = sum(i.opcode == opcode for i in model.initialization)

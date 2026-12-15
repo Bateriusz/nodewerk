@@ -158,6 +158,7 @@ def test_owned_budget_and_evidence_limits_fail_before_work(tmp_path):
     from dataclasses import replace
     import bounded_build
     import development
+    import nwp_package as nwp
 
     epoch = "1760000000000"
     assert native.private_seconds(epoch, 1760000600) == (600, 380)
@@ -174,6 +175,20 @@ def test_owned_budget_and_evidence_limits_fail_before_work(tmp_path):
         native.quota(tmp_path, retained=True)
     with pytest.raises(ValueError, match="seven-section"):
         native.package_preflight(bytes(96))
+
+    # Decoded record shape only. Keep the whole count fixed for order and operand faults.
+    body = [nwp.Instruction("frame.dispatch")] * 112
+    output = nwp.InstructionOperand("resource_ref", 2)
+    present = nwp.Instruction("frame.present", (output,))
+    assert native.standalone_frame_count([*body, present]) == native.COUNTS["frame"] == 113
+    for bad in (body, body[:-1] + [present], body + [present, present],
+                body[:-1] + [present, present], [present, *body], [*body, body[0]],
+                body + [replace(present, operands=(replace(output, value=20),))],
+                body + [replace(present, operands=(replace(output, type="u32"),))],
+                body + [replace(present, operands=())],
+                body + [replace(present, operands=(output, output))]):
+        with pytest.raises(ValueError, match="terminal presentation"):
+            native.standalone_frame_count(bad)
 
     # A cancelled CLI can strand its temporary raster directory next to its target.
     private = tmp_path / "worker-a"

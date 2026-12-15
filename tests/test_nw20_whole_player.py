@@ -17,10 +17,11 @@ SOURCES = (
 )
 
 
-def test_native_whole_film_cue_ranges(tmp_path):
+def test_native_whole_film_cue_ranges(tmp_path, monkeypatch):
     cxx = shutil.which("c++") or shutil.which("clang++")
     if os.name == "nt" or not cxx:
         pytest.skip("portable host test; the Windows delivery uses its own native target")
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
     from nwp_package import encode_package
     from test_nw06_procedural_delivery import document
     from test_nw06_retained_wire import standalone
