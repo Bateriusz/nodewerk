@@ -1164,7 +1164,15 @@ def build_candidate_films(ctx, selection, scratch, deadline):
     return owner.work_end
 
 
-def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900):
+def _candidate_rgt1_authority(ctx,target,receipt_sha,artifact):
+    authority={k:ctx[k] for k in ("repository","source","tree","run","attempt")}
+    authority.update(plan=ctx["plan_id"],target=target["id"],profile="FHD",receipt_sha256=receipt_sha)
+    if artifact is not None:
+        authority["artifact"]=artifact
+    return authority
+
+
+def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900, artifact=None):
     from release_sample_delivery import toolchain
 
     started = phase("independent FHD " + target["slug"])
@@ -1180,19 +1188,43 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     production.verify_sources(ROOT, target, folder)
     production.verify_build_facts(record["build_facts"], ctx, ROOT)
     need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
+    options={}
+    if production._LINKED_RGT1_ENABLED:
+        options["replay_authority"]=_candidate_rgt1_authority(ctx,target,sha(folder/production.RECEIPT),artifact)
     proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
-                                   sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline)
+                                   sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline,
+                                   **options)
     demo = demo_row(folder, target["slug"], target)
     stop("independent FHD " + target["slug"], started, deadline)
     return demo, proof
 
 
-def verify_candidate_films(ctx, candidate, root, deadline):
-    """Reopen candidate films directly for offline exact-source inspection."""
+def verify_candidate_films(ctx, candidate, root, deadline, *, authenticated_artifact=None):
+    """Offline replay; typed roles require prior service archive authentication."""
     need({p.name for p in root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
-    demos = [verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline)[0]
-             for target in candidate_targets(ctx)]
-    return {"production": candidate, "demos": demos}
+    from retained_v12_delivery import ROLE, artifact_identity
+    def check_packet():
+        if not production._LINKED_RGT1_ENABLED or authenticated_artifact is None:
+            return
+        artifact_identity(authenticated_artifact)
+        need(set(authenticated_artifact)=={"id","sha256","index_sha256"}
+             and root.name=="production" and root.parent.name==authenticated_artifact["id"],
+             "direct verification requires the authenticated original packet root and index")
+        doc=local.verify(root.parent,authenticated_artifact["index_sha256"],deadline)
+        need(exact({k:doc[k] for k in ctx},ctx) and exact(doc["production"],candidate),
+             "direct verification packet differs from the accepted source/run/attempt")
+    check_packet()
+    demos, checked = [], {}
+    for target in candidate_targets(ctx):
+        options={} if authenticated_artifact is None else {"artifact":authenticated_artifact}
+        demo,proof=verify_candidate_film(ctx,candidate,root/target["slug"],target,deadline,**options)
+        demos.append(demo)
+        if production._LINKED_RGT1_ENABLED:
+            record=production.program_replay_roles(proof).get(ROLE)
+            if record is not None:
+                checked[target["id"]]=record
+    check_packet()
+    return {"production":candidate,"demos":demos,**({ROLE:checked} if checked else {})}
 
 
 def worker_command(mode, request):
@@ -1506,7 +1538,7 @@ def gallery_inputs(doc):
             if row["path"].startswith("pair/")]
 
 
-def verify_candidate_worker(request):
+def verify_candidate_worker(request, *, prepare_rgt1=False):
     import nw03_compiler as compiler
     from retained_sampling_shader_verify import account_sampled_replay
     from solid_surface_shader_verify import shared_replay_archive
@@ -1514,11 +1546,14 @@ def verify_candidate_worker(request):
     need(sys.platform == "linux" and os.getpgrp() == os.getpid(), "unowned film-local verifier")
     folder = production.ordinary_root(request.parent.absolute())
     need(request.name == "request.json", "unexpected film-local worker request path")
-    row = worker_record(folder, request.name)
+    request_raw=production.members.member(folder,request.name).read_bytes()
+    row = production.object_json(request_raw)
+    extra={"archive"} if production._LINKED_RGT1_ENABLED else set()
     need(set(row) == {"context", "candidate", "target", "role", "artifact", "index", "input", "helper_sha256",
-                      "deadline", "sampled_allowance"} and folder.name == row["target"]
+                      "deadline", "sampled_allowance"} | extra and folder.name == row["target"]
          and (row["role"], row["target"]) in {("gallery", "gallery"), *(("FHD", slug) for slug in local.SLUGS)}
          and service.ACTION_ID.fullmatch(row["artifact"]) and shared.HEX64.fullmatch(row["index"])
+         and (not extra or shared.HEX64.fullmatch(row["archive"]))
          and type(row["sampled_allowance"]) in (int, float) and math.isfinite(row["sampled_allowance"])
          and row["sampled_allowance"] > 0, "invalid verifier worker request")
     deadline = row["deadline"]
@@ -1532,6 +1567,22 @@ def verify_candidate_worker(request):
          and exact(doc["production"], candidate) and exact(doc["pair"], local.PAIR),
          "foreign verifier packet index")
     helper = production.members.member(folder, "nw_graph_cli")
+    if prepare_rgt1:
+        need(production._LINKED_RGT1_ENABLED and row["role"]=="FHD","unexpected typed source preparation")
+        slug=row["target"]
+        target,=candidate_targets(ctx,(slug,),deadline=deadline)
+        out=production.ordinary_root(packet/"production"/slug)
+        receipt=production.members.member(out,production.RECEIPT)
+        need(sha(receipt)==row["input"],"changed typed demand input")
+        authority=_candidate_rgt1_authority(ctx,target,row["input"],
+            {"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]})
+        with compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]):
+            prepared=production.prepare_profile_rgt1_demand(target,out,production.PROFILES[0],
+                read(receipt)["profiles"]["FHD"],authority,deadline)
+        need(sha(index)==row["index"] and sha(receipt)==row["input"],"changed typed demand custody")
+        worker_deadline(deadline)
+        production.seal_profile_rgt1_demand(folder,request_raw,prepared)
+        return
     cache = folder.parent / "replay-dxc" / "official.tar.gz"
     accounts = [folder.parent / slug / "sampled-clock.json" for slug in local.SLUGS]
     with compiler._verified_nw02_executable(helper, folder, expected_hash=row["helper_sha256"]), \
@@ -1549,16 +1600,19 @@ def verify_candidate_worker(request):
             out = production.ordinary_root(packet / "production" / slug)
             receipt = production.members.member(out, production.RECEIPT)
             need(sha(receipt) == row["input"], "changed candidate receipt")
+            options={"artifact":{"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]}} if extra else {}
             demo, observed = verify_candidate_film(ctx, candidate, out, target, deadline,
-                                                   sampled_allowance=row["sampled_allowance"])
+                                                   sampled_allowance=row["sampled_allowance"],**options)
             need(sha(receipt) == row["input"], "candidate receipt changed during replay")
     need(sha(index) == row["index"], "packet index changed during replay")
     worker_deadline(deadline)
     production.write_new(folder, "result.json", production.encode(dict(row, demo=demo, proof=observed)))
 
 
-def check_worker_result(folder, row, accounts):
+def check_worker_result(folder, row, accounts, *, prepared=None):
     from retained_sampling_shader_verify import sampled_usage
+    from retained_v12_delivery import ROLE
+    typed=None
 
     result = worker_record(folder, "result.json")
     need(set(result) == {*row, "demo", "proof"} and exact({key: result[key] for key in row}, row),
@@ -1572,9 +1626,16 @@ def check_worker_result(folder, row, accounts):
         demo = result["demo"]
         need(isinstance(demo, dict) and demo.get("target") == "sample." + row["target"]
              and demo.get("receipt") == row["input"], "wrong FHD verifier result")
-        sampled = None if proof is None else (
-            proof.get(production.RETAINED_SAMPLING_PROGRAMS) if production.POINT_SHADOW_PROGRAMS in proof else
-            None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
+        roles=production.program_replay_roles(proof)
+        typed=roles.get(ROLE)
+        if production._LINKED_RGT1_ENABLED:
+            out=folder.parent.parent/row["artifact"]/"production"/row["target"]
+            receipt=production.members.member(out,production.RECEIPT)
+            need(sha(receipt)==row["input"],"changed parent verifier input")
+            production.join_profile_rgt1_proof(prepared,proof,row["deadline"])
+        else:
+            need(typed is None,"typed candidate replay unexpectedly active")
+        sampled=roles.get(production.RETAINED_SAMPLING_PROGRAMS)
         account = folder / "sampled-clock.json"
         need(account in accounts, "unknown candidate replay clock")
         if sampled is None:
@@ -1582,7 +1643,8 @@ def check_worker_result(folder, row, accounts):
         else:
             spent, active = sampled_usage([account])
             need(account.is_file() and not active and spent == sampled["seconds"], "unbound candidate replay clock")
-    return result["demo"]
+    demo=result["demo"]
+    return (demo,typed) if demo is not None and production._LINKED_RGT1_ENABLED else demo
 
 
 def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
@@ -1619,7 +1681,7 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
     helper_hash = sha(production.members.member(helper_dir, helper.name))
     (work / "replay-dxc").mkdir()
     accounts = [work / slug / "sampled-clock.json" for slug in local.SLUGS]
-    tasks = []
+    tasks, preflight, demands = [], [], {}
     for slug in (*local.SLUGS, "gallery"):
         gallery = slug == "gallery"
         deadline = packet_deadline if gallery else film_deadline
@@ -1628,6 +1690,8 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         row = dict(context=ctx, candidate=candidate, target=slug, role="gallery" if gallery else "FHD",
                    artifact=anchors["id"], index=anchors["index"], input=input_hash, helper_sha256=helper_hash,
                    deadline=deadline, sampled_allowance=sampled_allowance)
+        if production._LINKED_RGT1_ENABLED:
+            row["archive"]=anchors["archive"]
         folder = work / slug
         folder.mkdir()
         private = folder / helper.name
@@ -1639,18 +1703,41 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         env.update(TMPDIR=str(temporary), TMP=str(temporary), TEMP=str(temporary),
                    PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
         request = folder / "request.json"
-        production.write_new(folder, request.name, production.encode(row))
+        request_raw=production.encode(row)
+        production.write_new(folder,request.name,request_raw)
+        if production._LINKED_RGT1_ENABLED and not gallery:
+            target={"id":"sample."+slug}
+            authority=_candidate_rgt1_authority(ctx,target,input_hash,
+                {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]})
+            def capture(folder=folder,slug=slug,authority=authority,request_raw=request_raw):
+                demands[slug]=production.receive_profile_rgt1_demand(folder,request_raw,authority,production.PROFILES[0])
+            preflight.append(Command("film-local/rgt1-demand-"+slug,
+                [*worker_command("verify-candidate",request),"--prepare-rgt1"],ROOT,env,remaining(deadline),
+                capture,deadline))
 
         def finish(folder=folder, row=row):
-            return check_worker_result(folder, row, accounts)
+            if production._LINKED_RGT1_ENABLED and row["role"]!="gallery":
+                return check_worker_result(folder,row,accounts,prepared=demands[row["target"]])
+            return check_worker_result(folder,row,accounts)
 
         tasks.append(Command("film-local/verify-" + slug, worker_command("verify-candidate", request),
                              ROOT, env, remaining(deadline), finish, deadline))
+    if preflight:
+        owner.run(preflight,workers=workers)
+        need(set(demands)==set(local.SLUGS),"incomplete retired candidate typed source demands")
     results = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts, allowance=sampled_allowance))
     need(len(results) == len(tasks) and results[-1] is None and all(row is not None for row in results[:-1])
          and sha(helper) == helper_hash, "incomplete verifier join")
-    binding = {"production": candidate, "demos": results[:-1]}
+    if production._LINKED_RGT1_ENABLED:
+        from retained_v12_delivery import ROLE
+        demos=[demo for demo,_ in results[:-1]]
+        typed={demo["target"]:proof for demo,proof in results[:-1] if proof is not None}
+    else:
+        demos,typed=results[:-1],{}
+    binding = {"production": candidate, "demos": demos}
     verify_packet_metadata(packet, ctx, binding, product_root, anchors, packet_deadline)
+    if typed:
+        print(production.encode({ROLE:typed}).decode().strip(),flush=True)
 
 
 def receive(api,ctx,identity,scratch,started,*,selection=None):
@@ -1753,6 +1840,7 @@ def main():
     parser.add_argument("mode", choices=("inputs", "candidate-films", "build", "receive", "candidate-authority",
                                         "prepare-candidate", "receive-prepared", "link-candidate", "receive-link", "verify-candidate"))
     parser.add_argument("--request", type=Path)
+    parser.add_argument("--prepare-rgt1",action="store_true",help=argparse.SUPPRESS)
     args = parser.parse_args()
     mode = args.mode
     try:
@@ -1760,11 +1848,12 @@ def main():
                    "prepare-candidate": prepare_candidate_worker, "receive-prepared": receive_prepared_worker,
                    "link-candidate": link_candidate_worker, "receive-link": receive_link_worker,
                    "verify-candidate": verify_candidate_worker}
-        need((mode in workers) == (args.request is not None), "worker request is only valid for a verifier or film stage child")
+        need((mode in workers) == (args.request is not None) and (not args.prepare_rgt1 or mode=="verify-candidate"),
+             "worker request is only valid for a verifier or film stage child")
         if mode in workers:
             need(not any(os.environ.get(key) for key in ("GH_TOKEN", "GITHUB_TOKEN")), "worker received API credentials")
             if mode == "verify-candidate":
-                workers[mode](args.request)  # Existing independent Linux receiver.
+                workers[mode](args.request,prepare_rgt1=args.prepare_rgt1)  # Existing independent Linux receiver.
             else:
                 with candidate_metadata_diagnostics(mode, args.request):
                     workers[mode](args.request)

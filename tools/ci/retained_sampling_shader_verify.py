@@ -278,12 +278,24 @@ def _compare_typed_rdl12_role(replay, demand):
     return checked
 
 
-def verify_programs(document, film, model, lowered, extent, *, archive=None, remaining=900):
+def verify_programs(document, film, model, lowered, extent, *, archive=None, remaining=900,
+                    _typed_records_out=None, _absolute_expires=None):
     start = time.monotonic()
+    if _absolute_expires is not None:
+        remaining=min(remaining,_absolute_expires-start)
+        require(remaining>0,"absolute linked replay expired before source projection")
     from solid_surface_shader_verify import SolidSurfaceReplay
     from raster_shader_verify import RasterShaderReplay
 
-    selected = demands(document, film, model, lowered, extent)
+    typed = {}
+    if _typed_records_out is None:
+        selected = demands(document, film, model, lowered, extent)
+    else:
+        require(type(_typed_records_out) is list and not _typed_records_out,
+                "typed delivery evidence output must be empty")
+        selected, records = _typed_rdl12_neutral_demands(document, film, model, lowered, extent)
+        typed = {row.shader.shader_id:row for row in records}
+        require(len(typed)==len(records), "duplicate typed delivery slots")
     if not selected:
         return None
     require(model.capability.toolchain_dxc_version == "1.8.2407.7"
@@ -297,13 +309,20 @@ def verify_programs(document, film, model, lowered, extent, *, archive=None, rem
         remaining = min(remaining, check_sampled_usage(peers))
         require(remaining > 0, "three-profile verification budget exceeded")
         _record_sampling(path, start, None)
-    cache, records = {}, []
-    with SolidSurfaceReplay(archive=archive, expires=start + remaining) as tooling:
+    cache, records, typed_checked = {}, [], []
+    replay_end=start+remaining
+    if _absolute_expires is not None:
+        replay_end=min(replay_end,_absolute_expires)
+    with SolidSurfaceReplay(archive=archive, expires=replay_end) as tooling:
         replay = RasterShaderReplay(tooling)
         for table, occurrences, local_slot, code, row in selected:
             require(time.monotonic() - start < remaining, "three-profile verification budget exceeded")
             ordinal = cache.setdefault(expected_key(code), len(cache))
-            checked = compare_role(replay, code, row)
+            claim = typed.get(row.shader_id)
+            checked = compare_role(replay, code, row) if claim is None else _compare_typed_rdl12_role(replay, claim)
+            if claim is not None:
+                from retained_v12_delivery import project_record
+                typed_checked.append(project_record(claim, checked))
             records.append(dict(slot=row.shader_id, local_slot=local_slot, root=row.root_signature_id,
                                 entry=code.entry_point, family=code.family, target=code.target,
                                 group=list(code.thread_group), table=table, occurrences=occurrences,
@@ -311,9 +330,13 @@ def verify_programs(document, film, model, lowered, extent, *, archive=None, rem
         metrics = tooling.metrics()
     end = time.monotonic()
     elapsed = end - start
-    require(elapsed <= remaining, "three-profile verification budget exceeded")
+    require(elapsed<=remaining and (_absolute_expires is None or end<_absolute_expires),
+            "three-profile verification budget exceeded")
     if account is not None:
         _record_sampling(path, start, end)
     require(metrics["distinct_compiles"] == len(cache) and metrics["matched_slots"] == len(records),
             "fresh compile or actual comparison count differs")
+    if _typed_records_out is not None:
+        require(len(typed_checked)==len(typed), "incomplete typed delivery slot comparisons")
+        _typed_records_out.extend(typed_checked)
     return dict(extent=list(extent), source=film.digest, records=records, metrics=metrics, seconds=elapsed)

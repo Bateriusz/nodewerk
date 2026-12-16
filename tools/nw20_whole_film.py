@@ -440,7 +440,7 @@ def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
 
 
 def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None,
-                          _neutral_v12_tables=False):
+                          _neutral_v12_tables=False,_verified_leaf=None):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     from nw06_export import raster_backend
     import nwp_retained
@@ -492,7 +492,10 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
         if key not in banks:
             child=raster[ordinal]
             with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
-                if _neutral_v12_tables:
+                if _verified_leaf is not None:
+                    require(not _neutral_v12_tables,"one verifier leaf policy is allowed")
+                    leaf=_verified_leaf(child,render_extent)
+                elif _neutral_v12_tables:
                     import nw06_retained
                     import nw06_retained_v12_program
                     leaf=nw06_retained_v12_program._lower_typed_for_neutral(
