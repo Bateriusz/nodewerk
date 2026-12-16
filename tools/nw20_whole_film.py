@@ -773,6 +773,10 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     if any(p.type==nwp_retained.abi.V12_TABLE_TYPE for p in parameters):
         from nw06_retained_v12_program import fingerprint_entries, FINGERPRINT_KEY
         fingerprint[FINGERPRINT_KEY]=fingerprint_entries(parameters)
+    import nwp_raster_grouped as grouped
+    stencils = grouped.stencil_fingerprints(parameters, roots, init)
+    if stencils:
+        fingerprint[grouped.STENCIL_FINGERPRINT] = stencils
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured

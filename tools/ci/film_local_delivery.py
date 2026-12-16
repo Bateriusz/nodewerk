@@ -1164,7 +1164,7 @@ def build_candidate_films(ctx, selection, scratch, deadline):
     return owner.work_end
 
 
-def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900):
+def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900, artifact=None):
     from release_sample_delivery import toolchain
 
     started = phase("independent FHD " + target["slug"])
@@ -1180,8 +1180,13 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     production.verify_sources(ROOT, target, folder)
     production.verify_build_facts(record["build_facts"], ctx, ROOT)
     need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
+    authority = {key:ctx[key] for key in ("repository","source","tree","run","attempt")}
+    authority.update(plan=ctx["plan_id"], target=target["id"], profile="FHD",
+                     receipt_sha256=sha(folder / production.RECEIPT))
+    if artifact is not None:
+        authority.update(artifact=artifact)
     proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
-                                   sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline)
+        sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline, replay_authority=authority)
     demo = demo_row(folder, target["slug"], target)
     stop("independent FHD " + target["slug"], started, deadline)
     return demo, proof
@@ -1190,9 +1195,15 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
 def verify_candidate_films(ctx, candidate, root, deadline):
     """Reopen candidate films directly for offline exact-source inspection."""
     need({p.name for p in root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
-    demos = [verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline)[0]
-             for target in candidate_targets(ctx)]
-    return {"production": candidate, "demos": demos}
+    from raster_subdivision_verify import ROLE as STENCIL
+    demos, checked = [], {}
+    for target in candidate_targets(ctx):
+        demo, proof = verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline)
+        demos.append(demo)
+        stencil = production.program_replay_roles(proof).get(STENCIL)
+        if stencil is not None:
+            checked[target["id"]] = stencil
+    return {"production": candidate, "demos": demos, **({STENCIL:checked} if checked else {})}
 
 
 def worker_command(mode, request):
@@ -1550,7 +1561,8 @@ def verify_candidate_worker(request):
             receipt = production.members.member(out, production.RECEIPT)
             need(sha(receipt) == row["input"], "changed candidate receipt")
             demo, observed = verify_candidate_film(ctx, candidate, out, target, deadline,
-                                                   sampled_allowance=row["sampled_allowance"])
+                sampled_allowance=row["sampled_allowance"],
+                artifact={"id":row["artifact"],"sha256":row.get("archive"),"index_sha256":row["index"]})
             need(sha(receipt) == row["input"], "candidate receipt changed during replay")
     need(sha(index) == row["index"], "packet index changed during replay")
     worker_deadline(deadline)
@@ -1572,9 +1584,16 @@ def check_worker_result(folder, row, accounts):
         demo = result["demo"]
         need(isinstance(demo, dict) and demo.get("target") == "sample." + row["target"]
              and demo.get("receipt") == row["input"], "wrong FHD verifier result")
-        sampled = None if proof is None else (
-            proof.get(production.RETAINED_SAMPLING_PROGRAMS) if production.POINT_SHADOW_PROGRAMS in proof else
-            None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
+        from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+        roles = production.program_replay_roles(proof)
+        stencil = roles.get(STENCIL)
+        if stencil is not None:
+            context = row["context"]
+            validate_receipt(stencil, extent=production.PROFILES[0]["extent"], binding={
+                **{k:context[k] for k in ("repository","source","tree","run","attempt")},
+                "target":demo["target"],"profile":"FHD","receipt_sha256":row["input"],
+                "artifact":{"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]}})
+        sampled = roles.get(production.RETAINED_SAMPLING_PROGRAMS)
         account = folder / "sampled-clock.json"
         need(account in accounts, "unknown candidate replay clock")
         if sampled is None:
@@ -1582,7 +1601,8 @@ def check_worker_result(folder, row, accounts):
         else:
             spent, active = sampled_usage([account])
             need(account.is_file() and not active and spent == sampled["seconds"], "unbound candidate replay clock")
-    return result["demo"]
+        return demo, stencil
+    return None
 
 
 def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
@@ -1626,8 +1646,8 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         input_hash = (production.digest(gallery_inputs(doc)) if gallery else
                       sha(production.members.member(product_root / slug, production.RECEIPT)))
         row = dict(context=ctx, candidate=candidate, target=slug, role="gallery" if gallery else "FHD",
-                   artifact=anchors["id"], index=anchors["index"], input=input_hash, helper_sha256=helper_hash,
-                   deadline=deadline, sampled_allowance=sampled_allowance)
+                   artifact=anchors["id"], index=anchors["index"], archive=anchors.get("archive"),
+                   input=input_hash, helper_sha256=helper_hash, deadline=deadline, sampled_allowance=sampled_allowance)
         folder = work / slug
         folder.mkdir()
         private = folder / helper.name
@@ -1649,8 +1669,13 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
     results = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts, allowance=sampled_allowance))
     need(len(results) == len(tasks) and results[-1] is None and all(row is not None for row in results[:-1])
          and sha(helper) == helper_hash, "incomplete verifier join")
-    binding = {"production": candidate, "demos": results[:-1]}
+    binding = {"production": candidate, "demos": [demo for demo, _ in results[:-1]]}
     verify_packet_metadata(packet, ctx, binding, product_root, anchors, packet_deadline)
+    from raster_subdivision_verify import ROLE as STENCIL
+    stencils = {demo["target"]:proof for demo,proof in results[:-1] if proof is not None}
+    if stencils:
+        print(production.encode({STENCIL:stencils}).decode().strip(), flush=True)
+    return stencils
 
 
 def receive(api,ctx,identity,scratch,started,*,selection=None):

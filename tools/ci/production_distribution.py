@@ -1060,7 +1060,33 @@ def _verified_procedural_compositions(parameters):
                             recipes=nwp_retained_v12.fingerprint_recipes(shape,by_id)))
     return sorted(entries,key=lambda r:r["owner_table_id"])
 
-def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None):
+def program_replay_roles(proof):
+    """Normalize legacy receipts and the closed, versioned multi-role extension."""
+    from raster_subdivision_verify import FORMAT as STENCIL_FORMAT, ROLE as STENCIL, validate_receipt
+    legacy = {POINT_SHADOW_PROGRAMS, QUAD_FRACTURE_PROGRAMS, RETAINED_SAMPLING_PROGRAMS}
+    if proof is None:
+        return {}
+    need(type(proof) is dict and bool(proof), "empty or invalid program replay proof")
+    if proof.get("format") == "nodewerk.linked-program-replays":
+        need(set(proof) == {"format","version","roles"} and proof["version"] == 1
+             and type(proof["roles"]) is dict and STENCIL in proof["roles"]
+             and proof["roles"].keys() <= legacy | {STENCIL}, "unknown typed replay envelope")
+        by_role = proof["roles"]
+        validate_receipt(by_role[STENCIL])
+        need(all(type(value) is dict and bool(value) for value in by_role.values()), "missing typed replay result")
+        return by_role
+    need(STENCIL not in proof and proof.get("format") != STENCIL_FORMAT, "unversioned subdivision replay result")
+    if proof.get("format") == "nodewerk.point-shadow-program-replay":
+        return {POINT_SHADOW_PROGRAMS: proof}
+    if proof.keys() <= legacy and all(type(value) is dict and value for value in proof.values()):
+        return proof
+    if set(proof) == {"extent","source","records","metrics","seconds"}:
+        return {RETAINED_SAMPLING_PROGRAMS: proof}
+    raise ValueError("unrecognized historical program replay proof")
+
+
+def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None,
+                           stencil_binding=None):
     from film_role_demand import SharedCommonReplay
     from point_shadow_shader_verify import verify_programs as verify_point_shadows
     from quad_fracture_shader_verify import verify_programs as verify_quad_fracture
@@ -1078,11 +1104,23 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
                                     shared=shared, **point_options)
         fracture = verify_quad_fracture(film, lowered[3], lowered[5], model, extent, archive=archive,
                                         expires=expires,shared=shared)
+        from raster_subdivision_verify import ROLE as STENCIL, verify_programs as verify_stencils
+        import nw20_whole_film as whole
+        stencil = verify_stencils(model, resources=lowered[0], parameters=lowered[1], roots=whole.program_roots(lowered[4]),
+            initialization=lowered[2], shaders=dict(enumerate(lowered[5],1)), extent=extent, mode="linked",
+            binding=stencil_binding, tooling=replay, expires=expires)
     if expires is not None:
         sampled_remaining = min(sampled_remaining, expires - time.monotonic())
         need(sampled_remaining > 0, "film replay exceeded its verification deadline")
     sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
                                        remaining=sampled_remaining)
+    if stencil is not None:
+        programs = {STENCIL: stencil}
+        for role, value in ((POINT_SHADOW_PROGRAMS, point), (QUAD_FRACTURE_PROGRAMS, fracture),
+                            (RETAINED_SAMPLING_PROGRAMS, sampled)):
+            if value is not None:
+                programs[role] = value
+        return {"format": "nodewerk.linked-program-replays", "version": 1, "roles": programs}
     if fracture is not None:
         return {QUAD_FRACTURE_PROGRAMS: fracture,
                 **({POINT_SHADOW_PROGRAMS: point} if point is not None else {}),
@@ -1092,7 +1130,7 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
     return point if point is not None else sampled
 
 
-def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None):
+def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None, replay_authority=None):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
@@ -1130,6 +1168,10 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
     procedural_entries = _verified_procedural_compositions(params)
     if procedural_entries:
         fingerprint["retained_procedural_compositions_v1"] = procedural_entries
+    import nwp_raster_grouped as stencil_wire
+    stencils = stencil_wire.stencil_fingerprints(params, whole.program_roots(signature), init)
+    if stencils:
+        fingerprint[stencil_wire.STENCIL_FINGERPRINT] = stencils
     if whole.uses_reference_lowering(document) and profile["render_profile"] == "2160p":
         import nw21_whole_uhd_promotion as promotion
         shaders, promoted = promotion.specialize(shaders, fingerprint, frame, resources, params)
@@ -1163,8 +1205,27 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
     # Descriptors and a source fingerprint do not authenticate actual.blob.
     lowered = resources, params, init, frame, signature, shaders, maximum
-    return verify_linked_programs(document, film, model, lowered, extent, archive=archive,
-                                  sampled_remaining=sampled_remaining, expires=expires)
+    identity = None
+    if stencils:
+        needed = {"repository","source","tree","run","attempt","target","profile","receipt_sha256"}
+        need(type(replay_authority) is dict and replay_authority.keys() >= needed and
+             replay_authority["target"] == target["id"] and replay_authority["profile"] == profile["name"] and
+             re.fullmatch(r"[a-f0-9]{64}", replay_authority["receipt_sha256"]) is not None and
+             members.sha(members.member(root, RECEIPT)) == replay_authority["receipt_sha256"],
+             "missing exact sealed subdivision artifact authority")
+        identity = {**replay_authority, "graph_sha256": rs.sha(film_source(target,root).read_bytes()),
+                    "package_sha256":rs.sha(raw), "pe_sha256":rs.sha(image),
+                    "manifest_sha256":members.sha(members.member(directory, "composition.json"))}
+        if expires is None:
+            expires = time.monotonic() + sampled_remaining
+    proof = verify_linked_programs(document, film, model, lowered, extent, archive=archive,
+                                   sampled_remaining=sampled_remaining, expires=expires, stencil_binding=identity)
+    from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+    observed = program_replay_roles(proof).get(STENCIL)
+    need(bool(stencils) == (observed is not None), "missing or unexpected subdivision proof")
+    if observed is not None:
+        validate_receipt(observed, extent=extent, binding=identity)
+    return proof
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -1209,11 +1270,13 @@ def expected_files(plan, target, repo):
     return names
 
 
-def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=900):
+def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=900, expires=None):
     if target["kind"] == "native":
         verify_native(repo, plan, target, root, profile, row, work)
         return None
-    return verify_film(target, root, profile, row, sampled_remaining=remaining)
+    auth = {key:plan[key] for key in ("repository","source","tree","run","attempt")}
+    auth.update(plan=plan["id"], target=target["id"],profile=profile["name"],receipt_sha256=members.sha(root / RECEIPT))
+    return verify_film(target, root, profile, row, sampled_remaining=remaining, expires=expires, replay_authority=auth)
 
 
 def _verify_profile_worker(request, repo=ROOT):
@@ -1258,7 +1321,7 @@ def _verify_profile_worker(request, repo=ROOT):
             account_sampled_replay(local / "sampled-clock.json", accounts):
         proof = _profile_replay(repo, plan, target, root, profile,
                                 receipt["profiles"][profile["name"]], work,
-                                remaining=min(SAMPLED_ALLOWANCE, max(0, deadline - time.monotonic())))
+                                remaining=min(SAMPLED_ALLOWANCE, max(0, deadline - time.monotonic())), expires=deadline)
     need(members.sha(receipt_path) == row["receipt"], "verification child changed receipt")
     write_new(local, "result.json", encode({"profile": profile["name"], "plan": plan["id"],
              "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
@@ -1323,9 +1386,13 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
                  all(result[k] == v for k, v in identity.items()),
                  "verification child result identity differs")
             proof = result["proof"]
-            sampled = None if proof is None else (
-                proof.get(RETAINED_SAMPLING_PROGRAMS) if (POINT_SHADOW_PROGRAMS in proof or QUAD_FRACTURE_PROGRAMS in proof) else
-                None if proof.get("format") == "nodewerk.point-shadow-program-replay" else proof)
+            roles = program_replay_roles(proof)
+            from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+            if STENCIL in roles:
+                validate_receipt(roles[STENCIL], extent=profile["extent"], binding={"profile": profile["name"],
+                    "source":plan["source"],"tree":plan["tree"],"run":plan["run"],"attempt":plan["attempt"],
+                    "target":target["id"],"receipt_sha256":receipt_sha})
+            sampled = roles.get(RETAINED_SAMPLING_PROGRAMS)
             clock = local / "sampled-clock.json"
             if sampled is None:
                 need(not clock.exists(), "unexpected sampled replay clock")
@@ -1344,15 +1411,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
 
 
 def _collect_profile_replay(program_replays, profile, replay, remaining):
-    if replay is None:
-        return remaining
-    if POINT_SHADOW_PROGRAMS in replay or QUAD_FRACTURE_PROGRAMS in replay:
-        by_role = replay
-    elif replay.get("format") == "nodewerk.point-shadow-program-replay":
-        by_role = {POINT_SHADOW_PROGRAMS: replay}
-    else:
-        by_role = {RETAINED_SAMPLING_PROGRAMS: replay}
-    for role, proof in by_role.items():
+    for role, proof in program_replay_roles(replay).items():
         program_replays.setdefault(role, {})[profile["name"]] = proof
         if role == RETAINED_SAMPLING_PROGRAMS:
             seconds = proof["seconds"]
@@ -1430,6 +1489,10 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     if QUAD_FRACTURE_PROGRAMS in program_replays:
         need(set(program_replays[QUAD_FRACTURE_PROGRAMS]) == {p["name"] for p in PROFILES},
              "incomplete quad fracture profile inventory")
+    from raster_subdivision_verify import ROLE as STENCIL
+    if STENCIL in program_replays:
+        need(set(program_replays[STENCIL]) == {p["name"] for p in PROFILES},
+             "incomplete subdivision stencil profile inventory")
     result.update(program_replays)
     return result
 

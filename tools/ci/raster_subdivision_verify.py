@@ -1,0 +1,345 @@
+"""Independent receipt for the exact sealed RPT5 stencil program, never playback."""
+from hashlib import sha256
+import re
+import time
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import nwp_raster_grouped as wire
+
+ROLE = "raster_subdivision_programs_v1"
+FORMAT = "nodewerk.raster-subdivision-program-replay"
+HEX64 = re.compile(r"[a-f0-9]{64}")
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError("subdivision program replay: " + message)
+
+
+def digest(data):
+    return sha256(data).hexdigest()
+
+
+def validate_receipt(proof, *, extent=None, binding=None):
+    need(type(proof) is dict and set(proof) == {"format", "version", "mode", "extent", "binding",
+         "compiler", "verifier_archive", "records", "distinct_compiles", "matched_slots"} and
+         proof["format"] == FORMAT and proof["version"] == 1 and proof["mode"] in ("linked", "standalone")
+         and proof["compiler"] == "1.8.2407.7" and HEX64.fullmatch(proof["verifier_archive"]) is not None
+         and (extent is None or list(extent) == proof["extent"])
+         and (binding is None or all(proof["binding"].get(k) == v for k,v in binding.items())),
+         "receipt mode, artifact binding or schema differs")
+    rows = proof["records"]
+    need(type(rows) is list and rows and proof["matched_slots"] == len(rows) and
+         type(proof["distinct_compiles"]) is int and 0 < proof["distinct_compiles"] <= len(rows),
+         "incomplete actual program receipts")
+    keys = {"owner", "previous", "position", "root", "shader", "init", "groups", "parameter_sha256", "table_sha256",
+            "hlsl_sha256", "windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256"}
+    for row in rows:
+        need(type(row) is dict and set(row) == keys and
+             all(type(row[k]) is int and row[k] >= (0 if k == "init" else 1) for k in keys if not k.endswith("sha256"))
+             and all(type(row[k]) is str and HEX64.fullmatch(row[k]) for k in keys if k.endswith("sha256")),
+             "invalid source-selected slot receipt")
+    need([row["owner"] for row in rows] == sorted(set(row["owner"] for row in rows))
+         and len({row["root"] for row in rows}) == len(rows) and len({row["shader"] for row in rows}) == len(rows),
+         "reused stencil owner, root or shader receipt")
+    return proof
+
+
+def verify_programs(model, *, resources, parameters, roots, initialization, shaders, extent,
+                    mode, binding, archive=None, expires=None, replay=None, tooling=None):
+    """Deduplicate expected compilation, never validation of actual sealed bytes."""
+    from raster_shader_verify import RasterShaderReplay
+    from solid_surface_shader_verify import ARCHIVE_SHA256, SolidSurfaceReplay
+
+    expected = wire.stencil_fingerprints(parameters, roots, initialization)
+    actual = wire.stencil_fingerprints(model.parameters, model.root_signatures, model.initialization)
+    expected_ids = {row["shader"] for row in expected}
+    need(expected == actual and expected_ids == {sid for sid, code in shaders.items() if code.entry_point == wire.STENCIL_ENTRY}
+         and expected_ids == {row.shader_id for row in model.shaders if row.entry_point == wire.STENCIL_ENTRY},
+         "stencil root, upload, shader slots or source table bytes differ")
+    if not expected:
+        return None
+    need(mode in ("linked","standalone") and type(binding) is dict and bool(binding)
+         and model.capability.toolchain_dxc_version == "1.8.2407.7"
+         and model.capability.toolchain_identity == "dxc:1.8.2407.7", "missing sealed Windows DXC or artifact authority")
+    sealed = {shader.shader_id: shader for shader in model.shaders}
+    resources = {resource.resource_id: resource for resource in resources}
+    needs = []
+    for row in expected:
+        sid = row["shader"]
+        code, actual_shader = shaders[sid], sealed[sid]
+        required = (wire.STENCIL_ENTRY, "cs_6_0", wire.INIT, (64,1,1))
+        actual_shape = (actual_shader.entry_point, actual_shader.target, actual_shader.family,
+                        (actual_shader.thread_group_x,actual_shader.thread_group_y,actual_shader.thread_group_z))
+        need(actual_shader.root_signature_id == row["root"] and
+             (code.entry_point, code.target, code.family, code.thread_group) == required == actual_shape,
+             "sealed stencil shader kind, root or group differs")
+        needs.append((row,code,actual_shader,resources[row["position"]].size_bytes//12))
+    from contextlib import nullcontext
+    records = []
+    with (nullcontext(tooling) if tooling is not None else SolidSurfaceReplay(archive=archive, expires=expires)) as tools:
+        active = RasterShaderReplay(tools) if replay is None else replay
+        baseline = (tools.checked_slots, tools.compile_count)
+        for row,code,actual_shader,count in needs:
+            need(expires is None or time.monotonic() < expires, "verification deadline expired")
+            verified = active.verify(hlsl=code.hlsl, slot=row["shader"], actual_dxil=actual_shader.blob,
+                                     entry_point=code.entry_point,target=code.target,thread_group=code.thread_group,
+                                     family=code.family,stencil_count=count)
+            need(verified["windows_dxil_sha256"] == digest(actual_shader.blob), "receipt failed to bind actual closed slot")
+            records.append({**row, "hlsl_sha256": code.hlsl_sha256, **verified})
+        distinct = len({(code.hlsl_sha256,count) for _,code,_,count in needs})
+        if replay is None:
+            need(tools.checked_slots - baseline[0] == len(records) and tools.compile_count - baseline[1] == distinct,
+                 "unobserved actual slot or stale compiler cache")
+    return validate_receipt({"format": FORMAT, "version": 1, "mode": mode, "extent": list(extent),
+        "binding": binding, "compiler": "1.8.2407.7", "verifier_archive": ARCHIVE_SHA256,
+        "records": records, "matched_slots": len(records), "distinct_compiles": distinct}, extent=extent, binding=binding)
+
+
+def verify_standalone(source_path, package_raw, executable, manifest, *, binding, archive=None, expires=None):
+    """Re-open the ordinary sealed NW-06 Common export from authenticated source."""
+    import nw03_compiler as compiler
+    import nw05_export as exporter
+    import nw05_optimizer as optimizer
+    import nw06_raster as raster
+    import nwp_package as nwp
+
+    document = compiler.load_graph(source_path)
+    settings = exporter.ExportSettings()
+    optimized = optimizer.optimize_graph(document, quantization_tolerance=settings.quantization_tolerance,
+        fusion_enabled=settings.fusion_enabled, fusion_max_nodes=settings.fusion_max_nodes,
+        fusion_max_expression_bytes=settings.fusion_max_expression_bytes)
+    extent = exporter._graph_render_dimensions(document, optimized)
+    document = optimized.materialize_document(generation_modes=exporter._generation_mode_map(optimized, settings),
+                                               apply_accepted_fusions=False)
+    from dataclasses import replace
+    optimized = replace(optimized, settings=compiler.normalise_nw06_settings(optimized.settings))
+    leaf = raster.lower_program(document, extent)
+    model = nwp.decode_package(package_raw, allow_dev=False)
+    frame = (*leaf.frame_body, nwp.Instruction("frame.present", (nwp.InstructionOperand("resource_ref",leaf.output_id),)))
+    need((tuple(model.resources),tuple(model.parameters),tuple(model.root_signatures),
+          tuple(model.initialization),tuple(model.frame)) ==
+         (leaf.resources,leaf.parameters,leaf.roots,leaf.initialization,frame),
+         "standalone sealed source and package program differ")
+    roles = {row.shader_id:row.generated for row in leaf.shaders}
+    rows = wire.stencil_fingerprints(leaf.parameters, leaf.roots, leaf.initialization)
+    fingerprint = {"graph": optimized.ir_sha256(), "roles": [
+        {"id": row.shader_id,"root":row.root_signature_id,"target":row.generated.target,
+         "family":row.generated.family,"hlsl":row.generated.hlsl_sha256} for row in leaf.shaders]}
+    if rows:
+        fingerprint[wire.STENCIL_FINGERPRINT] = rows
+    need(model.capability.compiler_fingerprint == "sha256:v1:" + digest(nwp.canonical_json_bytes(fingerprint)),
+         "standalone independently lowered compiler fingerprint differs")
+    need(len(model.shaders) == len(leaf.shaders) and all(
+        (actual.shader_id,actual.root_signature_id,actual.entry_point,actual.target,actual.family,
+         (actual.thread_group_x,actual.thread_group_y,actual.thread_group_z),actual.flags) ==
+        (row.shader_id,row.root_signature_id,row.generated.entry_point,row.generated.target,row.generated.family,
+         row.generated.thread_group,0) for actual,row in zip(model.shaders, leaf.shaders, strict=True)),
+         "standalone shader descriptor roster differs")
+    embedded_nwp, embedded_manifest = exporter.extract_embedded_package(executable)
+    need(package_raw == embedded_nwp and (manifest == embedded_manifest or
+         len(embedded_manifest) == 32 and bytes.fromhex(digest(manifest)) == embedded_manifest),
+         "standalone companion does not bind package and manifest bytes")
+    from production_distribution import object_json
+    facts = object_json(manifest)
+    unsigned = {key:value for key,value in facts.items() if key != "manifest_sha256"}
+    need(facts["manifest_sha256"] == "sha256:v1:" + digest(nwp.canonical_json_bytes(unsigned))
+         and facts["artifact_profile_id"] == nwp.COMMON_PROFILE_ID
+         and facts["artifact_requirements_digest"] == model.capability.requirements_digest
+         and facts["optional_artifact"] is False
+         and facts.get("package_sha256",digest(package_raw)) == digest(package_raw),
+         "standalone companion manifest digest or profile differs")
+    for row in rows:
+        code = roles[row["shader"]]
+        actual_shader = next(record for record in model.shaders if record.shader_id == row["shader"])
+        manifest_rows = [entry for entry in facts["shaders"] if entry["specialization_id"] == code.specialization_id]
+        need(len(manifest_rows) == 1 and
+             (manifest_rows[0]["target"],manifest_rows[0]["hlsl_sha256"],manifest_rows[0]["blob_sha256"],
+              manifest_rows[0]["blob_bytes"]) ==
+             (code.target,code.hlsl_sha256,digest(actual_shader.blob),len(actual_shader.blob)),
+             "standalone manifest stencil shader binding differs")
+    return verify_programs(model, resources=leaf.resources, parameters=leaf.parameters, roots=leaf.roots,
+        initialization=leaf.initialization, shaders=roles, extent=extent, mode="standalone",
+        binding={**binding, "package_sha256": digest(package_raw), "pe_sha256": digest(executable),
+                 "manifest_sha256": digest(manifest), "source_sha256": digest(source_path.read_bytes())},
+        archive=archive, expires=expires)
+
+FOCUSED_ROLE = "rpt5-standalone-stencils.v1"
+SELECTOR = "tests/test_ci_production_distribution.py::test_real_windows_rpt5_standalone_subdivision_transport"
+SOURCE = "fixtures/nw06/raster-generated/repeated-box.nwgraph"
+
+
+def _export_focused(out, private, tool_receipt, end):
+    """Owned Windows child; build and load the package in the CPU checker only."""
+    from dataclasses import replace
+    import os
+    import nw05_export as exporter
+    import focused_native_setup as setup
+    import nwp_package as nwp
+    from nw05_optimizer import manifest_bytes
+
+    context = setup.focused_context(SELECTOR)
+    facts = setup.read(tool_receipt)
+    need(facts["identity"] == context, "foreign private Windows build inputs")
+    tools = facts["tools"]
+    cutoff = setup.guard.Deadline(end, "RPT5 ordinary standalone CPU build")
+    setup.guard.verify_tools(tools, cutoff)
+    os.environ.update(NW_CI_SHARED_DIGEST_HELPER=tools["nw02"]["path"],
+                      NW_CI_SHARED_DIGEST_SHA256=tools["nw02"]["sha256"],
+                      NW_CI_SHARED_DIGEST_SOURCE=context["source_sha"])
+    exported = exporter.export_graph(ROOT / SOURCE, private / "ordinary", dxc_executable=tools["dxc.exe"]["path"],
+        settings=replace(exporter.ExportSettings(), player_template=tools["template"]["path"],
+                         frozen_embedded_specialization=True))
+    artifact = exported.artifacts[nwp.COMMON_PROFILE_ID]
+    need(artifact.executable_bytes is not None, "ordinary standalone link was not produced")
+    out.mkdir()
+    from production_distribution import git
+    raw = git(ROOT, "show", context["source_sha"] + ":" + SOURCE)
+    (out / "source.nwgraph").write_bytes(raw)
+    (out / "standalone.nwp").write_bytes(artifact.package_bytes)
+    (out / "standalone.exe").write_bytes(artifact.executable_bytes)
+    (out / "link-manifest.json").write_bytes(manifest_bytes(artifact.manifest))
+    setup.setup_command(cutoff, cutoff, [tools["checker"]["path"], out / "standalone.nwp"],
+                        cwd=private, log=out / "checker.log", timeout=cutoff.remaining("read standalone NWP"))
+    setup.guard.verify_tools(tools, cutoff)
+
+
+def run_focused():
+    import os
+    import shutil
+    import sys
+    from pathlib import Path
+    from tempfile import mkdtemp
+    import focused_native_setup as setup
+    from start004_focused import RELEASE_SETUP_SECONDS, evidence_root, release_setup, selected_context
+
+    context = selected_context(SELECTOR)
+    out = evidence_root("rpt5-standalone-stencils")
+    started = time.monotonic()
+    work = setup.guard.Deadline(started + 650, "focused RPT5 build and retention")
+    cleanup = setup.guard.Deadline(work.expires + 20, "focused RPT5 retirement and seal")
+    scratch = Path(mkdtemp(prefix="rpt5-stencils-", dir=os.environ["RUNNER_TEMP"])).resolve()
+    need(not scratch.is_relative_to(ROOT), "standalone scratch is in checkout")
+    try:
+        private = scratch / "work"
+        private.mkdir()
+        release_setup(out, scratch, context, min(work.expires, started + RELEASE_SETUP_SECONDS - 20))
+        setup.setup_command(work, cleanup, [sys.executable, "-B", __file__, "build", out / "artifact", private,
+                            out / "release-setup.json", str(work.expires)], cwd=private, log=out / "export.log",
+                            timeout=work.remaining("ordinary export"))
+        # The authenticated Windows channel retains one compact evidence packet.
+        need(sum(path.stat().st_size for path in out.rglob("*") if path.is_file()) < 32*1024**2,
+             "standalone evidence exceeds the focused custody bound")
+        cleanup.call("retire private Windows work", shutil.rmtree, scratch)
+        setup.seal(out, FOCUSED_ROLE, context, cleanup)
+    except BaseException as exc:
+        setup.guard.save_failure(out / "receipt.json", {"identity":context,"status":"stopped","reason":str(exc)})
+        raise
+
+
+def receive_standalone(out, focused_receipt, expected, artifact, *, archive=None, expires=None):
+    """Independent Linux receiver for the existing verified Focused ZIP."""
+    import focused_native_setup as setup
+    import production_distribution as shipping
+
+    need(set(artifact) == {"id","sha256","size"} and type(artifact["id"]) is str and artifact["id"].isdigit()
+         and type(artifact["size"]) is int and 0 < artifact["size"] < 32*1024**2 and HEX64.fullmatch(artifact["sha256"]),
+         "missing authenticated Focused archive identity")
+    need(set(expected) >= {"repository","source_sha","tree","run_id","run_attempt","base_sha","pr_number"},
+         "missing focused run authority")
+    out = shipping.ordinary_root(out)
+    context = setup.receive(out, focused_receipt, FOCUSED_ROLE, SELECTOR, expected)
+    files = {"source.nwgraph","standalone.nwp","standalone.exe","link-manifest.json","checker.log"}
+    folder = out / "artifact"
+    need(set(shipping.inventory(folder)) == files, "unexpected standalone package companions")
+    receipt = setup.read(out / "release-setup.json")
+    need(receipt["identity"] == context, "standalone receipt is from another attempt")
+    shipping.verify_build_facts(receipt["build"], {"source":context["source_sha"]}, ROOT, native=True)
+    src = shipping.members.member(folder,"source.nwgraph")
+    need(src.read_bytes() == shipping.git(ROOT,"show",context["source_sha"]+":"+SOURCE),
+         "standalone editable source differs from authenticated Git")
+    binding = {"repository":context["repository"],"source":context["source_sha"],"tree":context["tree"],
+               "run":context["run_id"],"attempt":context["run_attempt"],"pr":context["pr_number"],
+               "selector":SELECTOR,"artifact":artifact,"receipt_sha256":digest(focused_receipt.read_bytes())}
+    proof = verify_standalone(src, *(shipping.members.member(folder,name).read_bytes() for name in
+        ("standalone.nwp","standalone.exe","link-manifest.json")), binding=binding,archive=archive,expires=expires)
+    need(proof is not None, "required standalone L3 role was not actually verified")
+    return proof
+
+
+def receive_zip(focused_zip, expected, artifact, *, archive=None, expires=None):
+    """Check the authenticated Actions ZIP bytes before exposing any member."""
+    from hashlib import file_digest
+    from tempfile import TemporaryDirectory
+    from zipfile import ZipFile
+    from stat import S_IFMT, S_IFREG, S_IFDIR
+
+    cap = 32 * 1024**2
+    need(focused_zip.is_file() and not focused_zip.is_symlink() and
+         0 < focused_zip.stat().st_size == artifact["size"] < cap, "focused ZIP size or path differs")
+    envelope = "evidence/rpt5-standalone-stencils/"
+    members = {"focused-receipt.json", *(envelope + path for path in (
+        "ci-payload.json","release-setup.json","release-configure.log","release-build.log","export.log",
+        "artifact/source.nwgraph","artifact/standalone.nwp","artifact/standalone.exe",
+        "artifact/link-manifest.json","artifact/checker.log"))}
+    ancillary = {"workers/audit.json","workers/junit.xml"}
+    parents = {"/".join(path.split("/")[:n]) + "/" for path in members | ancillary
+               for n in range(1,len(path.split("/")))}
+    with focused_zip.open("rb") as stream:
+        need(file_digest(stream,"sha256").hexdigest() == artifact["sha256"], "focused ZIP digest differs from Actions")
+        stream.seek(0)
+        with ZipFile(stream) as compressed, TemporaryDirectory(prefix="rpt5-focused-receive-") as name:
+            root = Path(name)
+            seen = set()
+            size = 0
+            for row in compressed.infolist():
+                path = row.filename
+                need(path not in seen and not (row.flag_bits & 1), "duplicate or encrypted focused member")
+                seen.add(path)
+                mode = S_IFMT(row.external_attr >> 16)
+                if row.is_dir():
+                    need(path in parents and mode in (0,S_IFDIR) and row.file_size == 0, "unknown focused directory")
+                    continue
+                need(path in members | ancillary and mode in (0,S_IFREG), "foreign focused member")
+                size += row.file_size
+                need(size < cap, "focused material exceeds its expanded bound")
+                with compressed.open(row) as source:
+                    contents = source.read(row.file_size+1)
+                    need(len(contents) == row.file_size, "focused member size differs")
+                if path in members:
+                    target = root / path
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    target.write_bytes(contents)
+            need(members <= seen, "incomplete standalone evidence ZIP")
+            return receive_standalone(root / envelope,root / "focused-receipt.json",expected,artifact,
+                                      archive=archive,expires=expires)
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from pathlib import Path
+    import sys
+    sys.path.insert(0,str(ROOT / "tools"))
+    parse = argparse.ArgumentParser(description=__doc__)
+    modes = parse.add_subparsers(dest="mode",required=True)
+    export = modes.add_parser("build")
+    export.add_argument("out",type=Path)
+    export.add_argument("private",type=Path)
+    export.add_argument("tools",type=Path)
+    export.add_argument("expires",type=float)
+    receive = modes.add_parser("receive")
+    receive.add_argument("focused_zip",type=Path)
+    receive.add_argument("identity",type=Path)
+    receive.add_argument("--archive",type=Path)
+    args = parse.parse_args()
+    if args.mode == "build":
+        _export_focused(args.out,args.private,args.tools,args.expires)
+    else:
+        identity = json.loads(args.identity.read_bytes())
+        need(set(identity)=={"expected","artifact"}, "wrong standalone handoff schema")
+        print(json.dumps(receive_zip(args.focused_zip,identity["expected"],
+              identity["artifact"],archive=args.archive),sort_keys=True,allow_nan=False))

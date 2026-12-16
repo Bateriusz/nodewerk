@@ -991,7 +991,8 @@ def test_linux_sampled_budget_charges_concurrent_active_replay(tmp_path, monkeyp
     _record_sampling(b, 350, 900)
     assert check_sampled_usage([a, b]) == 0
     with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
-        shipping._collect_profile_replay({}, {"name": "QHD"}, {"seconds": 551}, 550)
+        shipping._collect_profile_replay({}, {"name": "QHD"},
+            {"extent":[2560,1440],"source":"fixture","records":[],"metrics":{},"seconds":551}, 550)
 
 
 def test_linux_owned_production_shared_replay_exhaustion_cancels_active_groups(tmp_path):
@@ -1019,3 +1020,167 @@ def test_linux_owned_production_shared_replay_exhaustion_cancels_active_groups(t
     assert time.monotonic() - started < 8
     assert all(path.exists() for path in accounts)
     assert not marker.exists() and not published.exists()
+
+@pytest.mark.skipif(sys.platform != "win32", reason="pinned ordinary Windows exporter and CPU checker required")
+def test_real_windows_rpt5_standalone_subdivision_transport():
+    from raster_subdivision_verify import SELECTOR, run_focused
+    if json.loads(os.environ.get("FOCUSED_TESTS_JSON","[]")) != [SELECTOR]:
+        pytest.skip("explicit exact standalone evidence selector only")
+    run_focused()
+
+def test_rpt5_sealed_subdivision_replay_is_complete_and_normalizes_combined_roles():
+    from raster_subdivision_verify import ROLE, verify_programs
+    from nwp_raster_grouped import STENCIL_ENTRY
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    import nw06_raster as raster
+    import nwp_raster_grouped as wire
+
+    document = compiler.load_graph(SOURCE)
+    document.nodes["carrier_surface"].params["iterations"] = ["3"]
+    document.nodes["carrier_box"].params["tessellation"] = ["1", "2", "2"]
+    leaf = raster.lower_program(document,(96,96))
+    model = structural_model(document)
+    current = [s for s in model.shaders if s.entry_point == STENCIL_ENTRY]
+    model = replace(model, capability=replace(model.capability, toolchain_dxc_version="1.8.2407.7",
+                                              toolchain_identity="dxc:1.8.2407.7"))
+    good, donor = b"fixture expected actual blob", b"fixture substituted valid role metadata"
+    assert len(current) == 2
+    for s in current:
+        model = replace(model, shaders=[replace(row,blob=good) if row.shader_id == s.shader_id else row for row in model.shaders])
+
+    class Replay:
+        def __init__(self):
+            self.calls = []
+        def verify(self, *, hlsl, slot, actual_dxil, stencil_count, **_):
+            assert hlsl and stencil_count == 1026
+            self.calls.append(slot)
+            if actual_dxil != good:
+                raise ValueError("actual substituted bytes")
+            return dict(windows_dxil_sha256=rs.sha(actual_dxil), linux_dxil_sha256=rs.sha(good),
+                        canonical_ir_sha256=rs.sha(hlsl.encode()))
+
+    params = dict(resources=leaf.resources,parameters=leaf.parameters,roots=leaf.roots,
+                  initialization=leaf.initialization,shaders={s.shader_id:s.generated for s in leaf.shaders},
+                  mode="linked",extent=(96,96),binding={"input": "fixture only"})
+    replay = Replay()
+    receipt = verify_programs(model,replay=replay,**params)
+    assert receipt["matched_slots"] == 2 and receipt["distinct_compiles"] == 1
+    assert replay.calls == [s.shader_id for s in current]
+    mixed = {ROLE:receipt,shipping.POINT_SHADOW_PROGRAMS:{"primary_comparisons":3},
+        shipping.QUAD_FRACTURE_PROGRAMS:{"verified":True},shipping.RETAINED_SAMPLING_PROGRAMS:{"seconds":1.0}}
+    assert shipping.program_replay_roles({"format":"nodewerk.linked-program-replays","version":1,"roles":mixed}) == mixed
+    with pytest.raises(ValueError,match="unversioned"):
+        shipping.program_replay_roles(mixed)
+    roles = dict(mixed)
+    roles.pop(ROLE)
+    with pytest.raises(ValueError,match="unknown typed"):
+        shipping.program_replay_roles({"format":"nodewerk.linked-program-replays","version":1,"roles":roles})
+    replay.calls.clear()
+    substituted = replace(model, shaders=[replace(row,blob=donor) if row.shader_id == current[-1].shader_id
+                                          else row for row in model.shaders])
+    with pytest.raises(ValueError,match="actual substituted"):
+        verify_programs(substituted,replay=replay,**params)
+    assert replay.calls == [s.shader_id for s in current]
+
+    param = next(row for row in model.parameters if row.type == wire.STENCIL_TYPE)
+    raw = bytearray(param.value)
+    change_at = 4*(1026+1)+4
+    struct.pack_into("<I",raw,change_at,0x3e000000)
+    modified = replace(model,parameters=[replace(row,value=bytes(raw)) if row==param else row for row in model.parameters])
+    with pytest.raises(ValueError,match="source table bytes differ"):
+        verify_programs(modified,replay=Replay(),**params)
+
+def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, codec_dxc, plan, monkeypatch):
+    from raster_subdivision_verify import ROLE
+    from nwp_raster_grouped import STENCIL_ENTRY
+    from raster_shader_verify import RasterShaderReplay
+
+    target = shipping.selected(plan,"sample.candytron")
+    out = tmp_path / "delivery"
+    out.mkdir()
+    shipping.stage_sources(ROOT,target,out)
+    document,film = shipping.read_film(target,out)
+    profile = shipping.PROFILES[0]
+    exported = tmp_path / "FHD-export"
+    report = whole.export(document,exported,dxc="synthetic-codec-test",generic_assets=True,render_profile="1080p")
+    raw = (exported / "film.nwp").read_bytes()
+    model = nwp.decode_package(raw,allow_dev=False)
+    slot, = (row for row in model.shaders if row.entry_point == STENCIL_ENTRY)
+
+    def install(raw):
+        image = pe(raw)
+        form = dict(report, delivery_state="whole-film-executable", native_assets_verified=True,
+                    package_bytes=len(raw), package_sha256=rs.sha(raw), executable_bytes=len(image),
+                    executable_sha256=rs.sha(image))
+        dest = out / "FHD"
+        dest.mkdir(exist_ok=True)
+        for name,value in (("film.nwp",raw),("nodewerk-player.exe",image),("composition.json",shipping.encode(form))):
+            (dest/name).write_bytes(value)
+        # Re-seal all producer-controlled byte identities, not an independent proof.
+        (out/shipping.RECEIPT).write_bytes(shipping.encode({"package_sha256":rs.sha(raw),
+            "files":shipping.inventory(out,excluded=(shipping.RECEIPT,))}))
+        return {key:plan[key] for key in ("repository","source","tree","run","attempt")} | {
+            "target":target["id"],"profile":"FHD","receipt_sha256":shipping.members.sha(out/shipping.RECEIPT)}
+
+    authority = install(raw)
+    row = {"role":shipping.FILM_ROLE,"extent":profile["extent"],"inbox_imports":[],"shared_build":"shared-film-build"}
+    with pytest.raises(ValueError,match="artifact authority"):
+        shipping.verify_film(target,out,profile,row)
+    observed = []
+
+    def fixture_verify(self, *, hlsl, slot: int, actual_dxil, stencil_count, **kwargs):
+        assert stencil_count == 1026 and kwargs["entry_point"] == STENCIL_ENTRY and hlsl
+        observed.append(slot)
+        if actual_dxil != expected.blob:
+            raise ValueError("valid fixture storage cannot substitute actual program bytes")
+        self.tooling.checked_slots += 1
+        self.tooling.compile_count += 1
+        return dict(windows_dxil_sha256=rs.sha(actual_dxil), linux_dxil_sha256=rs.sha(actual_dxil),
+                    canonical_ir_sha256=rs.sha(hlsl.encode()))
+
+    expected = slot
+    monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
+    proof = shipping.program_replay_roles(shipping.verify_film(target,out,profile,row,replay_authority=authority))[ROLE]
+    assert proof["binding"]["package_sha256"] == rs.sha(raw)
+    assert proof["matched_slots"] == 1 and observed == [slot.shader_id]
+    from test_nw06_retained_sampled_recipe_controls import source_blob
+    donor = source_blob("valid different codec fixture", "cs_6_0")
+    assert donor != slot.blob
+    changed = replace(model,shaders=[replace(s,blob=donor) if s == slot else s for s in model.shaders])
+    authority = install(nwp.encode_package(changed))
+    with pytest.raises(ValueError,match="fixture storage cannot substitute actual program bytes"):
+        shipping.verify_film(target,out,profile,row,replay_authority=authority)
+    assert observed == [slot.shader_id, slot.shader_id]
+
+def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):
+    from raster_subdivision_verify import verify_standalone
+    from nwp_raster_grouped import STENCIL_ENTRY
+    from raster_shader_verify import RasterShaderReplay
+    from test_nw06_raster_generated_groups import SOURCE
+
+    codec = compiler.compile_generated_shader
+    monkeypatch.setattr(compiler,"compile_generated_shader",
+                        lambda *args,**kwargs: dict(codec(*args,**kwargs),measured_dxc_version="1.8.2407.7"))
+    result = exporter.export_graph(SOURCE, tmp_path / "standalone", _package_host_preview=True,
+                                   dxc_executable="synthetic-codec-test")
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    raw = artifact.package_bytes
+    manifest = exporter.optimizer.manifest_bytes(artifact.manifest)
+    workload, = (s for s in artifact.package.shaders if s.entry_point == STENCIL_ENTRY)
+    seen = []
+
+    def fixture_verify(self, *, hlsl, slot, actual_dxil, stencil_count, **kwargs):
+        assert stencil_count == 1026 and kwargs["entry_point"] == STENCIL_ENTRY
+        seen.append((slot,actual_dxil))
+        self.tooling.checked_slots += 1
+        self.tooling.compile_count += 1
+        return dict(windows_dxil_sha256=rs.sha(actual_dxil),linux_dxil_sha256=rs.sha(actual_dxil),
+                    canonical_ir_sha256=rs.sha(hlsl.encode()))
+
+    monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
+    image = exporter.embed_package(b"MZ fixture only",raw,manifest)
+    proof = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
+    assert proof["mode"] == "standalone" and proof["binding"]["pe_sha256"] == rs.sha(image)
+    assert seen == [(workload.shader_id,workload.blob)]
+    with pytest.raises(ValueError,match="does not bind"):
+        verify_standalone(SOURCE,raw,image,manifest+b" ",binding={"input":"fixture only"})

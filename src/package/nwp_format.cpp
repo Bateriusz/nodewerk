@@ -3087,9 +3087,9 @@ bool RasterStencilRoot(const RootSignatureRecord& root) {
     std::vector<SerializedRootParameter> params;
     std::vector<SerializedDescriptorRange> ranges;
     std::vector<Diagnostic> diagnostics;
-    std::uint32_t flags = 0u;
-    if (!ParseRootSignatureBlob(root.blob, params, ranges, diagnostics, &flags) ||
-        !diagnostics.empty() || flags || params.size() != 3u || ranges.size() != 3u) return false;
+    std::uint32_t flags = 0u, version = 0u;
+    if (!ParseRootSignatureBlob(root.blob, params, ranges, diagnostics, &flags, &version) ||
+        !diagnostics.empty() || flags || version != 1u || params.size() != 3u || ranges.size() != 3u) return false;
     constexpr std::array<std::uint32_t, 3u> base{2u, 7u, 0u};
     for (std::size_t i = 0u; i < base.size(); ++i) {
         const auto& p = params[i]; const auto& r = ranges[i];
@@ -3147,9 +3147,13 @@ bool RasterShader(const ShaderRecord& s, std::string_view family, std::uint32_t 
 
 #include "nwp_retained.inl"
 
-bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const RasterOwnership* other = nullptr) {
+bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const RasterOwnership* other = nullptr,
+                          bool frozen_stencils = false) {
     using T = RasterType;
-    if (!HasRasterRecords(package) || !AdvertisesRaster(package.capability) || !ValidateRasterCageBanks(package)) return false;
+    // The frozen CAP string lists are deliberately omitted. The same complete
+    // typed INIT/FRAME proof still establishes ownership of stencil inputs.
+    if (!HasRasterRecords(package) || (!frozen_stencils && !AdvertisesRaster(package.capability)) ||
+        !ValidateRasterCageBanks(package)) return false;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
     if (!package.history.empty() || !package.release_checkpoints.empty()) return false;
 #endif
@@ -3691,7 +3695,7 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 }
                 proof.bindings.insert({block.root, static_cast<std::uint32_t>(i), ids[i]});
             }
-            if ((entry == kRasterStencilEntry && !RasterStencilRoot(*roots.at(block.root))) ||
+            if ((entry == kRasterStencilEntry && (bank.roots.count(block.root) || !RasterStencilRoot(*roots.at(block.root)))) ||
                 !RasterRoot(*roots.at(block.root), kRasterInit, expected, hierarchy ? 5u : ordered ? 4u : bank.group_table ? 3u : 1u) ||
                 !RasterShader(*shaders.at(block.shader), kRasterInit, block.root, entry, "cs_6_0", 64u, 1u, 1u) ||
                 !bank.shaders.insert(block.shader).second) return false;
@@ -7220,7 +7224,29 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     // performs all bounded header/section/record parsing above. The exporter
     // already ran the full semantic validator over these exact immutable bytes,
     // so linking that entire validator into the 256 KiB release would only
-    // repeat an offline proof without changing runtime acceptance.
+    // repeat an offline proof without changing runtime acceptance. Stencil
+    // offsets index a newly introduced raw SRV: close this typed INIT/FRAME
+    // path at decode before the player can use those bytes, also in a mixed film.
+    const bool stencil_program =
+        std::any_of(package.parameters.begin(), package.parameters.end(),
+                    [](const auto& p) { return p.type == kRasterSubdivisionStencilType; }) ||
+        std::any_of(package.resources.begin(), package.resources.end(),
+                    [](const auto& r) { return r.name == "subdivision_stencils3" && r.pass_family == kRasterInit; }) ||
+        std::any_of(package.shaders.begin(), package.shaders.end(),
+                    [](const auto& s) { return s.entry_point == "RasterSubdivideStencilsCS"; });
+    if (stencil_program) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        RasterOwnership raster_proof, retained_proof;
+        const RasterOwnership* retained = nullptr;
+        if (HasRetainedRecords(package)) {
+            if (!ParseRetainedOwnership(package, retained_proof, true)) return false;
+            retained = &retained_proof;
+        }
+        if (!ParseRasterOwnership(package, raster_proof, retained, true)) return false;
+#else
+        return false;
+#endif
+    }
     (void)allow_dev;
     return diagnostics.empty();
 #else

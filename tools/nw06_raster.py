@@ -1058,13 +1058,18 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     if len(versions)!=1:fail("toolchain","inconsistent compiler identities")
     version=versions.pop()
     release=not allow_test_payloads and compiler.PINNED_DXC_VERSION in version
+    import nwp_raster_grouped as wire
+    fingerprint = {"graph": semantic_digest,
+        "roles": [{"id": role.shader_id, "root": role.root_signature_id, "target": role.generated.target,
+                   "family": role.generated.family, "hlsl": role.generated.hlsl_sha256} for role in leaf.shaders]}
+    stencils = wire.stencil_fingerprints(leaf.parameters, leaf.roots, leaf.initialization)
+    if stencils:
+        fingerprint[wire.STENCIL_FINGERPRINT] = stencils
     cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),
         required_init_instructions=tuple(sorted({op.opcode for op in leaf.initialization})),
         required_frame_instructions=tuple(sorted({op.opcode for op in frame})),
         toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
-        compiler_fingerprint="sha256:v1:"+hashlib.sha256(nwp.canonical_json_bytes({"graph":semantic_digest,
-            "roles":[{"id":role.shader_id,"root":role.root_signature_id,"target":role.generated.target,
-                      "family":role.generated.family,"hlsl":role.generated.hlsl_sha256} for role in leaf.shaders]})).hexdigest())
+        compiler_fingerprint="sha256:v1:"+hashlib.sha256(nwp.canonical_json_bytes(fingerprint)).hexdigest())
     cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
     model=nwp.NwpPackage(capability=cap,resources=list(leaf.resources),parameters=list(leaf.parameters),
         initialization=list(leaf.initialization),frame=frame,shaders=records,root_signatures=list(leaf.roots),flags=1 if release else 0)

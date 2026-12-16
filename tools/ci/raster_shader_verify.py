@@ -183,8 +183,48 @@ def layout(raw, target):
     return tuple(parts[:4]),digest.hex().encode("ascii")
 
 
-def program(dump, platform, digest, *, entry, target, group, family):
+def stencil_ir(dump, count):
+    """Independently require the bounded raw table and the precise scalar loop."""
+    need(type(count) is int and 8 <= count <= 4098, "missing or invalid stencil position extent")
+    binding_lines = [tuple(row.split()) for row in dump.splitlines() if
+                     re.match(rb"^;\s+(texture|UAV|cbuffer|sampler)\s", row)]
+    need(binding_lines == [
+        (b";", b"texture", b"byte", b"r/o", b"T0", b"t0", b"1"),
+        (b";", b"UAV", b"u32", b"buf", b"U0", b"u2", b"1"),
+        (b";", b"UAV", b"u32", b"buf", b"U1", b"u7", b"1"),
+    ], "stencil DXIL binding inventory differs")
+    handles = {tuple(key): value for value, *key in re.findall(
+        rb"(%[0-9]+) = call %dx.types.Handle @dx.op.createHandle\(i32 57, i8 ([01]), i32 ([01]), i32 ([027]), i1 false\)", dump)}
+    need(set(handles) == {(b"0", b"0", b"0"), (b"1", b"0", b"2"), (b"1", b"1", b"7")}
+         and dump.count(b"call %dx.types.Handle @dx.op.createHandle(") == 3, "stencil DXIL handles differ")
+    load = re.findall(rb"@dx.op.bufferLoad.i32\(i32 68, %dx.types.Handle (%[0-9]+), i32 (%[0-9]+), i32 undef\)", dump)
+    store = re.findall(rb"@dx.op.bufferStore.i32\(i32 69, %dx.types.Handle (%[0-9]+),", dump)
+    raw, previous, current = (handles[key] for key in ((b"0", b"0", b"0"), (b"1", b"0", b"2"), (b"1", b"1", b"7")))
+    need([handle for handle, _ in load] == [raw]*4 + [previous]*3 and store == [current]*3,
+         "stencil DXIL must read only the four raw words and write the three destination coordinates")
+    row_start, row_end, term_index, term_weight = (address for _, address in load[:4])
+    add = {dest: (src, int(delta)) for dest, src, delta in re.findall(
+        rb"(%[0-9]+) = add i32 (%[0-9]+), ([0-9]+)", dump)}
+    shifts = {dest: int(power) for dest, power in re.findall(
+        rb"(%[0-9]+) = shl i32 %[0-9]+, ([0-9]+)", dump)}
+    base = 4*(count+1)
+    need(shifts.get(row_start) == 2 and add.get(row_end) == (row_start, 4)
+         and term_index in add and term_weight in add
+         and shifts.get(add[term_index][0]) == 3
+         and add[term_index][1] == base and add[term_weight] == (add[term_index][0], base+4)
+         and re.search(rb"icmp ugt i32 %[0-9]+, "+str(count-1).encode()+rb"\n", dump),
+         "stencil DXIL row/term address, stride or bound differs")
+    fp = re.findall(rb" = (f(?:add|mul|sub|div|rem) .+)", dump)
+    need(len(fp) == 6 and all(op.startswith((b"fmul float ", b"fadd float ")) for op in fp)
+         and sum(op.startswith(b"fmul ") for op in fp) == 3
+         and not re.search(rb"(?im)(^@|\b(?:fma|fmad|fast|reassoc|contract)\b)", dump),
+         "stencil DXIL contains shader-local data or non-precise arithmetic")
+
+
+def program(dump, platform, digest, *, entry, target, group, family, stencil_count=None):
     name=role_contract(entry,target,group,family)
+    if entry == "RasterSubdivideStencilsCS":
+        stencil_ir(dump, stencil_count)
     lines=dump.split(b"\n")
     def metadata_root(label):
         rows=[line for line in lines if line.startswith(label+b" = ")]
@@ -231,15 +271,15 @@ class RasterShaderReplay:
         dump=self.tooling._run([self.tooling.dxc,"-dumpbin",path])
         return parts,program(dump,platform,digest,**role)
 
-    def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family):
+    def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family, stencil_count=None):
         need(type(slot) is int and slot>=0 and type(hlsl) is str and bool(hlsl)
              and type(actual_dxil) is bytes,"invalid source, slot or sealed bytes")
         group=tuple(thread_group)
         role_contract(entry_point,target,group,family)
         checked=layout(actual_dxil,target)
         self.tooling._setup()
-        role=dict(entry=entry_point,target=target,group=group,family=family)
-        key=(hlsl,entry_point,target,group,family)
+        role=dict(entry=entry_point,target=target,group=group,family=family,stencil_count=stencil_count)
+        key=(hlsl,entry_point,target,group,family,stencil_count)
         if key not in self.compiled:
             stem=f"raster-{slot}"
             path=self.tooling.work/(stem+".dxil")

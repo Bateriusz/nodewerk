@@ -25,6 +25,47 @@ STENCIL_MAX_BYTES = 376 * 1024 + 44
 STENCIL_OWNER = struct.Struct("<4I")
 
 
+STENCIL_FINGERPRINT = "raster_subdivision_stencils_v1"
+
+
+def stencil_fingerprints(parameters, roots, initialization):
+    """Derive exact owner/binding records from the independently lowered INIT."""
+    from hashlib import sha256
+
+    rows = {p.parameter_id: p for p in parameters if p.type == STENCIL_TYPE}
+    selected = {r.root_signature_id for r in roots if any(b.name == STENCIL_NAME for b in r.bindings)}
+    if not rows and not selected:
+        return []
+    entries, used = {}, set()
+    for at, op in enumerate(initialization):
+        if op.opcode != "init.set_root_signature" or len(op.operands) != 1 or op.operands[0].value not in selected:
+            continue
+        root = op.operands[0].value
+        require(root not in used and at+4 < len(initialization), "duplicate or incomplete stencil initialization")
+        bound = []
+        for number, item in enumerate(initialization[at+1:at+4]):
+            require(item.opcode == "init.set_descriptor_table" and
+                    tuple((a.type, a.value) for a in item.operands[:2]) ==
+                    (("u32", number), ("string", "cbv_srv_uav")) and len(item.operands) == 3
+                    and item.operands[2].type == "resource_ref", "stencil fingerprint binding differs")
+            bound.append(item.operands[2].value)
+        previous, current, owner = bound
+        p = rows.get(owner)
+        dispatch = initialization[at+4]
+        require(p is not None and owner not in entries and dispatch.opcode == "init.dispatch" and
+                tuple(a.type for a in dispatch.operands) == ("u32","u32","u32","shader_ref") and
+                tuple(a.value for a in dispatch.operands[1:3]) == (1,1) and len(p.value) >= STENCIL_OWNER.size and
+                STENCIL_OWNER.unpack_from(p.value, len(p.value)-STENCIL_OWNER.size) ==
+                (STENCIL_MAGIC, owner, previous, current), "stencil fingerprint role, owner or dispatch differs")
+        used.add(root)
+        entries[owner] = {"owner": owner, "previous": previous, "position": current, "root": root,
+                          "shader": dispatch.operands[3].value, "init": at,
+                          "groups": dispatch.operands[0].value, "parameter_sha256": sha256(p.value).hexdigest(),
+                          "table_sha256": sha256(p.value[:-STENCIL_OWNER.size]).hexdigest()}
+    require(set(entries) == set(rows) and used == selected, "unclosed stencil fingerprint inventory")
+    return [entries[owner] for owner in sorted(entries)]
+
+
 def stencil_shape(r):
     return ((r.name, r.kind, r.usage, r.format, r.pass_family, r.binding_slot, r.binding_space,
              r.width, r.height, r.depth, r.array_size, r.mip_levels, r.flags)
@@ -314,12 +355,13 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
             bindings.add((root, parameter, rid))
         _root(roots[root], INIT, descriptors, version=source.ROOT_VERSION if ordered else 3)
         if role == STENCIL_ENTRY:
+            require(root not in used_roots, "subdivision stencil root is shared within its bank")
             from nwp_package import _decode_root_signature_blob
-            diagnostics, flags = [], []
-            serialized = _decode_root_signature_blob(roots[root].blob, diagnostics, flags)
+            diagnostics, flags, version = [], [], []
+            serialized = _decode_root_signature_blob(roots[root].blob, diagnostics, flags, version)
             wanted = (tuple((0, 0, index, 1, 0) for index in range(3)),
                       ((1, 1, 2, 0, 0), (1, 1, 7, 0, 0), (0, 1, 0, 0, 0)))
-            require(serialized == wanted and flags == [0] and not diagnostics,
+            require(serialized == wanted and version == [1] and flags == [0] and not diagnostics,
                     "subdivision stencil root must serialize only two UAVs and one SRV")
         _shader(shaders[shader], INIT, root, role, "cs_6_0", (64, 1, 1))
         require(shader not in used_shaders, "one RPT3 initializer owns multiple roles")

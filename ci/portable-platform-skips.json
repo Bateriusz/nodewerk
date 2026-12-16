@@ -8,6 +8,7 @@
   "tests/test_nw06_groups_delivery.py::test_separate_compiler_sdk_exports_real_group_program": "real DXC and C++20 are required for isolated group export",
   "tests/test_nw06_retained_static_group_wire.py::test_native_static_group_wire_matches_python_admission_and_frozen_ring_bits": "portable C++20 ring reader requires a non-Windows compiler",
   "tests/test_ci_production_distribution.py::test_real_windows_bunt_three_profile_export_and_native_reader": "pinned Windows whole-film linker and CPU-only package checker required",
+  "tests/test_ci_production_distribution.py::test_real_windows_rpt5_standalone_subdivision_transport": "pinned ordinary Windows exporter and CPU checker required",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[2147483648]": "requires real Windows DWORD process exit status",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[3221225477]": "requires real Windows DWORD process exit status",
   "tests/test_ci_diagnostic_command.py::test_real_windows_high_bit_exit_preserves_status_and_unsigned_record[4294967295]": "requires real Windows DWORD process exit status",

@@ -3327,6 +3327,7 @@ def _decode_root_signature_blob(
     blob: bytes | bytearray | memoryview,
     diagnostics: list[dict[str, Any]],
     flags_out: list[int] | None = None,
+    version_out: list[int] | None = None,
 ) -> tuple[tuple[tuple[int, int, int, int, int], ...], tuple[tuple[int, int, int, int, int], ...]] | None:
     """Parse a serialized ``DXBC``/``RTS0`` D3D12 root signature payload.
 
@@ -3397,6 +3398,8 @@ def _decode_root_signature_blob(
             return None
         if flags_out is not None:
             flags_out.append(flags)
+        if version_out is not None:
+            version_out.append(version)
         if parameter_count > MAX_RECORD_COUNT:
             malformed("serialized root signature count exceeds the v1 limit")
             return None
