@@ -652,7 +652,8 @@ void SplitFans(Seed& seed) {
     seed.faces=std::move(faces);
 }
 
-bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordinal,bool& factored,double& radius) {
+bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordinal,bool& factored,double& radius,
+              const ParameterRecord* table=nullptr) {
     const auto& expected=shape.geometry[ordinal];
     const auto& bytes=p.value;
     const auto word=[&](auto n){return ReadU32(bytes.data()+4u*n);};
@@ -663,6 +664,12 @@ bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordina
     const auto parts=word(6u);
     std::size_t at=12u;
     std::uint64_t total=0u,view=0u,placements=0u;
+    std::vector<rgt1::PartAuthority> table_parts;
+    std::array<std::vector<std::uint8_t>,rgt1::kMaxParts> arities{},valences{};
+    if(table) {
+        if(parts>rgt1::kMaxParts)return false;
+        table_parts.reserve(parts);
+    }
     for(auto i=0u;i<parts;++i) {
         if(at+8u>size)return false;
         const auto kind=word(at),steps=word(at+1u),a=word(at+2u),b=word(at+3u);
@@ -684,6 +691,26 @@ bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordina
             if(a<8u||a>32u||b<4u||b>24u||!Zero(word,at+4u,3u)||!Sphere(a,b,seed))return false;
             triangles=2u*a*(b+1u);
         }else return false;
+        if(table) {
+            auto& counts=valences[i];
+            counts.resize(seed.positions.size());
+            auto add=[&](Word vertex) {
+                if(vertex>=counts.size()||counts[vertex]>=32u)return false;
+                ++counts[vertex];
+                return true;
+            };
+            for(const auto& face:seed.faces) {
+                if(face.ids.size()<3u||face.ids.size()>32u)return false;
+                arities[i].push_back(static_cast<std::uint8_t>(face.ids.size()));
+                if(face.center==0xffffffffu) {
+                    for(auto v:face.ids)if(!add(v))return false;
+                }else {
+                    for(std::size_t j=0u;j<face.ids.size();++j)
+                        if(!add(face.center)||!add(face.ids[j])||!add(face.ids[(j+1u)%face.ids.size()]))return false;
+                }
+            }
+            table_parts.push_back({kind,a,b,arities[i],counts});
+        }
         at+=8u;
         std::vector<Step> suffix;
         Word factors=0u, prefix=0u;
@@ -722,7 +749,7 @@ bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordina
         const auto stored=received_offset?triangles:expanded*triangles;
         if(total+stored>expected.vertices/3u||view+expanded*triangles>word(8)||placements+expanded>expected.placements)return false;
         total+=stored;view+=expanded*triangles;placements+=expanded;
-        factored=factored||received_offset;
+        factored=factored||(received_offset&&(!table||expanded>1u));
         double ignored=0;
         if(!CheckFaces(seed,ignored))return false;
         SplitFans(seed);
@@ -775,7 +802,15 @@ bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordina
             }
         }
     }
-    return at==size&&total==word(7)&&view==word(8)&&placements==word(9)&&radius<=128.0;
+    if(at!=size||total!=word(7)||view!=word(8)||placements!=word(9)||radius>128.0)return false;
+    if(!table)return true;
+    Sha256 sha;
+    constexpr std::array<std::uint8_t,4u> zero{};
+    sha.Update(bytes.data(),8u);
+    sha.Update(zero.data(),zero.size());
+    sha.Update(bytes.data()+12u,bytes.size()-12u);
+    const rgt1::Authority authority{shape.window.table,ordinal,p.parameter_id,sha.Final(),table_parts};
+    return rgt1::Validate(table->value,authority)==rgt1::Error::None;
 }
 
 

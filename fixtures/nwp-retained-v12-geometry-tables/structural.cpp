@@ -46,6 +46,19 @@ constexpr std::array<std::uint8_t, 32> recipe4{
     0x01, 0xd6, 0x3e, 0x24, 0xed, 0x7b, 0x8a, 0x4b, 0xd6, 0xc6, 0x63, 0xef, 0xce, 0xb1, 0x23, 0x64,
     0x27, 0xee, 0x8b, 0xe6, 0x09, 0x61, 0x3d, 0x1d, 0x37, 0x8f, 0x21, 0x3f, 0xe2, 0x29, 0x88, 0xf4};
 
+template<std::size_t N>
+constexpr std::array<std::uint8_t, N> Valences(std::uint8_t regular, std::uint8_t cap = 0) {
+    std::array<std::uint8_t, N> result{};
+    result.fill(regular);
+    if (cap) result[N-2] = result[N-1] = cap;
+    return result;
+}
+constexpr auto valence0 = Valences<42>(4, 8);
+constexpr auto valence1 = Valences<10>(4, 4);
+constexpr auto valence2 = Valences<6>(3);
+constexpr auto valence3 = Valences<9>(4);
+constexpr auto valence4 = Valences<8>(3);
+
 struct Fixture {
     std::size_t bytes;
     PartAuthority part;
@@ -53,11 +66,11 @@ struct Fixture {
 };
 
 constexpr std::array<Fixture, 5> fixtures{{
-    {10120, {4, 8, 4, faces0}, recipe0},
-    {1960, {0, 4, 1, faces1}, recipe1},
-    {1188, {0, 3, 0, faces2}, recipe2},
-    {2244, {1, 3, 3, faces3}, recipe3},
-    {1656, {2, 0, 0, faces4}, recipe4},
+    {10120, {4, 8, 4, faces0, valence0}, recipe0},
+    {1960, {0, 4, 1, faces1, valence1}, recipe1},
+    {1188, {0, 3, 0, faces2, valence2}, recipe2},
+    {2244, {1, 3, 3, faces3, valence3}, recipe3},
+    {1656, {2, 0, 0, faces4, valence4}, recipe4},
 }};
 
 std::uint32_t Read(const std::vector<std::uint8_t>& raw, std::size_t at) {
@@ -127,6 +140,42 @@ bool Tests(const Fixture& f, std::size_t k, const std::vector<std::uint8_t>& raw
             !mutant(lower, points-1, Error::Domain, "Lower cap includes center") ||
             !mutant(root+3, 4, Error::Directory, "Latitude one row short") ||
             !mutant(root+5, 9, Error::Directory, "Longitude one row long")) return false;
+    }
+    if (k == 0) {
+        // Preserve the complete section layout and adjust every consumer of
+        // the expanded interned span. All inserted endpoints are already
+        // lawful base indices and distinct from every owner of that span.
+        auto extended = raw;
+        std::uint32_t fan = 0, old_length = 0, endpoint_a = 0, endpoint_b = 0;
+        for (std::size_t i = 0; i < Read(raw, root+23); ++i) {
+            const auto row = corner + 4*i;
+            const auto base = Read(raw, row);
+            const auto start = Read(raw, row+2), length = Read(raw, row+3);
+            if (base < 40 && length == f.part.welded_valences[base]) {
+                fan = start;
+                old_length = length;
+                endpoint_a = Read(raw, edge+2*start);
+                endpoint_b = Read(raw, edge+2*start+1);
+                break;
+            }
+        }
+        if (!old_length || endpoint_a == endpoint_b) return false;
+        const auto insert = edge + 2*(fan+old_length);
+        extended.insert(extended.begin() + 4*insert, 8, 0);
+        Set(extended, insert, endpoint_a);
+        Set(extended, insert+1, endpoint_b);
+        Set(extended, 5, Read(raw, 5)+2);
+        Set(extended, root+21, Read(raw, root+21)+1);
+        Set(extended, root+22, corner+2);
+        Set(extended, root+24, face+2);
+        for (std::size_t i = 0; i < Read(raw, root+23); ++i) {
+            const auto row = corner + 4*i;
+            const auto start = Read(raw, row+2);
+            if (start == fan) Set(extended, row+5, old_length+1);
+            if (start > fan) Set(extended, row+4, start+1);
+        }
+        ++negatives;
+        if (!Require(Validate(extended, auth), Error::Fan, "valid-index over-owning-weld fan")) return false;
     }
     if (k == 1) {
         const auto first_cap = corner + 4 * (4 * 6);

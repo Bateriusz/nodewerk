@@ -439,7 +439,8 @@ def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
     return maximum,selected
 
 
-def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None):
+def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None,
+                          _neutral_v12_tables=False):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     from nw06_export import raster_backend
     import nwp_retained
@@ -491,7 +492,13 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
         if key not in banks:
             child=raster[ordinal]
             with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
-                leaf=raster_backend(child).lower_program(child, extent=render_extent)
+                if _neutral_v12_tables:
+                    import nw06_retained
+                    import nw06_retained_v12_program
+                    leaf=nw06_retained_v12_program._lower_typed_for_neutral(
+                        child,nw06_retained.read(child),render_extent)
+                else:
+                    leaf=raster_backend(child).lower_program(child, extent=render_extent)
             if source_plan is not None:
                 source_plan.accept(ordinal,[row.generated for row in leaf.shaders])
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
@@ -515,13 +522,15 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
             generated.extend(replace(s.generated,specialization_id=f"cue_{ordinal:02d}.{s.generated.specialization_id}")
                              for s in leaf.shaders)
             parameter_ids={leaf.parameters[0].parameter_id:1}
+            leaf_parameters_by_id={p.parameter_id:p for p in leaf.parameters}
             for parameter in leaf.parameters[1:]:
                 if parameter.type in nwp_retained.V12_RECIPE_TYPES:
                     import nwp_retained_v12 as retained_v12
                     recipe_id=resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id]=recipe_id
                     parameters.append(replace(parameter,parameter_id=recipe_id,name=f'{nwp_retained.PREFIX}{recipe_id}',
-                                              value=retained_v12.relocate_recipe(parameter,resource_ids)))
+                                              value=retained_v12.relocate_recipe(
+                                                  parameter,resource_ids,parameters=leaf_parameters_by_id)))
                     continue
                 if parameter.type == nwp_retained.spatial.TYPE:
                     recipe_id = resource_ids[parameter.parameter_id]

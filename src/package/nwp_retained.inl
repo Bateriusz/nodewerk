@@ -1076,15 +1076,22 @@ bool ClaimRetainedRecipes(RetainedProgram& p, const RetainedRecipeBank& recipes,
                                        static_cast<std::uint32_t>(producers.size()));
 }
 
-bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof) {
+bool ParseRetainedOwnership(const Package& package, RasterOwnership& proof, bool frozen_wire=false) {
     using T = RasterType;
-    if (!HasRetainedRecords(package) || !AdvertisesRaster(package.capability)) return false;
+    if (!HasRetainedRecords(package) || (!frozen_wire && !AdvertisesRaster(package.capability))) return false;
+    if(frozen_wire) {
+        std::set<std::uint32_t> parameter_ids;
+        std::set<std::string_view> parameter_names;
+        for(const auto& record:package.parameters)
+            if(!record.parameter_id||!parameter_ids.insert(record.parameter_id).second||
+               !parameter_names.insert(record.name).second)return false;
+    }
     const bool graphics_producer = std::any_of(package.parameters.begin(), package.parameters.end(),
         [](const auto& parameter) { return parameter.type == kRetainedDrawsType || parameter.type == kRetainedDrawsTypeV2 ||
             parameter.type == kRetainedDrawsTypeV4; });
     for (auto op : kRetainedInitGraphics) {
         const auto& cap = package.capability.required_init_instructions;
-        if (graphics_producer && std::find(cap.begin(), cap.end(), op) == cap.end()) return false;
+        if (!frozen_wire && graphics_producer && std::find(cap.begin(), cap.end(), op) == cap.end()) return false;
     }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
     if (!package.history.empty() || !package.release_checkpoints.empty()) return false;

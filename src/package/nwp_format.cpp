@@ -1,4 +1,5 @@
 #include "nwp_format.h"
+#include "nwp_retained_v12_geometry_tables.h"
 #include "film_transform_wire.h"
 #include "mesh_half_edges.h"
 #include "retained_shell_wire.h"
@@ -3089,6 +3090,7 @@ bool RasterShader(const ShaderRecord& s, std::string_view family, std::uint32_t 
 
 #include "nwp_raster_multipart.inl"
 
+static_assert(rgt1::kMaxBytes==kMaxRetainedProceduralTableBytesV12);
 #include "nwp_retained.inl"
 
 bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const RasterOwnership* other = nullptr) {
@@ -5192,9 +5194,39 @@ bool ValidateNativeUhd(const Package& package) {
 }
 #endif
 
+// Frozen admission must see an attempted typed role even when its supplied
+// parameter, resource or entry metadata is missing or contradicts another.
+[[maybe_unused]] static bool DeclaresRetainedProceduralTables(const Package& package) {
+    for(const auto& p:package.parameters) {
+        if(p.type==kRetainedProceduralTablesTypeV12)return true;
+        if(p.type!=kRetainedDrawsTypeV12||p.value.size()<128u)continue;
+        const auto count=ReadU32(p.value.data()+5u*4u);
+        if(count>8u||count>(p.value.size()-128u)/(12u*4u))continue;
+        for(std::size_t i=0u;i<count;++i) {
+            const auto* row=p.value.data()+128u+i*12u*4u;
+            if(ReadU32(row+2u*4u)==6u||ReadU32(row+11u*4u))return true;
+        }
+    }
+    for(const auto& r:package.resources)
+        if(r.pass_family==kRetainedInitV12&&(r.binding_slot==23u||r.name=="procedural_geometry_tables"))
+            return true;
+    for(const auto& shader:package.shaders)
+        if(shader.entry_point=="RetainedV12ProceduralGeometryTableCS")return true;
+    for(const auto& root:package.root_signatures)
+        for(const auto& binding:root.bindings)
+            if(binding.name=="procedural_geometry_tables")return true;
+    return false;
+}
+
 bool ValidatePackage(const Package& package,
                      std::vector<Diagnostic>& diagnostics,
                      bool allow_dev) {
+#if !NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+    if(DeclaresRetainedProceduralTables(package)) {
+        AddDiagnostic(diagnostics,"package_retained_table_unsupported","RDL12 typed geometry requires indexed INIT");
+        return false;
+    }
+#endif
     if ((package.flags & ~kSupportedPackageFlags) != 0u) {
         AddDiagnostic(diagnostics, "package_header_flags", "unsupported package header flags");
     }
@@ -7116,6 +7148,28 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #endif
     package.flags = flags;
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    // Per-role semantic closure is required on the actual frozen decode
+    // path. CAP lists are compacted here; use the decoded instruction and
+    // descriptor proof, not a reconstruction that trusts missing CAP text.
+    if(DeclaresRetainedProceduralTables(package)) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        RasterOwnership typed_proof;
+        if(!ParseRetainedOwnership(package,typed_proof,true))return false;
+        for(const auto& r:package.resources)
+            if(r.pass_family==kRetainedInitV12&&(r.binding_slot==23u||r.name=="procedural_geometry_tables")&&
+               (RetainedV12PayloadType(r)!=kRetainedProceduralTablesTypeV12||
+                !typed_proof.resources.count(r.resource_id)))return false;
+        for(const auto& shader:package.shaders)
+            if(shader.entry_point=="RetainedV12ProceduralGeometryTableCS"&&
+               !typed_proof.shaders.count(shader.shader_id))return false;
+        for(const auto& root:package.root_signatures)
+            if(std::any_of(root.bindings.begin(),root.bindings.end(),[](const auto& b){
+                return b.name=="procedural_geometry_tables";
+            })&&!typed_proof.roots.count(root.root_signature_id))return false;
+#else
+        return false;
+#endif
+    }
     // The NW-07 generated release main compares the embedded package against
     // the build-time SHA-256 before calling PackagePlayer. DecodePackage still
     // performs all bounded header/section/record parsing above. The exporter

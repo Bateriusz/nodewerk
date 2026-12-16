@@ -18,6 +18,7 @@ namespace nw::package::rgt1 {
 struct PartAuthority {
     std::uint32_t primitive, control_a, control_b;
     std::span<const std::uint8_t> face_arities;
+    std::span<const std::uint8_t> welded_valences;
 };
 
 struct Authority {
@@ -108,6 +109,13 @@ inline Error CheckPart(const ReadWords& w, const PartAuthority& part,
     const auto get = [&](Section k, std::size_t row, std::size_t column = 0) {
         return w(d[k].start + widths[k] * row + column);
     };
+    if (part.welded_valences.size() != s.points) return Error::Primitive;
+    for (std::size_t vertex = 0; vertex < s.points; ++vertex) {
+        const auto limit = (s.cap && (part.primitive == 4 || s.cap > 3) &&
+                            vertex >= s.points - 2) ? s.cap : 8u;
+        if (!part.welded_valences[vertex] || part.welded_valences[vertex] > limit)
+            return Error::Primitive;
+    }
     for (std::size_t section = 0; section < Uv0; ++section) {
         if (d[section].count != s.primitive_counts[section]) return Error::Domain;
         if (section == Upper || section == Lower) {
@@ -166,8 +174,7 @@ inline Error CheckPart(const ReadWords& w, const PartAuthority& part,
             } else if (uv < alias || uv - alias >= arity || get(Vertex, uv) != base) {
                 return Error::Domain;
             }
-            const auto max_degree = (s.cap && (part.primitive == 4 || s.cap > 3) &&
-                                     base >= s.points - 2) ? s.cap : 8u;
+            const auto max_degree = part.welded_valences[base];
             if (!length || length > max_degree || start >= edges ||
                 length > edges - start || start > next_edge) return Error::Fan;
             if (start == next_edge) {

@@ -14,7 +14,9 @@ ADD_STATE, SPECULAR_LIGHT_STATE = 0x186, 0x187
 ADD_ROLE = 6
 IDENTITY, FRAME_POSE, STATIC_INSTANCE = range(3)
 PROGRAM, DOTS = 1, 2
-SHELL, PROCEDURAL, OUTWARD = 3, 4, 5
+SHELL, PROCEDURAL, OUTWARD, PROCEDURAL_TABLES = 3, 4, 5, 6
+PROCEDURAL_ROOT, PROCEDURAL_TABLES_ROOT = 51, 53
+PROCEDURAL_TABLES_BASE = 180
 IMAGE_WORK_A, IMAGE_WORK_B = 124, 125
 SHELL_WORK_A, SHELL_WORK_B = 174, 175
 POSE_RECIPE, POSE_ROOT = 172, 55
@@ -60,17 +62,21 @@ def plan(geometries,dimensions,materials,batches,pose_rows,light_count,shadow_ma
         raise ValueError("RDL12 shadow or recipe capacity")
     geo=[]; images=[]; surfaces=[]; plans=[]; palette=[]
     stored=0
+    modes={row.version for row in geometries}
+    if PROCEDURAL in modes and PROCEDURAL_TABLES in modes:
+        raise ValueError("RDL12 mixed literal and table producers")
     for ordinal,row in enumerate(geometries):
         for value,lo,hi,label in ((row.triangles,1,16384,"triangles"),(row.material,0,65535,"material"),
                                   (row.source_pass,0,65535,"source pass"),(row.prototypes,1,64,"prototypes"),
-                                  (row.placements,1,2048,"placements"),(row.version,SHELL,OUTWARD,"producer")):
+                                  (row.placements,1,2048,"placements"),(row.version,SHELL,PROCEDURAL_TABLES,"producer")):
             _uint(value,lo,hi,label)
         if row.version in (SHELL,OUTWARD) and (row.source_pass or row.prototypes!=1 or row.placements!=1
                 or row.triangles not in (48,192,768)):
             raise ValueError("RDL12 canonical shell directory")
         span=3*row.triangles
+        data=PROCEDURAL_TABLES_BASE+ordinal if row.version==PROCEDURAL_TABLES else 0
         geo.append((ordinal,150+ordinal,row.version,stored*3,span,stored*3,span,row.material,row.source_pass,
-                    row.prototypes,row.placements,0))
+                    row.prototypes,row.placements,data))
         stored+=row.triangles
     if stored>16384 or sum(row.prototypes for row in geometries)>64:
         raise ValueError("RDL12 stored geometry capacity")
@@ -225,9 +231,14 @@ def roots(table, post):
     vertices = ('vertices','uav',0,abi.VERTICES)
     indices = ('indices','uav',1,abi.INDICES)
     attributes = ('attributes','uav',2,abi.ATTRIBUTES)
+    typed=any(row[2]==PROCEDURAL_TABLES for row in table.geometries)
+    procedure=(vertices,indices,attributes,draw_table,('procedural_geometry_recipe','srv',0,0))
+    if typed:
+        from nw06_retained_procedural_tables import RESOURCE_NAME
+        procedure+=((RESOURCE_NAME,'srv',1,0),)
     result=[
         abi.RootRole(50,INIT,(draw_table,('arguments','uav',0,0))),
-        abi.RootRole(51,INIT,(vertices,indices,attributes,draw_table,('procedural_geometry_recipe','srv',0,0))),
+        abi.RootRole(PROCEDURAL_TABLES_ROOT if typed else PROCEDURAL_ROOT,INIT,procedure),
         abi.RootRole(52,INIT,(('attenuation','uav',0,abi.ATTENUATION),)),
         abi.RootRole(shell_root,INIT,(vertices,indices,('shell_input','uav',2,0),('shell_output','uav',3,0),
                                      draw_table,('subdivided_shell_recipe','srv',0,0))),
@@ -292,8 +303,14 @@ def computes(table, image_sequences, extent, post):
             entry = 'RetainedV12OutwardEmitCS' if row[2]==OUTWARD else 'RetainedV10ShellEmitCS'
             shell_role(4,entry,row[4],'outward_emit' if row[2]==OUTWARD else 'shell_emit',source,target)
         else:
-            result.append(abi.ComputeRole(601+i,51,'RetainedV12ProceduralGeometryCS','init',(64,1,1),
-                ((row[4]+63)//64,1,1),(abi.VERTICES,abi.INDICES,abi.ATTRIBUTES,abi.TABLE,row[1]),'procedural',i))
+            typed=row[2]==PROCEDURAL_TABLES
+            resources=(abi.VERTICES,abi.INDICES,abi.ATTRIBUTES,abi.TABLE,row[1])
+            if typed:
+                resources+=(row[11],)
+            result.append(abi.ComputeRole(601+i,PROCEDURAL_TABLES_ROOT if typed else PROCEDURAL_ROOT,
+                'RetainedV12ProceduralGeometryTableCS' if typed else 'RetainedV12ProceduralGeometryCS',
+                'init',(64,1,1),((row[4]+63)//64,1,1),resources,
+                'procedural_tables' if typed else 'procedural',i))
     for i, sequence in enumerate(image_sequences):
         # Each item is (entry, threads) and a repeated Fade shares one role.
         # Deriving identity by ordered typed operation enables the package readers
