@@ -1126,6 +1126,90 @@ def test_rpt5_typed_parent_join_rejects_missing_peer_role_or_valid_slot():
         join({ROLE:object(),role:{**peer,"programs":rows[:1],"metrics":dict(metrics,distinct_compiles=1,matched_slots=1)}},demand)
 
 
+def test_parallel_production_demand_is_retired_before_replay_with_same_owner(tmp_path,monkeypatch):
+    import os
+    from ci import linux_owned
+    from ci import runner_budget
+
+    if sys.platform != "linux":
+        return
+    scratch = tmp_path / "owned"
+    scratch.mkdir()
+    shipping_root = tmp_path / "release"
+    shipping_root.mkdir()
+    helper_src = tmp_path / "helper.cpp"
+    helper_src.write_text("int main() { return 0; }")
+    monkeypatch.setattr(compiler,"_nw02_digest_sources",lambda:[helper_src])
+    monkeypatch.setattr(runner_budget,"build_slots",lambda:5)
+    monkeypatch.setattr(runner_budget,"linux_available_memory",lambda:14<<30)
+    monkeypatch.setenv("GITHUB_ACTIONS","true")
+    monkeypatch.setenv("PRODUCTION_INPUT_ARTIFACT_ID","12")
+    monkeypatch.setenv("PRODUCTION_INPUT_ARCHIVE_SHA256","3"*64)
+    monkeypatch.setenv("PYTHONPATH",str(ROOT / "tools/ci"))
+    def forbidden(*args,**kwargs):
+        pytest.fail("the parent finish callback tried to run a helper or lower the source")
+    monkeypatch.setattr(compiler,"_verified_nw02_executable",forbidden)
+    monkeypatch.setattr(shipping,"_profile_stencil_demand",forbidden)
+    constructors = []
+    actual_owner = linux_owned.LinuxOwner
+    def make_owner(*args,**kwargs):
+        assert args == (1050,20) and not kwargs
+        owner = actual_owner(8,.8)
+        constructors.append(owner)
+        return owner
+    monkeypatch.setattr(linux_owned,"LinuxOwner",make_owner)
+    actual_popen = subprocess.Popen
+    code = """
+import os, sys
+from pathlib import Path
+import production_distribution as p
+request=Path(sys.argv[1])
+folder=request.parent
+raw=request.read_bytes()
+row=p.object_json(raw)
+assert os.getpid()==os.getpgrp()
+assert p.producer_archive()==row["artifact"]
+profile=next(pf for pf in p.PROFILES if pf["name"]==row["profile"])
+if sys.argv[2]=="prepare-profile-demand":
+    authority=p._profile_authority(row["plan"],{"id":row["target"]},profile,row["receipt"])
+    p.seal_profile_stencil_demand(folder,raw,dict(authority=authority,extent=profile["extent"],demand=None))
+else:
+    assert all((folder.parent / a["name"] / p.DEMAND_RECORD).is_file() for a in p.PROFILES)
+    plan=row["plan"]
+    p.write_new(folder,"result.json",p.encode(dict(profile=row["profile"],plan=plan["id"],
+         source=plan["source"],run=plan["run"],attempt=plan["attempt"],receipt=row["receipt"],proof=None)))
+"""
+    def process(argv,**kwargs):
+        if len(argv)==6 and argv[3] in ("prepare-profile-demand","verify-profile"):
+            argv=[sys.executable,"-c",code,argv[5],argv[3]]
+        return actual_popen(argv,**kwargs)
+    monkeypatch.setattr(subprocess,"Popen",process)
+    plan = {"id":"a"*64,"source":"b"*40,"tree":"c"*40,"run":"29","attempt":"1","repository":"Bateriusz/nodewerk"}
+    assert shipping._parallel_profile_replays(ROOT,plan,{"id":"sample.candytron","kind":"sample"},
+             shipping_root,scratch,"d"*64) == [None,None,None]
+    assert len(constructors) == 1
+
+
+def test_owned_zero_stencil_demand_never_invokes_helper_or_lowers_source(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import nwp_raster_grouped as wire
+    (tmp_path / "FHD").mkdir()
+    (tmp_path / "FHD/film.nwp").write_bytes(b"fixture")
+    model = SimpleNamespace(parameters=[],root_signatures=[],initialization=[])
+    monkeypatch.setattr(nwp,"decode_package",lambda raw,*,allow_dev:model)
+    assert wire.stencil_fingerprints(model.parameters,model.root_signatures,model.initialization) == []
+    def must_not_call(*_):
+        pytest.fail("untyped package ran expensive source replay or golden helper")
+    monkeypatch.setattr(shipping,"read_film",must_not_call)
+    profile = shipping.PROFILES[0]
+    prepared = shipping._profile_stencil_demand({},tmp_path,profile,{"plan":"a"*64},helper_scope=must_not_call)
+    assert prepared["demand"] is None
+    shipping.seal_profile_stencil_demand(tmp_path,b"request",prepared)
+    assert shipping.receive_profile_stencil_demand(tmp_path,b"request",prepared["authority"],profile) == prepared
+    with pytest.raises(ValueError,match="foreign sealed source demand request"):
+        shipping.receive_profile_stencil_demand(tmp_path,b"stale request",prepared["authority"],profile)
+
+
 def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, codec_dxc, plan, monkeypatch):
     from raster_subdivision_verify import ROLE
     from nwp_raster_grouped import STENCIL_ENTRY
@@ -1178,18 +1262,22 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
     expected = slot
     monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
     envelope = shipping.verify_film(target,out,profile,row,replay_authority=authority)
-    shipping.verify_profile_stencil_join(target,out,profile,envelope,authority)
+    prepared = shipping._profile_stencil_demand(target,out,profile,authority)
+    shipping.join_profile_stencil_proof(prepared,envelope)
     with pytest.raises(ValueError,match="missing or unexpected sealed stencil proof"):
-        shipping.verify_profile_stencil_join(target,out,profile,None,authority)
+        shipping.join_profile_stencil_proof(prepared,None)
+    altered = deepcopy(envelope)
+    altered["roles"][ROLE]["binding"]["artifact"] = {"id":"124","sha256":"e"*64}
     with pytest.raises(ValueError,match="artifact binding"):
-        shipping.verify_profile_stencil_join(target,out,profile,envelope,{**authority,"artifact":{"id":"124","sha256":"e"*64}})
+        shipping.join_profile_stencil_proof(prepared,altered)
     altered = deepcopy(envelope)
     altered["roles"][ROLE]["binding"]["graph_sha256"] = "0"*64
     with pytest.raises(ValueError,match="artifact binding"):
-        shipping.verify_profile_stencil_join(target,out,profile,altered,authority)
+        shipping.join_profile_stencil_proof(prepared,altered)
+    altered = deepcopy(envelope)
     altered["roles"][ROLE]["mode"] = "standalone"
     with pytest.raises(ValueError,match="receipt mode"):
-        shipping.verify_profile_stencil_join(target,out,profile,altered,authority)
+        shipping.join_profile_stencil_proof(prepared,altered)
     proof = shipping.program_replay_roles(envelope)[ROLE]
     assert proof["binding"]["package_sha256"] == rs.sha(raw)
     assert proof["matched_slots"] == 1 and observed == [slot.shader_id]
@@ -1202,9 +1290,8 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
         shipping.verify_film(target,out,profile,row,replay_authority=authority)
     assert observed == [slot.shader_id, slot.shader_id]
 
-def test_rpt5_standalone_requires_bound_loaded_pe_and_imports():
-    """Construct a structure-only PE control; no test machine executes it."""
-    from raster_subdivision_verify import _verify_standalone_pe
+def _rpt5_static_pe(manifest):
+    """Structure-only PE control, with no executable behavior."""
     data = bytearray(1536)
     data[:2] = b"MZ"
     struct.pack_into("<I",data,0x3c,0x80)
@@ -1221,10 +1308,16 @@ def test_rpt5_standalone_requires_bound_loaded_pe_and_imports():
     struct.pack_into("<QQ",data,1064,0x2050,0)
     data[1088:1101] = b"kernel32.dll\0"
     data[1106:1118] = b"ExitProcess\0"
-    manifest = b"canonical companion"
     record_offset = 1152
     record = (exporter.MANIFEST_BINDING_HEAD,exporter._manifest_fnv64(manifest),exporter.MANIFEST_BINDING_TAIL)
     struct.pack_into("<QQQ",data,record_offset,*record)
+    return data, optional, record_offset, record
+
+
+def test_rpt5_standalone_requires_bound_loaded_pe_and_imports():
+    from raster_subdivision_verify import _verify_standalone_pe
+    manifest = b"canonical companion"
+    data,optional,record_offset,record = _rpt5_static_pe(manifest)
     facts = {"retained":{"dependencies":["kernel32"]},"dependencies_source":"specialized-pe-imports"}
     _verify_standalone_pe(bytes(data),manifest,facts)
     with pytest.raises(ValueError,match="binding differs"):
@@ -1244,6 +1337,167 @@ def test_rpt5_standalone_requires_bound_loaded_pe_and_imports():
     struct.pack_into("<QQQ",duplicate,record_offset+24,*record)
     with pytest.raises(ValueError,match="binding differs"):
         _verify_standalone_pe(bytes(duplicate),manifest,facts)
+
+
+def test_rpt5_frozen_generated_launcher_cpu_path_uses_actual_embedded_reader(tmp_path):
+    """ELF CPU control: real embedded/frozen reader, renderer fails if touched."""
+    if not sys.platform.startswith("linux") or shutil.which("c++") is None:
+        pytest.skip("portable CPU control needs a Linux C++ compiler")
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    model = structural_model(compiler.load_graph(SOURCE))
+    package = nwp.encode_package(model)
+    raw_sha = rs.sha(package)
+    flags = dict(package_sha256=raw_sha,manifest_sha256="sha256:v1:"+"2"*64)
+    marker = {"rpt5_frozen_asset_verification":exporter.FROZEN_RPT5_ASSET_VERIFICATION,
+              "retained":{"runtime_implementations":["player.nw06.absolute-tick-camera"]},
+              "timeline":{"ticks_per_second":48000,"frame_step_denominator":1,
+                          "frame_step_numerator":800,"duration_ticks":4800}}
+    mask = exporter._specialized_implementation_mask(marker)
+    manifest = bytes.fromhex(rs.sha(exporter.optimizer.manifest_bytes(marker)))
+    cpp = tmp_path / "launch.cpp"
+    cpp.write_text(exporter.generate_player_source(**flags,manifest=marker))
+    ordinary = exporter.generate_player_source(package_sha256="1"*64,
+        manifest_sha256="sha256:v1:"+"2"*64,deferred_manifest_binding=True)
+    assert rs.sha(ordinary.encode()) == "d0cabad736c498e937215df35ccea33167445f0fdf732947daa71dec4408cef3"
+    assert "--verify-assets" not in ordinary
+    stub = tmp_path / "include/player/package_player.h"
+    stub.parent.mkdir(parents=True)
+    stub.write_text("""#pragma once
+#include "player/exit_codes.h"
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+namespace nw::player {
+struct PlayerConfig {
+    const char* window_title{};
+    unsigned width{}, height{}, present_sync_interval{};
+    bool query_optional_wave_ops{}, query_optional_fp16_shader_ops{}, query_optional_int64_shader_ops{};
+    bool borderless_window{}, maximized_window{};
+    std::uint64_t memory_budget_bytes{};
+};
+struct PackagePlayer {
+    explicit PackagePlayer(const PlayerConfig&) { std::exit(105); }  // tripwire, no renderer linked
+    static unsigned specialized_implementation_mask() { return @MASK@u; }
+    ExitCode initialize(const std::uint8_t*, std::size_t) { return ExitCode::Success; }
+    ExitCode renderAtTick(std::uint64_t) { return ExitCode::Success; }
+    bool window_closed() const { return true; }
+    ExitCode shutdown() { return ExitCode::Success; }
+};
+}
+""".replace("@MASK@",str(mask)))
+    common = ["c++","-std=c++20","-I",str(tmp_path/"include"),"-I",str(ROOT/"src"),
+              "-DNW07_CAPTURE_CONTROLS=0","-DNW10_COMPACT_PACKAGE=0"]
+    wrong = subprocess.run([*common,"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=0","-fsyntax-only",str(cpp)],
+                           capture_output=True,text=True,timeout=30)
+    assert wrong.returncode and "RPT5 CPU verification requires the frozen package/player ABI" in wrong.stderr
+    elf = tmp_path / "launcher"
+    compile_result = subprocess.run([*common,"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=1","-O1",str(cpp),
+        str(ROOT/"src/player/embedded_package.cpp"),str(ROOT/"src/package/nwp_format.cpp"),"-o",str(elf)],
+        capture_output=True,text=True,timeout=120)
+    assert not compile_result.returncode, compile_result.stderr
+    binary = elf.read_bytes()
+    def arm(name,nwp_bytes,companion):
+        path = tmp_path / name
+        path.write_bytes(exporter.embed_package(binary,nwp_bytes,companion))
+        path.chmod(0o500)
+        return path
+    def run(path,*args):
+        return subprocess.run([str(path),*args],capture_output=True,text=True,timeout=5)
+    positive = arm("exact",package,manifest)
+    proof = run(positive,"--verify-assets")
+    assert proof.returncode == 0 and not proof.stderr
+    assert proof.stdout.splitlines() == ["NW05_LINK_MANIFEST_VERIFIED=1",f"NW05_RUNTIME_IMPLEMENTATION_MASK={mask}",
+                                        "NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+raw_sha]
+    for args in (("--verify-assets","--verify-assets"),("--verify-assets", "alternate.nwp"),("--verify-assets=alternate.nwp",)):
+        result = run(elf,*args)  # bare image: command rejection must predate footer load
+        assert result.returncode == 10 and not result.stdout
+        assert result.stderr.splitlines() == ["NW05_FROZEN_ASSETS_INVALID_ARGS"]
+    assert run(positive).returncode == 105  # only ordinary path reaches renderer tripwire
+    for name,payload,link,diagnostic in (
+        ("wrong-nwp",package[:-1],manifest,"NW05_FROZEN_PACKAGE_MISMATCH"),
+        ("wrong-manifest",package,bytes(32),"NW05_LINK_MANIFEST_MISMATCH")):
+        result = run(arm(name,payload,link),"--verify-assets")
+        assert result.returncode == 70 and not result.stdout and result.stderr.splitlines() == [diagnostic]
+
+
+def test_rpt5_frozen_static_requires_exact_manifest_build_and_linker_output(tmp_path, codec_dxc, monkeypatch):
+    from pathlib import PureWindowsPath
+    from test_nw06_raster_generated_groups import SOURCE
+    from raster_subdivision_verify import _check_frozen_static, _frozen_static_identity, FROZEN_CONFIGURATION
+    codec = compiler.compile_generated_shader
+    monkeypatch.setattr(compiler,"compile_generated_shader",
+                        lambda *args,**kwargs:dict(codec(*args,**kwargs),measured_dxc_version="1.8.2407.7"))
+    result = exporter.export_graph(SOURCE,tmp_path/"frozen",_package_host_preview=True,
+                                   dxc_executable="synthetic-codec-test")
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    package = artifact.package_bytes
+    facts = deepcopy(artifact.manifest)
+    facts["retained"]["dependencies"] = ["kernel32"]
+    facts["dependencies_source"] = "specialized-pe-imports"
+    exporter._refresh_manifest_sha256(facts)
+    extent = (96,96)
+    manifest = exporter.optimizer.manifest_bytes(facts)
+    attached = bytes.fromhex(rs.sha(manifest))
+    image, _, offset, _ = _rpt5_static_pe(attached)
+    lock = bytearray(image)
+    lock[offset+8:offset+16] = bytes(8)
+    executable = exporter.embed_package(bytes(image),package,attached)
+    cpp = exporter.generate_player_source(package_sha256=rs.sha(package),manifest_sha256=facts["manifest_sha256"],
+        manifest=facts,memory_budget_bytes=exporter.DEFAULT_MEMORY_BUDGET,
+        width=extent[0],height=extent[1],deferred_manifest_binding=True)
+    checker = {"path":str(PureWindowsPath("C:/private/nw06_capability_check.exe")),"sha256":"8"*64}
+    context = {"run_id":"100","run_attempt":"2","source_sha":"a"*40}
+    cap = artifact.package.capability
+    log = (json.dumps([checker["path"],str(PureWindowsPath("C:/owned/artifact/standalone.nwp"))])+"\r\n"+
+           f"NW06_NATIVE_CAPABILITY_OK descriptors={cap.max_cbv_srv_uav_descriptors_per_frame} "
+           f"root_dwords={cap.max_root_signature_dword_cost}\r\n").encode()
+    receipt = _frozen_static_identity(context,FROZEN_CONFIGURATION,rs.sha(cpp.encode()),rs.sha(bytes(lock)),
+                                      package,executable,manifest,checker,log)
+    assert _check_frozen_static(receipt,context,package,executable,manifest,checker,log,extent=extent)["native_exe_loader"] == "not-run"
+    generic, *_ = _rpt5_static_pe(manifest)
+    ordinary = exporter.embed_package(bytes(generic),package,manifest)
+    with pytest.raises(ValueError,match="digest-bound companion"):
+        _check_frozen_static({**receipt,"pe_sha256":rs.sha(ordinary)},context,package,ordinary,manifest,checker,log,extent=extent)
+    donor = bytearray(image)
+    donor[512] ^= 1
+    substituted = exporter.embed_package(bytes(donor),package,attached)
+    with pytest.raises(ValueError,match="original linker image"):
+        _check_frozen_static({**receipt,"pe_sha256":rs.sha(substituted)},context,package,substituted,manifest,checker,log,extent=extent)
+    with pytest.raises(ValueError,match="frozen singleton build configuration"):
+        _check_frozen_static({**receipt,"configuration":{**FROZEN_CONFIGURATION,"NW05_FROZEN_EMBEDDED_SPECIALIZATION":"OFF"}},
+                             context,package,executable,manifest,checker,log,extent=extent)
+    fake_log = log.replace(b".nwp",b".exe")
+    with pytest.raises(ValueError,match="external package checker"):
+        _check_frozen_static({**receipt,"checker_log_sha256":rs.sha(fake_log)},context,
+                             package,executable,manifest,checker,fake_log,extent=extent)
+
+
+def test_rpt5_frozen_loader_receipt_requires_same_typed_binary_and_both_outcomes():
+    from raster_subdivision_verify import _frozen_loader_contract, _verify_frozen_loader
+    package = b"frozen receipt control"
+    context = {"run_id":"112","run_attempt":"1"}
+    manifest = exporter.optimizer.manifest_bytes({"rpt5_frozen_asset_verification":exporter.FROZEN_RPT5_ASSET_VERIFICATION})
+    companion = bytes.fromhex(rs.sha(manifest))
+    image,*_ = _rpt5_static_pe(companion)
+    first = ("NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+rs.sha(package)).encode()+bytes(1)
+    second = b"NW05_FROZEN_ASSETS_INVALID_ARGS"+bytes(1)
+    image[1200:1200+len(first)] = first
+    image[1392:1392+len(second)] = second
+    executable = exporter.embed_package(bytes(image),package,companion)
+    proof = _frozen_loader_contract(context,package,executable,manifest)
+    _verify_frozen_loader(proof,context,package,executable,manifest)
+    for mutate in (
+        lambda row:row["observations"].pop(),
+        lambda row:row["observations"][0]["argv"].append("alternate.nwp"),
+        lambda row:row["observations"][1].update(exit=0),
+        lambda row:row["observations"][0]["stdout"].pop(),lambda row:row["identity"].update(run_attempt="2")):
+        bad = deepcopy(proof)
+        mutate(bad)
+        with pytest.raises(ValueError,match="frozen launcher result"):
+            _verify_frozen_loader(bad,context,package,executable,manifest)
+    image[1200] = 0
+    with pytest.raises(ValueError,match="linked image lacks"):
+        _frozen_loader_contract(context,package,exporter.embed_package(bytes(image),package,companion),manifest)
 
 
 def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):

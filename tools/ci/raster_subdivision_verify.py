@@ -233,11 +233,14 @@ def _verify_standalone_pe(image, embedded_manifest, facts):
         need(len(offsets) == 1 and image[offsets[0]+8:offsets[0]+16] ==
              struct.pack("<Q",exporter._manifest_fnv64(embedded_manifest)),
              "standalone executable manifest binding differs")
+        seal = offsets[0]+8
+        return digest(image[:seal] + bytes(8) + image[seal+8:])
     except (ValueError, KeyError, TypeError, struct.error, exporter.ExportError) as error:
         raise ValueError(f"standalone sealed PE closure rejected: {error}") from error
 
 
-def verify_standalone(source_path, package_raw, executable, manifest, *, binding, archive=None, expires=None):
+def verify_standalone(source_path, package_raw, executable, manifest, *, binding, archive=None,
+                      expires=None, frozen_evidence=None):
     """Re-open the ordinary sealed NW-06 Common export from authenticated source."""
     import nw03_compiler as compiler
     import nw05_export as exporter
@@ -291,7 +294,11 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
          and facts.get("package_sha256",digest(package_raw)) == digest(package_raw),
          "standalone companion manifest digest or profile differs")
     image_end = len(executable)-len(package_raw)-len(embedded_manifest)-exporter.EMBED_FOOTER_SIZE
-    _verify_standalone_pe(executable[:image_end], embedded_manifest, facts)
+    if frozen_evidence is not None:
+        receipt,context,checker,checker_log = frozen_evidence
+        _check_frozen_static(receipt,context,package_raw,executable,manifest,checker,checker_log,extent=extent)
+    else:
+        _verify_standalone_pe(executable[:image_end], embedded_manifest, facts)
     for row in rows:
         code = roles[row["shader"]]
         actual_shader = next(record for record in model.shaders if record.shader_id == row["shader"])
@@ -312,6 +319,128 @@ SELECTOR = "tests/test_ci_production_distribution.py::test_real_windows_rpt5_sta
 SOURCE = "fixtures/nw06/raster-generated/repeated-box.nwgraph"
 
 
+FROZEN_BUILD = "frozen-build.json"
+FROZEN_LOADER = "frozen-loader.json"
+ASSET_FLAG = "--verify-assets"
+ASSET_BAD_ARGS = "NW05_FROZEN_ASSETS_INVALID_ARGS"
+FROZEN_CONFIGURATION = {
+    "NW05_FROZEN_EMBEDDED_SPECIALIZATION":"ON",
+    "NW_BUILD_PROFILE":"release",
+    "NW_ACTIVE_TOOLCHAIN_ID":"msvc-ltcg",
+    "NW_ENFORCE_PINNED_TOOLCHAIN":"ON",
+    "NW10_COMPACT_PACKAGE":"OFF",
+    "NW_CI_FAST_BUILD":"OFF",
+    "NW_GENERATED_PLAYER_AUDIO":"OFF",
+}
+
+
+def _frozen_static_identity(context, configuration, source_sha, unsealed_pe_sha,
+                            package, executable, companion, checker, checker_log):
+    return {"role":"rpt5-frozen-linked-static.v1","identity":context,"configuration":configuration,
+            "generated_cpp_sha256":source_sha,"unsealed_pe_sha256":unsealed_pe_sha,
+            "package_sha256":digest(package),"pe_sha256":digest(executable),"manifest_sha256":digest(companion),
+            "checker_sha256":checker["sha256"],"checker_log_sha256":digest(checker_log),
+            "native_exe_loader":"not-run","physical_gpu":"not-run"}
+
+
+def _check_frozen_static(receipt, context, package, executable, manifest, checker, checker_log, *, extent):
+    """Authenticate one actual frozen PE build; do not claim its launcher ran."""
+    import json
+    from pathlib import PureWindowsPath
+    import nw05_export as exporter
+    import nwp_package as nwp
+    from production_distribution import object_json
+
+    embedded, companion = exporter.extract_embedded_package(executable)
+    need(package == embedded and companion == bytes.fromhex(digest(manifest)),
+         "frozen singleton requires a digest-bound companion and exact embedded package")
+    model = nwp.decode_package(package,allow_dev=False)
+    facts = object_json(manifest)
+    need(facts["link_metadata"]["memory_budget_bytes"] == exporter.DEFAULT_MEMORY_BUDGET,
+         "frozen singleton release memory budget differs")
+    # Ordinary direct raster exports need not emit a present_geometry map; use independently lowered source extent.
+    emitted = exporter.generate_player_source(package_sha256=digest(package), manifest_sha256=facts["manifest_sha256"],
+        manifest=facts, memory_budget_bytes=exporter.DEFAULT_MEMORY_BUDGET,
+        width=extent[0],height=extent[1],deferred_manifest_binding=True)
+    image = executable[:len(executable)-len(package)-len(companion)-exporter.EMBED_FOOTER_SIZE]
+    unsealed_pe_sha = _verify_standalone_pe(image,companion,facts)
+    expected = _frozen_static_identity(context,FROZEN_CONFIGURATION,digest(emitted.encode("utf-8")),unsealed_pe_sha,
+                                       package,executable,manifest,checker,checker_log)
+    need(receipt == expected,"frozen singleton build configuration, compiled source or original linker image differs")
+    lines = checker_log.decode("utf-8").splitlines()
+    need(len(lines) == 2, "wrong frozen singleton package-checker output")
+    argv = json.loads(lines[0])
+    need(type(argv) is list and len(argv) == 2 and argv[0] == checker["path"] and
+         PureWindowsPath(argv[1]).parts[-2:] == ("artifact","standalone.nwp")
+         and lines[1] == f"NW06_NATIVE_CAPABILITY_OK descriptors={model.capability.max_cbv_srv_uav_descriptors_per_frame} "
+                         f"root_dwords={model.capability.max_root_signature_dword_cost}",
+         "frozen singleton external package checker receipt differs")
+    return expected
+
+
+def _frozen_loader_contract(context, package, executable, manifest):
+    import nw05_export as exporter
+    from production_distribution import object_json
+
+    facts = object_json(manifest)
+    need(facts.get("rpt5_frozen_asset_verification") == exporter.FROZEN_RPT5_ASSET_VERIFICATION,
+         "finished PE did not opt into the typed frozen CPU-only mode")
+    raw,companion = exporter.extract_embedded_package(executable)
+    need(raw == package and companion == bytes.fromhex(digest(manifest)),
+         "frozen loader artifact does not bind package and companion")
+    image = executable[:len(executable)-len(package)-len(companion)-exporter.EMBED_FOOTER_SIZE]
+    marker = "NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:" + digest(package)
+    need(image.count(marker.encode("ascii")+bytes(1)) == 1
+         and image.count(ASSET_BAD_ARGS.encode("ascii")+bytes(1)) == 1,
+         "finished linked image lacks the exact typed frozen CPU or strict-arguments marker")
+    mask = exporter._specialized_implementation_mask(facts)
+    return {"role":"rpt5-frozen-linked-cpu-assets.v1","identity":context,"pe_sha256":digest(executable),
+        "package_sha256":digest(package),"manifest_sha256":digest(manifest),"hardware":"not-run","observations":[
+            {"argv":["standalone.exe",ASSET_FLAG],"exit":0,
+             "stdout":["NW05_LINK_MANIFEST_VERIFIED=1",f"NW05_RUNTIME_IMPLEMENTATION_MASK={mask}",marker],"stderr":[]},
+            {"argv":["standalone.exe",ASSET_FLAG,ASSET_FLAG],"exit":10,"stdout":[],"stderr":[ASSET_BAD_ARGS]}]}
+
+
+def _verify_frozen_loader(receipt, context, package, executable, manifest):
+    from production_distribution import same
+    need(same(receipt,_frozen_loader_contract(context,package,executable,manifest)),
+         "foreign, omitted or non-CPU frozen launcher result")
+
+
+def _run_frozen_loader(path, context, package, executable, manifest, build_receipt, cutoff):
+    """Two owned Windows commands at most; neither authorizes renderer/device use."""
+    import os
+    import subprocess
+    import nw05_export as exporter
+    from production_distribution import object_json
+    from tempfile import TemporaryFile
+    need(os.name == "nt" and path.name == "standalone.exe" and not path.is_symlink()
+         and path.read_bytes() == executable, "foreign or unavailable frozen launcher")
+    expected = _frozen_loader_contract(context,package,executable,manifest)
+    _,companion = exporter.extract_embedded_package(executable)
+    image = executable[:len(executable)-len(package)-len(companion)-exporter.EMBED_FOOTER_SIZE]
+    need(build_receipt["configuration"] == FROZEN_CONFIGURATION
+         and _verify_standalone_pe(image,companion,object_json(manifest)) == build_receipt["unsealed_pe_sha256"],
+         "refusing to run a launcher other than the exact original frozen linked build")
+    observed = dict(expected,observations=[])
+    for request in expected["observations"]:
+        with TemporaryFile() as stdout, TemporaryFile() as stderr:
+            action = "run exact frozen CPU-only asset check"
+            result = subprocess.run([str(path),*request["argv"][1:]],cwd=path.parent,stdin=subprocess.DEVNULL,
+                stdout=stdout,stderr=stderr,check=False,timeout=cutoff.remaining(action))
+            def lines(stream):
+                stream.seek(0)
+                data = stream.read(4097)
+                need(len(data) <= 4096, "oversize frozen launcher log")
+                return data.decode("utf-8").splitlines()
+            observation = dict(argv=request["argv"],exit=result.returncode,stdout=lines(stdout),stderr=lines(stderr))
+        need(observation == request and path.read_bytes() == executable,
+             "frozen launcher result or original executable differs")
+        cutoff.remaining("seal frozen CPU-only launcher observation")
+        observed["observations"].append(observation)
+    return observed
+
+
 def _export_focused(out, private, tool_receipt, end):
     """Owned Windows child; build and load the package in the CPU checker only."""
     from dataclasses import replace
@@ -320,6 +449,7 @@ def _export_focused(out, private, tool_receipt, end):
     import focused_native_setup as setup
     import nwp_package as nwp
     from nw05_optimizer import manifest_bytes
+    from ci import release_inputs
 
     context = setup.focused_context(SELECTOR)
     facts = setup.read(tool_receipt)
@@ -330,9 +460,10 @@ def _export_focused(out, private, tool_receipt, end):
     os.environ.update(NW_CI_SHARED_DIGEST_HELPER=tools["nw02"]["path"],
                       NW_CI_SHARED_DIGEST_SHA256=tools["nw02"]["sha256"],
                       NW_CI_SHARED_DIGEST_SOURCE=context["source_sha"])
+    frozen = private / "frozen-link"
     exported = exporter.export_graph(ROOT / SOURCE, private / "ordinary", dxc_executable=tools["dxc.exe"]["path"],
         settings=replace(exporter.ExportSettings(), player_template=tools["template"]["path"],
-                         frozen_embedded_specialization=True))
+                         specialized_build_root=str(frozen), frozen_embedded_specialization=True))
     artifact = exported.artifacts[nwp.COMMON_PROFILE_ID]
     need(artifact.executable_bytes is not None, "ordinary standalone link was not produced")
     out.mkdir()
@@ -341,9 +472,23 @@ def _export_focused(out, private, tool_receipt, end):
     (out / "source.nwgraph").write_bytes(raw)
     (out / "standalone.nwp").write_bytes(artifact.package_bytes)
     (out / "standalone.exe").write_bytes(artifact.executable_bytes)
-    (out / "link-manifest.json").write_bytes(manifest_bytes(artifact.manifest))
+    manifest = manifest_bytes(artifact.manifest)
+    (out / "link-manifest.json").write_bytes(manifest)
     setup.setup_command(cutoff, cutoff, [tools["checker"]["path"], out / "standalone.nwp"],
                         cwd=private, log=out / "checker.log", timeout=cutoff.remaining("read standalone NWP"))
+    cache = release_inputs.cache_entries(frozen)
+    configuration = {key:cache[key][1] for key in FROZEN_CONFIGURATION}
+    need(configuration == FROZEN_CONFIGURATION,"specialized build did not use the exact frozen configuration")
+    source = Path(cache["NW05_GENERATED_PLAYER_SOURCE"][1]).resolve(strict=True)
+    need(source.parent == frozen.resolve(strict=True) / "nw05-generated-src",
+         "generated source is outside the frozen build")
+    raw_image = (frozen / "nw05-generated/nw05_generated_player.exe").read_bytes()
+    receipt = _frozen_static_identity(context,configuration,digest(source.read_bytes()),digest(raw_image),
+        artifact.package_bytes,artifact.executable_bytes,manifest,tools["checker"],(out/"checker.log").read_bytes())
+    # Separate static linkage/external package checking from the linked EXE’s CPU-only observation.
+    setup.guard.seal(out/FROZEN_BUILD,receipt,cutoff)
+    loader = _run_frozen_loader(out/"standalone.exe",context,artifact.package_bytes,artifact.executable_bytes,manifest,receipt,cutoff)
+    setup.guard.seal(out/FROZEN_LOADER,loader,cutoff)
     setup.guard.verify_tools(tools, cutoff)
 
 
@@ -394,7 +539,7 @@ def receive_standalone(out, focused_receipt, expected, artifact, *, archive=None
          and set(receipt["results"]) == {SELECTOR}, "standalone Focused proof must be an exact singleton")
     out = shipping.ordinary_root(out)
     context = setup.receive(out, focused_receipt, FOCUSED_ROLE, SELECTOR, expected)
-    files = {"source.nwgraph","standalone.nwp","standalone.exe","link-manifest.json","checker.log"}
+    files = {"source.nwgraph","standalone.nwp","standalone.exe","link-manifest.json","checker.log",FROZEN_BUILD,FROZEN_LOADER}
     folder = out / "artifact"
     need(set(shipping.inventory(folder)) == files, "unexpected standalone package companions")
     receipt = setup.read(out / "release-setup.json")
@@ -406,8 +551,17 @@ def receive_standalone(out, focused_receipt, expected, artifact, *, archive=None
     binding = {"repository":context["repository"],"source":context["source_sha"],"tree":context["tree"],
                "run":context["run_id"],"attempt":context["run_attempt"],"pr":context["pr_number"],
                "selector":SELECTOR,"artifact":artifact,"receipt_sha256":digest(focused_receipt.read_bytes())}
-    proof = verify_standalone(src, *(shipping.members.member(folder,name).read_bytes() for name in
-        ("standalone.nwp","standalone.exe","link-manifest.json")), binding=binding,archive=archive,expires=expires)
+    package,executable,manifest = (shipping.members.member(folder,name).read_bytes() for name in
+        ("standalone.nwp","standalone.exe","link-manifest.json"))
+    frozen_record = shipping.members.member(folder,FROZEN_BUILD)
+    frozen_evidence = (setup.read(frozen_record),context,receipt["tools"]["checker"],
+                       shipping.members.member(folder,"checker.log").read_bytes())
+    loader = shipping.members.member(folder,FROZEN_LOADER)
+    _verify_frozen_loader(setup.read(loader),context,package,executable,manifest)
+    binding.update(frozen_static_receipt_sha256=digest(frozen_record.read_bytes()),
+                   frozen_loader_receipt_sha256=digest(loader.read_bytes()),native_exe_loader="verified-cpu-only")
+    proof = verify_standalone(src,package,executable,manifest,binding=binding,archive=archive,
+                              expires=expires,frozen_evidence=frozen_evidence)
     need(proof is not None, "required standalone L3 role was not actually verified")
     return proof
 
@@ -427,7 +581,7 @@ def receive_zip(focused_zip, expected, artifact, *, archive=None, expires=None):
     members = {"focused-receipt.json", *(envelope + path for path in (
         "ci-payload.json","release-setup.json","release-configure.log","release-build.log","export.log",
         "artifact/source.nwgraph","artifact/standalone.nwp","artifact/standalone.exe",
-        "artifact/link-manifest.json","artifact/checker.log"))}
+        "artifact/link-manifest.json","artifact/checker.log","artifact/" + FROZEN_BUILD,"artifact/" + FROZEN_LOADER))}
     ancillary = {"workers/audit.json","workers/junit.xml"}
     parents = {"/".join(path.split("/")[:n]) + "/" for path in members | ancillary
                for n in range(1,len(path.split("/")))}

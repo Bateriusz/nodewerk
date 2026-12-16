@@ -1421,7 +1421,7 @@ def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=9
     return verify_film(target, root, profile, row, sampled_remaining=remaining, expires=expires, replay_authority=auth)
 
 
-def _verify_profile_worker(request, repo=ROOT):
+def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
     """A fresh Linux process owns one resolution's independent replay.
 
     Native reassembly patches compiler functions, and the DXC verifier uses
@@ -1430,7 +1430,8 @@ def _verify_profile_worker(request, repo=ROOT):
     need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
          "parallel production verification requires hosted Linux")
     local = ordinary_root(request.parent)
-    row = object_json(members.member(local, request.name).read_bytes())
+    request_raw = members.member(local,request.name).read_bytes()
+    row = object_json(request_raw)
     plan = row["plan"]
     need(row["artifact"] == producer_archive(), "verification child original archive authority differs")
     need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"})
@@ -1452,12 +1453,20 @@ def _verify_profile_worker(request, repo=ROOT):
     from solid_surface_shader_verify import shared_replay_archive
     from retained_sampling_shader_verify import account_sampled_replay, SAMPLED_ALLOWANCE
     helper = members.member(local, "nw_graph_cli")
-    work = local / "proof"
-    work.mkdir()
     deadline = row["verify_work_end"]
     need(type(deadline) in (float, int) and math.isfinite(deadline) and
          time.monotonic() < deadline and os.getpgrp() == os.getpid(),
          "expired or unowned Linux verification child")
+    if prepare:
+        need(target["kind"] != "native", "native target has no film source demand")
+        prepared = _profile_stencil_demand(target,root,profile,_profile_authority(plan,target,profile,row["receipt"]),
+            helper_scope=lambda:_verified_nw02_executable(helper,local,expected_hash=row["helper_sha256"]))
+        need(time.monotonic() < deadline and members.sha(receipt_path) == row["receipt"],
+             "expired or changed source demand evidence")
+        seal_profile_stencil_demand(local,request_raw,prepared)
+        return
+    work = local / "proof"
+    work.mkdir()
     accounts = [local.parent / p["name"] / "sampled-clock.json" for p in PROFILES]
     with _verified_nw02_executable(helper, local, expected_hash=row["helper_sha256"]), \
             shared_replay_archive(local.parent / "replay-dxc" / "official.tar.gz", owned_group=True), \
@@ -1498,7 +1507,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
                        runner_budget.child_environment(slots), 120)], workers=1)
     helper_hash = members.sha(members.member(helper_root, helper.name))
     (scratch / "replay-dxc").mkdir()
-    tasks = []
+    tasks, preflight, demands = [], [], {}
     accounts = [scratch / p["name"] / "sampled-clock.json" for p in PROFILES]
     # At most 'workers' children run concurrently. Use the same conservative
     # per-child integer quota for every queued slot, never oversubscribe on
@@ -1513,10 +1522,10 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
         temp = local / "tmp"
         temp.mkdir()
         request = local / "request.json"
-        write_new(local, request.name, encode({"plan": plan, "target": target["id"],
+        request_raw = encode({"plan": plan, "target": target["id"],
             "profile": profile["name"], "root": str(root), "receipt": receipt_sha,
-            "helper_sha256": helper_hash, "verify_work_end": owner.work_end,
-            "artifact": producer_archive()}))
+            "helper_sha256": helper_hash, "verify_work_end": owner.work_end, "artifact": producer_archive()})
+        write_new(local,request.name,request_raw)
         env = runner_budget.child_environment(allocated)
         env.update(TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp),
                    PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
@@ -1524,8 +1533,19 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
         if bound is not None:
             env.update(PRODUCTION_INPUT_ARTIFACT_ID=bound["id"], PRODUCTION_INPUT_ARCHIVE_SHA256=bound["sha256"])
 
-        def finish(local=local, profile=profile, private_helper=private_helper):
-            result = object_json(members.member(local, "result.json").read_bytes())
+        if target["kind"] != "native":
+            authority = _profile_authority(plan,target,profile,receipt_sha)
+            def capture_demand(local=local, profile=profile, authority=authority, request_raw=request_raw):
+                demands[profile["name"]] = receive_profile_stencil_demand(local,request_raw,authority,profile)
+            preflight.append(Command("production/demand-" + profile["name"],
+                [sys.executable,"-u",str(repo/"tools/ci/production_distribution.py"),
+                 "prepare-profile-demand","--request",str(request)],repo,env,1050,capture_demand,owner.work_end))
+
+        def finish(local=local, profile=profile):
+            with members.member(local,"result.json").open("rb") as stream:
+                raw = stream.read((4 << 20)+1)
+            need(len(raw) <= 4 << 20,"oversize owned production verifier result")
+            result = object_json(raw)
             identity = {"profile": profile["name"], "plan": plan["id"],
                         "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
                         "receipt": receipt_sha}
@@ -1535,9 +1555,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
             proof = result["proof"]
             roles = program_replay_roles(proof)
             if target["kind"] != "native":
-                authority = _profile_authority(plan,target,profile,receipt_sha)
-                with compiler._verified_nw02_executable(private_helper,local,expected_hash=helper_hash):
-                    verify_profile_stencil_join(target,root,profile,proof,authority)
+                join_profile_stencil_proof(demands[profile["name"]],proof)
             sampled = roles.get(RETAINED_SAMPLING_PROGRAMS)
             clock = local / "sampled-clock.json"
             if sampled is None:
@@ -1551,6 +1569,9 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
         tasks.append(Command("production/verify-" + profile["name"],
             [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
              "verify-profile", "--request", str(request)], repo, env, 1050, finish))
+    if preflight:
+        owner.run(preflight,workers=workers)
+        need(set(demands) == {profile["name"] for profile in PROFILES}, "incomplete owned source demand")
     proofs = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts))
     need(members.sha(helper) == helper_hash, "independent verifier helper changed")
     return proofs
@@ -1567,46 +1588,103 @@ def _collect_profile_replay(program_replays, profile, replay, remaining):
     return remaining
 
 
-def verify_profile_stencil_join(target, root, profile, proof, binding):
-    """Independently join the verifier receipt to the authenticated on-disk input."""
+DEMAND_RECORD = "stencil-demand.json"
+DEMAND_MAX_BYTES = 2 << 20
+
+
+def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=None):
+    """Independently lower source only in an owned command, never a finish callback."""
+    from contextlib import nullcontext
     import nw20_whole_film as whole
     import nwp_package as nwp
     import nwp_raster_grouped as wire
-    from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+    from raster_subdivision_verify import artifact_identity
 
     directory = root / profile["name"]
-    path = members.member(directory, "film.nwp")
-    raw = path.read_bytes()
+    raw = members.member(directory,"film.nwp").read_bytes()
     model = nwp.decode_package(raw, allow_dev=False)
-    expected = wire.stencil_fingerprints(model.parameters, model.root_signatures, model.initialization)
+    expected = wire.stencil_fingerprints(model.parameters,model.root_signatures,model.initialization)
+    result = {"authority":authority,"extent":profile["extent"],"demand":None}
+    # This proves only absence in the independently inspected package. The
+    # actual verifier must still compare the package to authenticated source.
+    if not expected:
+        return result
+
+    artifact_identity(authority.get("artifact"))
+    binding = {**authority, "graph_sha256":members.sha(film_source(target,root)),
+               "package_sha256":rs.sha(raw), "pe_sha256":members.sha(members.member(directory,"nodewerk-player.exe")),
+               "manifest_sha256":members.sha(members.member(directory,"composition.json"))}
+    with helper_scope() if helper_scope is not None else nullcontext():
+        document,film = read_film(target,root)
+        extent = tuple(profile["extent"])
+        lowered = whole.lower_program(document,film,whole.overlay_atlas(film,extent),extent)
+        resources,params,init,frame,signature,sources,_ = lowered
+        source_roots = whole.program_roots(signature)
+        need((list(model.resources),list(model.parameters),list(model.initialization),list(model.frame),
+              list(model.root_signatures),model.audio_song) == (resources,params,init,frame,source_roots,film.score)
+             and wire.stencil_fingerprints(params,source_roots,init) == expected
+             and len(sources) == len(model.shaders), "sealed verifier join source/program differs")
+        peers = _source_typed_peer_slots(document,film,model,lowered,extent)
+    shaders = {row.shader_id:row for row in model.shaders}
+    def hashes(slot):
+        return {"hlsl_sha256":sources[slot-1].hlsl_sha256,"windows_dxil_sha256":rs.sha(shaders[slot].blob)}
+    result["demand"] = dict(binding=binding,source_digest=film.digest,
+        stencils=[{**entry,**hashes(entry["shader"])} for entry in expected],
+        peers={role:[dict(slot=slot,entry=entry,**hashes(slot)) for slot,entry in sorted(slots)]
+               for role,slots in peers.items() if slots})
+    return result
+
+
+def seal_profile_stencil_demand(scratch, request_raw, prepared):
+    envelope = {"request_sha256":rs.sha(request_raw),"prepared":prepared}
+    raw = encode(envelope)
+    need(len(raw) <= DEMAND_MAX_BYTES, "oversize sealed source demand")
+    write_new(scratch,DEMAND_RECORD,raw)
+
+
+def receive_profile_stencil_demand(scratch, request_raw, authority, profile):
+    """Bounded immutable receipt read for a retired demand command."""
+    with members.member(scratch,DEMAND_RECORD).open("rb") as stream:
+        raw = stream.read(DEMAND_MAX_BYTES+1)
+    need(len(raw) <= DEMAND_MAX_BYTES,"oversize sealed source demand")
+    envelope = object_json(raw)
+    need(set(envelope) == {"request_sha256","prepared"} and envelope["request_sha256"] == rs.sha(request_raw),
+         "foreign sealed source demand request")
+    prepared = envelope["prepared"]
+    need(set(prepared) == {"authority","extent","demand"} and same(prepared["authority"],authority)
+         and prepared["extent"] == profile["extent"], "foreign sealed source demand authority")
+    return prepared
+
+
+def join_profile_stencil_proof(prepared, proof):
+    """Check exact receipt parts using only the retired independent demand result."""
+    from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+    demand = prepared["demand"]
     roles = program_replay_roles(proof)
     observed = roles.get(STENCIL)
-    need(bool(expected) == (observed is not None), "missing or unexpected sealed stencil proof at verifier join")
+    need((demand is not None) == (observed is not None), "missing or unexpected sealed stencil proof at verifier join")
     if observed is None:
         return
-    from raster_subdivision_verify import artifact_identity
-    artifact_identity(binding.get("artifact"))
-    validate_receipt(observed, mode="linked", extent=profile["extent"], binding={**binding,
-        "graph_sha256":members.sha(film_source(target,root)), "package_sha256":rs.sha(raw), "pe_sha256":members.sha(members.member(directory, "nodewerk-player.exe")),
-        "manifest_sha256":members.sha(members.member(directory, "composition.json"))})
-    document,film = read_film(target,root)
-    extent = tuple(profile["extent"])
-    lowered = whole.lower_program(document,film,whole.overlay_atlas(film,extent),extent)
-    resources,params,init,frame,signature,sources,_ = lowered
-    source_roots = whole.program_roots(signature)
-    need((list(model.resources),list(model.parameters),list(model.initialization),list(model.frame),
-          list(model.root_signatures),model.audio_song) == (resources,params,init,frame,source_roots,film.score)
-         and wire.stencil_fingerprints(params,source_roots,init) == expected
-         and len(sources) == len(model.shaders), "sealed verifier join source/program differs")
-    _match_typed_peer_slots(roles,model,extent,demanded=_source_typed_peer_slots(document,film,model,lowered,extent),
-                            source_digest=film.digest,source_shaders=sources)
-    shaders = {row.shader_id:row for row in model.shaders}
-    need(len(observed["records"]) == len(expected) and all(
-        all(row.get(k) == v for k,v in demand.items())
-        and row["hlsl_sha256"] == sources[demand["shader"]-1].hlsl_sha256
-        and row["windows_dxil_sha256"] == rs.sha(shaders[demand["shader"]].blob)
-        for row,demand in zip(observed["records"],expected,strict=True)),
-        "sealed stencil owner/slot coverage or actual byte digest differs at verifier join")
+    validate_receipt(observed,mode="linked",extent=prepared["extent"],binding=demand["binding"])
+    def projected(row, template):
+        return {key:row.get(key) for key in template}
+    need(len(observed["records"]) == len(demand["stencils"]) and all(projected(row,expected) == expected
+         for row,expected in zip(observed["records"],demand["stencils"],strict=True)),
+         "sealed stencil owner/slot coverage or actual byte digest differs at verifier join")
+    need(set(roles)-{STENCIL} == set(demand["peers"]), "typed peer proof roles differ from independent source demand")
+    for role,expected in demand["peers"].items():
+        peer = roles[role]
+        rows = peer.get("programs", peer.get("records"))
+        sorted_rows = sorted(rows,key=lambda row:(row["slot"],row["entry"]))
+        need(peer["extent"] == prepared["extent"] and peer.get("source_digest",peer.get("source")) == demand["source_digest"]
+             and len(sorted_rows) == len(expected) and all(projected(row,entry) == entry
+             for row,entry in zip(sorted_rows,expected,strict=True)),
+             "typed peer source, extent or sealed actual slot roster differs at verifier join")
+
+
+def verify_profile_stencil_join(target, root, profile, proof, binding):
+    """Direct offline join; hosted controllers use the owned preparation command."""
+    join_profile_stencil_proof(_profile_stencil_demand(target,root,profile,binding),proof)
 
 
 def verify_delivery_inventory(plan, target, root, repo):
@@ -1693,8 +1771,8 @@ def main(argv=None):
     planning.add_argument("--output", type=Path)
     native_arm = sub.add_parser("native-arm")
     native_arm.add_argument("--request", required=True, type=Path)
-    verify_profile = sub.add_parser("verify-profile")
-    verify_profile.add_argument("--request", required=True, type=Path)
+    for mode in ("verify-profile","prepare-profile-demand"):
+        sub.add_parser(mode).add_argument("--request",required=True,type=Path)
     film_stage = sub.add_parser("film-stage")
     film_stage.add_argument("--request", required=True, type=Path)
     film_stage.add_argument("--stage", required=True, choices=("helper", "prepare", "link"))
@@ -1710,8 +1788,8 @@ def main(argv=None):
             child.add_argument("--parallel", action="store_true")
     args = parser.parse_args(argv)
     try:
-        if args.command == "verify-profile":
-            _verify_profile_worker(args.request)
+        if args.command in ("verify-profile","prepare-profile-demand"):
+            _verify_profile_worker(args.request,prepare=args.command == "prepare-profile-demand")
             return
         if args.command == "film-stage":
             _film_stage(args.request, args.stage)

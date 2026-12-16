@@ -2042,6 +2042,34 @@ def test_film_local_linux_owner_keeps_queued_and_finished_work_inside_cutoff(tmp
         os.kill(int(pid_file.read_text()), 0)
 
 
+def test_owned_stencil_demand_cannot_admit_written_record_before_peer_retirement(tmp_path):
+    if sys.platform != "linux":
+        return
+    import os
+    from ci.linux_owned import Command, LinuxOwner
+    observed = []
+    late = tmp_path / "late"
+    late.mkdir()
+    peer = tmp_path / "peer"
+    peer.mkdir()
+    argv = [sys.executable,"-c",(
+        "from pathlib import Path; import os,subprocess,sys,time;"
+        "p = subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']);"
+        "Path('descendant').write_text(str(p.pid));Path('stencil-demand.json').write_text('partial');"
+        "time.sleep(20)")]
+    healthy = [sys.executable,"-c","from pathlib import Path; Path('stencil-demand.json').write_bytes(b'complete')"]
+    began = time.monotonic()
+    owner = LinuxOwner(2,.3)
+    with pytest.raises(RuntimeError,match="late-demand: work deadline exceeded"):
+        owner.run([Command("late-demand",argv,late,dict(os.environ),.75,lambda:observed.append("late")),
+                   Command("healthy-demand",healthy,peer,dict(os.environ),1.5,
+                           lambda:observed.append((peer/"stencil-demand.json").read_bytes()))],workers=2)
+    assert observed == [b"complete"] and (late/"stencil-demand.json").read_text() == "partial"
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((late/"descendant").read_text()),0)
+    assert time.monotonic()-began < 2
+
+
 def test_candidate_linux_pool_joins_exact_four_films_and_gallery_with_one_pinned_archive(tmp_path, monkeypatch):
     if sys.platform != "linux":
         return
@@ -2076,7 +2104,9 @@ from pathlib import Path
 import solid_surface_shader_verify as replay
 import film_local_delivery as delivery
 request = Path(sys.argv[1])
-row = json.loads(request.read_bytes())
+mode = sys.argv[3]
+initial = request.read_bytes()
+row = json.loads(initial)
 folder = request.parent
 work = folder.parent
 assert os.getpgrp() == os.getpid() and os.environ['NW_CI_CPU_SLOTS'] == '2'
@@ -2102,6 +2132,7 @@ from contextlib import nullcontext
 def helper(path, scratch, *, expected_hash):
     assert path == folder / 'nw_graph_cli' and scratch == folder
     assert delivery.sha(path) == expected_hash
+    assert mode == "verify-candidate", "no-demand preparation must not run golden helper"
     return nullcontext()
 compiler._verified_nw02_executable = helper
 def gallery(pair, deadline):
@@ -2110,7 +2141,14 @@ def gallery(pair, deadline):
     (work / 'gallery-live').touch()
     return {'distinct_compiles': 5, 'matched_slots': 8}
 delivery.pair_replay = gallery
-delivery.candidate_targets = lambda ctx, slugs: [{'id':'sample.'+slugs[0]}]
+delivery.candidate_targets = lambda ctx, slugs, **kwargs: [{'id':'sample.'+slugs[0]}]
+delivery.production.verify_sources = lambda *_: None
+def prepare_source(target, root, profile, authority, *, helper_scope):
+    assert mode == "prepare-candidate-demand" and root.name == row['target']
+    assert authority['plan'] == row['context']['plan_id']
+    assert authority['artifact'] == {'id':'42','sha256':'5'*64,'index_sha256':row['index']}
+    return {'authority':authority,'extent':profile['extent'],'demand':None}
+delivery.production._profile_stencil_demand = prepare_source
 def verify_film(ctx, candidate, root, target, deadline, *, sampled_allowance, artifact):
     assert replay._shared_archive_bytes(cache) == data
     assert artifact == {'id':'42','sha256':'5'*64,'index_sha256':row['index']}
@@ -2133,32 +2171,33 @@ for value in (None, '', 'A'*64):
         assert 'invalid verifier worker request' in str(error), error
     else:
         raise AssertionError('missing or noncanonical archive digest accepted')
-request.write_text(json.dumps(row))
-delivery.verify_candidate_worker(request)
-assert json.loads((folder / 'result.json').read_bytes())['archive'] == '5'*64
+request.write_bytes(initial)
+delivery.verify_candidate_worker(request,prepare=mode == "prepare-candidate-demand")
+if mode == "verify-candidate":
+    assert json.loads((folder / 'result.json').read_bytes())['archive'] == '5'*64
+else:
+    record = json.loads((folder / delivery.production.DEMAND_RECORD).read_bytes())
+    assert record['prepared']['authority']['plan'] == row['context']['plan_id']
 """
     monkeypatch.setenv("PYTHONPATH", str(ROOT / "tools/ci"))
-    monkeypatch.setattr(delivery, "worker_command", lambda _, request:
-                        [sys.executable, "-c", script, str(request), local.SLUGS[-1]])
-    def joins_sealed_fhd(target,root,profile,proof,binding):
-        assert root in [production / slug for slug in local.SLUGS]
-        assert target == {"slug":root.name,"id":"sample."+root.name}
-        assert profile["name"] == "FHD" and proof is None
-        assert binding["artifact"] == {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]}
-        assert binding["receipt_sha256"] == delivery.sha(root / delivery.production.RECEIPT)
-    monkeypatch.setattr(delivery.production,"verify_profile_stencil_join",joins_sealed_fhd)
-    monkeypatch.setattr(delivery,"candidate_targets",lambda ctx, deadline: [
-        {"slug":slug,"id":"sample."+slug} for slug in local.SLUGS])
-    from contextlib import nullcontext
-    def verify_helper(path, folder, *, expected_hash):
-        assert path.parent == folder and delivery.sha(path) == expected_hash
-        return nullcontext()
-    monkeypatch.setattr(compiler,"_verified_nw02_executable",verify_helper)
+    monkeypatch.setattr(delivery, "worker_command", lambda mode, request:
+                        [sys.executable, "-c", script, str(request), local.SLUGS[-1], mode])
     delivery.verify_candidate_packet(ctx, candidate, packet, anchors, tmp_path, time.monotonic() + 300)
     assert len(observed) == 1 and observed[0]["production"] == candidate
     assert [row["target"] for row in observed[0]["demos"]] == ["sample." + slug for slug in local.SLUGS]
     work = tmp_path / "candidate-verifier"
     assert (work / "downloads").read_bytes() == b"1"
+    candidate_folder = work / local.SLUGS[0]
+    request_raw = (candidate_folder / "request.json").read_bytes()
+    candidate_row = delivery.read(candidate_folder / "request.json")
+    prepared = delivery.production.receive_profile_stencil_demand(
+        candidate_folder,request_raw,
+        delivery._candidate_profile_authority(ctx,"sample."+local.SLUGS[0],candidate_row["input"],
+                     {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]}),
+        delivery.production.PROFILES[0])
+    with pytest.raises(ValueError,match="foreign parent-authenticated FHD demand"):
+        delivery.check_worker_result(candidate_folder,candidate_row,[],prepared={
+            **prepared,"authority":{**prepared["authority"],"plan":"f"*64}})
     folder = work / "gallery"
     saved = delivery.read(folder / "result.json")
     delivery.save(folder / "result.json", dict(saved, role="FHD"))
