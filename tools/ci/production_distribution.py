@@ -1074,11 +1074,12 @@ def producer_archive(environ=None):
 
 
 def program_replay_roles(proof):
-    from retained_v12_delivery import ROLE, FORMAT, validate_receipt
+    from retained_v12_delivery import ROLE, FORMAT, HISTORICAL_FORMAT, validate_receipt, validate_common_envelope
     legacy = {POINT_SHADOW_PROGRAMS, QUAD_FRACTURE_PROGRAMS, RETAINED_SAMPLING_PROGRAMS}
     if proof is None:
         return {}
     need(type(proof) is dict and bool(proof),"empty or invalid program replay proof")
+    need(proof.get("format")!=HISTORICAL_FORMAT,"historical read-only audit is not qualifying evidence")
     if proof.get("format") == "nodewerk.linked-program-replays":
         need(set(proof)=={"format","version","roles"} and type(proof["version"]) is int and proof["version"]==1
              and type(proof["roles"]) is dict and {ROLE,RETAINED_SAMPLING_PROGRAMS} <= proof["roles"].keys()
@@ -1086,6 +1087,9 @@ def program_replay_roles(proof):
              and all(type(value) is dict and value for value in proof["roles"].values()),
              "unknown typed replay envelope")
         validate_receipt(proof["roles"][ROLE])
+        for peer in (POINT_SHADOW_PROGRAMS,QUAD_FRACTURE_PROGRAMS):
+            if peer in proof["roles"]:
+                validate_common_envelope(peer,proof["roles"][peer])
         return proof["roles"]
     need(ROLE not in proof and proof.get("format")!=FORMAT,"unversioned typed geometry replay")
     if proof.get("format")=="nodewerk.point-shadow-program-replay":
@@ -1145,34 +1149,40 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
 
 
 def _reopen_film_structure(target, root, profile, row, *, replay_authority=None, expires=None,
-                           _historical_archive=None):
+                           _original_history_input=None):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
     from cube_delivery import _render_facts
-    document, film = read_film(target, root)
     directory = root / profile["name"]
     image = members.member(directory, "nodewerk-player.exe").read_bytes()
     raw = members.member(directory, "film.nwp").read_bytes()
     report_raw = members.member(directory, "composition.json").read_bytes()
     report = object_json(report_raw)
     need(embedded_package(image) == raw, "whole-film PE does not embed the delivered package")
-    # Parse trusted graph records, not package claims, to select an eligible verifier.
-    # This gate stays dark until the corresponding publisher is qualified.
-    binding = None
-    if _historical_archive is not None or (_LINKED_RGT1_ENABLED and any(
-            n.operator_id=="nw.render.retained_passes" and n.version=="16.0.0"
-            for child in whole.raster_inputs(film).values() for n in child.nodes.values())):
-        from retained_v12_delivery import bind_current, historical_member_check
-        need(expires is not None and time.monotonic()<expires,"missing or expired linked replay deadline")
-        exact_files=dict(target=target["id"],profile=profile["name"],
+    def exact_files():
+        source=film_source(target,root)
+        return dict(target=target["id"],profile=profile["name"],
             receipt_raw=members.member(root,RECEIPT).read_bytes(),
-            graph_raw=members.member(film_source(target,root).parent,film_source(target,root).name).read_bytes(),
+            graph_raw=members.member(source.parent,source.name).read_bytes(),
             package_raw=raw,pe_raw=image,manifest_raw=report_raw)
-        if _historical_archive is not None:
-            historical_member_check(_historical_archive,**exact_files)
-        else:
-            binding=bind_current(replay_authority,**exact_files)
+    if _original_history_input is not None:
+        from retained_v12_delivery import historical_member_check
+        need(expires is not None and time.monotonic()<expires,"missing or expired historical audit deadline")
+        def read_source(name,size):
+            member=members.member(root/"source",name)
+            with member.open("rb") as stream:
+                return stream.read(size+1)
+        historical_member_check(*_original_history_input,read_source=read_source,**exact_files())
+    document,film=read_film(target,root)
+    # Choose the current policy from trusted source, not delivered metadata.
+    binding=None
+    if _original_history_input is None and _LINKED_RGT1_ENABLED and any(
+            n.operator_id=="nw.render.retained_passes" and n.version=="16.0.0"
+            for child in whole.raster_inputs(film).values() for n in child.nodes.values()):
+        from retained_v12_delivery import bind_current
+        need(expires is not None and time.monotonic()<expires,"missing or expired linked replay deadline")
+        binding=bind_current(replay_authority,graph_member="source/"+film_source(target,root).name,**exact_files())
     model = nwp.decode_package(raw, allow_dev=False)
     extent = tuple(profile["extent"])
     atlas = whole.overlay_atlas(film, extent)
@@ -1238,18 +1248,30 @@ def _reopen_film_structure(target, root, profile, row, *, replay_authority=None,
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
     # Descriptors and a source fingerprint do not authenticate actual.blob.
     lowered = resources, params, init, frame, signature, shaders, maximum
-    if binding is not None or _historical_archive is not None:
+    if binding is not None or _original_history_input is not None:
         need(time.monotonic()<expires,"linked replay deadline expired while reopening sealed inputs")
     return document,film,model,lowered,extent,binding
 
 
 def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None,
-                replay_authority=None, _historical_archive=None):
+                replay_authority=None):
     document,film,model,lowered,extent,binding=_reopen_film_structure(target,root,profile,row,
-        replay_authority=replay_authority,expires=expires,_historical_archive=_historical_archive)
+        replay_authority=replay_authority,expires=expires)
     typed_options={} if binding is None else {"rgt1_binding":binding}
     return verify_linked_programs(document,film,model,lowered,extent,archive=archive,
         sampled_remaining=sampled_remaining,expires=expires,**typed_options)
+
+
+def verify_historical_theta_fhd(target,root,profile,row,*,authenticated_origin,original_zip,archive=None,expires):
+    """Dedicated read-only audit. No ordinary verifier/receipt can take this route."""
+    from retained_v12_delivery import HISTORICAL_FORMAT
+    document,film,model,lowered,extent,binding=_reopen_film_structure(target,root,profile,row,expires=expires,
+        _original_history_input=(authenticated_origin,original_zip))
+    need(binding is None,"historical read-only audit cannot bind a current producer")
+    observed=verify_linked_programs(document,film,model,lowered,extent,archive=archive,
+                                  sampled_remaining=900,expires=expires)
+    return {"format":HISTORICAL_FORMAT,"version":1,"status":"read-only-audit","qualifies_current":False,
+            "original_artifact":authenticated_origin["artifact"]["id"],"observed":observed}
 
 
 RGT1_DEMAND_RECORD="rgt1-demand.json"
@@ -1258,16 +1280,18 @@ RGT1_DEMAND_MAX=2 << 20
 
 def prepare_profile_rgt1_demand(target,root,profile,row,authority,expires):
     """Run in the existing absolute owner, not a result callback."""
-    from retained_sampling_shader_verify import _typed_rdl12_neutral_demands
-    from retained_v12_delivery import prepare_join
-    if not _LINKED_RGT1_ENABLED:
-        return None
+    from retained_sampling_shader_verify import demands, _typed_rdl12_neutral_demands
+    from retained_v12_delivery import prepare_join, project_common
+    need(_LINKED_RGT1_ENABLED and expires is not None and time.monotonic()<expires,
+         "linked source demand not active or deadline expired")
     document,film,model,lowered,extent,binding=_reopen_film_structure(target,root,profile,row,
         replay_authority=authority,expires=expires)
     if binding is None:
-        return None
-    selected,typed=_typed_rdl12_neutral_demands(document,film,model,lowered,extent)
-    return prepare_join(binding=binding,film=film,extent=extent,selected=selected,typed=typed,expires=expires)
+        selected,typed=demands(document,film,model,lowered,extent),()
+    else:
+        selected,typed=_typed_rdl12_neutral_demands(document,film,model,lowered,extent)
+    return prepare_join(authority=authority,binding=binding,film=film,extent=extent,selected=selected,typed=typed,
+                        common=project_common(film,model,lowered),expires=expires)
 
 
 def seal_profile_rgt1_demand(folder,request_raw,prepared):
@@ -1283,23 +1307,13 @@ def receive_profile_rgt1_demand(folder,request_raw,authority,profile):
     envelope=object_json(raw)
     need(set(envelope)=={"request_sha256","prepared"} and envelope["request_sha256"]==rs.sha(request_raw),
          "foreign typed source demand request")
-    prepared=envelope["prepared"]
-    if prepared is not None:
-        need(type(prepared) is dict and set(prepared)=={"binding","source","extent","sampled","typed"}
-             and prepared["extent"]==profile["extent"] and type(prepared["binding"]) is dict and
-             all(prepared["binding"].get(k)==value for k,value in authority.items()),
-             "foreign typed source demand authority")
-    return prepared
+    from retained_v12_delivery import check_prepared
+    return check_prepared(envelope["prepared"],authority,profile["extent"])
 
 
 def join_profile_rgt1_proof(prepared,proof,expires):
-    from retained_v12_delivery import ROLE, join_prepared
-    roles=program_replay_roles(proof)
-    typed=roles.get(ROLE)
-    if prepared is None:
-        need(typed is None,"typed replay not bound to selected source")
-        return
-    join_prepared(typed,roles.get(RETAINED_SAMPLING_PROGRAMS),prepared,expires=expires)
+    from retained_v12_delivery import join_prepared
+    join_prepared(program_replay_roles(proof),prepared,expires=expires)
 
 
 def verify_profile_rgt1_join(target,root,profile,row,proof,authority,expires):
@@ -1406,6 +1420,9 @@ def _verify_profile_worker(request, repo=ROOT, *, prepare_rgt1=False):
     need(type(deadline) in (float, int) and math.isfinite(deadline) and
          time.monotonic() < deadline and os.getpgrp() == os.getpid(),
          "expired or unowned Linux verification child")
+    if _LINKED_RGT1_ENABLED and target["kind"]!="native":
+        verify_sources(repo,target,root)
+        need(time.monotonic()<deadline,"expired owned source inventory verification")
     if prepare_rgt1:
         need(_LINKED_RGT1_ENABLED and target["kind"]!="native","unexpected typed source preparation")
         authority=_profile_authority(plan,target,profile,row["receipt"])
@@ -1496,12 +1513,9 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
 
         def finish(local=local, profile=profile):
             result_path=members.member(local,"result.json")
-            if _LINKED_RGT1_ENABLED:
-                with result_path.open("rb") as stream:
-                    result_raw=stream.read((4 << 20)+1)
-                need(len(result_raw)<=4 << 20,"oversize owned production verifier result")
-            else:
-                result_raw=result_path.read_bytes()
+            with result_path.open("rb") as stream:
+                result_raw=stream.read((4 << 20)+1)
+            need(len(result_raw)<=4 << 20,"oversize owned production verifier result")
             result=object_json(result_raw)
             identity = {"profile": profile["name"], "plan": plan["id"],
                         "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
@@ -1511,7 +1525,6 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
                  "verification child result identity differs")
             proof = result["proof"]
             if _LINKED_RGT1_ENABLED and target["kind"]!="native":
-                need(members.sha(root/RECEIPT)==receipt_sha,"sealed receipt changed before parent replay join")
                 join_profile_rgt1_proof(demands[profile["name"]],proof,owner.work_end)
             sampled=program_replay_roles(proof).get(RETAINED_SAMPLING_PROGRAMS)
             clock = local / "sampled-clock.json"

@@ -28,10 +28,13 @@ def sampled_usage(paths, *, now=None):
     rows = []
     for path in paths:
         try:
-            row = json.loads(Path(path).read_bytes())
+            with Path(path).open("rb") as stream:
+                raw=stream.read(257)
         except FileNotFoundError:
             continue
-        require(set(row) == {"start", "end"} and
+        require(len(raw)<=256,"oversize sampled budget receipt")
+        row=json.loads(raw)
+        require(type(row) is dict and set(row) == {"start", "end"} and
                 type(row["start"]) in (int, float) and math.isfinite(row["start"]) and
                 (row["end"] is None or type(row["end"]) in (int, float)
                  and math.isfinite(row["end"])), "invalid sampled budget receipt")

@@ -1574,6 +1574,8 @@ def verify_candidate_worker(request, *, prepare_rgt1=False):
         out=production.ordinary_root(packet/"production"/slug)
         receipt=production.members.member(out,production.RECEIPT)
         need(sha(receipt)==row["input"],"changed typed demand input")
+        production.verify_sources(ROOT,target,out)
+        worker_deadline(deadline)
         authority=_candidate_rgt1_authority(ctx,target,row["input"],
             {"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]})
         with compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]):
@@ -1629,9 +1631,6 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
         roles=production.program_replay_roles(proof)
         typed=roles.get(ROLE)
         if production._LINKED_RGT1_ENABLED:
-            out=folder.parent.parent/row["artifact"]/"production"/row["target"]
-            receipt=production.members.member(out,production.RECEIPT)
-            need(sha(receipt)==row["input"],"changed parent verifier input")
             production.join_profile_rgt1_proof(prepared,proof,row["deadline"])
         else:
             need(typed is None,"typed candidate replay unexpectedly active")

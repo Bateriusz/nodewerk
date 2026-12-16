@@ -1,12 +1,20 @@
 """Closed linked RDL12 replay authority and receipt joins (no exporter switches)."""
-from dataclasses import dataclass
 from hashlib import sha256
+from io import BytesIO
 import json
+import math
+from zipfile import ZipFile
 import re
 import time
 
 ROLE = "retained_rdl12_tables_programs_v1"
 FORMAT = "nodewerk.retained-rdl12-table-program-replay"
+HISTORICAL_FORMAT = "nodewerk.historical-linked-replay"
+POINT = "point_shadow_programs"
+QUAD = "quad_fracture_programs"
+SAMPLED = "retained_sampling_programs"
+_COMMON_FORMATS = {POINT:"nodewerk.point-shadow-program-replay",QUAD:"nodewerk.quad-fracture-program-replay"}
+_CODE_HASHES = {"linux_dxil_sha256","canonical_ir_sha256"}
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _ACTION = re.compile(r"[1-9][0-9]{0,19}")
@@ -64,7 +72,7 @@ def _validate_binding(row):
     artifact_identity(row["artifact"])
 
 
-def bind_current(checked, *, target, profile, receipt_raw, graph_raw, package_raw, pe_raw, manifest_raw):
+def bind_current(checked, *, target, profile, receipt_raw, graph_member, graph_raw, package_raw, pe_raw, manifest_raw):
     """Call only from an already authenticated plan/checkout and original archive receiver."""
     need(type(checked) is dict and checked.keys() >= _KEYS, "external original replay authority was not forwarded")
     actor={k:checked[k] for k in _KEYS}
@@ -82,34 +90,125 @@ def bind_current(checked, *, target, profile, receipt_raw, graph_raw, package_ra
     verified={**actor,"graph_sha256":_sha(graph_raw),"package_sha256":_sha(package_raw),
               "pe_sha256":_sha(pe_raw),"manifest_sha256":_sha(manifest_raw)}
     _validate_binding(verified)
+    inventory=receipt.get("files")
+    need(type(graph_member) is str and graph_member.startswith("source/") and
+         re.fullmatch(r"source/[A-Za-z0-9._-]+[.]nwgraph",graph_member) is not None
+         and type(inventory) is dict and all(inventory.get(name)==verified[field] for name,field in (
+             (graph_member,"graph_sha256"),(profile+"/film.nwp","package_sha256"),
+             (profile+"/nodewerk-player.exe","pe_sha256"),(profile+"/composition.json","manifest_sha256"))),
+         "reopened source/package/PE/manifest differs from sealed producer inventory")
     return verified
 
 
-@dataclass(frozen=True)
-class _HistoricalReadOnly:
-    # Not accepted as evidence by the current producer; check members on replay.
-    origin: tuple
-
-
-def admit_historical_archive(authenticated_origin, zip_bytes):
-    """Read-only exception for exactly the original approved FHD archive."""
+def historical_member_check(authenticated_origin, zip_bytes, *, target, profile, receipt_raw, graph_raw,
+                            package_raw, pe_raw, manifest_raw, read_source):
+    """Authenticate and compare the actual original archive in this read-only call."""
     keys=_KEYS | {"verifier_job"}
     need(type(authenticated_origin) is dict and set(authenticated_origin)==keys
          and all(authenticated_origin[k]==_HISTORIC[k] for k in keys)
          and type(zip_bytes) is bytes and len(zip_bytes)==7425584
          and _sha(zip_bytes)==_HISTORIC["artifact"]["sha256"],
          "not the separately authenticated historical run/attempt/artifact")
-    return _HistoricalReadOnly(tuple((k,authenticated_origin[k]) for k in sorted(keys-{"artifact"})))
+    need((target,profile)==(_HISTORIC["target"],_HISTORIC["profile"]),
+         "historical original profile differs")
+    outer=(("receipt.json","receipt_sha256",receipt_raw),("source/theta.nwgraph","graph_sha256",graph_raw),
+           ("FHD/film.nwp","package_sha256",package_raw),("FHD/nodewerk-player.exe","pe_sha256",pe_raw),
+           ("FHD/composition.json","manifest_sha256",manifest_raw))
+    with ZipFile(BytesIO(zip_bytes)) as original:
+        need(all(type(raw) is bytes and _sha(raw)==_HISTORIC[key] and original.read(name)==raw
+                 for name,key,raw in outer), "historical original sealed bytes differ")
+        sources=[row for row in original.infolist() if row.filename.startswith("source/")]
+        need(sources and len(sources)<=64 and sum(row.file_size for row in sources)<2<<20,
+             "unexpected historical original source roster")
+        need(all(not row.is_dir() and read_source(row.filename.removeprefix("source/"),row.file_size)
+                 ==original.read(row) for row in sources), "historical original source member differs")
 
 
-def historical_member_check(epoch, *, target, profile, receipt_raw, graph_raw, package_raw, pe_raw, manifest_raw):
-    need(type(epoch) is _HistoricalReadOnly and dict(epoch.origin)=={
-             k:_HISTORIC[k] for k in (_KEYS | {"verifier_job"})-{"artifact"}}
-         and (target,profile)==(_HISTORIC["target"],_HISTORIC["profile"])
-         and all(_sha(raw)==_HISTORIC[k] for k,raw in (
-             ("receipt_sha256",receipt_raw),("graph_sha256",graph_raw),("package_sha256",package_raw),
-             ("pe_sha256",pe_raw),("manifest_sha256",manifest_raw))),
-         "historical original profile or sealed bytes differ")
+def project_common(film,model,lowered):
+    """Derive exact Common cue identities and SHDR slots from admitted source."""
+    from point_shadow_shader_verify import source_demands as point, SELECTED_MARKERS
+    from quad_fracture_shader_verify import source_demands as quad
+    import film_point_shadow_casters as casters
+    import film_quad_fracture as fracture
+
+    frame,shaders=lowered[3],lowered[5]
+    point_demands,overlay=point(film,frame,shaders)
+    quad_demands=quad(film,frame,shaders)
+    expected={}
+    shared_keys,shared_slots=set(),set()
+    for role,rows in ((POINT,[*point_demands,None] if point_demands else []),(QUAD,quad_demands)):
+        if not rows:
+            continue
+        records,programs=[],{}
+        distinct,primary,reused=0,0,0
+        for demand in rows:
+            slot=overlay if demand is None else demand.slot
+            entry="FilmCompose" if demand is None else demand.entry
+            code,actual=shaders[slot-1],model.shaders[slot-1]
+            need((actual.shader_id,actual.entry_point,actual.target,actual.family,actual.thread_group_x,
+                  actual.thread_group_y,actual.thread_group_z)==(slot,entry,code.target,code.family,*code.thread_group),
+                 "source-selected Common slot descriptor differs")
+            key=code.hlsl_sha256,entry,code.target,code.family,tuple(code.thread_group)
+            position=programs.setdefault(key,len(programs))
+            if key not in shared_keys:
+                distinct+=1
+                primary+=int(entry=="CSMain")
+                shared_keys.add(key)
+            reused+=int(slot in shared_slots)
+            shared_slots.add(slot)
+            binding=None
+            if demand is not None:
+                authored=demand.authored
+                binding=dict(cue=demand.cue,begin=authored.begin,end=authored.end,local_start=authored.local_start,
+                             scene_resource=16+demand.cue,child_digest=authored.child_digest,root=authored.root)
+                if role==POINT:
+                    features=[f for f in authored.features if f.marker in SELECTED_MARKERS]
+                    binding["policy_digest"]=next((f.binding_digest for f in features if f.name==casters.KEY),None)
+                    if any(f.marker!=casters.MARKER for f in features):
+                        binding["features"]=[[f.name,f.version,f.binding_digest] for f in features]
+                else:
+                    binding["recipe_sha256"]=next(f.binding_digest for f in authored.features if f.name==fracture.KEY)
+            row=dict(slot=slot,entry=entry,binding=binding,hlsl_sha256=code.hlsl_sha256,windows_dxil_sha256=_sha(actual.blob))
+            if role==POINT:
+                row["expected_program"]=position
+            records.append(row)
+        metrics=dict(distinct_compiles=distinct,matched_slots=len(records))
+        if reused or distinct!=len(programs):
+            metrics.update(reused_slots=reused,reused_compile_keys=len(programs)-distinct)
+        expected[role]=dict(programs=records,metrics=metrics)
+        if role==POINT:
+            expected[role].update(primary_compiles=primary,primary_comparisons=sum(r["entry"]=="CSMain" for r in records))
+    return expected
+
+
+def _seconds(value):
+    return type(value) in (float,int) and math.isfinite(value) and value>=0
+
+
+def validate_common_envelope(role, proof):
+    numeric={"primary_compiles","primary_comparisons"} if role==POINT else set()
+    need(role in _COMMON_FORMATS and type(proof) is dict and
+         set(proof)=={"format","version","extent","source_digest","programs","metrics"} | numeric and
+         proof["format"]==_COMMON_FORMATS[role] and type(proof["version"]) is int and proof["version"]==1 and
+         type(proof["programs"]) is list and bool(proof["programs"]),
+         "unknown Common replay envelope")
+    metrics=proof["metrics"]
+    counts={"distinct_compiles","matched_slots","peak_single_tool_rss_kib"}
+    pairs={"reused_slots","reused_compile_keys"}
+    permits=counts | {"wall_seconds_since_first_replay"}
+    need(type(metrics) is dict and set(metrics) in (permits,permits | pairs) and
+         all(type(metrics[k]) is int and metrics[k]>=0 for k in set(metrics)-{"wall_seconds_since_first_replay"}) and
+         _seconds(metrics["wall_seconds_since_first_replay"]) and
+         metrics["matched_slots"]==len(proof["programs"]) and metrics["distinct_compiles"]<=len(proof["programs"]),
+         "invalid Common replay metrics")
+    head={"slot","entry","binding","hlsl_sha256","windows_dxil_sha256"} | _CODE_HASHES
+    if role==POINT:
+        head.add("expected_program")
+    need(all(type(row) is dict and set(row)==head and type(row["slot"]) is int and row["slot"]>0 and
+         type(row["entry"]) is str and all(_matches(_HEX64,row[k]) for k in _CODE_HASHES |
+             {"hlsl_sha256","windows_dxil_sha256"}) for row in proof["programs"]),
+         "invalid Common replay slot record")
+    return proof
 
 
 def lower_current(document,film,atlas,extent):
@@ -176,8 +275,11 @@ def validate_receipt(proof):
     return proof
 
 
-def prepare_join(*, binding, film, extent, selected, typed, expires):
-    """Seal independent source/membership facts in the owned prepare command."""
+DEMAND_FIELDS={"authority","binding","source","extent","sampled","typed","common"}
+
+
+def prepare_join(*, authority, binding, film, extent, selected, typed, expires, common=None):
+    """Seal explicit source demand (even if empty) inside the owned command."""
     need(time.monotonic()<expires,"deadline expired before independent source projection")
     actual, programs = [], {}
     for owner,occurrences,local,code,row in selected:
@@ -187,42 +289,70 @@ def prepare_join(*, binding, film, extent, selected, typed, expires):
                        "entry":code.entry_point,"family":code.family,"target":code.target,"group":list(code.thread_group),
                        "table":owner,"occurrences":occurrences,"hlsl_sha256":code.hlsl_sha256,
                        "windows_dxil_sha256":_sha(row.blob)})
-    answer={"binding":binding,"source":film.digest,"extent":list(extent),"sampled":actual,
-            "typed":[project_record(r,{}) for r in sorted(typed,key=lambda r:r.shader.shader_id)]}
+    answer={"authority":authority,"binding":binding,"source":film.digest,"extent":list(extent),"sampled":actual,
+            "typed":[project_record(r,{}) for r in sorted(typed,key=lambda r:r.shader.shader_id)],
+            "common":{} if common is None else common}
     need(time.monotonic()<expires,"deadline expired during independent source projection")
     return answer
 
 
-def join_prepared(proof, sampled, prepared, *, expires):
-    """Join only the bounded projection from a positively retired demand worker."""
+def check_prepared(prepared,authority,extent):
+    need(type(prepared) is dict and set(prepared)==DEMAND_FIELDS and prepared["authority"]==authority
+         and prepared["extent"]==list(extent) and type(prepared["source"]) is str and
+         prepared["source"].startswith("sha256:v1:") and _matches(_HEX64,prepared["source"][10:]) and
+         type(prepared["sampled"]) is list and type(prepared["typed"]) is list and
+         type(prepared["common"]) is dict and prepared["common"].keys() <= _COMMON_FORMATS.keys(),
+         "missing or foreign sealed source demand")
+    if prepared["binding"] is not None:
+        _validate_binding(prepared["binding"])
+        need(all(prepared["binding"].get(k)==v for k,v in authority.items()),"foreign typed binding in demand")
+    else:
+        need(not prepared["typed"],"typed source demand has no binding")
+    return prepared
+
+
+def join_prepared(roles,prepared,*,expires):
+    """Check all roles against the bounded, positively retired input projection."""
     need(time.monotonic()<expires,"deadline expired before parent slot join")
-    typed=prepared["typed"]
-    need(bool(typed)==(proof is not None), "missing or unexpected typed replay")
-    if not typed:
-        return
-    need(validate_receipt(proof)["binding"]==prepared["binding"] and proof["source"]==prepared["source"]
-         and proof["extent"]==prepared["extent"],"typed replay source, extent or sealed delivery differs")
+    need(type(prepared) is dict and set(prepared)==DEMAND_FIELDS,"missing sealed source demand")
     expected=prepared["sampled"]
-    need(type(sampled) is dict and set(sampled)=={"source","extent","records","metrics","seconds"}
-         and sampled["source"]==prepared["source"] and sampled["extent"]==prepared["extent"]
-         and type(sampled["records"]) is list and len(sampled["records"])==len(expected)
-         and type(sampled["metrics"]) is dict and all(type(sampled["metrics"].get(k)) is int for k in
-            ("distinct_compiles","matched_slots"))
-         and sampled["metrics"]["distinct_compiles"]==len({r["expected_program"] for r in expected})
-         and sampled["metrics"]["matched_slots"]==len(expected),
-         "missing selected parent comparison ledger")
+    typed=prepared["typed"]
+    common=prepared["common"]
+    wanted=set(common)
+    if typed: wanted.add(ROLE)
+    if expected: wanted.add(SAMPLED)
+    need(type(roles) is dict and roles.keys()==wanted,"missing or unexpected independently demanded role")
+    proof=roles.get(ROLE)
+    sampled=roles.get(SAMPLED)
     peers={}
-    for demand,observed in zip(expected,sampled["records"],strict=True):
-        slot=demand["slot"]
-        need(type(observed) is dict and all(observed.get(k)==v for k,v in demand.items()) and
-             all(_matches(_HEX64,observed.get(k)) for k in ("linux_dxil_sha256","canonical_ir_sha256"))
-             and slot not in peers,"missing or changed source-selected actual slot")
-        peers[slot]=observed
-    need(proof["records"]==[{**r,**{k:peers[r["slot"]][k] for k in ("linux_dxil_sha256","canonical_ir_sha256")}}
-                            for r in typed],"typed receipt differs from independent source/slot custody")
+    if expected:
+        need(type(sampled) is dict and set(sampled)=={"source","extent","records","metrics","seconds"}
+             and sampled["source"]==prepared["source"] and sampled["extent"]==prepared["extent"]
+             and _seconds(sampled["seconds"]) and type(sampled["records"]) is list and len(sampled["records"])==len(expected)
+             and type(sampled["metrics"]) is dict and all(type(sampled["metrics"].get(k)) is int for k in
+                ("distinct_compiles","matched_slots")) and
+             sampled["metrics"]["distinct_compiles"]==len({r["expected_program"] for r in expected}) and
+             sampled["metrics"]["matched_slots"]==len(expected),"missing selected parent comparison ledger")
+        for demand,observed in zip(expected,sampled["records"],strict=True):
+            slot=demand["slot"]
+            need(type(observed) is dict and set(observed)==demand.keys() | _CODE_HASHES
+                 and all(observed[k]==v for k,v in demand.items()) and
+                 all(_matches(_HEX64,observed.get(k)) for k in _CODE_HASHES) and slot not in peers,
+                 "missing or changed source-selected actual slot")
+            peers[slot]=observed
+    if typed:
+        need(validate_receipt(proof)["binding"]==prepared["binding"] and proof["source"]==prepared["source"]
+             and proof["extent"]==prepared["extent"],"typed replay source, extent or sealed delivery differs")
+        need(proof["records"]==[{**r,**{k:peers[r["slot"]][k] for k in _CODE_HASHES}}
+                                for r in typed],"typed receipt differs from independent source/slot custody")
+    for role,demand in common.items():
+        found=validate_common_envelope(role,roles[role])
+        need(found["source_digest"]==prepared["source"] and found["extent"]==prepared["extent"]
+             and all(found["metrics"].get(k)==v for k,v in demand["metrics"].items())
+             and ("reused_slots" in found["metrics"])==("reused_slots" in demand["metrics"])
+             and all(type(found.get(k)) is int and found[k]==demand[k] for k in demand if k.startswith("primary_"))
+             and len(found["programs"])==len(demand["programs"])
+             and all({k:v for k,v in actual.items() if k not in _CODE_HASHES}==wanted
+                     for actual,wanted in zip(found["programs"],demand["programs"],strict=True)),
+             "Common authored role, metrics or actual shader digest differs")
     need(time.monotonic()<expires,"deadline expired during parent slot join")
-
-
-def join_receipt(proof, sampled, *, binding, film, extent, selected, typed, expires):
-    prepared=prepare_join(binding=binding,film=film,extent=extent,selected=selected,typed=typed,expires=expires)
-    join_prepared(proof,sampled,prepared,expires=expires)

@@ -1,5 +1,9 @@
 """Nonregistered linked authority/handoff checks, no device or real DXC."""
 from dataclasses import replace
+import ast
+import hashlib
+import json
+import struct
 from hashlib import sha256
 from pathlib import Path
 import runpy
@@ -50,7 +54,17 @@ class NeutralTooling:
         return False
 
     def metrics(self):
-        return dict(distinct_compiles=len(self.expected),matched_slots=self.matched)
+        return dict(distinct_compiles=len(self.expected),matched_slots=self.matched,
+                    peak_single_tool_rss_kib=0,wall_seconds_since_first_replay=0)
+
+    def verify(self, *, hlsl, slot, actual_dxil, entry_point):
+        self.expected.add((hlsl,entry_point))
+        self.matched+=1
+        return dict(windows_dxil_sha256=sha(actual_dxil),linux_dxil_sha256=sha(hlsl.encode()),
+                    canonical_ir_sha256=sha(entry_point.encode()))
+
+    def verify_layered_compositor(self, **args):
+        return self.verify(**args,entry_point="FilmCompose")
 
 
 class NeutralComparator:
@@ -62,6 +76,100 @@ class NeutralComparator:
         self.tooling.matched+=1
         return dict(windows_dxil_sha256=sha(actual_dxil),linux_dxil_sha256=sha(hlsl.encode()),
                     canonical_ir_sha256=sha(entry_point.encode()))
+
+
+def load_helper(path,name):
+    node=next(x for x in ast.parse((ROOT/path).read_text()).body if isinstance(x,ast.FunctionDef) and x.name==name)
+    exec(compile(ast.Module(body=[node],type_ignores=[]),path,"exec"),globals())
+
+
+def synthetic_package(film,lowered):
+    resources,params,init,frames,roots,codes,_=lowered
+    shader_roots=whole.shader_root_ids(init)
+    stages={"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}
+    globals()["nwp"]=wire
+    load_helper("tests/test_nw03_package_contract.py","make_dxil_container")
+    load_helper("tests/test_nw06_raster_package.py","with_capability")
+    shaders=tuple(wire.ShaderRecord(i,s.entry_point,s.target,make_dxil_container(shader_type=stages[s.target]),
+        shader_roots[i],s.family,*s.thread_group) for i,s in enumerate(codes,1))
+    model=with_capability(wire.NwpPackage(capability=wire.CapabilityRecord(compiler_fingerprint="sha256:v1:"+"8"*64,
+        toolchain_dxc_version="1.8.2407.7",toolchain_identity="dxc:1.8.2407.7"),
+        resources=resources,parameters=params,initialization=init,frame=frames,shaders=shaders,
+        root_signatures=whole.program_roots(roots),audio_song=film.score,flags=wire.linked_film_flags(params)))
+    raw=wire.encode_package(model)
+    return wire.decode_package(raw,allow_dev=True),raw
+
+
+def no_typed_source(document,film,extent,authority,expires):
+    # Real stock sampled renderer9. The stock RDL12 shell-only source keeps
+    # unused root 51, but that older package reader requires all roots used.
+    child=compiler.load_graph(ROOT/"fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")
+    source=child.source_text
+    shell=replace(film,clips=tuple(replace(cue,graph=source,sources={"graph":sha(source.encode())}) for cue in film.clips))
+    lowered=delivery.lower_current(document,shell,whole.overlay_atlas(shell,extent),extent)
+    m,_=synthetic_package(shell,lowered)
+    selected,typed=verify._typed_rdl12_neutral_demands(document,shell,m,lowered,extent)
+    assert selected and not typed
+    with patch.object(tools,"SolidSurfaceReplay",NeutralTooling), patch.object(raster,"RasterShaderReplay",NeutralComparator):
+        proof=shipping.verify_linked_programs(document,shell,m,lowered,extent,archive=None,sampled_remaining=80,expires=expires)
+    roles=shipping.program_replay_roles(proof)
+    assert set(roles)=={delivery.SAMPLED}
+    demand=delivery.prepare_join(authority=authority,binding=None,film=shell,extent=extent,selected=selected,
+        typed=typed,expires=expires)
+    delivery.join_prepared(roles,demand,expires=expires)
+    rejects("no-typed source missing required sampled material",lambda:delivery.join_prepared({},demand,expires=expires))
+    print("checked",len(selected),"actual stock renderer9 sampled-only records")
+
+
+def synthetic_inventory(authority,args):
+    receipt={k:authority[k] for k in ("repository","source","tree","run","attempt","plan")}
+    receipt["target"]={"id":authority["target"]}
+    profile=args["profile"]
+    receipt["files"]={name:sha(args[field]) for name,field in (
+        (args["graph_member"],"graph_raw"),(profile+"/film.nwp","package_raw"),
+        (profile+"/nodewerk-player.exe","pe_raw"),(profile+"/composition.json","manifest_raw"))}
+    raw=shipping.encode(receipt)
+    return dict(authority,receipt_sha256=sha(raw)),dict(args,receipt_raw=raw)
+
+
+def mixed_common(document,film,extent,authority,args,expires):
+    def clip(template,path):
+        child=compiler.load_graph(ROOT/path)
+        # Promote only this offline synthetic fixture's admitted production extent.
+        child.settings.update(nw05_output_width="1920",nw05_output_height="1080")
+        root=next(n for n in child.nodes.values() if n.operator_id=="nw.shader.film")
+        config=json.loads(root.params["production"][0])
+        config["rendering"].update(width=1920,height=1080)
+        root.params["production"]=[json.dumps(config,sort_keys=True)]
+        source=compiler.emit_semantic_graph_text(child)
+        return replace(template,graph=source,sources={"graph":sha(source.encode())})
+    mixed=replace(film,clips=(film.clips[0],clip(film.clips[1],"fixtures/nw13/nw45-point-shadow-r3.nwgraph"),
+        clip(film.clips[2],"fixtures/nw13/quad-fracture/neutral.nwgraph")))
+    lowered=delivery.lower_current(document,mixed,whole.overlay_atlas(mixed,extent),extent)
+    m,raw=synthetic_package(mixed,lowered)
+    authority,raw_members=synthetic_inventory(authority,dict(args,package_raw=raw))
+    bound=delivery.bind_current(authority,**raw_members)
+    selected,typed=verify._typed_rdl12_neutral_demands(document,mixed,m,lowered,extent)
+    common=delivery.project_common(mixed,m,lowered)
+    assert typed and set(common)=={delivery.POINT,delivery.QUAD}
+    with patch.object(tools,"SolidSurfaceReplay",NeutralTooling), patch.object(raster,"RasterShaderReplay",NeutralComparator):
+        proof=shipping.verify_linked_programs(document,mixed,m,lowered,extent,archive=None,sampled_remaining=80,
+                                             expires=expires,rgt1_binding=bound)
+    roles=shipping.program_replay_roles(proof)
+    assert set(roles)=={delivery.POINT,delivery.QUAD,delivery.SAMPLED,delivery.ROLE}
+    demand=delivery.prepare_join(authority=authority,binding=bound,film=mixed,extent=extent,selected=selected,
+        typed=typed,common=common,expires=expires)
+    delivery.join_prepared(roles,demand,expires=expires)
+    for name in (delivery.POINT,delivery.QUAD):
+        rejects("mixed omitted "+name,lambda:delivery.join_prepared(
+            {k:v for k,v in roles.items() if k!=name},demand,expires=expires))
+        rejects("mixed dummy "+name,lambda:shipping.program_replay_roles(dict(proof,roles=dict(roles,**{name:{"fake":1}}))))
+        changed=dict(roles[name],programs=[dict(roles[name]["programs"][0],windows_dxil_sha256="7"*64),
+                                            *roles[name]["programs"][1:]])
+        rejects("mixed donor SHA "+name,lambda:delivery.join_prepared(
+            dict(roles,**{name:changed}),demand,expires=expires))
+    print("checked mixed RGT1 + independent actual Common slot hashes",len(common[delivery.POINT]["programs"]),
+          len(common[delivery.QUAD]["programs"]))
 
 
 def main():
@@ -87,12 +195,11 @@ def main():
     package_raw=wire.encode_package(model)
     authority={"repository":"Bateriusz/nodewerk","source":"a"*40,"tree":"b"*40,"run":"19","attempt":"1",
                "target":"sample.neutral","profile":"FHD","plan":"f"*64,"artifact":{"id":"3","sha256":"d"*64}}
-    sealed={k:authority[k] for k in ("repository","source","tree","run","attempt","plan")}
-    sealed["target"]={"id":authority["target"]}
-    receipt_raw=shipping.encode(sealed)
-    authority["receipt_sha256"]=sha(receipt_raw)
-    args=dict(target=authority["target"],profile="FHD",receipt_raw=receipt_raw,graph_raw=graph_raw,
+    args=dict(target=authority["target"],profile="FHD",graph_member="source/neutral.nwgraph",graph_raw=graph_raw,
               package_raw=package_raw,pe_raw=b"synthetic PE identity only",manifest_raw=b"synthetic manifest identity")
+    authority,args=synthetic_inventory(authority,args)
+    receipt_raw=args["receipt_raw"]
+    sealed=json.loads(receipt_raw)
     binding=delivery.bind_current(authority,**args)
     ctx=dict(authority,plan_id=authority["plan"])
     assert local._candidate_rgt1_authority(ctx,sealed["target"],sha(receipt_raw),authority["artifact"])==authority
@@ -101,6 +208,8 @@ def main():
     rejects("stale planned source in sealed receipt",lambda:delivery.bind_current(dict(authority,source="e"*40),**args))
     rejects("stale planned attempt in sealed receipt",lambda:delivery.bind_current(dict(authority,attempt="2"),**args))
     rejects("wrong receipt custody",lambda:delivery.bind_current(authority,**dict(args,receipt_raw=b"other")))
+    rejects("changed archived PE under unchanged receipt",lambda:delivery.bind_current(
+        authority,**dict(args,pe_raw=b"foreign")))
     before=time.monotonic()+80
     with patch.object(tools,"SolidSurfaceReplay",NeutralTooling), patch.object(raster,"RasterShaderReplay",NeutralComparator):
         proof=shipping.verify_linked_programs(document,film,model,lowered,extent,archive=None,
@@ -110,9 +219,14 @@ def main():
     assert set(roles)=={delivery.ROLE,shipping.RETAINED_SAMPLING_PROGRAMS}
     assert [r["slot"] for r in typed["records"]]==[15,22,91,98]
     selected,expected=verify._typed_rdl12_neutral_demands(document,film,model,lowered,extent)
-    values=dict(binding=binding,film=film,extent=extent,selected=selected,typed=expected,expires=before)
-    delivery.join_receipt(typed,sampled,**values)
+    values=dict(authority=authority,binding=binding,film=film,extent=extent,selected=selected,typed=expected,expires=before)
     prepared=delivery.prepare_join(**values)
+    delivery.join_prepared(roles,prepared,expires=before)
+    empty=delivery.prepare_join(**dict(values,binding=None,selected=[],typed=[]))
+    delivery.join_prepared({},empty,expires=before)
+    rejects("omitted rather than explicit empty demand",lambda:shipping.join_profile_rgt1_proof(None,None,before))
+    rejects("explicit empty result with unexpected sampled role",lambda:delivery.join_prepared(
+        {delivery.SAMPLED:sampled},empty,expires=before))
     with tempfile.TemporaryDirectory(prefix="rgt1-neutral-demand-") as directory:
         root=Path(directory)
         request_raw=shipping.encode({"profile":"FHD","input":authority["receipt_sha256"]})
@@ -130,26 +244,55 @@ def main():
         ("wrong actual typed SHA",dict(typed,records=[dict(typed["records"][0],windows_dxil_sha256="7"*64),
                                                       *typed["records"][1:]])),
     ):
-        rejects(label,lambda:delivery.join_receipt(alternate,sampled,**values))
-    rejects("omitted peer/actual sampled slot",lambda:delivery.join_receipt(
-        typed,dict(sampled,records=sampled["records"][1:]),**values))
-    rejects("expired parent replay",lambda:delivery.join_receipt(typed,sampled,**dict(values,expires=time.monotonic()-1)))
+        rejects(label,lambda:delivery.join_prepared(
+            {delivery.SAMPLED:sampled,**({delivery.ROLE:alternate} if alternate is not None else {})},
+            prepared,expires=before))
+    rejects("omitted peer/actual sampled slot",lambda:delivery.join_prepared(
+        dict(roles,**{delivery.SAMPLED:dict(sampled,records=sampled["records"][1:])}),prepared,expires=before))
+    rejects("expired parent replay",lambda:delivery.join_prepared(roles,prepared,expires=time.monotonic()-1))
     rejects("unversioned typed role",lambda:shipping.program_replay_roles({delivery.ROLE:typed}))
     with patch.object(shipping,"_LINKED_RGT1_ENABLED",True), patch.object(shipping,"_reopen_film_structure",
             return_value=(document,film,model,lowered,extent,binding)):
         shipping.verify_profile_rgt1_join(sealed["target"],scratch,{"name":"FHD"},None,proof,authority,before)
         rejects("missing typed parent envelope",lambda:shipping.verify_profile_rgt1_join(
             sealed["target"],scratch,{"name":"FHD"},None,sampled,authority,before))
+    no_typed_source(document,film,extent,authority,before)
+    mixed_common(document,film,extent,authority,args,before)
     origin={k:delivery._HISTORIC[k] for k in delivery._KEYS | {"verifier_job"}}
-    historic=delivery.admit_historical_archive(origin,original.read_bytes())
+    original_zip=original.read_bytes()
     with zipfile.ZipFile(original) as z:
         old={"target":"sample.theta","profile":"FHD","receipt_raw":z.read("receipt.json"),
              "graph_raw":z.read("source/theta.nwgraph"),"package_raw":z.read("FHD/film.nwp"),
-             "pe_raw":z.read("FHD/nodewerk-player.exe"),"manifest_raw":z.read("FHD/composition.json")}
-        delivery.historical_member_check(historic,**old)
-        rejects("historical other profile",lambda:delivery.historical_member_check(historic,**dict(old,profile="QHD")))
-        rejects("historical modified manifest",lambda:delivery.historical_member_check(historic,**dict(old,manifest_raw=b"new")))
-    rejects("historical source without accepted run",lambda:delivery.admit_historical_archive(dict(origin,run="1"),original.read_bytes()))
+             "pe_raw":z.read("FHD/nodewerk-player.exe"),"manifest_raw":z.read("FHD/composition.json"),
+             "read_source":lambda name,size:z.read("source/"+name)}
+        delivery.historical_member_check(origin,original_zip,**old)
+        rejects("historical other profile",lambda:delivery.historical_member_check(origin,original_zip,**dict(old,profile="QHD")))
+        rejects("historical modified manifest",lambda:delivery.historical_member_check(origin,original_zip,**dict(old,manifest_raw=b"new")))
+        rejects("historic exact tuple without original ZIP",lambda:delivery.historical_member_check(origin,None,**old))
+        rejects("historic exact original ZIP but other staged source",lambda:delivery.historical_member_check(
+            origin,original_zip,**dict(old,read_source=lambda name,size:b"foreign")))
+        rejects("historical source without accepted run",lambda:delivery.historical_member_check(dict(origin,run="1"),original_zip,**old))
+        try:
+            shipping.verify_film(None,None,None,None,_historical_archive=origin)
+        except TypeError:
+            print("rejected direct-call historical bypass in ordinary endpoint")
+        else:
+            raise AssertionError("ordinary verifier accepts historical mode")
+        def reopen(*args,**kwargs):
+            delivery.historical_member_check(*kwargs["_original_history_input"],**old)
+            return document,film,model,lowered,extent,None
+        with patch.object(shipping,"_reopen_film_structure",reopen), patch.object(shipping,"verify_linked_programs",return_value=sampled):
+            result=shipping.verify_historical_theta_fhd(None,None,None,None,authenticated_origin=origin,
+                original_zip=original_zip,expires=before)
+            rejects("historic endpoint without actual ZIP",lambda:shipping.verify_historical_theta_fhd(
+                None,None,None,None,authenticated_origin=origin,original_zip=None,expires=before))
+            assert result["qualifies_current"] is False
+            rejects("historic audit result submitted as qualifying receipt",lambda:shipping.program_replay_roles(result))
+    with tempfile.TemporaryDirectory(prefix="rgt1-clock-") as directory:
+        bad=Path(directory)/"sampled-clock.json"
+        bad.write_bytes(b" "*257)
+        rejects("oversize retired sampled clock",lambda:verify.sampled_usage([bad]))
+
     print("PASS linked authority/worker-parent receipt, synthetic comparison only")
 
 
