@@ -9,6 +9,7 @@ import struct
 
 import film_screen_layers_hlsl
 from nw06_raster import mip_layout, rotation
+import nw06_raster_projection as projection
 
 
 def bits(v):return struct.unpack("<I",struct.pack("<f",v))[0]
@@ -35,13 +36,19 @@ def seed(scene):
 """
 
 
-def subdivide(scene,level):
-    stencils=scene.levels[level].stencils
-    offsets=[0];terms=[]
+def subdivision_tables(stencils):
+    offsets, terms = [0], []
     for row in stencils:
-        terms.extend(row);offsets.append(len(terms))
-    return _HEADER+f"""RWBuffer<uint> Previous : register(u{level-1});
-RWBuffer<uint> Position : register(u{level});
+        terms.extend(row)
+        offsets.append(len(terms))
+    return offsets, terms
+
+
+def subdivide(scene,level, *, slots=(0, 1, 2)):
+    stencils=scene.levels[level].stencils
+    offsets,terms=subdivision_tables(stencils)
+    return _HEADER+f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
+RWBuffer<uint> Position : register(u{slots[level]});
 """+array("uint","Offsets",(f"{n}u" for n in offsets))+array("uint2","Terms",(f"uint2({i}u,0x{bits(weight):08x}u)" for i,weight in terms))+_THREAD+f"""void RasterSubdivideCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={len(stencils)}u)return;
     precise float3 p=0;
@@ -55,22 +62,48 @@ RWBuffer<uint> Position : register(u{level});
 """
 
 
-def final_mesh(scene):
+def subdivide_stencils(scene, level, *, slots):
+    """Same ordered binary32 calculation, with an immutable byte-address table."""
+    count = len(scene.levels[level].stencils)
+    terms = 4 * (count + 1)
+    return _HEADER + f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
+RWBuffer<uint> Position : register(u{slots[level]});
+ByteAddressBuffer Stencils : register(t0);
+""" + _THREAD + f"""void RasterSubdivideStencilsCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;if(i>={count}u)return;
+    uint begin=Stencils.Load(4u*i),end=Stencils.Load(4u*(i+1u));
+    precise float3 p=0;
+    for(uint q=begin;q<end;++q){{
+        uint at={terms}u+8u*q;
+        uint j=Stencils.Load(at)*3u;
+        uint weight=Stencils.Load(at+4u);
+        precise float3 old=asfloat(uint3(Previous[j],Previous[j+1u],Previous[j+2u]));
+        p+=old*asfloat(weight);
+    }}
+    Position[i*3u]=asuint(p.x);Position[i*3u+1u]=asuint(p.y);Position[i*3u+2u]=asuint(p.z);
+}}
+"""
+
+
+def final_mesh(scene, *, position_slot=None, mapped_vertices=(), mapped_indices=(), zero_normals=False):
     level=scene.levels[-1];offsets=[0];pairs=[];indices=[]
     for row in level.normal_pairs():pairs.extend(row);offsets.append(len(pairs))
     for a,b,c,d in level.faces:indices.extend((a,b,c,a,c,d))
-    return _HEADER+f"""RWBuffer<uint> Position : register(u{scene.iterations});
-RWByteAddressBuffer Vertices : register(u3);
-RWBuffer<uint> Indices : register(u4);
-"""+array("uint","Offsets",(f"{x}u" for x in offsets))+array("uint2","Pairs",(u(p) for p in pairs))+array("uint","Fan",(f"{x}u" for x in indices))+f"""
-float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
-"""+_THREAD+f"""void RasterMeshCS(uint3 id:SV_DispatchThreadID){{
-    uint i=id.x;
-    if(i<{len(indices)}u)Indices[i]=Fan[i];
-    if(i>={len(level.positions)}u)return;
-    precise float3 p=LoadPosition(i),accum=0;
+    slot = scene.iterations if position_slot is None else position_slot
+    attributes = ""
+    corner = "i"
+    uv = "uint2(0,0)"
+    vertex_count = len(level.positions)
+    if mapped_vertices:
+        indices = mapped_indices
+        attributes = array("uint3", "Corner", (f"uint3({i}u,0x{bits(x):08x}u,0x{bits(y):08x}u)"
+                                             for i, x, y in mapped_vertices))
+        corner, uv = "Corner[i].x", "Corner[i].yz"
+        vertex_count = len(mapped_vertices)
+    normal_tables = array("uint","Offsets",(f"{x}u" for x in offsets))+array("uint2","Pairs",(u(p) for p in pairs))
+    normal_source = f"""    precise float3 p=LoadPosition({corner}),accum=0;
     bool valid=all(isfinite(p));
-    for(uint q=Offsets[i];q<Offsets[i+1u];++q){{
+    for(uint q=Offsets[{corner}];q<Offsets[{corner}+1u];++q){{
         uint2 pair=Pairs[q];precise float3 a=LoadPosition(pair.x)-p,b=LoadPosition(pair.y)-p;
         precise float aa=dot(a,a),bb=dot(b,b);
         if(all(isfinite(a))&&all(isfinite(b))&&isfinite(aa)&&isfinite(bb)&&aa>={f(2**-28)}&&bb>={f(2**-28)}){{
@@ -80,8 +113,21 @@ float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1
     }}
     precise float nn=dot(accum,accum);float3 normal=0;
     if(valid&&all(isfinite(accum))&&isfinite(nn)&&nn>={f(2**-16)})normal=accum*rsqrt(nn);
-    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
-    Vertices.Store2(i*32u+24u,uint2(0,0));
+"""
+    if zero_normals:
+        normal_tables = ""
+        normal_source = f"    precise float3 p=LoadPosition({corner});\n    float3 normal=0;\n"
+    return _HEADER+f"""RWBuffer<uint> Position : register(u{slot});
+RWByteAddressBuffer Vertices : register(u3);
+RWBuffer<uint> Indices : register(u4);
+"""+normal_tables+array("uint","Fan",(f"{x}u" for x in indices))+attributes+f"""
+float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
+"""+_THREAD+f"""void RasterMeshCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;
+    if(i<{len(indices)}u)Indices[i]=Fan[i];
+    if(i>={vertex_count}u)return;
+{normal_source}    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
+    Vertices.Store2(i*32u+24u,{uv});
 }}
 """
 
@@ -107,11 +153,28 @@ uint Pack(uint4 code){return code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);}
 """
 
 
-def image(scene,index):
+_SIGNED_FADE="""int4 Fade64(int4 old,int4 target,uint fade){
+    int halfFade=int(fade>>1u);
+    int toward=clamp(halfFade,-32768,32767);
+    int away=clamp(32768-halfFade,-32768,32767);
+    int4 words=((old*away)>>16)+((target*toward)>>16);
+    // Reproduce packed signed sixteen-bit addition and left shift.
+    return ((words*2+32768)&65535)-32768;
+}
+uint Pack(uint4 code){return code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);}
+"""
+
+
+def image(scene,index, *, image_slot=7):
     tex=scene.textures[index];w,h=tex["width"],tex["height"]
+    signed = tex.get("signed_lanes", False)
+    lane = "int4" if signed else "uint4"
+    coverage_max = "131072.0" if signed else "65536.0"
     metadata=[];body=[]
     for li,layer in enumerate(tex["layers"]):
         rgba=u(tuple(x<<7 for x in layer["rgba8"]))
+        if signed:
+            rgba = f"int4({rgba})"
         if layer["type"]=="glow_rect":
             # Every arithmetic boundary stays binary32 in the emitted kernel.
             body.append(f"""{{
@@ -124,7 +187,7 @@ def image(scene,index):
         if(a>0.0){{
             precise float exponent=0.25/{f(layer['power'] or 2**-16)};
             precise float coverage=pow(saturate(a),exponent)*{f(layer['alpha']*65536)};
-            uint factor=(uint)round(clamp(coverage,0.0,65536.0));
+            uint factor=(uint)round(clamp(coverage,0.0,{coverage_max}));
             color=Fade64(color,{rgba},factor);
         }}
     }}""")
@@ -163,15 +226,24 @@ def image(scene,index):
         uint coverage=(covered*255u+8u)/16u;
         color=Fade64(color,{rgba},coverage*257u);
     }}""")
-    return _HEADER+f"RWBuffer<uint> Image : register(u{7+index});\n"+_FADE+"".join(metadata)+_THREAD+f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
+    base = u(tuple(x << 7 for x in tex["base_rgba8"]))
+    packed = "color>>7u"
+    if signed:
+        base = f"int4({base})"
+        packed = "uint4(color>>7)&255u"
+    if "gradient_noise2d" in tex:
+        import nw06_raster_noise
+        metadata.insert(0, nw06_raster_noise.hlsl(tex))
+        base = "GradientNoiseBase(pixel)"
+    return _HEADER+f"RWBuffer<uint> Image : register(u{image_slot+index});\n"+(_SIGNED_FADE if signed else _FADE)+"".join(metadata)+_THREAD+f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={w*h}u)return;uint2 pixel=uint2(i%{w}u,i/{w}u);
-    uint4 color={u(tuple(x<<7 for x in tex['base_rgba8']))};
-    """+"\n    ".join(body)+"\n    Image[i]=Pack(color>>7u);\n}\n"
+    {lane} color={base};
+    """+"\n    ".join(body)+f"\n    Image[i]=Pack({packed});\n}}\n"
 
 
-def mip(scene,index,level):
+def mip(scene,index,level, *, image_slot=7):
     layout=mip_layout(scene.textures[index]);offset,w,h=layout[level];prior,pw,ph=layout[level-1]
-    return _HEADER+f"RWBuffer<uint> Image : register(u{7+index});\n"+_THREAD+f"""void RasterMipCS(uint3 id:SV_DispatchThreadID){{
+    return _HEADER+f"RWBuffer<uint> Image : register(u{image_slot+index});\n"+_THREAD+f"""void RasterMipCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={w*h}u)return;uint2 p=uint2(i%{w}u,i/{w}u)*2u;
     uint4 total=0;
     for(uint y=0u;y<2u;++y)for(uint x=0u;x<2u;++x){{
@@ -193,10 +265,19 @@ _INTERPOLANTS="""struct RasterVarying {
 """
 
 
+_GROUP_INTERPOLANTS="""struct RasterGroupVarying {
+    float4 position:SV_Position;
+    float2 uv:TEXCOORD0;
+    float3 diffuse:COLOR0;
+    float3 specular:COLOR1;
+};
+"""
+
+
 def _matrix(rows):return "float3x3("+",".join(f(x) for row in rows for x in row)+")"
 
 
-def vertex(scene):
+def vertex(scene, *, tracked_pass=False):
     clock=scene.clock;n,d,s,b=(clock[x] for x in ("numerator","denominator","samples_per_beat","event_beats"))
     transforms=[]
     for i,stage in enumerate(scene.stages):
@@ -211,11 +292,47 @@ def vertex(scene):
     camera=scene.camera;camrot=_matrix(rotation(camera["euler_radians"],False))
     near,far=camera["near"],camera["far"]
     materials=[]
+    clock_shader = ""
+    point_source = []
+    points = (("", scene.light), ("Aux", scene.light_aux))
+    for suffix, light in points:
+        if light is None:
+            continue
+        point_source.append(f"""    precise float3 toLight{suffix}={v(light['position'])}-world;
+    precise float distance2{suffix}=dot(toLight{suffix},toLight{suffix});float lambert{suffix}=0;
+    bool validLight{suffix}=all(isfinite(toLight{suffix}))&&isfinite(distance2{suffix})&&distance2{suffix}>={f(2**-8)};
+    if(validLight{suffix})lambert{suffix}=max(0.0,dot(normal,toLight{suffix}*rsqrt(distance2{suffix})));
+    float inRange{suffix}=validLight{suffix}&&distance2{suffix}<={f(light['range']**2)}?1.0:0.0;
+""")
+    directional_source = ""
+    if scene.directional is not None:
+        toward = tuple(-x for x in scene.directional['direction'])
+        directional_source = (f"    precise float3 directionalToward={v(toward)};\n"
+                              "    float directionalLambert=max(0.0,dot(normal,directionalToward));\n")
+    for i, light in enumerate(scene.directional_pair):
+        toward = tuple(-x for x in light["direction"])
+        directional_source += (f"    precise float3 directionalToward{i}={v(toward)};\n"
+                               f"    precise float directionalLambert{i}=max(0.0,dot(normal,directionalToward{i}));\n")
     for i,pas in enumerate(scene.passes):
         coord="cameraNormal" if pas["coordinates"]=="camera_normal" else "view"
-        materials.append(f"outv.uv{i}=(mul({coord}*{v(pas['uv_scale'])},{_matrix(rotation(pas['uv_rotation']))})+{v(pas['uv_translation'])}).xy;")
-        materials.append(f"outv.color{i}=saturate({v(pas['emissive'])}+inRange*{f(scene.light['amplitude'])}*({v(pas['ambient'])}*{v(scene.light['ambient'])}+lambert*{v(pas['diffuse'])}*{v(scene.light['diffuse'])}));")
-    return _HEADER+"cbuffer RasterTime:register(b0){uint Tick;};\nBuffer<uint> Instance:register(t2);\n"+_INTERPOLANTS+"""struct RasterVertex{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;uint instance_id:SV_InstanceID;};
+        shift = v(pas["uv_translation"])
+        if tracked_pass and projection.FIELD in pas:
+            clock_shader = projection.hlsl(pas[projection.FIELD], f(pas["uv_translation"][0]))
+            y,z=pas["uv_translation"][1:]
+            shift = f"float3(ProjectionTranslationX(Tick),{f(y)},{f(z)})"
+        materials.append(f"outv.uv{i}=(mul({coord}*{v(pas['uv_scale'])},{_matrix(rotation(pas['uv_rotation']))})+{shift}).xy;")
+        terms = [v(pas['emissive'])]
+        for suffix, light in points:
+            if light is not None:
+                terms.append(f"inRange{suffix}*{f(light['amplitude'])}*({v(pas['ambient'])}*{v(light['ambient'])}+lambert{suffix}*{v(pas['diffuse'])}*{v(light['diffuse'])})")
+        if scene.directional is not None:
+            sun = scene.directional
+            terms.append(f"{f(sun['amplitude'])}*({v(pas['ambient'])}*{v(sun['ambient'])}+directionalLambert*{v(pas['diffuse'])}*{v(sun['color'])})")
+        for slot, sun in enumerate(scene.directional_pair):
+            terms.append(f"{f(sun['amplitude'])}*({v(pas['ambient'])}*{v(sun['ambient'])}"
+                         f"+directionalLambert{slot}*{v(pas['diffuse'])}*{v(sun['color'])})")
+        materials.append(f"outv.color{i}=saturate({'+'.join(terms)});")
+    return _HEADER+"cbuffer RasterTime:register(b0){uint Tick;};\nBuffer<uint> Instance:register(t2);\n"+_INTERPOLANTS+clock_shader+"""struct RasterVertex{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;uint instance_id:SV_InstanceID;};
 float4 InstanceRow(uint row){uint i=row*4u;return asfloat(uint4(Instance[i],Instance[i+1u],Instance[i+2u],Instance[i+3u]));}
 RasterVarying RasterVS(RasterVertex input){
     RasterVarying outv=(RasterVarying)0;
@@ -231,18 +348,18 @@ RasterVarying RasterVS(RasterVertex input){
     if(all(isfinite(normal))&&isfinite(nn)&&nn>={f(2**-36)}&&nn<={f(2**20)})normal*=rsqrt(nn);else normal=0;
     precise float3 view=mul(world-{v(camera['position'])},transpose({camrot}));
     precise float3 cameraNormal=mul(normal,transpose({camrot}));
-    precise float3 toLight={v(scene.light['position'])}-world;
-    precise float distance2=dot(toLight,toLight);float lambert=0;
-    bool validLight=all(isfinite(toLight))&&isfinite(distance2)&&distance2>={f(2**-8)};
-    if(validLight)lambert=max(0.0,dot(normal,toLight*rsqrt(distance2)));
-    float inRange=validLight&&distance2<={f(scene.light['range']**2)}?1.0:0.0;
-    outv.position=float4(view.xy*{v(camera['projection_scale'])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+"""+"".join(point_source)+directional_source+f"""    outv.position=float4(view.xy*{v(camera['projection_scale'])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
     """+"\n    ".join(materials)+"\n    return outv;\n}\n"
 
 
-def pixel(scene,index):
+def pixel(scene,index, *, grouped=False):
     texture=scene.textures[index];layout=mip_layout(texture);max_level=len(layout)-1
-    return _HEADER+f"Buffer<uint> Image:register(t{index});\n"+_INTERPOLANTS+array("uint3","Mips",(u(row) for row in layout))+f"""
+    slot = 0 if grouped else index
+    varyings = _GROUP_INTERPOLANTS if grouped else _INTERPOLANTS
+    varying_type = "RasterGroupVarying" if grouped else "RasterVarying"
+    uv = "input.uv" if grouped else f"input.uv{index}"
+    color = "texel.rgb*input.diffuse+input.specular" if grouped else f"texel.rgb*input.color{index}"
+    return _HEADER+f"Buffer<uint> Image:register(t{slot});\n"+varyings+array("uint3","Mips",(u(row) for row in layout))+f"""
 float4 Decode(uint code){{return float4(uint4(code,code>>8u,code>>16u,code>>24u)&255u)/255.0;}}
 float4 Bilinear(float2 wrapped,uint level){{
     uint3 mip=Mips[level];precise float2 p=wrapped*float2(mip.yz)-0.5;
@@ -256,8 +373,8 @@ float4 Bilinear(float2 wrapped,uint level){{
     precise float4 top=c00+(c10-c00)*fraction.x,bottom=c01+(c11-c01)*fraction.x;
     return top+(bottom-top)*fraction.y;
 }}
-float4 RasterPS(RasterVarying input):SV_Target{{
-    float2 uv=input.uv{index};bool valid=all(isfinite(uv))&&all(abs(uv)<=4096.0);
+float4 RasterPS({varying_type} input):SV_Target{{
+    float2 uv={uv};bool valid=all(isfinite(uv))&&all(abs(uv)<=4096.0);
     float2 safeUV=valid?uv:float2(0,0);
     // Derivatives execute uniformly even when a neighboring UV is invalid.
     precise float2 dx=ddx(safeUV)*float2({texture['width']},{texture['height']});
@@ -270,14 +387,14 @@ float4 RasterPS(RasterVarying input):SV_Target{{
     uint lo=(uint)floor(lod),hi=min(lo+1u,{max_level}u);
     float4 a=Bilinear(wrapped,lo),b=Bilinear(wrapped,hi);
     precise float4 texel=a+(b-a)*(lod-float(lo));
-    return float4(texel.rgb*input.color{index},1);
+    return float4({color},1);
 }}
 """
 
 
 def output(scene):
     x,y,w,h=scene.viewport
-    late=film_screen_layers_hlsl.shader_source(scene.layers,w,h)
+    late=film_screen_layers_hlsl.shader_source(scene.layers,w,h,raster_step_tables=True)
     apply=f"if(pixel.x>={x}u&&pixel.x<{x+w}u&&pixel.y>={y}u&&pixel.y<{y+h}u)color=nwSLApply(color,pixel-uint2({x}u,{y}u),min(Tick,{scene.duration}u));" if scene.layers else ""
     return _HEADER+"""cbuffer RasterTime:register(b0){uint Tick;};
 Texture2D<float4> Color:register(t0);

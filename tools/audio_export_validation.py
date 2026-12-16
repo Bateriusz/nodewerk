@@ -2,6 +2,7 @@
 from __future__ import annotations
 import hashlib
 import json
+import os
 import subprocess
 import shutil
 import re
@@ -86,10 +87,14 @@ def validate(template: Path, dxc: str, root: Path) -> dict:
     assert "cocreateinstance" in symbols(audio_info)
     assert "cocreateinstance" not in symbols(silent_info)
     # Build native Windows targets from the actual audio-enabled configuration.
+    jobs = 2
+    if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true":
+        from ci.runner_budget import hosted_build_slots
+        jobs = hosted_build_slots()
     subprocess.run(["cmake", "--build", str(audio_build), "--target",
                     "nw_audio_contract", "nw_audio_offline", "nw_audio_player", "nodewerkc",
                     "nw_package_player_fixture",
-                    "--parallel", "2"], check=True)
+                    "--parallel", str(jobs)], check=True)
     subprocess.run([str(audio_build / "nw_audio_contract.exe")], check=True)
     native = subprocess.run([str(audio_build / "nodewerkc.exe"), "inspect",
                              str(audio_package)],

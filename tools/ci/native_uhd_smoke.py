@@ -95,7 +95,8 @@ def build(source, out, template, dxc, repo=ROOT):
     import nw05_export as exporter
     import nw13_artifact_measure as measurement
     import nw13_physical_inspection as inspection
-    from ci import native_build, release_inputs
+    from ci import native_build, release_inputs, runner_budget
+    jobs = runner_budget.build_slots()
 
     out = Path(out).absolute()
     template, dxc = Path(template).resolve(strict=True), Path(dxc).resolve(strict=True)
@@ -109,7 +110,7 @@ def build(source, out, template, dxc, repo=ROOT):
     shipping.need(cmake.is_absolute() and cmake.is_file() and cmake.name.lower() == "cmake.exe",
                   "release template must name the actual CMake executable")
     subprocess.run([str(cmake), "--build", str(template_root), "--target", "nw06_capability_check",
-                    "--parallel", "2"], cwd=repo, check=True, timeout=300)
+                    "--parallel", str(jobs)], cwd=repo, check=True, timeout=300)
     checker = template_root / "nw06_capability_check.exe"
     shipping.need(checker.is_file() and not checker.is_symlink(), "native CPU-only checker was not built")
     shipping.need(shipping.same(facts, release_inputs.configuration(template_root)),
@@ -120,7 +121,7 @@ def build(source, out, template, dxc, repo=ROOT):
     rows = {}
     with tempfile.TemporaryDirectory(prefix="native-uhd-qualification-") as temporary:
         work = shipping.owned_scratch_root(temporary)
-        with native_build.controlled_exports(repo, template, dxc, "native-uhd.shared-digest-helper", build_jobs=2):
+        with native_build.controlled_exports(repo, template, dxc, "native-uhd.shared-digest-helper", build_jobs=jobs):
             for target in value["targets"]:
                 local, staged = work / target["id"], out / "targets" / target["id"]
                 local.mkdir()

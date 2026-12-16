@@ -533,7 +533,9 @@ def _check_layered_compositor_opt_in(monkeypatch):
     import solid_surface_shader_verify as strict
 
     replay=strict.SolidSurfaceReplay()
-    assert roles.ENTRIES==frozenset(("CSMain","FilmPrepare","FilmRefit"))
+    assert roles.ENTRIES==frozenset(("CSMain","FilmPrepare","FilmRefit",
+        "FilmGlareGrab","FilmGlareDownsample","FilmGlareThreshold",
+        "FilmGlareX0","FilmGlareY0","FilmGlareX1","FilmGlareY1","FilmGlareComposite"))
     with pytest.raises(ValueError,match="unsupported Common film entry"):
         replay.verify(hlsl="fixture HLSL",slot=16,actual_dxil=b"",entry_point="FilmCompose")
     assert not replay.tool_ready and replay.compile_count==0
@@ -795,12 +797,13 @@ def test_layered_native_request_preserves_default_and_opt_in_dispatch(tmp_path,m
         m.setenv("PLAN","{}")
         m.setattr(delivery.rs,"load",lambda raw:plan)
         m.setattr(delivery,"check",lambda actual:None)
-        m.setattr(delivery,"run",lambda command,actual,root,out,dxc,*,layered_native:
-                  calls.append((command,actual,layered_native)))
+        m.delenv("NW_RELEASE_SHARD",raising=False)
+        m.setattr(delivery,"run",lambda command,actual,root,out,dxc,*,layered_native,shard,demo_native:
+                  calls.append((command,actual,layered_native,shard,demo_native)))
         for options in ([],["--layered-native"]):
             m.setattr(sys,"argv",["release_sample_delivery.py","verify","--out",str(tmp_path),*options])
             delivery.main()
-    assert calls==[("verify",plan,False),("verify",plan,True)]
+    assert calls==[("verify",plan,False,None,False),("verify",plan,True,None,False)]
 
 
 def _check_shared_capture_deadline(tmp_path,monkeypatch):

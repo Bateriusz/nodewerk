@@ -1,0 +1,187 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting api d3d12
+setting deterministic true
+setting feature_level 12_0
+setting frequency_policy strict
+setting nw06_frame_step_denominator 1
+setting nw06_frame_step_numerator 800
+setting nw06_frames_in_flight 2
+setting nw06_output_height 1080
+setting nw06_output_width 1920
+setting nw06_ticks_per_second 48000
+setting optimization O2
+setting quantization_bits 0
+setting quantization_policy none
+setting quantization_step 0
+setting shader_blob_policy stable
+setting shader_model 6_0
+node camera nw.camera.tracked@2.0.0 frequency=frame residency=cpu
+  param recipe "{\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045},\"windows\":[{\"local_begin\":0,\"local_end\":272722,\"master_begin\":1570874,\"cut_begin_q16\":4718592,\"cut_end_q16\":5537792}],\"position\":[[0,[-1.9599647521972656,-1.4150428771972656,0.0]],[16735,[-1.3066444396972656,0.1083984375,-0.109375]],[51089,[3.6201171875,0.5439453125,-2.0683631896972656]],[65536,[15.6728515625,-0.8349647521972656,-8.354496002197266]]],\"fraction_bits\":18,\"position_base\":[-1.5859413146972656,0.7978515625,-0.20052719116210938],\"target\":[0.1162261962890625,0.3603515625,0.0],\"projection_scale\":[1.0,1.333],\"near\":0.03125,\"far\":64}"
+node carrier_a_motion nw.scene.affine@5.0.0 frequency=initialization residency=cpu
+  param transforms "{\"stages\":[{\"scale\":[0.359375,0.359375,0.359375],\"rotation_turns\":[0.2469635009765625,0.3362274169921875,-0.00396728515625],\"translation\":[-8.275394439697266,0.007495880126953125,4.9970703125]}],\"translation_track\":{\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045},\"windows\":[{\"local_begin\":0,\"local_end\":272722,\"master_begin\":1570874,\"cut_begin_q16\":4718592,\"cut_end_q16\":5537792}],\"position\":[[0,[-14.626956939697266,0.0,7.9619140625]],[65536,[8.4970703125,0.0654296875,-5.228519439697266]]],\"fraction_bits\":18}}"
+  input bank carrier_repeat.out
+node carrier_a_scene nw.residency.generate_instances@1.0.0 frequency=initialization residency=gpu
+  input scene carrier_a_motion.out
+node carrier_b_motion nw.scene.affine@5.0.0 frequency=initialization residency=cpu
+  param transforms "{\"stages\":[{\"scale\":[0.359375,0.359375,0.359375],\"rotation_turns\":[0.2469635009765625,0.3382110595703125,0.0],\"translation\":[0.0,0.0,0.0]}],\"translation_track\":{\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045},\"windows\":[{\"local_begin\":0,\"local_end\":272722,\"master_begin\":1570874,\"cut_begin_q16\":4718592,\"cut_end_q16\":5537792}],\"position\":[[0,[-5.379886627197266,0.0,3.9638671875]],[65536,[8.7783203125,0.0,-5.663089752197266]]],\"fraction_bits\":18}}"
+  input bank carrier_repeat.out
+node carrier_b_scene nw.residency.generate_instances@1.0.0 frequency=initialization residency=gpu
+  input scene carrier_b_motion.out
+node carrier_box nw.mesh.box@2.0.0 frequency=initialization residency=logical
+  param scale 0.460296630859375 1.63671875 0.4503021240234375
+  param tessellation 1 2 1
+  param translation 0.0 0.0 0.0
+  param uv_layout position
+node carrier_glow nw.texture.layered@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"width\":256,\"height\":256,\"layers\":[{\"type\":\"glow_rect\",\"center\":[0.5,0.5],\"radius\":[0.25,0.25],\"half_size\":[0.0,0.0],\"rgba8\":[137,255,153,255],\"alpha\":1.0,\"power\":0.28961181640625}],\"version\":2,\"base\":{\"type\":\"flat\",\"rgba8\":[0,0,0,0]}}"
+node carrier_glow_image nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture carrier_glow.out
+node carrier_material nw.material.raster_pass@2.0.0 frequency=frame residency=cpu
+  param ambient 0 0 0
+  param blend smooth
+  param coordinates camera_normal
+  param cull back
+  param depth read_write
+  param diffuse 0 0 0
+  param emissive 1 1 1
+  param specular 0 0 0
+  param specular_mode off
+  param specular_power 0
+  param uv_rotation 0 0 0
+  param uv_scale 0.5 0.5 0.5
+  param uv_translation 0.5 0.5 0.5
+  input texture carrier_glow_image.out
+node carrier_mesh nw.residency.generate_mesh@1.0.0 frequency=initialization residency=gpu
+  input mesh carrier_surface.out
+node carrier_repeat nw.scene.repeated_affine@2.0.0 frequency=initialization residency=cpu
+  param recipe "{\"steps\":[{\"copies\":2,\"stage\":{\"scale\":[1.0,1.0,1.0],\"rotation_turns\":[0.0,0.4036712646484375,0.0],\"translation\":[-0.479736328125,0.0,1.4375]}},{\"copies\":3,\"stage\":{\"scale\":[1.0,1.0,1.0],\"rotation_turns\":[0.0,0.640716552734375,0.0],\"translation\":[0.0,6.79296875,2.875]}},{\"copies\":2,\"stage\":{\"scale\":[1.0,1.0,1.0],\"rotation_turns\":[0.0,0.0,0.0],\"translation\":[0.0,-29.652359008789062,0.0]}},{\"copies\":2,\"stage\":{\"scale\":[1.0,1.0,1.0],\"rotation_turns\":[0.0,0.144805908203125,0.0],\"translation\":[0.0,16.0390625,0.0]}},{\"copies\":3,\"stage\":{\"scale\":[1.0,1.0,1.0],\"rotation_turns\":[0.0,0.21026611328125,0.0],\"translation\":[0.0,9.6328125,0.0]}}]}"
+node carrier_surface nw.mesh.subdivide@2.0.0 frequency=initialization residency=logical
+  param alpha 0.780120849609375
+  param iterations 0
+  param normals zero
+  input mesh carrier_box.out
+node light_direction nw.light.directional@3.0.0 frequency=frame residency=cpu
+  param ambient 0.16015625 0.453125 0.54296875
+  param amplitude 1.0390625
+  param color 0.3125 0.99609375 0.99609375
+  param direction -0.9900326132774353 -0.0457884855568409 -0.1331872045993805
+  param specular 0.38671875 0.41796875 0.6796875
+node light_point_1 nw.light.point@2.0.0 frequency=frame residency=cpu
+  param ambient 0.078125 0.01171875 0.078125
+  param amplitude 1.015625
+  param attenuation 1 0 0
+  param diffuse 0.3671875 0.21484375 0.79296875
+  param position -10.946292877197266 4.474609375 2.2412109375
+  param range 64.0
+  param specular 0.125 0.14453125 0.1171875
+node light_point_2 nw.light.point@2.0.0 frequency=frame residency=cpu
+  param ambient 0.015625 0.08203125 0.10546875
+  param amplitude 0.059967041015625
+  param attenuation 1 0 0
+  param diffuse 0.99609375 0.609375 0.703125
+  param position 0.19489288330078125 -0.11743545532226562 -0.19739151000976562
+  param range 64.0
+  param specular 0.921875 0.99609375 0.99609375
+node render nw.render.raster_passes@9.0.0 frequency=frame residency=gpu
+  param content_aspect 4 3
+  param duration_ticks 272722
+  param rgb_filter "{\"version\":2,\"pool_extent\":[256,256],\"input_gain_code\":256,\"input_add_rgb8\":[11,0,0],\"passes\":[{\"offsets_q2\":[[-6,-6],[6,-6],[-6,6],[6,6]],\"weight_code\":68},{\"offsets_q2\":[[-12,-12],[12,-12],[-12,12],[12,12]],\"weight_code\":68},{\"offsets_q2\":[[-24,-24],[24,-24],[-24,24],[24,24]],\"weight_code\":68},{\"offsets_q2\":[[-10,0],[-2,0],[6,0],[14,0]],\"weight_code\":64},{\"offsets_q2\":[[0,-10],[0,-2],[0,6],[0,14]],\"weight_code\":111}],\"subtract_rgb8\":[200,101,159],\"output_gain_code\":472}"
+  param screen_layers "{\"version\":1,\"layers\":[{\"blend\":\"multiply\",\"rect_q16\":[18,18,65536,65536],\"base_rgb_q16\":[65280,65280,65280],\"offset_track\":{\"interpolation\":\"step\",\"keys\":[{\"tick\":0,\"value_q16\":[0,0,0]},{\"tick\":4,\"value_q16\":[-256,-256,0]},{\"tick\":1349,\"value_q16\":[-256,-512,0]},{\"tick\":1440,\"value_q16\":[-512,-512,0]},{\"tick\":2693,\"value_q16\":[-512,-768,0]},{\"tick\":2877,\"value_q16\":[-768,-768,0]},{\"tick\":4037,\"value_q16\":[-768,-1024,0]},{\"tick\":4311,\"value_q16\":[-1024,-1024,0]},{\"tick\":5377,\"value_q16\":[-1024,-1280,0]},{\"tick\":5748,\"value_q16\":[-1280,-1280,0]},{\"tick\":6721,\"value_q16\":[-1280,-1536,0]},{\"tick\":7183,\"value_q16\":[-1536,-1536,0]},{\"tick\":8065,\"value_q16\":[-1536,-1792,0]},{\"tick\":8619,\"value_q16\":[-1792,-1792,0]},{\"tick\":9409,\"value_q16\":[-1792,-2048,0]},{\"tick\":10055,\"value_q16\":[-2048,-2048,0]},{\"tick\":10754,\"value_q16\":[-2048,-2304,0]},{\"tick\":11491,\"value_q16\":[-2304,-2304,0]},{\"tick\":12098,\"value_q16\":[-2304,-2560,0]},{\"tick\":12926,\"value_q16\":[-2560,-2560,0]},{\"tick\":13442,\"value_q16\":[-2560,-2816,0]},{\"tick\":14358,\"value_q16\":[-2816,-2816,0]},{\"tick\":14782,\"value_q16\":[-2816,-3072,0]},{\"tick\":15793,\"value_q16\":[-3072,-3072,0]},{\"tick\":16126,\"value_q16\":[-3072,-3328,0]},{\"tick\":17229,\"value_q16\":[-3328,-3328,0]},{\"tick\":17470,\"value_q16\":[-3328,-3584,0]},{\"tick\":18664,\"value_q16\":[-3584,-3584,0]},{\"tick\":18815,\"value_q16\":[-3584,-3840,0]},{\"tick\":20100,\"value_q16\":[-3840,-3840,0]},{\"tick\":20158,\"value_q16\":[-3840,-4096,0]},{\"tick\":21503,\"value_q16\":[-3840,-4352,0]},{\"tick\":21536,\"value_q16\":[-4096,-4352,0]},{\"tick\":22843,\"value_q16\":[-4096,-4608,0]},{\"tick\":22971,\"value_q16\":[-4352,-4608,0]},{\"tick\":24186,\"value_q16\":[-4352,-4864,0]},{\"tick\":24407,\"value_q16\":[-4608,-4864,0]},{\"tick\":25530,\"value_q16\":[-4608,-5120,0]},{\"tick\":25843,\"value_q16\":[-4864,-5120,0]},{\"tick\":26875,\"value_q16\":[-4864,-5376,0]},{\"tick\":27278,\"value_q16\":[-5120,-5376,0]},{\"tick\":28219,\"value_q16\":[-5120,-5632,0]},{\"tick\":28714,\"value_q16\":[-5376,-5632,0]},{\"tick\":29563,\"value_q16\":[-5376,-5888,0]},{\"tick\":30150,\"value_q16\":[-5632,-5888,0]},{\"tick\":30903,\"value_q16\":[-5632,-6144,0]},{\"tick\":31585,\"value_q16\":[-5888,-6144,0]},{\"tick\":32247,\"value_q16\":[-5888,-6400,0]},{\"tick\":33017,\"value_q16\":[-6144,-6400,0]},{\"tick\":33591,\"value_q16\":[-6144,-6656,0]},{\"tick\":34453,\"value_q16\":[-6400,-6656,0]},{\"tick\":34935,\"value_q16\":[-6400,-6912,0]},{\"tick\":35888,\"value_q16\":[-6656,-6912,0]},{\"tick\":36280,\"value_q16\":[-6656,-7168,0]},{\"tick\":37325,\"value_q16\":[-6912,-7168,0]},{\"tick\":37624,\"value_q16\":[-6912,-7424,0]},{\"tick\":38760,\"value_q16\":[-7168,-7424,0]},{\"tick\":38964,\"value_q16\":[-7168,-7680,0]},{\"tick\":40196,\"value_q16\":[-7424,-7680,0]},{\"tick\":40308,\"value_q16\":[-7424,-7936,0]},{\"tick\":41632,\"value_q16\":[-7680,-7936,0]},{\"tick\":41652,\"value_q16\":[-7680,-8192,0]},{\"tick\":42996,\"value_q16\":[-7680,-8448,0]},{\"tick\":43067,\"value_q16\":[-7936,-8448,0]},{\"tick\":44341,\"value_q16\":[-7936,-8704,0]},{\"tick\":44503,\"value_q16\":[-8192,-8704,0]},{\"tick\":45684,\"value_q16\":[-8192,-8960,0]},{\"tick\":45938,\"value_q16\":[-8448,-8960,0]},{\"tick\":47025,\"value_q16\":[-8448,-9216,0]},{\"tick\":47374,\"value_q16\":[-8704,-9216,0]},{\"tick\":48369,\"value_q16\":[-8704,-9472,0]},{\"tick\":48810,\"value_q16\":[-8960,-9472,0]},{\"tick\":49712,\"value_q16\":[-8960,-9728,0]},{\"tick\":50245,\"value_q16\":[-9216,-9728,0]},{\"tick\":51056,\"value_q16\":[-9216,-9984,0]},{\"tick\":51681,\"value_q16\":[-9472,-9984,0]},{\"tick\":52401,\"value_q16\":[-9472,-10240,0]},{\"tick\":53112,\"value_q16\":[-9728,-10240,0]},{\"tick\":53745,\"value_q16\":[-9728,-10496,0]},{\"tick\":54548,\"value_q16\":[-9984,-10496,0]},{\"tick\":55085,\"value_q16\":[-9984,-10752,0]},{\"tick\":55984,\"value_q16\":[-10240,-10752,0]},{\"tick\":56429,\"value_q16\":[-10240,-11008,0]},{\"tick\":57419,\"value_q16\":[-10496,-11008,0]},{\"tick\":57773,\"value_q16\":[-10496,-11264,0]},{\"tick\":58855,\"value_q16\":[-10752,-11264,0]},{\"tick\":59117,\"value_q16\":[-10752,-11520,0]},{\"tick\":60291,\"value_q16\":[-11008,-11520,0]},{\"tick\":60461,\"value_q16\":[-11008,-11776,0]},{\"tick\":61726,\"value_q16\":[-11264,-11776,0]},{\"tick\":61806,\"value_q16\":[-11264,-12032,0]},{\"tick\":63146,\"value_q16\":[-11264,-12288,0]},{\"tick\":63162,\"value_q16\":[-11520,-12288,0]},{\"tick\":64490,\"value_q16\":[-11520,-12544,0]},{\"tick\":64598,\"value_q16\":[-11776,-12544,0]},{\"tick\":65834,\"value_q16\":[-11776,-12800,0]},{\"tick\":66033,\"value_q16\":[-12032,-12800,0]},{\"tick\":67178,\"value_q16\":[-12032,-13056,0]},{\"tick\":67469,\"value_q16\":[-12288,-13056,0]},{\"tick\":68522,\"value_q16\":[-12288,-13312,0]},{\"tick\":68904,\"value_q16\":[-12544,-13312,0]},{\"tick\":69867,\"value_q16\":[-12544,-13568,0]},{\"tick\":70341,\"value_q16\":[-12800,-13568,0]},{\"tick\":71210,\"value_q16\":[-12800,-13824,0]},{\"tick\":71772,\"value_q16\":[-13056,-13824,0]},{\"tick\":72551,\"value_q16\":[-13056,-14080,0]},{\"tick\":73208,\"value_q16\":[-13312,-14080,0]},{\"tick\":73895,\"value_q16\":[-13312,-14336,0]},{\"tick\":74644,\"value_q16\":[-13568,-14336,0]},{\"tick\":75238,\"value_q16\":[-13568,-14592,0]},{\"tick\":76079,\"value_q16\":[-13824,-14592,0]},{\"tick\":76582,\"value_q16\":[-13824,-14848,0]},{\"tick\":77515,\"value_q16\":[-14080,-14848,0]},{\"tick\":77926,\"value_q16\":[-14080,-15104,0]},{\"tick\":78951,\"value_q16\":[-14336,-15104,0]},{\"tick\":79271,\"value_q16\":[-14336,-15360,0]},{\"tick\":80386,\"value_q16\":[-14592,-15360,0]},{\"tick\":80611,\"value_q16\":[-14592,-15616,0]},{\"tick\":81822,\"value_q16\":[-14848,-15616,0]},{\"tick\":81955,\"value_q16\":[-14848,-15872,0]},{\"tick\":83258,\"value_q16\":[-15104,-15872,0]},{\"tick\":83299,\"value_q16\":[-15104,-16128,0]},{\"tick\":84643,\"value_q16\":[-15104,-16384,0]},{\"tick\":84693,\"value_q16\":[-15360,-16384,0]},{\"tick\":85987,\"value_q16\":[-15360,-16640,0]},{\"tick\":86129,\"value_q16\":[-15616,-16640,0]},{\"tick\":87332,\"value_q16\":[-15616,-16896,0]},{\"tick\":87565,\"value_q16\":[-15872,-16896,0]},{\"tick\":88672,\"value_q16\":[-15872,-17152,0]},{\"tick\":89000,\"value_q16\":[-16128,-17152,0]},{\"tick\":90016,\"value_q16\":[-16128,-17408,0]},{\"tick\":90436,\"value_q16\":[-16384,-17408,0]},{\"tick\":91360,\"value_q16\":[-16384,-17664,0]},{\"tick\":91867,\"value_q16\":[-16640,-17664,0]},{\"tick\":92704,\"value_q16\":[-16640,-17920,0]},{\"tick\":93303,\"value_q16\":[-16896,-17920,0]},{\"tick\":94048,\"value_q16\":[-16896,-18176,0]},{\"tick\":94738,\"value_q16\":[-17152,-18176,0]},{\"tick\":95393,\"value_q16\":[-17152,-18432,0]},{\"tick\":96174,\"value_q16\":[-17408,-18432,0]},{\"tick\":96732,\"value_q16\":[-17408,-18688,0]},{\"tick\":97610,\"value_q16\":[-17664,-18688,0]},{\"tick\":98077,\"value_q16\":[-17664,-18944,0]},{\"tick\":99046,\"value_q16\":[-17920,-18944,0]},{\"tick\":99421,\"value_q16\":[-17920,-19200,0]},{\"tick\":100481,\"value_q16\":[-18176,-19200,0]},{\"tick\":100764,\"value_q16\":[-18176,-19456,0]},{\"tick\":101918,\"value_q16\":[-18432,-19456,0]},{\"tick\":102108,\"value_q16\":[-18432,-19712,0]},{\"tick\":103352,\"value_q16\":[-18688,-19712,0]},{\"tick\":103452,\"value_q16\":[-18688,-19968,0]},{\"tick\":104789,\"value_q16\":[-18944,-19968,0]},{\"tick\":104792,\"value_q16\":[-18944,-20224,0]},{\"tick\":106137,\"value_q16\":[-18944,-20480,0]},{\"tick\":106225,\"value_q16\":[-19200,-20480,0]},{\"tick\":107481,\"value_q16\":[-19200,-20736,0]},{\"tick\":107660,\"value_q16\":[-19456,-20736,0]},{\"tick\":108825,\"value_q16\":[-19456,-20992,0]},{\"tick\":109096,\"value_q16\":[-19712,-20992,0]},{\"tick\":110169,\"value_q16\":[-19712,-21248,0]},{\"tick\":110532,\"value_q16\":[-19968,-21248,0]},{\"tick\":111513,\"value_q16\":[-19968,-21504,0]},{\"tick\":111963,\"value_q16\":[-20224,-21504,0]},{\"tick\":112853,\"value_q16\":[-20224,-21760,0]},{\"tick\":113399,\"value_q16\":[-20480,-21760,0]},{\"tick\":114198,\"value_q16\":[-20480,-22016,0]},{\"tick\":114834,\"value_q16\":[-20736,-22016,0]},{\"tick\":115542,\"value_q16\":[-20736,-22272,0]},{\"tick\":116270,\"value_q16\":[-20992,-22272,0]},{\"tick\":116886,\"value_q16\":[-20992,-22528,0]},{\"tick\":117706,\"value_q16\":[-21248,-22528,0]},{\"tick\":118230,\"value_q16\":[-21248,-22784,0]},{\"tick\":119141,\"value_q16\":[-21504,-22784,0]},{\"tick\":119574,\"value_q16\":[-21504,-23040,0]},{\"tick\":120577,\"value_q16\":[-21760,-23040,0]},{\"tick\":120919,\"value_q16\":[-21760,-23296,0]},{\"tick\":122012,\"value_q16\":[-22016,-23296,0]},{\"tick\":122258,\"value_q16\":[-22016,-23552,0]},{\"tick\":123448,\"value_q16\":[-22272,-23552,0]},{\"tick\":123603,\"value_q16\":[-22272,-23808,0]},{\"tick\":124884,\"value_q16\":[-22528,-23808,0]},{\"tick\":124947,\"value_q16\":[-22528,-24064,0]},{\"tick\":126290,\"value_q16\":[-22528,-24320,0]},{\"tick\":126319,\"value_q16\":[-22784,-24320,0]},{\"tick\":127634,\"value_q16\":[-22784,-24576,0]},{\"tick\":127755,\"value_q16\":[-23040,-24576,0]},{\"tick\":128978,\"value_q16\":[-23040,-24832,0]},{\"tick\":129191,\"value_q16\":[-23296,-24832,0]},{\"tick\":130318,\"value_q16\":[-23296,-25088,0]},{\"tick\":130623,\"value_q16\":[-23552,-25088,0]},{\"tick\":131663,\"value_q16\":[-23552,-25344,0]},{\"tick\":132058,\"value_q16\":[-23808,-25344,0]},{\"tick\":133007,\"value_q16\":[-23808,-25600,0]},{\"tick\":133494,\"value_q16\":[-24064,-25600,0]},{\"tick\":134351,\"value_q16\":[-24064,-25856,0]},{\"tick\":134930,\"value_q16\":[-24320,-25856,0]},{\"tick\":135695,\"value_q16\":[-24320,-26112,0]},{\"tick\":136366,\"value_q16\":[-24576,-26112,0]},{\"tick\":137039,\"value_q16\":[-24576,-26368,0]},{\"tick\":137801,\"value_q16\":[-24832,-26368,0]},{\"tick\":138379,\"value_q16\":[-24832,-26624,0]},{\"tick\":139237,\"value_q16\":[-25088,-26624,0]},{\"tick\":139724,\"value_q16\":[-25088,-26880,0]},{\"tick\":140673,\"value_q16\":[-25344,-26880,0]},{\"tick\":141068,\"value_q16\":[-25344,-27136,0]},{\"tick\":142108,\"value_q16\":[-25600,-27136,0]},{\"tick\":142412,\"value_q16\":[-25600,-27392,0]},{\"tick\":143544,\"value_q16\":[-25856,-27392,0]},{\"tick\":143756,\"value_q16\":[-25856,-27648,0]},{\"tick\":144980,\"value_q16\":[-26112,-27648,0]},{\"tick\":145100,\"value_q16\":[-26112,-27904,0]},{\"tick\":146415,\"value_q16\":[-26368,-27904,0]},{\"tick\":146440,\"value_q16\":[-26368,-28160,0]},{\"tick\":147784,\"value_q16\":[-26368,-28416,0]},{\"tick\":147851,\"value_q16\":[-26624,-28416,0]},{\"tick\":149129,\"value_q16\":[-26624,-28672,0]},{\"tick\":149286,\"value_q16\":[-26880,-28672,0]},{\"tick\":150473,\"value_q16\":[-26880,-28928,0]},{\"tick\":150718,\"value_q16\":[-27136,-28928,0]},{\"tick\":151816,\"value_q16\":[-27136,-29184,0]},{\"tick\":152153,\"value_q16\":[-27392,-29184,0]},{\"tick\":153160,\"value_q16\":[-27392,-29440,0]},{\"tick\":153589,\"value_q16\":[-27648,-29440,0]},{\"tick\":154501,\"value_q16\":[-27648,-29696,0]},{\"tick\":155025,\"value_q16\":[-27904,-29696,0]},{\"tick\":155844,\"value_q16\":[-27904,-29952,0]},{\"tick\":156460,\"value_q16\":[-28160,-29952,0]},{\"tick\":157189,\"value_q16\":[-28160,-30208,0]},{\"tick\":157896,\"value_q16\":[-28416,-30208,0]},{\"tick\":158533,\"value_q16\":[-28416,-30464,0]},{\"tick\":159332,\"value_q16\":[-28672,-30464,0]},{\"tick\":159877,\"value_q16\":[-28672,-30720,0]},{\"tick\":160767,\"value_q16\":[-28928,-30720,0]},{\"tick\":161221,\"value_q16\":[-28928,-30976,0]},{\"tick\":162203,\"value_q16\":[-29184,-30976,0]},{\"tick\":162561,\"value_q16\":[-29184,-31232,0]},{\"tick\":163640,\"value_q16\":[-29440,-31232,0]},{\"tick\":163905,\"value_q16\":[-29440,-31488,0]},{\"tick\":165074,\"value_q16\":[-29696,-31488,0]},{\"tick\":165249,\"value_q16\":[-29696,-31744,0]},{\"tick\":166511,\"value_q16\":[-29952,-31744,0]},{\"tick\":166594,\"value_q16\":[-29952,-32000,0]},{\"tick\":167938,\"value_q16\":[-29952,-32256,0]},{\"tick\":167946,\"value_q16\":[-30208,-32256,0]},{\"tick\":169282,\"value_q16\":[-30208,-32512,0]},{\"tick\":169378,\"value_q16\":[-30464,-32512,0]},{\"tick\":170622,\"value_q16\":[-30464,-32768,0]},{\"tick\":170814,\"value_q16\":[-30720,-32768,0]},{\"tick\":171966,\"value_q16\":[-30720,-33024,0]},{\"tick\":172249,\"value_q16\":[-30976,-33024,0]},{\"tick\":173310,\"value_q16\":[-30976,-33280,0]},{\"tick\":173685,\"value_q16\":[-31232,-33280,0]},{\"tick\":174655,\"value_q16\":[-31232,-33536,0]},{\"tick\":175121,\"value_q16\":[-31488,-33536,0]},{\"tick\":175999,\"value_q16\":[-31488,-33792,0]},{\"tick\":176556,\"value_q16\":[-31744,-33792,0]},{\"tick\":177342,\"value_q16\":[-31744,-34048,0]},{\"tick\":177992,\"value_q16\":[-32000,-34048,0]},{\"tick\":178686,\"value_q16\":[-32000,-34304,0]},{\"tick\":179427,\"value_q16\":[-32256,-34304,0]},{\"tick\":180027,\"value_q16\":[-32256,-34560,0]},{\"tick\":180863,\"value_q16\":[-32512,-34560,0]},{\"tick\":181370,\"value_q16\":[-32512,-34816,0]},{\"tick\":182299,\"value_q16\":[-32768,-34816,0]},{\"tick\":182715,\"value_q16\":[-32768,-35072,0]},{\"tick\":183734,\"value_q16\":[-33024,-35072,0]},{\"tick\":184059,\"value_q16\":[-33024,-35328,0]},{\"tick\":185170,\"value_q16\":[-33280,-35328,0]},{\"tick\":185403,\"value_q16\":[-33280,-35584,0]},{\"tick\":186606,\"value_q16\":[-33536,-35584,0]},{\"tick\":186747,\"value_q16\":[-33536,-35840,0]},{\"tick\":188041,\"value_q16\":[-33792,-35840,0]},{\"tick\":188087,\"value_q16\":[-33792,-36096,0]},{\"tick\":189431,\"value_q16\":[-33792,-36352,0]},{\"tick\":189473,\"value_q16\":[-34048,-36352,0]},{\"tick\":190775,\"value_q16\":[-34048,-36608,0]},{\"tick\":190908,\"value_q16\":[-34304,-36608,0]},{\"tick\":192120,\"value_q16\":[-34304,-36864,0]},{\"tick\":192344,\"value_q16\":[-34560,-36864,0]},{\"tick\":193464,\"value_q16\":[-34560,-37120,0]},{\"tick\":193780,\"value_q16\":[-34816,-37120,0]},{\"tick\":194808,\"value_q16\":[-34816,-37376,0]},{\"tick\":195216,\"value_q16\":[-35072,-37376,0]},{\"tick\":196148,\"value_q16\":[-35072,-37632,0]},{\"tick\":196651,\"value_q16\":[-35328,-37632,0]},{\"tick\":197492,\"value_q16\":[-35328,-37888,0]},{\"tick\":198088,\"value_q16\":[-35584,-37888,0]},{\"tick\":198836,\"value_q16\":[-35584,-38144,0]},{\"tick\":199522,\"value_q16\":[-35840,-38144,0]},{\"tick\":200181,\"value_q16\":[-35840,-38400,0]},{\"tick\":200959,\"value_q16\":[-36096,-38400,0]},{\"tick\":201525,\"value_q16\":[-36096,-38656,0]},{\"tick\":202395,\"value_q16\":[-36352,-38656,0]},{\"tick\":202868,\"value_q16\":[-36352,-38912,0]},{\"tick\":203830,\"value_q16\":[-36608,-38912,0]},{\"tick\":204209,\"value_q16\":[-36608,-39168,0]},{\"tick\":205266,\"value_q16\":[-36864,-39168,0]},{\"tick\":205553,\"value_q16\":[-36864,-39424,0]},{\"tick\":206701,\"value_q16\":[-37120,-39424,0]},{\"tick\":206896,\"value_q16\":[-37120,-39680,0]},{\"tick\":208133,\"value_q16\":[-37376,-39680,0]},{\"tick\":208241,\"value_q16\":[-37376,-39936,0]},{\"tick\":209568,\"value_q16\":[-37632,-39936,0]},{\"tick\":209585,\"value_q16\":[-37632,-40192,0]},{\"tick\":210929,\"value_q16\":[-37632,-40448,0]},{\"tick\":211004,\"value_q16\":[-37888,-40448,0]},{\"tick\":212269,\"value_q16\":[-37888,-40704,0]},{\"tick\":212440,\"value_q16\":[-38144,-40704,0]},{\"tick\":213613,\"value_q16\":[-38144,-40960,0]},{\"tick\":213875,\"value_q16\":[-38400,-40960,0]},{\"tick\":214957,\"value_q16\":[-38400,-41216,0]},{\"tick\":215311,\"value_q16\":[-38656,-41216,0]},{\"tick\":216301,\"value_q16\":[-38656,-41472,0]},{\"tick\":216747,\"value_q16\":[-38912,-41472,0]},{\"tick\":217646,\"value_q16\":[-38912,-41728,0]},{\"tick\":218182,\"value_q16\":[-39168,-41728,0]},{\"tick\":218990,\"value_q16\":[-39168,-41984,0]},{\"tick\":219618,\"value_q16\":[-39424,-41984,0]},{\"tick\":220330,\"value_q16\":[-39424,-42240,0]},{\"tick\":221054,\"value_q16\":[-39680,-42240,0]},{\"tick\":221674,\"value_q16\":[-39680,-42496,0]},{\"tick\":222489,\"value_q16\":[-39936,-42496,0]},{\"tick\":223018,\"value_q16\":[-39936,-42752,0]},{\"tick\":223925,\"value_q16\":[-40192,-42752,0]},{\"tick\":224362,\"value_q16\":[-40192,-43008,0]},{\"tick\":225361,\"value_q16\":[-40448,-43008,0]},{\"tick\":225707,\"value_q16\":[-40448,-43264,0]},{\"tick\":226796,\"value_q16\":[-40704,-43264,0]},{\"tick\":227051,\"value_q16\":[-40704,-43520,0]},{\"tick\":228227,\"value_q16\":[-40960,-43520,0]},{\"tick\":228391,\"value_q16\":[-40960,-43776,0]},{\"tick\":229664,\"value_q16\":[-41216,-43776,0]},{\"tick\":229735,\"value_q16\":[-41216,-44032,0]},{\"tick\":231079,\"value_q16\":[-41216,-44288,0]},{\"tick\":231100,\"value_q16\":[-41472,-44288,0]},{\"tick\":232422,\"value_q16\":[-41472,-44544,0]},{\"tick\":232535,\"value_q16\":[-41728,-44544,0]},{\"tick\":233766,\"value_q16\":[-41728,-44800,0]},{\"tick\":233971,\"value_q16\":[-41984,-44800,0]},{\"tick\":235111,\"value_q16\":[-41984,-45056,0]},{\"tick\":235407,\"value_q16\":[-42240,-45056,0]},{\"tick\":236455,\"value_q16\":[-42240,-45312,0]},{\"tick\":236842,\"value_q16\":[-42496,-45312,0]},{\"tick\":237795,\"value_q16\":[-42496,-45568,0]},{\"tick\":238278,\"value_q16\":[-42752,-45568,0]},{\"tick\":239139,\"value_q16\":[-42752,-45824,0]},{\"tick\":239714,\"value_q16\":[-43008,-45824,0]},{\"tick\":240483,\"value_q16\":[-43008,-46080,0]},{\"tick\":241149,\"value_q16\":[-43264,-46080,0]},{\"tick\":241827,\"value_q16\":[-43264,-46336,0]},{\"tick\":242585,\"value_q16\":[-43520,-46336,0]},{\"tick\":243172,\"value_q16\":[-43520,-46592,0]},{\"tick\":244021,\"value_q16\":[-43776,-46592,0]},{\"tick\":244516,\"value_q16\":[-43776,-46848,0]},{\"tick\":245456,\"value_q16\":[-44032,-46848,0]},{\"tick\":245856,\"value_q16\":[-44032,-47104,0]},{\"tick\":246892,\"value_q16\":[-44288,-47104,0]},{\"tick\":247200,\"value_q16\":[-44288,-47360,0]},{\"tick\":248323,\"value_q16\":[-44544,-47360,0]},{\"tick\":248544,\"value_q16\":[-44544,-47616,0]},{\"tick\":249759,\"value_q16\":[-44800,-47616,0]},{\"tick\":249888,\"value_q16\":[-44800,-47872,0]},{\"tick\":251195,\"value_q16\":[-45056,-47872,0]},{\"tick\":251233,\"value_q16\":[-45056,-48128,0]},{\"tick\":252577,\"value_q16\":[-45056,-48384,0]},{\"tick\":252630,\"value_q16\":[-45312,-48384,0]},{\"tick\":253917,\"value_q16\":[-45312,-48640,0]},{\"tick\":254066,\"value_q16\":[-45568,-48640,0]},{\"tick\":255261,\"value_q16\":[-45568,-48896,0]},{\"tick\":255501,\"value_q16\":[-45824,-48896,0]},{\"tick\":256605,\"value_q16\":[-45824,-49152,0]},{\"tick\":256937,\"value_q16\":[-46080,-49152,0]},{\"tick\":257948,\"value_q16\":[-46080,-49408,0]},{\"tick\":258373,\"value_q16\":[-46336,-49408,0]},{\"tick\":259292,\"value_q16\":[-46336,-49664,0]},{\"tick\":259809,\"value_q16\":[-46592,-49664,0]},{\"tick\":260637,\"value_q16\":[-46592,-49920,0]},{\"tick\":261244,\"value_q16\":[-46848,-49920,0]},{\"tick\":261977,\"value_q16\":[-46848,-50176,0]},{\"tick\":262681,\"value_q16\":[-47104,-50176,0]},{\"tick\":263321,\"value_q16\":[-47104,-50432,0]},{\"tick\":264115,\"value_q16\":[-47360,-50432,0]},{\"tick\":264665,\"value_q16\":[-47360,-50688,0]},{\"tick\":265552,\"value_q16\":[-47616,-50688,0]},{\"tick\":266009,\"value_q16\":[-47616,-50944,0]},{\"tick\":266983,\"value_q16\":[-47872,-50944,0]},{\"tick\":267353,\"value_q16\":[-47872,-51200,0]},{\"tick\":268419,\"value_q16\":[-48128,-51200,0]},{\"tick\":268698,\"value_q16\":[-48128,-51456,0]},{\"tick\":269855,\"value_q16\":[-48384,-51456,0]},{\"tick\":270038,\"value_q16\":[-48384,-51712,0]},{\"tick\":271290,\"value_q16\":[-48640,-51712,0]},{\"tick\":271382,\"value_q16\":[-48640,-51968,0]}]}}]}"
+  input camera camera.out
+  input light light_direction.out
+  input light_aux light_point_1.out
+  input light_extra light_point_2.out
+  input material carrier_material.out
+  input material_aux room_projected.out
+  input mesh carrier_mesh.out
+  input mesh_aux room_mesh.out
+  input scene carrier_a_scene.out
+  input scene_aux room_scene.out
+  input scene_extra carrier_b_scene.out
+node room_base nw.material.raster_pass@2.0.0 frequency=frame residency=cpu
+  param ambient 1 1 1
+  param blend replace
+  param coordinates camera_normal
+  param cull back
+  param depth read_write
+  param diffuse 1 1 1
+  param emissive 0 0 0
+  param specular 0 0 0
+  param specular_mode off
+  param specular_power 0
+  param uv_rotation 0 0 0
+  param uv_scale 1 1 1
+  param uv_translation 0 0 0
+  input texture room_glow_image.out
+node room_box nw.mesh.box@2.0.0 frequency=initialization residency=logical
+  param scale -0.9961090087890625 -0.80010986328125 -0.9961090087890625
+  param tessellation 1 2 2
+  param translation 0.0 -0.0699615478515625 0.0
+  param uv_layout cube_faces
+node room_digits nw.texture.layered@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"version\":2,\"width\":256,\"height\":256,\"layers\":[{\"type\":\"glyph_outline\",\"rgba8\":[167,169,167,255],\"contours_q16\":{\"0\":[[[6554,13107],[13107,3932],[24904,0],[40632,0],[52429,3932],[58982,13107],[62259,32768],[58982,52429],[52429,61604],[40632,65536],[24904,65536],[13107,61604],[6554,52429],[3277,32768]],[[19005,16384],[16384,32768],[19005,49152],[24904,55050],[40632,55050],[46531,49152],[49152,32768],[46531,16384],[40632,10486],[24904,10486]]],\"3\":[[[6554,7864],[16384,1311],[42598,0],[57672,7864],[61604,19661],[54395,29491],[45875,32768],[57016,36700],[62915,47186],[59638,57672],[45875,64881],[19661,65536],[6554,58982],[2621,50463],[15729,45875],[20316,53084],[40632,54395],[47841,49152],[45875,41943],[36045,38666],[23593,38666],[23593,27525],[37356,27525],[45875,22282],[46531,15073],[40632,11141],[20972,11796],[16384,18350],[3932,14418]]]},\"placements\":[{\"glyph\":\"0\",\"origin_q16\":[2263,6553],\"scale_q16\":[15848,16445]},{\"glyph\":\"3\",\"origin_q16\":[18111,6553],\"scale_q16\":[15848,16445]},{\"glyph\":\"0\",\"origin_q16\":[33959,6553],\"scale_q16\":[15848,16445]}]}],\"base\":{\"type\":\"flat\",\"rgba8\":[6,5,8,0]}}"
+node room_digits_image nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture room_digits.out
+node room_glow nw.texture.layered@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"version\":2,\"width\":256,\"height\":256,\"layers\":[{\"type\":\"glow_rect\",\"center\":[0.69439697265625,0.3581695556640625],\"radius\":[1.37890625,1.21875],\"half_size\":[0,0],\"rgba8\":[154,121,137,255],\"alpha\":0.545745849609375,\"power\":0.0030975341796875},{\"type\":\"glow_rect\",\"center\":[0.5,0.5],\"radius\":[0.49200439453125,0.4711761474609375],\"half_size\":[0,0],\"rgba8\":[101,25,0,255],\"alpha\":0.27398681640625,\"power\":0.08343505859375},{\"type\":\"glow_rect\",\"center\":[0.216339111328125,0.6507568359375],\"radius\":[0.44439697265625,0.7578125],\"half_size\":[0,0],\"rgba8\":[139,140,197,255],\"alpha\":0.6826171875,\"power\":0.021942138671875},{\"type\":\"glow_rect\",\"center\":[0.628936767578125,0.7548980712890625],\"radius\":[0.4711761474609375,0.4076995849609375],\"half_size\":[0,0],\"rgba8\":[138,158,210,255],\"alpha\":0.6340179443359375,\"power\":0.0318603515625},{\"type\":\"glow_rect\",\"center\":[0.5,0.5],\"radius\":[0.23809814453125,0.1418914794921875],\"half_size\":[0,0.05950927734375],\"rgba8\":[116,29,0,255],\"alpha\":0.6905517578125,\"power\":0.0764923095703125},{\"type\":\"glow_rect\",\"center\":[0.5,0.5],\"radius\":[0.1121368408203125,0.1151123046875],\"half_size\":[0.3838348388671875,0.394744873046875],\"rgba8\":[72,126,151,255],\"alpha\":0.3404388427734375,\"power\":0.2312164306640625}],\"base\":{\"type\":\"flat\",\"rgba8\":[0,0,0,0]}}"
+node room_glow_image nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture room_glow.out
+node room_mesh nw.residency.generate_mesh@1.0.0 frequency=initialization residency=gpu
+  input mesh room_surface.out
+node room_motion nw.scene.affine@5.0.0 frequency=initialization residency=cpu
+  param transforms "{\"stages\":[{\"scale\":[4.96484375,10.09375,10.8515625],\"rotation_turns\":[0.0,-0.1100921630859375,0.0],\"translation\":[-1.0273590087890625,1.828125,1.24609375]},{\"scale\":[12.6123046875,0.6943359375,0.5869140625],\"rotation_turns\":[-0.9789276123046875,-1.4218902587890625,0.00396728515625],\"translation\":[0.12493133544921875,-0.7168006896972656,-0.7793006896972656]}],\"translation_track\":{\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045},\"windows\":[{\"local_begin\":0,\"local_end\":272722,\"master_begin\":1570874,\"cut_begin_q16\":4718592,\"cut_end_q16\":5537792}],\"position\":[[102,[0.0068359375,0.0,0.0]],[41649,[-20.855472564697266,-0.4082069396972656,12.04296875]],[65536,[-42.904300689697266,-0.8232460021972656,24.6123046875]]],\"fraction_bits\":18}}"
+node room_projected nw.material.raster_pass@2.0.0 frequency=frame residency=cpu
+  param ambient 0.921875 0.921875 0.921875
+  param blend add
+  param coordinates camera_position
+  param cull back
+  param depth read_write
+  param diffuse 0.99609375 0.99609375 0.99609375
+  param emissive 0.37890625 0.37890625 0.37890625
+  param specular 0 0 0
+  param specular_mode off
+  param specular_power 0
+  param uv_rotation 0 0 0
+  param uv_scale 2.0010986328125 2.0010986328125 2.0010986328125
+  param uv_translation 0.499725341796875 0.499725341796875 0.499725341796875
+  input previous room_base.out
+  input texture room_digits_image.out
+node room_scene nw.residency.generate_instances@1.0.0 frequency=initialization residency=gpu
+  input scene room_motion.out
+node room_surface nw.mesh.subdivide@2.0.0 frequency=initialization residency=logical
+  param alpha 1.0
+  param iterations 3
+  param normals smooth_sine
+  input mesh room_box.out
+node screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image
+
+layout carrier_box 40 60
+layout room_box 40 176
+layout carrier_repeat 40 292
+layout carrier_glow 40 408
+layout room_glow 40 524
+layout room_digits 40 640
+layout carrier_surface 310 60
+layout room_surface 310 176
+layout carrier_a_motion 310 292
+layout carrier_b_motion 310 408
+layout room_motion 310 524
+layout carrier_glow_image 310 640
+layout room_glow_image 310 756
+layout room_digits_image 310 872
+layout carrier_mesh 580 60
+layout room_mesh 580 176
+layout carrier_a_scene 580 292
+layout carrier_b_scene 580 408
+layout room_scene 580 524
+layout carrier_material 580 640
+layout room_base 580 756
+layout room_projected 580 872
+layout light_direction 850 60
+layout light_point_1 850 176
+layout light_point_2 850 292
+layout camera 850 408
+layout render 1120 60
+layout screen 1390 60

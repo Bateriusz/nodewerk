@@ -308,13 +308,22 @@ std::string JsonNumber(unsigned int value) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Inventory is a separate, enumeration-only protocol. Reject mixtures
+    // before even the early capture or self-check shortcuts.
+    bool inventory = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--adapter-inventory") == 0) {
+            if (argc != 2) return kExitMalformedArgs;
+            inventory = true;
+        }
+    }
     if (argc == 6 && std::strcmp(argv[1], "--capture-release-pid") == 0) {
         const auto pid = static_cast<DWORD>(std::strtoul(argv[2], nullptr, 10));
         return nw11::CaptureReleaseFrame(pid, argv[3], argv[4], std::strtod(argv[5], nullptr))
             ? kExitOk : kExitInitializationFailed;
     }
     Options options;
-    if (!ParseArguments(argc, argv, options)) {
+    if (!inventory && !ParseArguments(argc, argv, options)) {
         std::fputs(
             "[NW11-PROBE][exit_code=2] usage: nw11_capability_probe.exe "
             "[--json <path>] [--adapter-index <n>] [--adapter-luid <high>:<low>] "
@@ -329,12 +338,13 @@ int main(int argc, char** argv) {
         return kExitOk;
     }
 
-    const auto fail = [&options](const char* stage, HRESULT hr) {
+    const auto fail = [&options, inventory](const char* stage, HRESULT hr) {
         char payload[512]{};
         std::snprintf(payload, sizeof(payload),
-            "{\"format\":\"nw11-capability-snapshot\",\"version\":1,"
+            "{\"format\":\"%s\",\"version\":1,"
             "\"status\":\"failed\",\"initialization\":{\"status\":\"failed\","
             "\"stage\":\"%s\",\"hresult\":\"0x%08lX\"}}",
+            inventory ? "nw11-adapter-inventory" : "nw11-capability-snapshot",
             stage, static_cast<unsigned long>(hr));
         WriteOutput(options.json_path, payload);
         std::fprintf(stderr, "[NW11-PROBE][exit_code=4] %s failed (0x%08lX)\n",
@@ -368,6 +378,18 @@ int main(int argc, char** argv) {
             return fail("GetDesc1", hr);
         }
         const bool software = (candidate_desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
+        if (inventory) {
+            adapter_records.emplace_back(
+                "{\"index\":" + JsonNumber(index) +
+                ",\"adapter_name\":\"" + JsonEscape(Narrow(candidate_desc.Description)) +
+                "\",\"vendor_id\":" + JsonNumber(candidate_desc.VendorId) +
+                ",\"device_id\":" + JsonNumber(candidate_desc.DeviceId) +
+                ",\"subsystem_id\":" + JsonNumber(candidate_desc.SubSysId) +
+                ",\"revision\":" + JsonNumber(candidate_desc.Revision) +
+                ",\"adapter_luid\":\"" + LuidString(candidate_desc.AdapterLuid) +
+                "\",\"software\":" + (software ? "true}" : "false}"));
+            continue;
+        }
         // Record the default first-compatible hardware adapter for diagnostics.
         // Physical validation explicitly selects the measured LUID instead.
         if (!software && release_default_luid.empty() &&
@@ -413,6 +435,16 @@ int main(int argc, char** argv) {
             best_desc = candidate_desc;
             have_best = true;
         }
+    }
+    if (inventory) {
+        std::string result = "{\"format\":\"nw11-adapter-inventory\",\"version\":1,"
+                             "\"status\":\"ok\",\"adapters\":[";
+        for (size_t i = 0; i < adapter_records.size(); ++i) {
+            if (i != 0) result += ",";
+            result += adapter_records[i];
+        }
+        WriteOutput("", result + "]}");
+        return kExitOk;
     }
     if (!have_best || adapter == nullptr) {
         return fail("select hardware adapter", DXGI_ERROR_NOT_FOUND);

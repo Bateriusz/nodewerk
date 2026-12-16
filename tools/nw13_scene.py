@@ -278,6 +278,17 @@ class Scene:
     film_solid_surfaces: dict | None = None
     film_projected_surfaces: dict | None = None
     film_screen_layers: tuple = ()
+    film_point_shadow_casters: Any | None = None
+    film_finite_receivers: dict = field(default_factory=dict)
+    film_finite_patches: Any | None = None
+    film_camera_optics: Any | None = None
+    film_source_point_lights: Any | None = None
+    film_ordered_ribbons: Any | None = None
+    film_unlit_uv: Any | None = None
+    film_ordered_planar: Any | None = None
+    film_quad_fracture: Any = None
+    film_convex_fields: dict = field(default_factory=dict)
+    film_convex_inverse_norms: dict = field(default_factory=dict)
 
     @cached_property
     def contiguous_shots(self):
@@ -790,6 +801,9 @@ def camera_state(scene: Scene, tick: float, *, action_tick: float | None = None)
     frozen action, and the returned camera state never rewrites animation time.
     """
     def resolved(state):
+        if scene.film_camera_optics is not None:
+            from film_camera_optics import camera_at
+            return camera_at(scene.film_camera_optics,state,tick)
         if scene.film_surfaces is not None and scene.film_surfaces.get("camera_reference")=="right":
             return replace(state,up=_normalize(_cross(state.up,state.forward)))
         return state

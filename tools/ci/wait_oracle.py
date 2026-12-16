@@ -12,10 +12,12 @@ from urllib.request import Request,urlopen
 
 PRODUCER={"cpu-oracle":"cpu-reference","capability-probe":"windows-native-proofs",
           "generated":"windows-native-proofs","gpu":"windows-native-proofs","canonical":"windows-production",
-          "release-template":"windows-production","local-capability-probe":"windows-production"}
+          "release-template":"windows-production","local-capability-probe":"windows-production",
+          "neutral-common-reader":"windows-native-raster-base"}
 PREFIX={"cpu-oracle":"cpu-oracle","capability-probe":"capability-probe","generated":"nw01-runtime-smoke-inputs",
         "gpu":"nw11-executables","canonical":"canonical-proof",
-        "release-template":"release-template","local-capability-probe":"local-capability-probe"}
+        "release-template":"release-template","local-capability-probe":"local-capability-probe",
+        "neutral-common-reader":"neutral-common-reader"}
 def can_wait(jobs,attempt,producer):
     live=[j for j in jobs if j["name"].split(" / ")[-1]==producer and j.get("run_attempt")==attempt]
     if len(live)==1 and live[0].get("status") in ("in_progress","queued","waiting","pending","requested"):return
@@ -25,7 +27,8 @@ def can_wait(jobs,attempt,producer):
 def marker(role,jobs,*,run_id,attempt,plan_id):
     """Positive admission needs the exact producer's successful step AND GitHub's archive receipt."""
     producer=PRODUCER[role]
-    owners=[j for j in jobs if j.get("run_id")==run_id and j.get("run_attempt")==attempt and j["name"].split(" / ")[-1]==producer]
+    owners=[j for j in jobs if j.get("run_id")==run_id and type(j.get("run_attempt")) is int
+            and j["run_attempt"]==attempt>0 and j["name"].split(" / ")[-1]==producer]
     if len(owners)>1:raise ValueError("duplicate producer in attempt")
     if not owners:return None
     owner=owners[0]
@@ -60,24 +63,32 @@ class Api:
     def pause(self,seconds):
         if seconds>=self.end-time.monotonic():raise ValueError("GitHub API retry exceeds this readiness deadline; re-run all jobs when capacity returns")
         time.sleep(seconds)
+    def remaining(self):
+        seconds = self.end - time.monotonic()
+        if seconds <= 0:
+            raise ValueError("GitHub API readiness deadline reached")
+        return seconds
+
     def get(self,path,*,allow_missing=False):
         etag,prior=self.cached.get(path,(None,None))
         url=self.base+path
         for failure in range(7):
             headers={"Authorization":"Bearer "+self.token,"Accept":"application/vnd.github+json","User-Agent":"nodewerk-ci-transfer"}
             if etag:headers["If-None-Match"]=etag
-            remaining=self.end-time.monotonic()
-            if remaining<=0:raise ValueError("GitHub API readiness deadline reached")
+            remaining = self.remaining()
             try:
                 with urlopen(Request(url,headers=headers),timeout=min(20,remaining)) as response:
                     body=json.load(response);tag=getattr(response,"headers",{}).get("ETag")
-                    if tag:self.cached[path]=(tag,body)
-                    else:self.cached.pop(path,None)
-                    return body
+                self.remaining()
+                if tag:self.cached[path]=(tag,body)
+                else:self.cached.pop(path,None)
+                return body
             except HTTPError as exc:
+                if (exc.code == 304 and etag) or (exc.code == 404 and allow_missing):
+                    exc.close()
+                    self.remaining()
+                    return prior if exc.code == 304 else None
                 with exc:
-                    if exc.code==304 and etag:return prior
-                    if exc.code==404 and allow_missing:return None
                     h=exc.headers;msg=exc.read(2048).decode(errors="replace").lower()
                 limited=exc.code==429 or (exc.code==403 and (h.get("Retry-After") is not None or h.get("X-RateLimit-Remaining")=="0" or "rate limit" in msg))
                 if not limited and exc.code not in (408,500,502,503,504):raise
@@ -97,19 +108,51 @@ class Api:
                 delay=min(60.,2.**failure)
             if failure==6:raise ValueError("GitHub Actions API temporarily unavailable after bounded retries")
             self.pause(delay+random.uniform(0.2,2.0))
-    def jobs(self,run,attempt):
-        items=[];page=1
-        while True:
-            data=self.get(f"/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100&page={page}")
-            items.extend(data["jobs"])
-            if len(items)>=data["total_count"]:return items
-            if not data["jobs"]:raise ValueError("incomplete Actions job inventory")
-            page+=1
+    def jobs(self, run, attempt):
+        page_size = 100
+        prefix = f"/actions/runs/{run}/attempts/{attempt}/jobs?per_page={page_size}&page="
+        for delay in (2, 4, None):
+            items, seen = [], set()
+            total = None
+            page = 1
+            while True:
+                data = self.get(f"{prefix}{page}")
+                if (type(data) is not dict or type(data.get("total_count")) is not int or
+                        data["total_count"] < 0 or type(data.get("jobs")) is not list):
+                    raise ValueError("malformed Actions job inventory")
+                rows = data["jobs"]
+                ids = set()
+                for job in rows:
+                    if (type(job) is not dict or type(job.get("id")) is not int or
+                            job["id"] <= 0 or type(job.get("name")) is not str):
+                        raise ValueError("malformed job identity in Actions inventory")
+                    if type(job.get("run_id")) is not int or job["run_id"] != run:
+                        raise ValueError("foreign job in attempt listing")
+                    if "run_attempt" in job and (type(job["run_attempt"]) is not int or job["run_attempt"] <= 0):
+                        raise ValueError("malformed job run_attempt in Actions inventory")
+                    ids.add(job["id"])
+                if total is None:
+                    total = data["total_count"]
+                if (data["total_count"] != total or len(rows) != min(page_size, total - len(items)) or
+                        len(ids) != len(rows) or seen.intersection(ids)):
+                    break
+                items.extend(rows)
+                seen.update(ids)
+                if len(items) == total:
+                    return items
+                page += 1
+            if delay is None:
+                raise ValueError("incomplete Actions job inventory after bounded fresh retries")
+            # A later response must not revalidate pages from the discarded snapshot.
+            for path in tuple(self.cached):
+                if path.startswith(prefix):
+                    del self.cached[path]
+            self.pause(delay + random.uniform(0.2, 2.0))
 
 def main():
     p=argparse.ArgumentParser();p.add_argument("roles",nargs="*",choices=None);roles=p.parse_args().roles or ["cpu-oracle"]
     if roles not in (["cpu-oracle"],["capability-probe"],["generated"],["gpu","canonical"],
-                     ["canonical"],["release-template"],["local-capability-probe"]):raise ValueError("unknown fixed handoff")
+                     ["canonical"],["release-template"],["local-capability-probe"],["neutral-common-reader"]):raise ValueError("unknown fixed handoff")
     plan=json.loads(os.environ["PLAN"]);repo=os.environ["GITHUB_REPOSITORY"];run_id=int(os.environ["GITHUB_RUN_ID"])
     attempt=int(os.environ["GITHUB_RUN_ATTEMPT"])
     runtime=roles in (["generated"],["gpu","canonical"])
@@ -141,6 +184,7 @@ def main():
                 if time.monotonic()-missing_since.setdefault(role,time.monotonic())<90:continue
             can_wait(jobs,attempt,producer)
         if len(ready)==len(roles):
+            api.remaining()
             with open(os.environ["GITHUB_OUTPUT"],"a") as f:
                 for role,row in ready.items():
                     for k,v in row.items():print(f"{role}_{k}={v}" if runtime else f"{k}={v}",file=f)

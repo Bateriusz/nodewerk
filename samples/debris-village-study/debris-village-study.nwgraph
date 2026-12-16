@@ -16,6 +16,18 @@ node breakout nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production breakout.nwgraph
   input previous rise.out
+node breakout_wall nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 705097
+  param label "Breakout: radial prison wall"
+  param local_start 0
+  param production breakout-wall.nwgraph
+  input previous hund_breakout.out
+node bridge_under nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 470065
+  param label "Bridge underpass: flat street and breaking deck"
+  param local_start 0
+  param production bridge-under.nwgraph
+  input previous red_house_fragments.out
 node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
 node fade_black nw.film.clip@1.0.0 frequency=initialization residency=logical
@@ -66,6 +78,12 @@ node hund_lookout nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production hund-lookout.nwgraph
   input previous hund_street.out
+node hund_source nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235033
+  param label "Hund return: source street and sky"
+  param local_start 0
+  param production hund-source.nwgraph
+  input previous tumble_source.out
 node hund_street nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Hund: street wordmark"
@@ -78,6 +96,12 @@ node parking_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production parking-01.nwgraph
   input previous greet_03.out
+node red_house_fragments nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 705097
+  param label "Render-to-texture: red house fragments (authored slice)"
+  param local_start 0
+  param production retained-facades.nwgraph
+  input previous breakout_wall.out
 node release nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 470065
   param label "Breakout release"
@@ -91,25 +115,14 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441
+  param sha256 f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b
   param source silent-clock.song.json
-node breakout_wall nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param duration 705097
-  param label "Breakout: radial prison wall"
-  param local_start 0
-  param production breakout-wall.nwgraph
-  input previous hund_breakout.out
-node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips red_house_fragments.out
+node sequence nw.film.compose@2.0.0 frequency=initialization residency=logical
+  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[6345875,7756069],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
+  input clips hund_source.out
   input clock clock.out
   input score score.out
   input titles titles.out
-node red_house_fragments nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param duration 705097
-  param label "Render-to-texture: red house fragments (authored slice)"
-  param local_start 0
-  param production red-house-fragments.nwgraph
-  input previous breakout_wall.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
   param label "Reduced village facade"
@@ -123,3 +136,9 @@ node stairs nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production stairs.nwgraph
   input previous shot.out
 node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+node tumble_source nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Tumble: source bridge and city"
+  param local_start 0
+  param production tumble-source.nwgraph
+  input previous bridge_under.out

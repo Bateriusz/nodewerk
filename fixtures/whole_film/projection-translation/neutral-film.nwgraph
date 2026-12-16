@@ -1,0 +1,25 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
+node plate nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "neutral.nwgraph"
+  param label "Projected material"
+  param local_start 0
+  param duration 40000
+  input previous clips.out
+node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+node score nw.film.score@1.0.0 frequency=initialization residency=logical
+  param source "neutral-clock.song.json"
+  param sha256 "76a58aefcbaf107387e9e12c6ef6938b625442c8b2bcf96a88962282858a9363"
+node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
+  input clips plate.out
+  input titles titles.out
+  input clock clock.out
+  input score score.out
+layout clips 0 0
+layout plate 220 0
+layout clock 220 200
+layout titles 220 400
+layout score 220 600
+layout sequence 440 300

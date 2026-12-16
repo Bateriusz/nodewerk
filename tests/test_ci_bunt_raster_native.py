@@ -165,6 +165,12 @@ int main(int argc,char** argv){
                      ("0", "-1", "+1", "1x", "360001", "4294967295", "18446744073709551616", "")],
                    [*capture, "--offline-frame-wait-ms", "6000", "--offline-frame-wait-ms", "6000"]):
         assert subprocess.run([*base, *suffix], capture_output=True, timeout=5).returncode == 2
+    warp = [*capture, "--stats-json", "unit.json", "--allow-software-adapter", "--validation"]
+    flag = "--software-adapter-only"
+    assert subprocess.run([*base, *warp, flag], capture_output=True, timeout=5).returncode == 0
+    for suffix in ([flag], [*warp, flag, "--visible"], [x for x in [*warp, flag] if x != "--validation"],
+                   [x for x in [*warp, flag] if x != "--allow-software-adapter"]):
+        assert subprocess.run([*base, *suffix], capture_output=True, timeout=5).returncode == 2
     # A real pipe observes the actual flushed pre-wait record while the exact
     # compiled observer is still inside its mocked OS wait (no return yet).
     log = tmp_path / "blocking.log"
@@ -234,6 +240,15 @@ def test_native_bunt_observer_rejects_invalid_pixels_and_events(tmp_path, monkey
         path.write_bytes(struct.pack("<4f", *bad) + black[16:])
         with pytest.raises(ValueError, match="nonfinite"):
             native.scan_capture(path)
+    path.write_bytes(struct.pack("<4f", 1.46525, 1.284418, 1.103586, 1) + black[16:])
+    assert native.scan_capture(path, linear_rgb=True)["maximum_rgb"] > 1.46
+    for bad in ((float("nan"), 0, 0, 1), (float("inf"), 0, 0, 1), (-.01, 0, 0, 1), (2, 1, 0, .5)):
+        path.write_bytes(struct.pack("<4f", *bad) + black[16:])
+        with pytest.raises(ValueError, match="nonfinite"):
+            native.scan_capture(path, linear_rgb=True)
+    for options in ({"linear_rgb": "yes"}, {"linear_rgb": True, "source_tick": 0}):
+        with pytest.raises(ValueError, match="normalized raster source"):
+            native.scan_capture(path, **options)
     path.write_bytes(black[:-1])
     with pytest.raises(ValueError, match="incomplete"):
         native.scan_capture(path)
@@ -295,6 +310,23 @@ for line in sys.stdin:
         assert json.loads((folder / "events.json").read_bytes())[-1]["exit_code"] == 50
 
 
+    # A Microsoft Basic Render-compatible adapter can report the same vendor
+    # and device as WARP while its queried software flag remains false.
+    template = reader.read_text(encoding="utf-8")
+    reader.write_text(template.replace("adapter_vendor_id=1,adapter_device_id=1", "adapter_vendor_id=0x1414,adapter_device_id=0x008c")
+                       .replace("driver_version=\"unit-test-only\"", "driver_version=\"10.0.26100.33648\"")
+                       .replace("adapter_is_software=True", "adapter_is_software=False"), encoding="utf-8")
+    receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
+    folder = tmp_path / "wrong-warp"
+    with pytest.raises(ValueError, match="selected adapter is not queried Windows WARP"):
+        native.capture_session(reader, package, (0, 1), folder, receipt, time.monotonic() + 10,
+                               validation=True, warp_only=True)
+    assert receipt["frames_submitted"] == receipt["frames_captured"] == 0
+    assert "--software-adapter-only" in receipt["sessions"][0]["command"]
+    assert (folder / "stderr.log").read_text().splitlines() == ["validation=True", "quit"]
+    assert json.loads((folder / "events.json").read_bytes())[0]["adapter_is_software"] is False
+
+
 def test_theta_in_place_reload_protocol_requires_same_device_and_complete_bank(tmp_path,monkeypatch):
     # This subprocess models the stock protocol, not the native player or GPU.
     driver=tmp_path/"script.py"
@@ -310,6 +342,7 @@ emit(event="ready",package_sha256=sha(),adapter_identity_queried=True,**adapter)
 count=0
 for line in sys.stdin:
  cmd=line.strip()
+ print(cmd,file=sys.stderr,flush=True)
  if cmd.startswith("load "):
   p=Path(cmd[5:]);recreate=p.name=="recreate"
   emit(event="reload",ok=True,requires_device_recreation=recreate,exit_code=0,package_sha256=sha(),
@@ -327,19 +360,111 @@ for line in sys.stdin:
     initial=tmp_path/"original";initial.write_bytes(b"original")
     popen=subprocess.Popen
     monkeypatch.setattr(native.subprocess,"Popen",lambda argv,**kw:popen([sys.executable,*argv],**kw))
-    for mode in ("edited","recreate","partial"):
+    for mode in ("edited","recreate","partial","predicate"):
         altered=tmp_path/mode;altered.write_bytes(mode.encode())
         receipt={"sessions":[],"frames_submitted":0,"frames_captured":0}
         folder=tmp_path/("capture-"+mode)
         def run():
+            def reject_first(tick,path):
+                assert tick==146086 and path.name=="before-edit.rgba32f"
+                assert path.read_bytes()==struct.pack("<4f",0,0,0,1)
+                raise ValueError("first semantic predicate failed")
             return native.capture_session(driver,initial,(146086,146086),folder,receipt,time.monotonic()+10,
-                                          extent=(1,1),frame_budget=4,reload_after_first=(altered,94))
+                                          extent=(1,1),frame_budget=4,reload_after_first=(altered,94),
+                                          on_frame=reject_first if mode=="predicate" else None)
         if mode=="edited":
             session=run()
             assert [r["event"] for r in session["events"]]==["ready","rendered","reload","rendered","shutdown"]
+            assert json.loads((folder/"events.json").read_bytes())==session["events"]
             assert [r["sha256"] for r in session["captures"]]==[
                 native.digest(folder/"before-edit.rgba32f"),native.digest(folder/"tick_146086.rgba32f")]
             assert session["captures"][0]["sha256"]!=session["captures"][1]["sha256"]
+        elif mode=="predicate":
+            with pytest.raises(ValueError,match="first semantic predicate failed"):run()
+            assert receipt["frames_submitted"]==receipt["frames_captured"]==1
+            assert (folder/"before-edit.rgba32f").read_bytes()==struct.pack("<4f",0,0,0,1)
+            assert (folder/"stderr.log").read_text().splitlines()==["render 146086","quit"]
+            assert [e["event"] for e in json.loads((folder/"events.json").read_bytes())]==["ready","rendered"]
+            assert receipt["sessions"][0]["captures"][0]["sha256"]==native.digest(folder/"before-edit.rgba32f")
         else:
             with pytest.raises(ValueError,match="replay the full bank"):run()
             assert receipt["frames_submitted"]==receipt["frames_captured"]==1
+
+
+def test_spatial_in_place_reload_protocol_requires_exact_unchanged_init_counts(tmp_path, monkeypatch):
+    # Exercise the actual capture helper against a subprocess protocol fixture.
+    # The reported counters are protocol inputs, not native-player/GPU proof.
+    driver = tmp_path / "protocol.py"
+    driver.write_text('''import hashlib,json,struct,sys
+from pathlib import Path
+arg=lambda key: Path(sys.argv[sys.argv.index(key)+1])
+p=arg("--package");folder=arg("--capture-dir");stats=arg("--stats-json")
+sha=lambda:hashlib.sha256(p.read_bytes()).hexdigest()
+emit=lambda **row: print(json.dumps(row),flush=True)
+adapter=dict(adapter_vendor_id=1,adapter_device_id=1,adapter_subsystem_id=0,
+ adapter_luid_low=1,adapter_luid_high=0,adapter_is_software=True,driver_version="protocol",windows_build_number=1)
+emit(event="ready",package_sha256=sha(),adapter_identity_queried=True,**adapter)
+count=0
+for line in sys.stdin:
+ cmd=line.strip()
+ print(cmd,file=sys.stderr,flush=True)
+ if cmd.startswith("load "):
+  p=Path(cmd[5:]);mode=p.name
+  executed,skipped={"full":(8,0),"partial":(1,7),"short":(0,7),"excess":(0,9),
+   "bool-executed":(False,8),"float-executed":(0.0,8),"string-executed":("0",8),
+   "bool-skipped":(0,True),"float-skipped":(0,8.0),"string-skipped":(0,"8")}.get(mode,(0,8))
+  row=dict(event="reload",ok=True,requires_device_recreation=mode=="recreate",exit_code=0,
+   package_sha256=sha(),reused_resources=0 if mode=="no-reuse" else 12,
+   executed_init_dispatches=executed,skipped_init_dispatches=skipped)
+  if mode=="missing-executed":del row["executed_init_dispatches"]
+  if mode=="missing-skipped":del row["skipped_init_dispatches"]
+  emit(**row)
+ elif cmd.startswith("render "):
+  tick=int(cmd.split()[1]);count+=1;color=float(count==2)
+  (folder/f"tick_{tick}.rgba32f").write_bytes(struct.pack("<4f",color,color,color,1))
+  stats.write_text(json.dumps(dict(**adapter,package_sha256=sha(),fence_retired=True,width=1,height=1,
+   session_renders=count,frames_rendered=count,post_initialization_allocation_violation=False)))
+  emit(event="rendered",ok=True,tick=tick,capture=True,stats=True,exit_code=0)
+ elif cmd=="quit":
+  emit(event="shutdown",ok=True,fence_retired=True,session_renders=count);break
+''', encoding="utf-8")
+    original = tmp_path / "original"; original.write_bytes(b"original")
+    popen = subprocess.Popen
+    monkeypatch.setattr(native.subprocess, "Popen", lambda argv, **kw: popen([sys.executable, *argv], **kw))
+    modes = ("edited", "full", "partial", "short", "excess", "missing-executed", "missing-skipped",
+             "bool-executed", "bool-skipped", "float-executed", "float-skipped",
+             "string-executed", "string-skipped", "recreate", "no-reuse")
+    for mode in modes:
+        edited = tmp_path / mode; edited.write_bytes(mode.encode())
+        receipt = {"sessions": [], "frames_submitted": 0, "frames_captured": 0}
+        folder = tmp_path / ("capture-" + mode)
+        def run():
+            return native.capture_session(driver, original, (0, 0), folder, receipt, time.monotonic() + 10,
+                extent=(1, 1), frame_budget=30, reload_after_first=(edited, 8), reload_expected_init_counts=(0, 8))
+        if mode == "edited":
+            body = run()
+            assert (body["reload"]["executed_init_dispatches"], body["reload"]["skipped_init_dispatches"]) == (0, 8)
+            assert receipt["frames_submitted"] == receipt["frames_captured"] == 2
+            assert [event["event"] for event in body["events"]] == ["ready", "rendered", "reload", "rendered", "shutdown"]
+        else:
+            with pytest.raises(ValueError, match="expected reload INIT counts"):
+                run()
+            assert receipt["frames_submitted"] == receipt["frames_captured"] == 1
+            assert (folder / "before-edit.rgba32f").read_bytes() == struct.pack("<4f", 0, 0, 0, 1)
+            assert (folder / "stderr.log").read_text().splitlines() == ["render 0", "load " + str(edited.resolve()), "quit"]
+            assert [event["event"] for event in json.loads((folder / "events.json").read_bytes())] == ["ready", "rendered", "reload"]
+            assert receipt["sessions"][0]["captures"][0]["sha256"] == native.digest(folder / "before-edit.rgba32f")
+    # Invalid expectations fail before launching any subprocess, and never
+    # grant permission to skip an unspecified or differently sized INIT bank.
+    monkeypatch.setattr(native.subprocess, "Popen", lambda *a, **k: pytest.fail("invalid override launched a reader"))
+    invalid = ([0, 8], (), (0,), (0, 8, 0), (False, 8), (0, True), (0.0, 8), (0, 8.0),
+               ("0", 8), (0, "8"), (-1, 9), (9, -1), (0, 7), (0, 9), 8, "0,8")
+    for index, counts in enumerate(invalid):
+        with pytest.raises(ValueError, match="invalid expected INIT counts"):
+            native.capture_session(driver, original, (0, 0), tmp_path / f"invalid-{index}",
+                {"sessions": [], "frames_submitted": 0, "frames_captured": 0}, time.monotonic() + 10,
+                reload_after_first=(edited, 8), reload_expected_init_counts=counts)
+    with pytest.raises(ValueError, match="invalid expected INIT counts"):
+        native.capture_session(driver, original, (0,), tmp_path / "without-reload",
+            {"sessions": [], "frames_submitted": 0, "frames_captured": 0}, time.monotonic() + 10,
+            reload_expected_init_counts=(0, 8))

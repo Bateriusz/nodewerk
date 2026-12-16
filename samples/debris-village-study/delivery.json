@@ -17,7 +17,10 @@
     "release.nwgraph",
     "rise.nwgraph",
     "stairs.nwgraph",
-    "red-house-fragments.nwgraph"
+    "retained-facades.nwgraph",
+    "bridge-under.nwgraph",
+    "tumble-source.nwgraph",
+    "hund-source.nwgraph"
   ],
   "titles": [],
   "docs": [
@@ -26,9 +29,11 @@
   "tools": [
     "build.ps1"
   ],
-  "evidence": [],
+  "evidence": [
+    "tumble-hund-source-map.json"
+  ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "e2f0b43a141aeb03953dbd7df130fed6536f0065ceacdbfc3f23a298ccde5441"
+    "sha256": "f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b"
   }
 }

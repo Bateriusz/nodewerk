@@ -297,18 +297,18 @@ def test_explicit_delivery_policy_does_not_opt_in_film_and_manual_policy_does_no
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     dispatcher = workflow.split("  workflow_dispatch:\n", 1)[1].split("  workflow_call:\n", 1)[0]
     film = workflow.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
-    assert "film_build_workers:" in dispatcher and "options: ['1', '2']" in dispatcher
+    assert "film_build_workers:" in dispatcher and "options: ['auto', '1', '2']" in dispatcher
     film_choice = dispatcher.split("film_build_workers:", 1)[1].split("film_toolchain_setup:", 1)[0]
     native_choice = dispatcher.split("native_production_workers:", 1)[1].split("film_build_workers:", 1)[0]
-    assert "default: '1'" in film_choice and "default: '2'" in native_choice
+    assert film_choice.count("default: auto") == 3 and "default: auto" in native_choice
     assert film.count("NW18_FILM_BUILD_WORKERS:") == 1
     assert "delivery != 'none' && 'legacy'" in film
-    assert "github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || '1'" in film
-    assert "inputs.native_production_workers) || '2'" in workflow
+    assert "github.event_name == 'workflow_dispatch' && inputs.delivery == '' && inputs.film_build_workers) || 'auto'" in film
+    assert "inputs.native_production_workers) || 'auto'" in workflow
     assert "film_build_jobs:" in dispatcher and "native_build_jobs:" in dispatcher
-    assert "options: ['1', '2', '4']" in dispatcher
-    assert "NW18_FILM_BUILD_JOBS:" in film and "inputs.film_build_jobs) || '2'" in film
-    assert "NW18_NATIVE_BUILD_JOBS:" in workflow and "inputs.native_build_jobs) || '2'" in workflow
+    assert "options: ['auto', '1', '2', '4']" in dispatcher
+    assert "NW18_FILM_BUILD_JOBS:" in film and "inputs.film_build_jobs) || 'auto'" in film
+    assert "NW18_NATIVE_BUILD_JOBS:" in workflow and "inputs.native_build_jobs) || 'auto'" in workflow
     sys.path.insert(0, str(ROOT / "tools/ci"))
     import product_plan as pp
     event = tmp_path / "event.json"
@@ -319,10 +319,13 @@ def test_explicit_delivery_policy_does_not_opt_in_film_and_manual_policy_does_no
     monkeypatch.setenv("GITHUB_SHA", revision)
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     contexts = []
-    for value in ("1", "2"):
-        event.write_text(json.dumps({"inputs": {"film_build_workers": value}}), encoding="utf-8")
+    for value in ("auto", "1", "2"):
+        event.write_text(json.dumps({"inputs": {"film_build_workers": value,
+                                                "film_build_jobs": "auto" if value == "auto" else "2"}}), encoding="utf-8")
         contexts.append(pp.facts())
-    assert contexts[0] == contexts[1] == ("workflow_dispatch", revision, None, None, "none")
+    assert all(ctx == ("workflow_dispatch", revision, None, None, "none") for ctx in contexts)
+    with pytest.raises(ValueError, match="use auto for both"):
+        pp.validate_dispatch_budgets({"film_build_workers": "auto", "film_build_jobs": "2"})
     comprehensive = pp.make("workflow_dispatch", [], revision, tree, None)
     delivery = pp.make("workflow_dispatch", [], revision, tree, None, "film-small")
     assert comprehensive["groups"]["film"] and delivery["groups"]["film"]

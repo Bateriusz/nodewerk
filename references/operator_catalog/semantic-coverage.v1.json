@@ -3,6 +3,14 @@
   "version": 1,
   "links": [
     {
+      "catalog_entry": "werkkzeug3:WerkClasses:0x0082",
+      "candidate": "nw.geom.cylinder",
+      "relation": "related Y-axis shape only. The analytic primitive has no tessellated UV seam. The separate nw.mesh.assembly@3 closed ring supports N=3..32, hard caps, smooth sides and forward UV transforms.",
+      "shot": "NW-43 paired receiver geometry, selected source branch 586, cylinder 68. Partial coverage only.",
+      "source_page": "https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkops.cpp#L3675",
+      "license": "upstream declaration metadata and independent implementation. Source-derived fixture under CC BY-SA 3.0."
+    },
+    {
       "catalog_entry": "werkkzeug3:WerkClasses:0x0084",
       "candidate": "nw.geom.sphere",
       "relation": "related authoring workflow",

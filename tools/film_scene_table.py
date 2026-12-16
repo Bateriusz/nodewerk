@@ -69,7 +69,7 @@ def particle_groups_from_blob(blob,history):
     return particle_groups(particle_count_from_blob(blob),history)
 
 
-def prepared_layout(objects, lights, history, *, refit=True, particle_count=0):
+def prepared_layout(objects, lights, history, *, refit=True, particle_count=0, fracture_count=0, ribbon_count=0):
     """Exact prepared UAV working set and dispatch shape; v1 remains readable."""
     states = 2 if history else 1
     stride = PREPARED_CAMERA_BYTES + objects*PREPARED_OBJECT_BYTES + lights*PREPARED_LIGHT_BYTES
@@ -81,6 +81,16 @@ def prepared_layout(objects, lights, history, *, refit=True, particle_count=0):
         if not refit:
             raise ValueError("particle preparation requires refit layout")
         stride+=particle_bytes(particle_count)
+    if fracture_count:
+        from film_quad_wire import PREPARED_RANK_BYTES, PREPARED_TAIL_BYTES
+        if not refit or history or particle_count:
+            raise ValueError("quad fracture preparation requires one ordinary refit state")
+        stride+=PREPARED_RANK_BYTES*fracture_count+PREPARED_TAIL_BYTES
+    if ribbon_count:
+        from film_ribbon_wire import PREPARED_LINE_BYTES
+        if not refit or history or particle_count:
+            raise ValueError("ordered ribbon preparation requires one ordinary refit state")
+        stride+=ribbon_count*PREPARED_LINE_BYTES
     return stride*states, ((max(1,lanes,lights)+PREPARED_LANES-1)//PREPARED_LANES,1,states)
 
 
@@ -114,7 +124,20 @@ def prepared_layout_from_blob(blob, history, *, refit=True, particles=True):
                 if not i+1<split<end or abs((split-i-1)-(end-split))>2:
                     raise ValueError("refit tree is not median split")
     count=particle_count_from_blob(blob) if particles else 0
-    return prepared_layout(header[2],header[13],history,refit=refit,particle_count=count)
+    from film_quad_wire import SCENE_VERSION, SOURCE_MAGIC, SOURCE_VERSION, span
+    from film_ribbon_wire import SCENE_VERSION as RIBBON_VERSION, layout
+    at=header[28]+4*header[29]
+    fracture_count=ribbon_count=0
+    if header[1]==SCENE_VERSION:
+        fracture_count=span(blob,at,header[2])[2]
+    elif header[1]==RIBBON_VERSION:
+        first,end,_,_,ribbon_count=layout(blob,at)
+        if first!=end:
+            if end-first<8 or struct.unpack_from("<2I",blob,first)!=(SOURCE_MAGIC,SOURCE_VERSION):
+                raise ValueError("ordered ribbon bank requires NQF2 fracture when sharing its extension")
+            fracture_count=span(memoryview(blob)[:end],first,header[2])[2]
+    return prepared_layout(header[2],header[13],history,refit=refit,particle_count=count,
+                           fracture_count=fracture_count,ribbon_count=ribbon_count)
 
 
 def refit_groups_from_blob(blob,history):
@@ -151,6 +174,9 @@ def swept_emitter(e):
 def influence_boxes(scene):
     for light in scene.lights.values():
         positions=[light.position]+([k.value for k in light.position_track.keys] if light.position_track else [])
+        profile=scene.film_source_point_lights
+        if profile is not None:
+            positions.extend(profile.endpoints(light))
         # Interpolants stay between endpoints. Outward slack protects float32 quantization.
         slop=max(1e-5,max(light.range,*[abs(x) for pos in positions for x in pos])*3e-6)
         yield (tuple(min(p[k] for p in positions)-light.range-slop for k in range(3)),
@@ -234,7 +260,7 @@ def _object_records(objects, object_ids, material_ids, geometry_ids, scene, *, p
     return rows,curves,curve
 
 
-def validate_authored_transforms(scene,cpu_check, *, portable=False, material_instances=()):
+def validate_authored_transforms(scene,cpu_check, *, portable=False, material_instances=(), receiver_instances=()):
     """Check the very same binary32 table the production shader will traverse."""
     from film_affine_wire import transform_failure
     objects=list(scene.objects.values())
@@ -248,12 +274,17 @@ def validate_authored_transforms(scene,cpu_check, *, portable=False, material_in
     if failure:
         index,tick,reason=failure
         raise ValueError(f"film object {objects[index].id} at tick {tick}: {reason} not safe for binary32 ray or offset; normalize scene units or separate the controls")
-    if material_instances:
+    if scene.film_finite_patches:
+        from film_finite_patches import certify_packed
+        certify_packed(scene.film_finite_patches,objects,
+            lambda i:OBJECT.unpack_from(rows,i*OBJECT.size))
+    if material_instances or receiver_instances:
         packed={}
-        for identifier in material_instances:
+        for identifier in (*material_instances,*receiver_instances):
             record=OBJECT.unpack_from(rows,ids[identifier]*OBJECT.size)
             if record[-17]!=NONE:
-                raise ValueError(f"solid_surface instance {identifier!r}: prepared inverse is not a single packed static transform")
+                feature = "finite_receivers" if identifier in receiver_instances else "solid_surface"
+                raise ValueError(f"{feature} instance {identifier!r}: prepared inverse is not a single packed static transform")
             flat=record[-16:]
             packed[identifier]=tuple(flat[i:i+4] for i in range(0,16,4))
         return packed
@@ -312,10 +343,20 @@ def pack(scene, recipes, bounds, geometry_ids, tree, epsilon, *, portable=False)
     maps=pack_scalar_map_tail(surfaces,directory=partition is not None)
     media=scene.film_media
     tail=media.wire() if media else maps+(pack_table(partition) if partition else b"")
+    fracture=scene.film_quad_fracture
+    ribbons=scene.film_ordered_ribbons
+    if fracture:
+        if tail:
+            raise ValueError("quad fracture must own the complete NFS extension")
+        tail=fracture.wire()
+    if ribbons:
+        if tail and not fracture:
+            raise ValueError("ordered ribbons may only share their NFS extension with ordered fracture")
+        tail=ribbons.wire(tail)
     offset+=len(tail)
     if offset > 0xffffffff:
         raise ValueError(f"film scene table requires {offset} bytes; addressable 4294967295. Split the scene.")
-    return HEADER.pack(0x3153464e,4 if media else 3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
+    return HEADER.pack(0x3153464e,6 if ribbons else 5 if fracture else 4 if media else 3 if partition else 2 if maps else 1,len(objects),len(fields)//FIELD.size,len(material_ids),
                        len(branches)//BRANCH.size,len(curves)//KEY.size,*offsets[:5],
                        *[v for off,data,fmt in zip(offsets[5:],tables[5:],(LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET)) for v in (off,len(data)//fmt.size)])+b"".join(tables)+tail
 
@@ -464,7 +505,7 @@ def validate(data):
         return False
     magic,ver,n,g,m,b,k,*sections=HEADER.unpack_from(data)
     starts=sections[:5]+sections[5::2]; extra=sections[6::2]
-    if magic!=0x3153464e or ver not in (1,2,3,4) or not n or not g or not m or b!=2*n-1:
+    if magic!=0x3153464e or ver not in (1,2,3,4,5,6) or not n or not g or not m or b!=2*n-1:
         return False
     sizes=(OBJECT.size*n,FIELD.size*g,MATERIAL.size*m,BRANCH.size*b,KEY.size*k,*(fmt.size*c for fmt,c in zip((LIGHT,EMITTER,VELOCITY,WINDOW,SHOT,BRANCH,RESET,ACTIVITY,RESET),extra)))
     at=HEADER.size
@@ -473,6 +514,17 @@ def validate(data):
         at+=size
     if ver==1:
         if at!=len(data): return False
+    elif ver==5:
+        from film_quad_wire import valid_tail
+        if not valid_tail(data,at,n,m,starts[0],starts[3],b,extra,starts[9]): return False
+    elif ver==6:
+        import film_ribbon_wire as ribbons
+        if not ribbons.valid_tail(data,at,extra): return False
+        first,end,*_=ribbons.layout(data,at)
+        if first!=end:
+            from film_quad_wire import SOURCE_MAGIC,SOURCE_VERSION,valid_tail
+            if end-first<8 or struct.unpack_from("<2I",data,first)!=(SOURCE_MAGIC,SOURCE_VERSION): return False
+            if not valid_tail(memoryview(data)[:end],first,n,m,starts[0],starts[3],b,extra,starts[9]): return False
     elif ver==4:
         from film_media_wire import valid_tail
         if not valid_tail(data,at): return False

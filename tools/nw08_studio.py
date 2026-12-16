@@ -211,6 +211,54 @@ class StudioApplication:
 
     # -- editing ----------------------------------------------------------
     def set_parameter(self, node_id: str, name: str, value: Any) -> EditResult:
+        node = self.session.node(node_id)
+        if node.operator_id == "nw.film.compose" and name == "glare":
+            if node.version != "2.0.0":
+                raise EditorError("glare requires an explicit nw.film.compose@2.0.0 node")
+            from film_glare_wire import parse
+            from nw20_composition import authored_duration
+
+            tokens=[value] if isinstance(value,str) else value
+            try:
+                if not isinstance(tokens,(tuple,list)) or len(tokens)!=1 or not isinstance(tokens[0],str):
+                    raise ValueError("glare requires one JSON token")
+                glare=parse(tokens[0])
+                end=authored_duration(self.session.document,primary=True)
+                if end is None or not glare.active_in(0,end):
+                    raise ValueError("glare must intersect the primary linked film")
+            except (KeyError,TypeError,ValueError,ArithmeticError) as exc:
+                raise EditorError(str(exc)) from exc
+        if node.operator_id == "nw.shader.film" and name in ("scene","production"):
+            from nw13_film import (admit_film, film_camera_optics, film_finite_receivers, film_point_shadow_casters,
+                                   film_ordered_ribbons, film_quad_fracture, film_source_point_lights,
+                                   film_unlit_uv, film_ordered_planar, film_finite_patches)
+
+            def selected(tokens):
+                try:
+                    options = json.loads(tokens[0]) if len(tokens)==1 else None
+                except (TypeError, ValueError):
+                    return False
+                if not isinstance(options,dict):
+                    return False
+                casters=options.get(film_point_shadow_casters.KEY)
+                return (any(feature in options for feature in
+                            (film_quad_fracture.KEY,film_camera_optics.KEY,film_finite_receivers.KEY,
+                             film_ordered_ribbons.KEY,film_source_point_lights.KEY,
+                             film_unlit_uv.KEY,film_ordered_planar.KEY,film_finite_patches.KEY)) or
+                        (isinstance(casters,dict) and casters.get("version")==2))
+
+            tokens = [value] if isinstance(value,str) else value
+            enabled = selected(node.params.get("production",()))
+            if enabled or (name=="production" and isinstance(tokens,(tuple,list)) and selected(tokens)):
+                candidate = copy.deepcopy(self.session.document)
+                root = candidate.nodes[node_id]
+                try:
+                    if not isinstance(tokens,(tuple,list)) or len(tokens)!=1 or not isinstance(tokens[0],str):
+                        raise ValueError(f"{name} requires one JSON token")
+                    root.params[name] = list(tokens)
+                    admit_film(candidate,root)
+                except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                    raise EditorError(str(exc)) from exc
         return self.pipeline.apply_edit(
             self.session.set_parameter(node_id, name, value)
         )
@@ -252,7 +300,9 @@ class StudioApplication:
         # Check original projected decimals before rewriting the JSON
         # for an unrelated budget edit; the rewritten token is too late.
         try:
-            settings = nw13_film.film_projected_surface.authored_production(raw, settings)
+            settings = (nw13_film.parse_production(raw)
+                        if any(key in settings for key in nw13_film.STRICT_SOURCE_KEYS) else
+                        nw13_film.film_projected_surface.authored_production(raw, settings))
         except ValueError as exc:
             raise EditorError(str(exc)) from exc
         settings["geometry_budget"] = dict(geometry)
@@ -263,7 +313,7 @@ class StudioApplication:
             nw13_film.admit_film(candidate, root)
         except (ValueError, TypeError, OverflowError) as exc:
             raise EditorError(str(exc)) from exc
-        return self.set_parameter(node_id, "production", [token])
+        return self.pipeline.apply_edit(self.session.set_parameter(node_id,"production",[token]))
 
     def audio_score_budget(self) -> dict[str, int]:
         return dict(self._selected_score().get("budget", {}))

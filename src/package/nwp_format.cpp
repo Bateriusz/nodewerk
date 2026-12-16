@@ -1,16 +1,23 @@
 #include "nwp_format.h"
+#include "film_transform_wire.h"
+#include "mesh_half_edges.h"
+#include "retained_shell_wire.h"
+#include "retained_dots_wire.h"
+#include "retained_spatial_wire.h"
 #if NW_PACKAGE_AUDIO
 #include "../audio/nwas_wire.h"
 #include "../audio/trajectory_bank.h"
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "film_scene_wire.h"
+#include "film_glare_wire.h"
 #endif
 
 #include <algorithm>
-#include <cctype>
-#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include <bit>
+#include <cctype>
+#include <cmath>
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include <charconv>
 #endif
 #include <cstdio>
@@ -20,6 +27,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <tuple>
@@ -1420,12 +1428,14 @@ bool ValidateCapability(const CapabilityRecord& capability,
 constexpr std::string_view kRasterInit = "compute.nw06.raster_init";
 constexpr std::string_view kRasterSurface = "graphics.nw06.raster_surface";
 constexpr std::string_view kRasterOutput = "compute.nw06.raster_output";
+constexpr std::string_view kRasterSpatial = "compute.nw06.raster_spatial";
 constexpr std::string_view kRasterPipeline = "init.create_graphics_pipeline_state";
 constexpr std::string_view kRasterNames[]{"position0", "position1", "position2",
     "vertices", "indices", "instance", "args", "image0", "image1"};
 
 struct RasterOwnership {
     std::set<std::uint32_t> resources, roots, shaders;
+    std::set<std::uint32_t> fixed_source_attachments;
     std::set<std::size_t> initialization;
     std::map<std::size_t, std::size_t> bodies;
     std::set<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> bindings;
@@ -1435,7 +1445,7 @@ struct RasterOwnership {
 };
 
 bool IsRasterFamily(std::string_view family) {
-    return family == kRasterInit || family == kRasterSurface || family == kRasterOutput;
+    return family == kRasterInit || family == kRasterSurface || family == kRasterOutput || family == kRasterSpatial;
 }
 
 bool AdvertisesRaster(const CapabilityRecord& cap) {
@@ -1445,7 +1455,7 @@ bool AdvertisesRaster(const CapabilityRecord& cap) {
 
 bool HasRasterRecords(const Package& package) {
     return AdvertisesRaster(package.capability) ||
-        std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return p.type == kRasterPartsType; }) ||
+        std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return IsRasterInitializationType(p.type); }) ||
         std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRasterFamily(r.pass_family); }) ||
         std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRasterFamily(r.family); }) ||
         std::any_of(package.shaders.begin(), package.shaders.end(), [](const auto& r) { return IsRasterFamily(r.family); }) ||
@@ -1500,16 +1510,110 @@ bool RasterMultipartDescriptorShape(const ResourceDescriptor& r) {
     return r.name == "display" + std::to_string(slot - 25u) && r.usage == "uav_srv" && array(4u, 1398101u);
 }
 
-bool RasterDescriptorShape(const ResourceDescriptor& r) {
-    return RasterV1DescriptorShape(r) || RasterMultipartDescriptorShape(r);
+bool RasterSpatialDescriptorShape(const ResourceDescriptor& r) {
+    return r.pass_family == kRasterSpatial && r.kind == "texture2d" &&
+        r.format == "DXGI_FORMAT_R8G8B8A8_UNORM" && r.usage == "uav_srv" &&
+        ((r.binding_slot == 0u && r.name == "spatial_a") || (r.binding_slot == 1u && r.name == "spatial_b")) &&
+        !r.binding_space && !r.depth && !r.flags && r.array_size == 1u && r.mip_levels == 1u &&
+        r.width >= 1u && r.width <= kMaxTexture2dDimension &&
+        r.height >= 1u && r.height <= kMaxTexture2dDimension && r.size_bytes == 4ull*r.width*r.height;
 }
 
-bool IsRetainedFamily(std::string_view family) {
-    return family == kRetainedInit || family == kRetainedSurface || family == kRetainedOutput;
+bool RasterGroupedDescriptorShape(const ResourceDescriptor& r) {
+    if (r.pass_family != kRasterInit || r.kind != "buffer" || r.width || r.height || r.depth ||
+        r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u) return false;
+    const auto slot = r.binding_slot;
+    const auto size = r.size_bytes;
+    if (slot <= 3u) return RasterV1DescriptorShape(r);
+    if (r.format != "DXGI_FORMAT_R32_UINT") return false;
+    if (slot == 4u) return r.name == "indices" && r.usage == "uav" && size >= 144u && size <= 24576u*4u && size%12u == 0u;
+    if (slot == 8u) return r.name == "parts" && r.usage == "srv" && (size == 144u || size == 208u || size == 272u);
+    if (slot == 9u || slot == 10u) return r.name == "instance" + std::to_string(slot-9u) && r.usage == "uav_srv" && size == 80u;
+    if (slot == 17u || slot == 18u) return r.name == "args" + std::to_string(slot-17u) && r.usage == "uav" && size == 20u;
+    return slot >= 25u && slot <= 28u && r.name == "image" + std::to_string(slot-25u) && r.usage == "uav_srv" &&
+        size >= 20u && size <= 87381u*4u && size%4u == 0u;
+}
+
+bool RasterGeneratedDescriptorShape(const ResourceDescriptor& r) {
+    if (r.pass_family != kRasterInit || r.kind != "buffer" || r.width || r.height || r.depth ||
+        r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u) return false;
+    const auto slot = r.binding_slot;
+    const auto size = r.size_bytes;
+    if (slot == 3u) return r.name == "vertices" && r.usage == "uav" && r.format == "DXGI_FORMAT_R32G32B32A32_FLOAT" &&
+        size >= 8u*32u && size <= 16384u*32u && size%32u == 0u;
+    if (slot != 7u && slot != 8u && slot != 9u && slot != 10u &&
+        !(slot >= 17u && slot <= 19u)) return RasterGroupedDescriptorShape(r);
+    if (r.format != "DXGI_FORMAT_R32_UINT") return false;
+    if (slot == 7u) return r.name == "position3" && r.usage == "uav_srv" &&
+        size >= 8u*12u && size <= 4098u*12u && size%12u == 0u;
+    if (slot == 8u) return r.name == "parts" && r.usage == "srv" &&
+        size >= 208u && size <= 400u && (size-16u)%64u == 0u;
+    if (slot == 9u || slot == 10u) return r.name == "instance_bank" + std::to_string(slot-9u) &&
+        r.usage == "uav_srv" && size >= 80u && size <= 64u*1024u*1024u && size%80u == 0u;
+    return r.name == "draw_args" + std::to_string(slot-17u) && r.usage == "uav" && size == 20u;
+}
+
+constexpr std::array<std::uint32_t, 3u> kRasterSourceBankCounts{3u, 72u, 1u};
+constexpr std::uint32_t kRasterSourceRows = 16u;
+constexpr std::uint32_t kRasterSourceTableBytes = 16u + 64u*kRasterSourceRows;
+constexpr std::uint32_t kRasterSourceExtent = 1024u, kRasterSourcePool = 256u;
+constexpr std::uint32_t kRasterHierarchyTableBytes = 6672u;
+
+bool RasterHierarchyDescriptorShape(const ResourceDescriptor& r) {
+    if (r.pass_family != kRasterInit || r.kind != "buffer" || r.width || r.height || r.depth ||
+        r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u || r.format != "DXGI_FORMAT_R32_UINT") return false;
+    const auto slot = r.binding_slot;
+    if (slot == 8u) return r.name == "parts" && r.usage == "srv" && r.size_bytes >= 416u &&
+        r.size_bytes <= kRasterHierarchyTableBytes && r.size_bytes%16u == 0u;
+    if (slot >= 9u && slot <= 16u) return r.name == "instance_bank" + std::to_string(slot-9u) &&
+        r.usage == "uav_srv" && r.size_bytes >= 80u && r.size_bytes <= 2560u && r.size_bytes%80u == 0u;
+    if (slot == 17u && r.usage == "uav" && r.size_bytes == 20u) {
+        for (std::uint32_t i = 0u; i < 32u; ++i) if (r.name == "draw_args" + std::to_string(i)) return true;
+        return false;
+    }
+    return slot >= 32u && slot <= 39u && r.name == "image" + std::to_string(slot-32u) &&
+        r.usage == "uav_srv" && r.size_bytes >= 20u && r.size_bytes <= 87381u*4u && r.size_bytes%4u == 0u;
+}
+
+bool RasterSourceDescriptorShape(const ResourceDescriptor& r) {
+    if (r.pass_family != kRasterInit || r.kind != "buffer" || r.width || r.height || r.depth ||
+        r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u || r.format != "DXGI_FORMAT_R32_UINT") return false;
+    const auto slot = r.binding_slot;
+    if (slot == 8u) return r.name == "parts" && r.usage == "srv" && r.size_bytes == kRasterSourceTableBytes;
+    if (slot >= 9u && slot <= 11u) return r.name == "instance_bank" + std::to_string(slot-9u) &&
+        r.usage == "uav_srv" && r.size_bytes == 80u*kRasterSourceBankCounts[slot-9u];
+    if (slot >= 17u && slot <= 25u) return r.name == "draw_args" + std::to_string(slot-17u) &&
+        r.usage == "uav" && r.size_bytes == 20u;
+    return slot >= 32u && slot <= 38u && r.name == "image" + std::to_string(slot-32u) &&
+        r.usage == "uav_srv" && r.size_bytes >= 20u && r.size_bytes <= 87381u*4u && r.size_bytes%4u == 0u;
+}
+
+constexpr std::uint32_t kMaxCageVertexBytes = 65536u * 32u;
+constexpr std::uint32_t kMaxCageIndexBytes = 98304u * 4u;
+constexpr std::uint32_t kMaxCageBankBytes = 8u * 1024u * 1024u;
+
+bool RasterCageDescriptorShape(const ResourceDescriptor& r) {
+    if (r.kind != "buffer" || r.width || r.height || r.depth || r.binding_space ||
+        r.flags || r.array_size != 1u || r.mip_levels != 1u) return false;
+    const auto type = RasterCagePayloadType(r);
+    if (type == kRasterCageVerticesType)
+        return r.format == "DXGI_FORMAT_R32G32B32A32_FLOAT" &&
+            r.size_bytes >= 96u && r.size_bytes <= kMaxCageVertexBytes && r.size_bytes % 32u == 0u;
+    return type == kRasterCageIndicesType && r.format == "DXGI_FORMAT_R32_UINT" &&
+        r.size_bytes >= 12u && r.size_bytes <= kMaxCageIndexBytes && r.size_bytes % 12u == 0u;
+}
+
+bool RasterDescriptorShape(const ResourceDescriptor& r) {
+    return IsRasterSubdivisionStencilResource(r) || RasterV1DescriptorShape(r) ||
+        RasterMultipartDescriptorShape(r) || RasterSpatialDescriptorShape(r) ||
+        RasterGroupedDescriptorShape(r) || RasterCageDescriptorShape(r) || RasterGeneratedDescriptorShape(r) ||
+        RasterSourceDescriptorShape(r) || RasterHierarchyDescriptorShape(r);
 }
 
 bool HasRetainedRecords(const Package& package) {
-    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return p.type == kRetainedDrawsType; }) ||
+    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
+        return IsRetainedDrawsType(p.type) || IsRetainedGeometryRecipeType(p.type) || p.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(p.type) || p.type == kRetainedSpatialType || RetainedV12PayloadLimit(p.type);
+    }) ||
         std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRetainedFamily(r.pass_family); }) ||
         std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRetainedFamily(r.family); }) ||
         std::any_of(package.shaders.begin(), package.shaders.end(), [](const auto& s) { return IsRetainedFamily(s.family); }) ||
@@ -1517,6 +1621,36 @@ bool HasRetainedRecords(const Package& package) {
 }
 
 bool RetainedDescriptorShape(const ResourceDescriptor& r) {
+    if (r.pass_family == kRetainedInitV12) {
+        if (r.kind != "buffer" || r.flags || r.binding_space || r.width || r.height || r.depth ||
+            r.array_size != 1u || r.mip_levels != 1u || !r.size_bytes || r.size_bytes % 4u ||
+            r.size_bytes > 8u * 1024u * 1024u) return false;
+        if (IsRetainedSpatialResource(r) || !RetainedV12PayloadType(r).empty()) return true;
+        const auto uint32 = r.format == "DXGI_FORMAT_R32_UINT";
+        const auto float4 = r.format == "DXGI_FORMAT_R32G32B32A32_FLOAT";
+        if (r.binding_slot == 8u) return uint32 && r.usage == "srv" && r.name == "draw_table" &&
+            r.size_bytes >= 128u && r.size_bytes <= kMaxRetainedDrawBytesV12;
+        if (IsRetainedRawFrameBank(r)) {
+            const auto stride = r.binding_slot == 21u ? 80u : 64u;
+            return uint32 && r.size_bytes % stride == 0u && r.size_bytes <= stride * 32u;
+        }
+        if (r.binding_slot == 16u || r.binding_slot == 17u)
+            return float4 && r.usage == "uav" && r.name == (r.binding_slot == 16u ? "shell_work_a" : "shell_work_b") &&
+                (r.size_bytes == 1728u || r.size_bytes == 4800u || r.size_bytes == 15552u);
+    }
+    const bool composition_init = r.pass_family == kRetainedInitV8 || r.pass_family == kRetainedInitV9 || r.pass_family == kRetainedInitV10;
+    if (r.pass_family == kRetainedInitV10 && r.binding_slot == kRetainedSpatialSlot) return IsRetainedSpatialResource(r);
+    if(r.pass_family==kRetainedInitV10 && (r.binding_slot==15u || r.binding_slot==18u))
+        return !RetainedShellImagePayloadType(r).empty();
+    if(r.pass_family==kRetainedInitV10 && (r.binding_slot==16u || r.binding_slot==17u))
+        return r.name==(r.binding_slot==16u?"shell_work_a":"shell_work_b") && r.kind=="buffer" && r.usage=="uav" &&
+            r.format=="DXGI_FORMAT_R32G32B32A32_FLOAT" && !r.binding_space && !r.flags && !r.width && !r.height && !r.depth &&
+            r.array_size==1u && r.mip_levels==1u && (r.size_bytes==1728u || r.size_bytes==4800u || r.size_bytes==15552u);
+    if ((r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || composition_init) &&
+        r.binding_slot == kRetainedGeometryRecipeSlot)
+        return IsRetainedGeometryRecipeResource(r);
+    if (r.pass_family == kRetainedInitV7 && r.binding_slot == kRetainedPrototypeRecipeSlot)
+        return IsRetainedPrototypeRecipeResource(r);
     if (r.binding_space || r.flags || r.array_size != 1u || r.mip_levels != 1u || r.depth) return false;
     struct Role { std::string_view name, usage, format; };
     constexpr std::string_view uint_format = "DXGI_FORMAT_R32_UINT", float_format = "DXGI_FORMAT_R32G32B32A32_FLOAT";
@@ -1535,15 +1669,76 @@ bool RetainedDescriptorShape(const ResourceDescriptor& r) {
     };
     const auto slot = r.binding_slot;
     auto matches = [&](const Role& role) { return std::tie(r.name, r.usage, r.format) == std::tie(role.name, role.usage, role.format); };
-    if (r.pass_family == kRetainedInit) {
+    if (r.pass_family == kRetainedInitV3 || r.pass_family == kRetainedInitV5 || r.pass_family == kRetainedInitV6 || r.pass_family == kRetainedInitV7 || composition_init || r.pass_family == kRetainedInitV12) {
+        constexpr Role static_buffers[]{
+            {"draw_table", "srv", uint_format}, {"attenuation", "uav_srv", uint_format},
+            {"receiver_vertices", "uav", float_format}, {"receiver_indices", "uav", uint_format},
+            {"image", "uav_srv", uint_format}, {"image_work_a", "uav", uint_format},
+            {"image_work_b", "uav", uint_format}, {"arguments", "uav", uint_format},
+        };
+        if (composition_init && slot == 8u)
+            return r.kind == "buffer" && !r.width && !r.height && matches(static_buffers[0]) &&
+                r.size_bytes >= 128u && r.size_bytes <= kMaxRetainedDrawBytesV8 && r.size_bytes % 4u == 0u;
+        if (r.kind != "buffer" || r.width || r.height || slot >= std::size(static_buffers) || !matches(static_buffers[slot]) ||
+            (composition_init && !slot)) return false;
+        const auto size = r.size_bytes;
+        if (slot == 0u && r.pass_family == kRetainedInitV7)
+            return size >= 256u && size <= kMaxRetainedDrawBytesV7 && (size - 128u) % 128u == 0u;
+        if (slot == 0u && r.pass_family == kRetainedInitV6)
+            return size == 1088u || size == 2624u || size == 4160u;
+        if (slot == 0u) return r.pass_family != kRetainedInitV12 && size == 2080u;
+        if (slot == 1u) return size == 32u * 32u * 32u * 4u;
+        if (slot == 2u || slot == 3u) {
+            const auto stride = slot == 2u ? 96u : 12u;
+            return size >= stride && size <= 16384u * stride && size % stride == 0u;
+        }
+        if (slot == 4u) return size >= 20u && size <= 4u * 1398101u && size % 4u == 0u;
+        if (slot == 5u || slot == 6u) return size >= 32u && size <= 8u * 1048576u && size % 8u == 0u;
+        return size == 20u;
+    }
+    if ((r.pass_family == kRetainedSurfaceV10 || r.pass_family == kRetainedSurfaceV12) && (r.name == "retained_spatial_a" || r.name == "retained_spatial_b")) {
+        return r.kind == "texture2d" && slot == 1u && r.usage == "uav_srv" && r.format == rgba &&
+            r.width >= 2u && r.width <= 1024u && r.height >= 2u && r.height <= 1024u &&
+            std::has_single_bit(r.width) && std::has_single_bit(r.height) && r.width * r.height <= 524288u &&
+            r.size_bytes == 4ull * r.width * r.height;
+    }
+    if (r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8 || r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10 || r.pass_family == kRetainedSurfaceV12) {
+        constexpr Role static_targets[]{
+            {"color", "rtv_srv", rgba}, {"depth", "dsv", d32},
+            {"shadow_color", "rtv", rgba}, {"shadow_depth", "dsv_srv", d32},
+        };
+        if (r.kind != "texture2d" || slot >= std::size(static_targets) || !matches(static_targets[slot]) ||
+            r.size_bytes != 4ull * r.width * r.height) return false;
+        if ((r.pass_family == kRetainedSurfaceV9 || r.pass_family == kRetainedSurfaceV10 || r.pass_family == kRetainedSurfaceV12) && slot < 2u)
+            return r.width >= 2u && r.width <= 1024u && r.height >= 2u && r.height <= 1024u &&
+                std::has_single_bit(r.width) && std::has_single_bit(r.height) && r.width * r.height <= 524288u;
+        return slot < 2u ? r.width >= 2u && r.width <= 8192u && r.height >= 2u && r.height <= 8192u
+                         : r.width == 512u && r.height == 512u;
+    }
+    if (r.pass_family == kRetainedInitV4 && slot >= 11u) {
+        constexpr Role sampled_buffers[]{
+            {"sampled_image", "uav_srv", uint_format},
+            {"sampled_work_a", "uav", uint_format}, {"sampled_work_b", "uav", uint_format},
+        };
+        if (r.kind != "buffer" || r.width || r.height || slot > 13u || !matches(sampled_buffers[slot - 11u])) return false;
+        return slot == 11u ? r.size_bytes >= 20u && r.size_bytes <= 5592404u && r.size_bytes % 4u == 0u
+                           : r.size_bytes >= 32u && r.size_bytes <= 8388608u && r.size_bytes % 8u == 0u;
+    }
+    if (IsRetainedInitFamily(r.pass_family)) {
         if (r.kind != "buffer" || r.width || r.height || slot >= std::size(buffers) || !matches(buffers[slot])) return false;
         constexpr std::uint64_t stride[]{0u, 32u*32u*32u*4u, 24u*32u, 36u*4u, 32u, 64u, 3u*32u, 3u*4u, 4u*349525u, 8u*349525u, 20u};
-        constexpr std::uint32_t counts[]{0u, 1u, 1024u, 1024u, 1024u, 1024u, 4096u, 4096u, 1u, 1u, 1u};
+        const bool multiple_receivers = r.pass_family == kRetainedInitV2 || r.pass_family == kRetainedInitV4;
+        const auto fragments = multiple_receivers ? 1536u : 1024u;
+        const auto triangles = multiple_receivers ? 16384u : 4096u;
+        const std::uint32_t counts[]{0u, 1u, fragments, fragments, fragments, fragments, triangles, triangles, 1u, 1u, 1u};
         const auto size = r.size_bytes;
-        if (slot == 0u) return size >= 16u + 17u * 128u && size <= kMaxRetainedDrawBytes && (size - 16u) % 128u == 0u;
+        if (slot == 0u) {
+            const auto header = r.pass_family == kRetainedInitV4 ? 64u : 16u;
+            return size >= header + 17u * 128u && size <= header + 128u * kMaxRetainedDraws && (size - header) % 128u == 0u;
+        }
         return size >= stride[slot] && size <= stride[slot] * counts[slot] && size % stride[slot] == 0u;
     }
-    if (r.pass_family != kRetainedSurface || r.kind != "texture2d" || slot >= std::size(targets) ||
+    if (!IsRetainedSurfaceFamily(r.pass_family) || r.kind != "texture2d" || slot >= std::size(targets) ||
         !matches(targets[slot]) || r.size_bytes != 4ull * r.width * r.height) return false;
     if (slot == 2u || slot == 3u) return r.width >= 2u && r.width <= 8192u && r.height >= 2u && r.height <= 8192u;
     return r.width == 512u && r.height == 512u;
@@ -2082,7 +2277,7 @@ bool ValidateInstructions(
                 if (resource.resource_id == instruction.operands[3].u32) color = &resource;
                 if (resource.resource_id == instruction.operands[4].u32) depth = &resource;
             }
-            if (!ValidRasterPipelineState(instruction.operands[5].u32) ||
+            if (!ValidRasterPipelineState(instruction.operands[5].u32, raster && raster->initialization.count(index)) ||
                 color == nullptr || depth == nullptr || color->kind != "texture2d" ||
                 color->usage != "rtv_srv" || color->format != "DXGI_FORMAT_R8G8B8A8_UNORM" ||
                 depth->kind != "texture2d" || depth->usage != "dsv" ||
@@ -2451,12 +2646,12 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
             expected = 3u;
         } else if (parameter.type == "float4") {
             expected = 4u;
-        } else if (parameter.type == kRasterPartsType) {
+        } else if (IsRasterInitializationType(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
             if (!raster) error("package_raster_parts", "raster part payload requires a closed multipart bank");
-        } else if (parameter.type == kRetainedDrawsType) {
+        } else if (IsRetainedDrawsType(parameter.type) || IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type) || parameter.type == kRetainedSpatialType || RetainedV12PayloadLimit(parameter.type)) {
             expected = static_cast<std::uint32_t>(parameter.value.size() / 4u);
-            if (!retained) error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule");
+            if (!retained) error("package_retained_schedule", "retained data requires a proved retained initialization and frame schedule");
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         } else if (parameter.type == "film_scene_v1") {
             expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
@@ -2466,6 +2661,11 @@ bool ValidateParameters(const std::vector<ParameterRecord>& parameters,
             expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
             if(!cue_film || parameter.name!="nw.buffer.init.8" || parameter.phase!="initialization" ||
                !FilmOverlayClock(parameter.value)) error("package_film_overlay","invalid initialization overlay atlas");
+        } else if (parameter.type == glarewire::kType) {
+            expected=static_cast<std::uint32_t>(parameter.value.size()/4u);
+            if(!cue_film || parameter.parameter_id!=glarewire::kResource || parameter.name!=glarewire::kParameter ||
+               parameter.phase!="initialization" || !glarewire::Read(parameter.value))
+                error("package_film_glare","invalid initialization Glare controls");
 #endif
         } else {
             error("package_parameter_type",
@@ -2531,6 +2731,11 @@ bool MatchesFixedFamilyBinding(std::string_view family,
         if (binding.space || binding.slot) return false;
         return (binding.name == "time" && binding.usage == "cbv") ||
             (binding.name == "color" && binding.usage == "srv") || (binding.name == "output" && binding.usage == "uav");
+    }
+    if (family == kRasterSpatial) {
+        if (binding.space || binding.slot) return false;
+        return (binding.name == "source" && binding.usage == "srv") ||
+               (binding.name == "destination" && binding.usage == "uav");
     }
     if (family == "compute.nw06.generate") {
         if (binding.name == "params")
@@ -2646,7 +2851,8 @@ bool ParseRootSignatureBlob(
     std::vector<SerializedRootParameter>& parameters,
     std::vector<SerializedDescriptorRange>& ranges,
     std::vector<Diagnostic>& diagnostics,
-    std::uint32_t* flags_out = nullptr) {
+    std::uint32_t* flags_out = nullptr,
+    std::uint32_t* version_out = nullptr) {
     auto malformed = [&](std::string message) {
         AddDiagnostic(diagnostics, "package_root_signature_malformed",
                       std::move(message),
@@ -2716,6 +2922,7 @@ bool ParseRootSignatureBlob(
                 "serialized root signature version/flags are unsupported");
         }
         if (flags_out != nullptr) *flags_out = flags;
+        if (version_out != nullptr) *version_out = version;
         (void)static_sampler_offset;
         if (parameter_count > kMaxRecordCount) {
             return malformed(
@@ -2856,7 +3063,7 @@ bool RasterSame(const Instruction& a, const Instruction& b) {
 bool RasterRoot(const RootSignatureRecord& root, std::string_view family,
                 const std::vector<std::tuple<std::string_view, std::string_view, std::uint32_t>>& expected,
                 std::uint32_t version = 1u) {
-    if (root.family != family || root.convention != std::string(family) + (version == 2u ? ".v2" : ".v1") ||
+    if (root.family != family || root.convention != std::string(family) + ".v" + std::to_string(version) ||
         root.dword_cost != expected.size() || root.bindings.size() != expected.size()) return false;
     for (std::size_t i = 0u; i < expected.size(); ++i) {
         const auto& b = root.bindings[i]; const auto& [name, usage, slot] = expected[i];
@@ -2874,6 +3081,61 @@ bool RasterRoot(const RootSignatureRecord& root, std::string_view family,
     return true;
 }
 
+constexpr std::string_view kRasterStencilEntry = "RasterSubdivideStencilsCS";
+
+bool RasterStencilRoot(const RootSignatureRecord& root) {
+    std::vector<SerializedRootParameter> params;
+    std::vector<SerializedDescriptorRange> ranges;
+    std::vector<Diagnostic> diagnostics;
+    std::uint32_t flags = 0u, version = 0u;
+    if (!ParseRootSignatureBlob(root.blob, params, ranges, diagnostics, &flags, &version) ||
+        !diagnostics.empty() || flags || version != 1u || params.size() != 3u || ranges.size() != 3u) return false;
+    constexpr std::array<std::uint32_t, 3u> base{2u, 7u, 0u};
+    for (std::size_t i = 0u; i < base.size(); ++i) {
+        const auto& p = params[i]; const auto& r = ranges[i];
+        if (p.type || p.visibility || p.value0 != i || p.value1 != 1u || p.value2 ||
+            r.type != (i == 2u ? 0u : 1u) || r.count != 1u || r.base_register != base[i] ||
+            r.space || r.offset) return false;
+    }
+    return true;
+}
+
+bool RasterStencilParameter(const ParameterRecord& p, const ResourceDescriptor& r) {
+    return IsRasterSubdivisionStencilResource(r) &&
+        p.parameter_id == r.resource_id && p.name == "nw.buffer.init." + std::to_string(r.resource_id) &&
+        p.phase == "initialization" && 4ull * p.component_count == r.size_bytes && p.value.size() == r.size_bytes &&
+        !p.timeline_start_frame && !p.timeline_end_frame && !p.timeline_step && p.timeline_interpolation == "none";
+}
+
+bool RasterStencilBytes(const ParameterRecord& p, const ResourceDescriptor& prior,
+                        const ResourceDescriptor& current) {
+    const auto old_count = prior.size_bytes / 12u;
+    if (old_count <= 2u || old_count > 1026u) return false;
+    const auto faces = old_count - 2u;
+    const auto count = current.size_bytes / 12u;
+    if (count != 4u * faces + 2u || p.value.size() != 376u * faces + 44u) return false;
+    const auto raw = p.value.data();
+    const auto owner = raw + p.value.size() - 16u;
+    if (ReadU32(owner) != 0x3154534eu || ReadU32(owner + 4u) != p.parameter_id ||
+        ReadU32(owner + 8u) != prior.resource_id || ReadU32(owner + 12u) != current.resource_id) return false;
+    const auto terms = 45u * faces + 2u;
+    if (ReadU32(raw) || ReadU32(raw + 4u * count) != terms) return false;
+    std::uint32_t lo = 0u;
+    for (std::size_t row = 0u; row < count; ++row) {
+        const auto hi = ReadU32(raw + 4u * (row + 1u));
+        if (hi < lo || hi > terms) return false;
+        const auto words = hi - lo;
+        if (row < old_count ? words != 16u && words != 21u :
+            row < old_count + faces ? words != 4u : words != 10u) return false;
+        lo = hi;
+    }
+    for (const auto* pair = raw + 4u * (count + 1u); pair < owner; pair += 8u) {
+        const auto index = ReadU32(pair), weight = ReadU32(pair + 4u);
+        if (index >= old_count || (weight > 0x3f800000u && weight != 0x80000000u)) return false;
+    }
+    return true;
+}
+
 bool RasterShader(const ShaderRecord& s, std::string_view family, std::uint32_t root,
                   std::string_view entry, std::string_view target,
                   std::uint32_t x, std::uint32_t y, std::uint32_t z) {
@@ -2885,9 +3147,13 @@ bool RasterShader(const ShaderRecord& s, std::string_view family, std::uint32_t 
 
 #include "nwp_retained.inl"
 
-bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const RasterOwnership* other = nullptr) {
+bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const RasterOwnership* other = nullptr,
+                          bool frozen_stencils = false) {
     using T = RasterType;
-    if (!HasRasterRecords(package) || !AdvertisesRaster(package.capability)) return false;
+    // The frozen CAP string lists are deliberately omitted. The same complete
+    // typed INIT/FRAME proof still establishes ownership of stencil inputs.
+    if (!HasRasterRecords(package) || (!frozen_stencils && !AdvertisesRaster(package.capability)) ||
+        !ValidateRasterCageBanks(package)) return false;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
     if (!package.history.empty() || !package.release_checkpoints.empty()) return false;
 #endif
@@ -2927,19 +3193,47 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
     if (!alias(1u, "params", "cbv", "DXGI_FORMAT_R32G32B32A32_FLOAT") || resources.at(1u)->size_bytes != 64u ||
         !alias(2u, "output", "uav", "DXGI_FORMAT_R32_UINT")) return false;
     std::map<std::uint32_t, std::vector<RasterPart>> part_tables;
+    std::map<std::uint32_t, RasterHierarchyTable> hierarchy_tables;
+    std::set<std::uint32_t> group_tables, cage_tables, cage_payloads, generated_tables, source_tables;
     std::map<std::uint32_t, std::uint32_t> table_by_root;
     std::map<std::uint32_t, std::size_t> uploads;
+    std::map<std::uint32_t, const ParameterRecord*> stencil_payloads;
     for (const auto& parameter : package.parameters) {
-        if (parameter.type != kRasterPartsType) continue;
+        if (parameter.type == kRasterSubdivisionStencilType) {
+            const auto r = resources.find(parameter.parameter_id);
+            if (r == resources.end() || !RasterStencilParameter(parameter, *r->second) ||
+                !stencil_payloads.emplace(parameter.parameter_id, &parameter).second) return false;
+        }
+        if (IsRasterCagePayload(parameter.type)) cage_payloads.insert(parameter.parameter_id);
+        if (!IsRasterPartsType(parameter.type)) continue;
         std::uint32_t table = 0u;
         std::vector<RasterPart> parts;
-        if (!ReadRasterPartTable(parameter, table, parts) || std::count_if(package.parameters.begin(), package.parameters.end(),
+        const bool hierarchical = parameter.type == kRasterHierarchyPartsType;
+        if (hierarchical) {
+            RasterHierarchyTable value;
+            if (!ReadRasterHierarchyTable(parameter,value)) return false;
+            table = value.header[3]; parts = value.parts;
+            if (!hierarchy_tables.emplace(table,std::move(value)).second) return false;
+        } else if (!ReadRasterPartTable(parameter, table, parts)) return false;
+        if (std::count_if(package.parameters.begin(), package.parameters.end(),
             [&](const auto& p) { return p.name == parameter.name; }) != 1) return false;
-        const auto resource = MultipartStorage(resources, table, 8u);
-        if (!resource || resource->size_bytes != parameter.value.size()) return false;
+        if (parameter.type == kRasterCagePartsType) cage_tables.insert(table);
+        const bool generated = parameter.type == kRasterGeneratedPartsType;
+        const bool ordered = parameter.type == kRasterSourcePartsType;
+        if (generated) generated_tables.insert(table);
+        if (ordered) source_tables.insert(table);
+        const bool grouped = hierarchical || ordered || generated || parameter.type == kRasterGroupedPartsType || parameter.type == kRasterCagePartsType;
+        const auto resource = grouped && resources.count(table) ? resources.at(table) : MultipartStorage(resources, table, 8u);
+        if (!resource || resource->size_bytes != parameter.value.size() ||
+            (grouped && (resource->binding_slot != 8u ||
+              !(hierarchical ? RasterHierarchyDescriptorShape(*resource) : ordered ? RasterSourceDescriptorShape(*resource) : generated ? RasterGeneratedDescriptorShape(*resource) :
+                RasterGroupedDescriptorShape(*resource))))) return false;
+        if (grouped) group_tables.insert(table);
         for (const auto& part : parts) if (!table_by_root.emplace(part.root, table).second) return false;
         if (!part_tables.emplace(table, std::move(parts)).second) return false;
     }
+    for (const auto& [id, resource] : resources)
+        if (IsRasterSubdivisionStencilResource(*resource) != (stencil_payloads.count(id) != 0u)) return false;
     std::map<std::uint32_t, RasterPipeline> pipelines;
     std::vector<RasterInitBlock> blocks;
     std::set<std::uint32_t> created_resources, created_roots, created_shaders;
@@ -2951,7 +3245,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             if (!RasterSignature(op, op.opcode, {T::ResourceRef}) || !resources.count(a[0].u32) ||
                 !created_resources.insert(a[0].u32).second) return false;
             if (new_resources.count(a[0].u32)) proof.initialization.insert(i);
-        } else if (op.opcode == "init.upload_resource" && a.size() == 1u && part_tables.count(a[0].u32)) {
+        } else if (op.opcode == "init.upload_resource" && a.size() == 1u &&
+                   (part_tables.count(a[0].u32) || cage_payloads.count(a[0].u32) || stencil_payloads.count(a[0].u32))) {
             if (!RasterSignature(op, op.opcode, {T::ResourceRef}) || !created_resources.count(a[0].u32) ||
                 !uploads.emplace(a[0].u32, i).second) return false;
             proof.initialization.insert(i);
@@ -2965,7 +3260,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             if (new_shaders.count(a[0].u32) || new_roots.count(a[1].u32)) {
                 const auto& s = *shaders.at(a[0].u32);
                 if (!new_shaders.count(a[0].u32) || !new_roots.count(a[1].u32) ||
-                    (s.family != kRasterInit && s.family != kRasterOutput) || s.root_signature_id != a[1].u32 || s.target != "cs_6_0") return false;
+                    (s.family != kRasterInit && s.family != kRasterOutput && s.family != kRasterSpatial) ||
+                    s.root_signature_id != a[1].u32 || s.target != "cs_6_0") return false;
                 proof.initialization.insert(i);
             }
         } else if (op.opcode == kRasterPipeline) {
@@ -2973,7 +3269,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             const auto vs = a[0].u32, ps = a[1].u32, root = a[2].u32, color = a[3].u32, depth = a[4].u32;
             if (!new_shaders.count(vs) || !new_shaders.count(ps) || vs == ps || created_shaders.count(vs) || created_shaders.count(ps) ||
                 !created_roots.count(root) || !new_roots.count(root) || !created_resources.count(color) || !created_resources.count(depth) ||
-                !ValidRasterPipelineState(a[5].u32) ||
+                !ValidRasterPipelineState(a[5].u32, roots.at(root)->convention == std::string(kRasterSurface) + ".v3" ||
+                    roots.at(root)->convention == kRasterSourceSurface || roots.at(root)->convention == kRasterHierarchySurface) ||
                 !RasterShader(*shaders.at(vs), kRasterSurface, root, "RasterVS", "vs_6_0", 1u, 1u, 1u) ||
                 !RasterShader(*shaders.at(ps), kRasterSurface, root, "RasterPS", "ps_6_0", 1u, 1u, 1u)) return false;
             pipelines.emplace(vs, RasterPipeline{ps, root, color, depth, a[5].u32});
@@ -3036,6 +3333,9 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
     };
     struct Bank {
         std::uint32_t graphics, output, vertex, index, arguments, color, depth, instance;
+        std::uint32_t group_table = 0u;
+        std::uint32_t cage_vertex = 0u, cage_index = 0u;
+        std::uint32_t auxiliary_arguments = 0u, auxiliary_instance = 0u;
         std::vector<std::uint32_t> images;
         std::set<std::uint32_t> resources, roots, shaders;
         std::size_t begin, end;
@@ -3057,24 +3357,56 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
         Bank bank{}; bank.begin = begin; bank.end = end;
         bank.color = at(1).operands[0].u32; bank.depth = at(1).operands[1].u32;
         const auto color = resource(bank.color, 0u, kRasterSurface), depth = resource(bank.depth, 0u, kRasterSurface);
-        if (!color || !depth || color->name != "color" || depth->name != "depth" ||
-            color->width != depth->width || color->height != depth->height ||
-            resources.at(2u)->size_bytes != 16ull*color->width*color->height) return false;
-        if (!cue_starts.empty() && !((color->width == 1920u && color->height == 1080u) ||
-            (color->width == 2560u && color->height == 1440u) ||
-            (color->width == 3840u && color->height == 2160u))) return false;
-        const auto& view = at(2).operands;
-        if (!view[2].u32 || !view[3].u32 || view[0].u32 > color->width || view[1].u32 > color->height ||
-            view[2].u32 > color->width-view[0].u32 || view[3].u32 > color->height-view[1].u32) return false;
         bank.vertex = at(3).operands[0].u32; bank.index = at(3).operands[1].u32;
-        if (!resource(bank.vertex, 3u) || !resource(bank.index, 4u)) return false;
         bank.graphics = at(4).operands[0].u32;
         if (!new_roots.count(bank.graphics) || roots.at(bank.graphics)->family != kRasterSurface) return false;
         const auto& graphics = *roots.at(bank.graphics);
+        const auto table_id = table_by_root.find(bank.graphics);
+        const RasterHierarchyTable* hierarchy = table_id != table_by_root.end() && hierarchy_tables.count(table_id->second)
+            ? &hierarchy_tables.at(table_id->second) : nullptr;
+        const bool ordered = hierarchy || (table_id != table_by_root.end() && source_tables.count(table_id->second));
+        if (!color || !depth || color->name != "color" || depth->name != "depth" ||
+            color->width != depth->width || color->height != depth->height) return false;
+        std::uint32_t ow = color->width, oh = color->height;
+        const auto& view = at(2).operands;
+        if (ordered) {
+            auto dimension = [&](std::string_view name, std::uint32_t& result) {
+                const ParameterRecord* record = nullptr;
+                for (const auto& p : package.parameters) if (p.name == name) {
+                    if (record) return false;
+                    record = &p;
+                }
+                if (!record || record->type != "uint" || record->phase != "initialization" || record->component_count != 1u ||
+                    record->value.size() != 4u || record->timeline_start_frame || record->timeline_end_frame ||
+                    record->timeline_step || record->timeline_interpolation != "none") return false;
+                result = ReadU32(record->value.data());
+                return result >= 2u && result <= 8192u;
+            };
+            if (!dimension("nw05.present.width", ow) || !dimension("nw05.present.height", oh) ||
+                view[0].u32 || view[1].u32 || view[2].u32 != kRasterSourceExtent || view[3].u32 != kRasterSourceExtent ||
+                color->width != kRasterSourceExtent || color->height != kRasterSourceExtent ||
+                (hierarchy && (hierarchy->header[13] != ow || hierarchy->header[14] != oh))) return false;
+        } else if (!view[2].u32 || !view[3].u32 || view[0].u32 > color->width || view[1].u32 > color->height ||
+                   view[2].u32 > color->width-view[0].u32 || view[3].u32 > color->height-view[1].u32) return false;
+        if (resources.at(2u)->size_bytes != 16ull*ow*oh) return false;
+        if (!cue_starts.empty() && !((ow == 1920u && oh == 1080u) || (ow == 2560u && oh == 1440u) ||
+            (ow == 3840u && oh == 2160u))) return false;
+        const bool cage = table_id != table_by_root.end() && cage_tables.count(table_id->second);
+        if (cage) {
+            if (graphics.convention != std::string(kRasterSurface) + ".v3") return false;
+            const auto& parts = part_tables.at(table_id->second);
+            const auto& room = parts.back();
+            if (parts.front().vertex != bank.vertex || parts.front().index != bank.index) return false;
+            bank.cage_vertex = bank.vertex;
+            bank.cage_index = bank.index;
+            bank.vertex = room.vertex;
+            bank.index = room.index;
+        }
+        if (!ordered && (!resource(bank.vertex, 3u) || !resource(bank.index, 4u))) return false;
         if (graphics.bindings.size() != 3u && graphics.bindings.size() != 4u) return false;
         if (graphics.convention == std::string(kRasterSurface) + ".v2") {
             const auto found = table_by_root.find(bank.graphics);
-            if (found == table_by_root.end()) return false;
+            if (found == table_by_root.end() || group_tables.count(found->second)) return false;
             const auto& parts = part_tables.at(found->second);
             if (parts.front().root != bank.graphics) return false;
             MultipartBank multipart{};
@@ -3092,52 +3424,241 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             proof.bodies.emplace(begin, end);
             continue;
         }
-        const auto count = graphics.bindings.size()-2u;
-        if (end-begin != 13u + count*3u) return false;
-        std::vector<std::tuple<std::string_view, std::string_view, std::uint32_t>> expected{{"time", "cbv", 0u}, {"image0", "srv", 0u}};
-        if (count == 2u) expected.emplace_back("image1", "srv", 1u);
-        expected.emplace_back("instance", "srv", 2u);
-        if (!RasterRoot(graphics, kRasterSurface, expected)) return false;
-        proof.bindings.insert({bank.graphics, 0u, 1u});
-        for (std::size_t j = 0u; j <= count; ++j) {
-            if (!RasterSignature(at(6u+j), "frame.set_graphics_descriptor_table", {T::U32, T::String, T::ResourceRef})) return false;
-            const auto& table = at(6u+j).operands; const auto id = table[2].u32;
-            if (table[0].u32 != j+1u || table[1].string_value != "cbv_srv_uav" ||
-                !resource(id, j < count ? 7u+static_cast<std::uint32_t>(j) : 5u)) return false;
-            proof.bindings.insert({bank.graphics, static_cast<std::uint32_t>(j+1u), id});
-            if (j < count) bank.images.push_back(id); else bank.instance = id;
-        }
-        auto pos = 7u + count;
-        for (std::size_t j = 0u; j < count; ++j, pos += 2u) {
-            if (!RasterSignature(at(pos), "frame.set_graphics_pipeline", {T::ShaderRef}) ||
-                !RasterSignature(at(pos+1u), "frame.execute_indirect", {T::ResourceRef, T::U32})) return false;
-            const auto vs = at(pos).operands[0].u32;
-            if (!pipelines.count(vs) || bank.shaders.count(vs)) return false;
-            const auto& pipeline = pipelines.at(vs);
-            if (pipeline.root != bank.graphics || pipeline.color != bank.color || pipeline.depth != bank.depth) return false;
-            bank.shaders.insert(vs); bank.shaders.insert(pipeline.pixel);
-            const auto args = at(pos+1u).operands[0].u32;
-            if (!resource(args, 6u) || at(pos+1u).operands[1].u32 != 1u || (j && bank.arguments != args)) return false;
-            bank.arguments = args;
+        std::size_t count = 0u, pos = 0u;
+        std::set<std::uint32_t> independent;
+        if (ordered) {
+            bank.group_table = table_id->second;
+            const auto& parts = part_tables.at(bank.group_table);
+            if (parts.front().root != bank.graphics || graphics.convention != (hierarchy ? kRasterHierarchySurface : kRasterSourceSurface)) return false;
+            if (hierarchy ? !RasterHierarchyFrame(frame,begin,end,bank.color,bank.depth,*hierarchy,resources,roots,pipelines,
+                                    proof,bank.roots,bank.shaders,independent,bank.images,pos) :
+                !RasterSourceFrame(frame, begin, end, bank.color, bank.depth, parts, resources, roots, pipelines,
+                                   proof, bank.roots, bank.shaders, independent, bank.images, pos)) return false;
+            bank.instance = parts.front().instance;
+            bank.arguments = parts.front().arguments;
+        } else if (graphics.convention == std::string(kRasterSurface) + ".v3") {
+            const auto found = table_by_root.find(bank.graphics);
+            if (found == table_by_root.end() || !group_tables.count(found->second)) return false;
+            const bool generated = generated_tables.count(found->second) != 0u;
+            const auto& parts = part_tables.at(found->second);
+            if (parts.front().root != bank.graphics || end-begin < 4u+6u*parts.size()+6u+((cage || generated) ? 1u : 0u)) return false;
+            const auto& primary = parts.front();
+            const auto& auxiliary = *std::find_if(parts.begin(), parts.end(), [](const auto& row) { return row.reserved == 1u; });
+            auto grouped_storage = [&](std::uint32_t id, std::uint32_t slot) {
+                const auto descriptor = resource(id, slot);
+                return descriptor && (generated ? RasterGeneratedDescriptorShape(*descriptor) : RasterGroupedDescriptorShape(*descriptor));
+            };
+            if (!grouped_storage(bank.vertex, 3u) || !grouped_storage(bank.index, 4u) ||
+                auxiliary.first_vertex || auxiliary.first_index) return false;
+            // RPT4 capacities are checked against each independent pair by ValidateRasterCageBanks.
+            if (!cage && !generated && (primary.first_vertex != auxiliary.vertex_count || primary.first_index != auxiliary.index_count ||
+                std::uint64_t(primary.first_vertex)+primary.vertex_count != resources.at(bank.vertex)->size_bytes/32u ||
+                std::uint64_t(primary.first_index)+primary.index_count != resources.at(bank.index)->size_bytes/4u)) return false;
+            const RasterPart* room = nullptr;
+            if (generated) {
+                room = &*std::find_if(parts.begin(), parts.end(), [](const auto& row) { return row.reserved == 2u; });
+                if (primary.vertex != bank.vertex || primary.index != bank.index ||
+                    primary.vertex != auxiliary.vertex || primary.index != auxiliary.index ||
+                    primary.instance != auxiliary.instance || primary.instance == room->instance ||
+                    std::set<std::uint32_t>{primary.vertex, primary.index, room->vertex, room->index}.size() != 4u ||
+                    std::set<std::uint32_t>{primary.arguments, auxiliary.arguments, room->arguments}.size() != 3u ||
+                    primary.instance_count <= 1u || auxiliary.instance_count != primary.instance_count || room->instance_count != 1u) return false;
+                std::vector<std::uint32_t> carrier_images, repeated_images;
+                for (const auto& row : parts) {
+                    if (row.reserved == 0u) carrier_images.push_back(row.material);
+                    if (row.reserved == 1u) repeated_images.push_back(row.material);
+                }
+                if (carrier_images != repeated_images) return false;
+            }
+            auto geometry = [](const RasterPart& row) {
+                return std::tie(row.arguments, row.vertex, row.index, row.first_index, row.index_count,
+                                row.first_vertex, row.vertex_count, row.instance, row.first_instance, row.instance_count);
+            };
+            std::size_t generated_draw = 4u;
+            auto current_mesh = std::pair{bank.vertex, bank.index};
+            for (std::uint32_t i = 0u; i < parts.size(); ++i) {
+                const auto& row = parts[i];
+                const auto& owner = row.reserved == 2u ? *room : row.reserved ? auxiliary : primary;
+                const auto pipeline = pipelines.find(row.vs);
+                if (generated) {
+                    const auto mesh = std::pair{row.vertex, row.index};
+                    if (!grouped_storage(row.vertex, 3u) || !grouped_storage(row.index, 4u) ||
+                        row.first_vertex || row.first_index ||
+                        resources.at(row.vertex)->size_bytes != 32ull*row.vertex_count ||
+                        resources.at(row.index)->size_bytes != 4ull*row.index_count ||
+                        !grouped_storage(row.instance, row.reserved == 2u ? 10u : 9u) ||
+                        resources.at(row.instance)->size_bytes != 80ull*row.instance_count ||
+                        !resources.count(row.material) || !grouped_storage(row.material, resources.at(row.material)->binding_slot) ||
+                        resources.at(row.material)->binding_slot < 25u || resources.at(row.material)->binding_slot > 28u) return false;
+                    if (mesh != current_mesh) {
+                        if (!RasterExact(at(generated_draw++), "frame.set_indexed_mesh",
+                            {{T::ResourceRef, row.vertex}, {T::ResourceRef, row.index}})) return false;
+                        current_mesh = mesh;
+                    }
+                }
+                if (row.part != i || geometry(row) != geometry(owner) ||
+                    (!cage && !generated && (row.vertex != bank.vertex || row.index != bank.index)) ||
+                    row.first_instance || (!generated && row.instance_count != 1u) || !row.vertex_count || !row.index_count ||
+                    row.first_index%3u || row.index_count%3u || !grouped_storage(row.arguments, 17u+row.reserved) ||
+                    (!generated && (!grouped_storage(row.instance, 9u+row.reserved) || !grouped_storage(row.material, 25u+i))) ||
+                    pipeline == pipelines.end() || pipeline->second.pixel != row.ps || pipeline->second.root != row.root ||
+                    pipeline->second.color != bank.color || pipeline->second.depth != bank.depth ||
+                    (!generated && row.reserved && (pipeline->second.state & 3u) == 2u) ||
+                    !bank.shaders.insert(row.vs).second || !bank.shaders.insert(row.ps).second ||
+                    !RasterRoot(*roots.at(row.root), kRasterSurface,
+                        {{"time", "cbv", 0u}, {"material", "srv", 0u}, {"instance", "srv", 2u}}, 3u)) return false;
+                const auto draw = generated ? generated_draw : 4u + 6u*i + (cage && row.reserved ? 1u : 0u);
+                if (cage && &row == &auxiliary && !RasterExact(at(draw-1u), "frame.set_indexed_mesh",
+                    {{T::ResourceRef, bank.vertex}, {T::ResourceRef, bank.index}})) return false;
+                if (!RasterExact(at(draw), "frame.set_graphics_root_signature", {{T::RootSignatureRef, row.root}}) ||
+                    !RasterExact(at(draw+1u), "frame.set_graphics_root_constants", {{T::U32, 0u}, {T::ResourceRef, 1u}, {T::U32, 1u}}) ||
+                    !RasterExact(at(draw+2u), "frame.set_graphics_descriptor_table", {{T::U32, 1u}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, row.material}}) ||
+                    !RasterExact(at(draw+3u), "frame.set_graphics_descriptor_table", {{T::U32, 2u}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, row.instance}}) ||
+                    !RasterExact(at(draw+4u), "frame.set_graphics_pipeline", {{T::ShaderRef, row.vs}}) ||
+                    !RasterExact(at(draw+5u), "frame.execute_indirect", {{T::ResourceRef, row.arguments}, {T::U32, 1u}})) return false;
+                bank.roots.insert(row.root);
+                if (!generated || std::find(bank.images.begin(), bank.images.end(), row.material) == bank.images.end())
+                    bank.images.push_back(row.material);
+                if (generated) generated_draw += 6u;
+                proof.bindings.insert({row.root, 0u, 1u});
+                proof.bindings.insert({row.root, 1u, row.material});
+                proof.bindings.insert({row.root, 2u, row.instance});
+            }
+            count = parts.size(); pos = generated ? generated_draw : 4u+6u*count+(cage ? 1u : 0u);
+            bank.group_table = found->second;
+            bank.instance = primary.instance; bank.arguments = primary.arguments;
+            bank.auxiliary_instance = auxiliary.instance; bank.auxiliary_arguments = auxiliary.arguments;
+        } else {
+            count = graphics.bindings.size()-2u;
+            if (end-begin < 13u + count*3u) return false;
+            std::vector<std::tuple<std::string_view, std::string_view, std::uint32_t>> expected{{"time", "cbv", 0u}, {"image0", "srv", 0u}};
+            if (count == 2u) expected.emplace_back("image1", "srv", 1u);
+            expected.emplace_back("instance", "srv", 2u);
+            if (!RasterRoot(graphics, kRasterSurface, expected)) return false;
+            proof.bindings.insert({bank.graphics, 0u, 1u});
+            for (std::size_t j = 0u; j <= count; ++j) {
+                if (!RasterSignature(at(6u+j), "frame.set_graphics_descriptor_table", {T::U32, T::String, T::ResourceRef})) return false;
+                const auto& table = at(6u+j).operands; const auto id = table[2].u32;
+                if (table[0].u32 != j+1u || table[1].string_value != "cbv_srv_uav" ||
+                    !resource(id, j < count ? 7u+static_cast<std::uint32_t>(j) : 5u)) return false;
+                proof.bindings.insert({bank.graphics, static_cast<std::uint32_t>(j+1u), id});
+                if (j < count) bank.images.push_back(id); else bank.instance = id;
+            }
+            pos = 7u + count;
+            for (std::size_t j = 0u; j < count; ++j, pos += 2u) {
+                if (!RasterSignature(at(pos), "frame.set_graphics_pipeline", {T::ShaderRef}) ||
+                    !RasterSignature(at(pos+1u), "frame.execute_indirect", {T::ResourceRef, T::U32})) return false;
+                const auto vs = at(pos).operands[0].u32;
+                if (!pipelines.count(vs) || bank.shaders.count(vs)) return false;
+                const auto& pipeline = pipelines.at(vs);
+                if (pipeline.root != bank.graphics || pipeline.color != bank.color || pipeline.depth != bank.depth) return false;
+                bank.shaders.insert(vs); bank.shaders.insert(pipeline.pixel);
+                const auto args = at(pos+1u).operands[0].u32;
+                if (!resource(args, 6u) || at(pos+1u).operands[1].u32 != 1u || (j && bank.arguments != args)) return false;
+                bank.arguments = args;
+            }
         }
         if (!RasterSignature(at(pos), "frame.set_root_signature", {T::RootSignatureRef})) return false;
+        const auto suffix_root = at(pos).operands[0].u32;
+        if (!new_roots.count(suffix_root)) return false;
+        std::uint32_t spatial_root = 0u;
+        std::array<std::uint32_t, 2u> spatial_resources{};
+        auto previous = bank.color;
+        if (roots.at(suffix_root)->family == kRasterSpatial) {
+            // Derive the finite stage count from the remaining records before
+            // consuming any stage-owned collection. Output v2 is seven ops.
+            const auto remaining = end-begin-pos;
+            if (remaining < 17u || (remaining-7u)%5u) return false;
+            const auto stage_count = (remaining-7u)/5u;
+            if (hierarchy ? stage_count != hierarchy->header[11]+2u : ordered ? stage_count != 5u : stage_count > 4097u) return false;
+            spatial_root = suffix_root;
+            if (!RasterRoot(*roots.at(spatial_root), kRasterSpatial,
+                {{"source", "srv", 0u}, {"destination", "uav", 0u}})) return false;
+            for (std::size_t stage = 0u; stage < stage_count; ++stage, pos += 5u) {
+                if (!RasterExact(at(pos), "frame.set_root_signature", {{T::RootSignatureRef, spatial_root}}) ||
+                    !RasterExact(at(pos+1u), "frame.set_descriptor_table",
+                        {{T::U32, 0u}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, previous}}) ||
+                    !RasterSignature(at(pos+2u), "frame.set_descriptor_table", {T::U32, T::String, T::ResourceRef})) return false;
+                const auto& table = at(pos+2u).operands;
+                const auto destination = table[2].u32;
+                const auto slot = static_cast<std::uint32_t>(stage%2u);
+                const auto scratch = resource(destination, slot, kRasterSpatial);
+                if (table[0].u32 != 1u || table[1].string_value != "cbv_srv_uav" ||
+                    destination == previous || !scratch ||
+                    (ordered && (scratch->width != (hierarchy ? hierarchy->header[17] : kRasterSourcePool) ||
+                                 scratch->height != (hierarchy ? hierarchy->header[18] : kRasterSourcePool))) ||
+                    (hierarchy && destination != hierarchy->header[23u+slot])) return false;
+                if (stage < 2u) {
+                    spatial_resources[slot] = destination;
+                    if (stage == 1u && (spatial_resources[0] == destination ||
+                        scratch->width != resources.at(spatial_resources[0])->width ||
+                        scratch->height != resources.at(spatial_resources[0])->height)) return false;
+                } else if (destination != spatial_resources[slot]) return false;
+                if (!RasterExact(at(pos+3u), "frame.barrier", {{T::U32, 4u}, {T::ResourceRef, destination}}) ||
+                    !RasterSignature(at(pos+4u), "frame.dispatch", {T::U32, T::U32, T::U32, T::ShaderRef})) return false;
+                const auto& stage_dispatch = at(pos+4u).operands;
+                const auto shader = stage_dispatch[3].u32;
+                if (stage_dispatch[0].u32 != (scratch->width+7u)/8u ||
+                    stage_dispatch[1].u32 != (scratch->height+7u)/8u || stage_dispatch[2].u32 != 1u ||
+                    !new_shaders.count(shader) || !RasterShader(*shaders.at(shader), kRasterSpatial, spatial_root,
+                        ordered && stage+1u == stage_count ? "RasterSpatialTintCS" : stage ? "RasterSpatialTapCS" : "RasterSpatialSeedCS",
+                        "cs_6_0", 8u, 8u, 1u) ||
+                    !bank.shaders.insert(shader).second) return false;
+                proof.bindings.insert({spatial_root, 0u, previous});
+                proof.bindings.insert({spatial_root, 1u, destination});
+                previous = destination;
+            }
+        }
+        if (ordered && !spatial_root) return false;
+        const std::uint32_t output_parameter = spatial_root ? 3u : 2u;
+        if (end-begin != pos+output_parameter+4u ||
+            !RasterSignature(at(pos), "frame.set_root_signature", {T::RootSignatureRef})) return false;
         bank.output = at(pos).operands[0].u32;
+        std::vector<std::tuple<std::string_view, std::string_view, std::uint32_t>> output_bindings{
+            {"time", "cbv", 0u}, {"color", "srv", 0u}};
+        if (spatial_root) output_bindings.emplace_back("filtered", "srv", 1u);
+        output_bindings.emplace_back("output", "uav", 0u);
         if (!new_roots.count(bank.output) || !RasterRoot(*roots.at(bank.output), kRasterOutput,
-            {{"time", "cbv", 0u}, {"color", "srv", 0u}, {"output", "uav", 0u}}) ||
+            output_bindings, hierarchy ? 4u : ordered ? 3u : spatial_root ? 2u : 1u) ||
             !RasterExact(at(pos+1u), "frame.set_root_constants", {{T::U32, 0u}, {T::ResourceRef, 1u}, {T::U32, 1u}}) ||
             !RasterExact(at(pos+2u), "frame.set_descriptor_table", {{T::U32, 1u}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, bank.color}}) ||
-            !RasterExact(at(pos+3u), "frame.set_descriptor_table", {{T::U32, 2u}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, 2u}}) ||
-            !RasterExact(at(pos+4u), "frame.barrier", {{T::U32, 4u}, {T::ResourceRef, 2u}}) ||
-            !RasterSignature(at(pos+5u), "frame.dispatch", {T::U32, T::U32, T::U32, T::ShaderRef})) return false;
-        const auto& dispatch = at(pos+5u).operands; const auto output_shader = dispatch[3].u32;
-        if (dispatch[0].u32 != (color->width+7u)/8u || dispatch[1].u32 != (color->height+7u)/8u || dispatch[2].u32 != 1u ||
+            !RasterExact(at(pos+output_parameter+1u), "frame.set_descriptor_table", {{T::U32, output_parameter}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, 2u}}) ||
+            !RasterExact(at(pos+output_parameter+2u), "frame.barrier", {{T::U32, 4u}, {T::ResourceRef, 2u}}) ||
+            !RasterSignature(at(pos+output_parameter+3u), "frame.dispatch", {T::U32, T::U32, T::U32, T::ShaderRef})) return false;
+        if (spatial_root && !RasterExact(at(pos+3u), "frame.set_descriptor_table",
+            {{T::U32, 2u}, {T::String, 0u, "cbv_srv_uav"}, {T::ResourceRef, previous}})) return false;
+        const auto& dispatch = at(pos+output_parameter+3u).operands; const auto output_shader = dispatch[3].u32;
+        if (dispatch[0].u32 != (ow+7u)/8u || dispatch[1].u32 != (oh+7u)/8u || dispatch[2].u32 != 1u ||
             !new_shaders.count(output_shader) || !RasterShader(*shaders.at(output_shader), kRasterOutput, bank.output,
                 "RasterOutputCS", "cs_6_0", 8u, 8u, 1u)) return false;
-        bank.shaders.insert(output_shader); bank.roots = {bank.graphics, bank.output};
+        bank.shaders.insert(output_shader); bank.roots.insert({bank.graphics, bank.output});
+        if (spatial_root) bank.roots.insert(spatial_root);
         bank.resources = {bank.vertex, bank.index, bank.arguments, bank.color, bank.depth, bank.instance};
         bank.resources.insert(bank.images.begin(), bank.images.end());
-        if (bank.resources.size() != 6u+count) return false;
-        proof.bindings.insert({bank.output, 0u, 1u}); proof.bindings.insert({bank.output, 1u, bank.color}); proof.bindings.insert({bank.output, 2u, 2u});
+        if (spatial_root) bank.resources.insert(spatial_resources.begin(), spatial_resources.end());
+        auto expected_resources = 6u + bank.images.size() + (spatial_root ? 2u : 0u);
+        if (ordered) {
+            bank.resources.insert(independent.begin(), independent.end());
+            bank.resources.insert(bank.group_table);
+            expected_resources = independent.size()+5u;
+            proof.fixed_source_attachments.insert({bank.color, bank.depth});
+        } else if (generated_tables.count(bank.group_table)) {
+            const auto& rows = part_tables.at(bank.group_table);
+            const auto& room = *std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.reserved == 2u; });
+            bank.resources.insert({bank.group_table, bank.auxiliary_arguments, room.arguments, room.instance, room.vertex, room.index});
+            expected_resources += 6u;
+        } else if (bank.group_table) {
+            bank.resources.insert({bank.group_table, bank.auxiliary_arguments, bank.auxiliary_instance});
+            expected_resources += 3u;
+        }
+        if (cage) {
+            bank.resources.insert({bank.cage_vertex, bank.cage_index});
+            expected_resources += 2u;
+        }
+        if (bank.resources.size() != expected_resources) return false;
+        proof.bindings.insert({bank.output, 0u, 1u}); proof.bindings.insert({bank.output, 1u, bank.color});
+        if (spatial_root) proof.bindings.insert({bank.output, 2u, previous});
+        proof.bindings.insert({bank.output, output_parameter, 2u});
         const auto found = banks.find(bank.graphics);
         if (found != banks.end()) {
             const auto& prior = found->second;
@@ -3148,28 +3669,163 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
     }
     if (banks.empty() && multipart_banks.empty()) return false;
     std::set<std::size_t> used_blocks;
+    std::set<std::uint32_t> consumed_group_tables;
     for (auto& [graphics_id, bank] : banks) {
         (void)graphics_id;
+        const RasterHierarchyTable* hierarchy = hierarchy_tables.count(bank.group_table) ? &hierarchy_tables.at(bank.group_table) : nullptr;
+        const bool ordered = hierarchy || source_tables.count(bank.group_table) != 0u;
+        const bool generated = ordered || generated_tables.count(bank.group_table) != 0u;
         std::vector<std::size_t> order;
+        std::vector<std::size_t> stencil_uploads;
+        bool legacy_l3 = false, immutable_l3 = false;
         auto consume = [&](const RasterInitBlock& block, const std::vector<std::uint32_t>& ids,
                            std::string_view entry, std::uint64_t count) {
             if (used_blocks.count(block.start) || block.bound != ids || block.groups != (count+63u)/64u) return false;
             std::vector<std::tuple<std::string_view, std::string_view, std::uint32_t>> expected;
             for (std::size_t i = 0u; i < ids.size(); ++i) {
                 const auto r = resources.at(ids[i]);
-                if (r->binding_slot > 8u) return false;
-                expected.emplace_back(kRasterNames[r->binding_slot], "uav", r->binding_slot);
+                if (bank.group_table) {
+                    const bool stencil = entry == kRasterStencilEntry && i == 2u && IsRasterSubdivisionStencilResource(*r);
+                    if (!stencil && !(generated ? RasterGeneratedDescriptorShape(*r) : RasterGroupedDescriptorShape(*r)) &&
+                        !(ordered && RasterSourceDescriptorShape(*r)) && !(hierarchy && RasterHierarchyDescriptorShape(*r))) return false;
+                    expected.emplace_back(r->name, stencil || r->binding_slot == 8u ? "srv" : "uav", r->binding_slot);
+                } else {
+                    if (r->binding_slot > 8u) return false;
+                    expected.emplace_back(kRasterNames[r->binding_slot], "uav", r->binding_slot);
+                }
                 proof.bindings.insert({block.root, static_cast<std::uint32_t>(i), ids[i]});
             }
-            if (!RasterRoot(*roots.at(block.root), kRasterInit, expected) ||
+            if ((entry == kRasterStencilEntry && (bank.roots.count(block.root) || !RasterStencilRoot(*roots.at(block.root)))) ||
+                !RasterRoot(*roots.at(block.root), kRasterInit, expected, hierarchy ? 5u : ordered ? 4u : bank.group_table ? 3u : 1u) ||
                 !RasterShader(*shaders.at(block.shader), kRasterInit, block.root, entry, "cs_6_0", 64u, 1u, 1u) ||
                 !bank.shaders.insert(block.shader).second) return false;
             used_blocks.insert(block.start); order.push_back(block.start);
             bank.roots.insert(block.root); bank.resources.insert(ids.begin(), ids.end());
             return true;
         };
+        if (hierarchy) {
+            auto unique = [&](const std::vector<std::uint32_t>& ids, const std::string_view role) -> const RasterInitBlock* {
+                const RasterInitBlock* selected = nullptr;
+                for (const auto& block : blocks) {
+                    if (block.bound != ids || shaders.at(block.shader)->entry_point != role) continue;
+                    if (selected) return nullptr;
+                    selected = &block;
+                }
+                return selected;
+            };
+            for (const auto& group : hierarchy->directory[2]) {
+                const auto block = unique({group[7]},"RasterInstanceBankCS");
+                if (!block || bank.roots.count(block->root) || !consume(*block,block->bound,"RasterInstanceBankCS",hierarchy->directory[1][group[2]][5])) return false;
+            }
+            std::set<std::uint32_t> arguments;
+            for (const auto& row : hierarchy->parts) if (arguments.insert(row.arguments).second) {
+                const auto block = unique({bank.group_table,row.arguments},"RasterArgumentsCS");
+                if (!block || bank.roots.count(block->root) || !consume(*block,block->bound,"RasterArgumentsCS",5u)) return false;
+            }
+            if (!uploads.count(bank.group_table)) return false;
+            auto previous_upload = uploads.at(bank.group_table);
+            for (const auto& proto : hierarchy->directory[0]) for (const auto id : {proto[1],proto[2]}) {
+                if (!uploads.count(id) || uploads.at(id) <= previous_upload || uploads.at(id) >= order.front()) return false;
+                previous_upload = uploads.at(id);
+            }
+        } else if (generated) {
+            const auto& rows = part_tables.at(bank.group_table);
+            const auto& carrier = ordered ? rows[12] : rows.front();
+            const auto& repeat = ordered ? rows[13] : *std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.reserved == 1u; });
+            const auto& room = ordered ? rows[14] : *std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.reserved == 2u; });
+            auto unique = [&](const std::vector<std::uint32_t>& ids, const std::string_view role) -> const RasterInitBlock* {
+                const RasterInitBlock* selected = nullptr;
+                for (const auto& block : blocks) {
+                    if (block.bound != ids || shaders.at(block.shader)->entry_point != role) continue;
+                    if (selected) return nullptr;
+                    selected = &block;
+                }
+                return selected;
+            };
+            const std::array<std::uint32_t, 4u> slots{0u, 1u, 2u, 7u};
+            for (const auto* row : {&carrier, &room}) {
+                const RasterInitBlock* final = nullptr;
+                for (const auto& block : blocks) {
+                    if (block.bound.size() != 3u || block.bound[1] != row->vertex ||
+                        block.bound[2] != row->index || shaders.at(block.shader)->entry_point != "RasterMeshCS") continue;
+                    if (final) return false;
+                    final = &block;
+                }
+                if (!final || row->index_count % 6u) return false;
+                auto position = resources.at(final->bound[0]);
+                const auto level_it = std::find(slots.begin(), slots.end(), position->binding_slot);
+                const auto faces = row->index_count / 6u;
+                if (level_it == slots.end() || position->size_bytes != 12ull*(faces+2u) ||
+                    row->vertex_count < faces+2u || row->vertex_count > 4u*faces) return false;
+                std::vector<const RasterInitBlock*> subdivision;
+                for (auto it = level_it; it != slots.begin(); --it) {
+                    const RasterInitBlock* sub = nullptr;
+                    for (const auto& block : blocks) {
+                        const auto& entry = shaders.at(block.shader)->entry_point;
+                        if ((block.bound.size() != 2u && block.bound.size() != 3u) ||
+                            block.bound[1] != position->resource_id ||
+                            (entry != "RasterSubdivideCS" && entry != kRasterStencilEntry)) continue;
+                        if (sub) return false;
+                        sub = &block;
+                    }
+                    if (!sub) return false;
+                    const auto previous = resources.at(sub->bound[0]);
+                    if (previous->binding_slot != *(it-1) || !RasterGeneratedDescriptorShape(*previous) ||
+                        position->size_bytes/12u != 4u*(previous->size_bytes/12u-2u)+2u) return false;
+                    const bool stencil = shaders.at(sub->shader)->entry_point == kRasterStencilEntry;
+                    const bool level3 = *it == slots.back();
+                    if (sub->bound.size() != (stencil ? 3u : 2u) || (stencil && (ordered || !level3))) return false;
+                    if (level3) {
+                        legacy_l3 = legacy_l3 || !stencil;
+                        immutable_l3 = immutable_l3 || stencil;
+                    }
+                    if (stencil) {
+                        const auto id = sub->bound[2];
+                        const auto payload = stencil_payloads.find(id);
+                        if (payload == stencil_payloads.end() || !uploads.count(id) ||
+                            !RasterStencilBytes(*payload->second, *previous, *position)) return false;
+                        stencil_uploads.push_back(uploads.at(id));
+                    }
+                    subdivision.push_back(sub);
+                    position = previous;
+                }
+                const auto seed = unique({position->resource_id}, "RasterSeedCS");
+                const auto seed_count = position->size_bytes/12u;
+                bool box = false;
+                for (std::uint32_t a = 1u; a <= 16u; ++a) for (std::uint32_t b = 1u; b <= 16u; ++b)
+                    for (std::uint32_t c = 1u; c <= 16u; ++c) if (2u*(a*b+a*c+b*c)+2u == seed_count) box = true;
+                if (!box || !seed || !consume(*seed, seed->bound, "RasterSeedCS", seed_count)) return false;
+                for (auto it = subdivision.rbegin(); it != subdivision.rend(); ++it) {
+                    const auto* sub = *it;
+                    if (!consume(*sub, sub->bound, shaders.at(sub->shader)->entry_point,
+                                 resources.at(sub->bound[1])->size_bytes/12u)) return false;
+                }
+                if (!consume(*final, final->bound, "RasterMeshCS", (std::max)(row->vertex_count, row->index_count))) return false;
+            }
+            const std::array<const RasterPart*, 3u> instance_owners{&rows.front(), &carrier, &room};
+            for (std::size_t i = ordered ? 0u : 1u; i < instance_owners.size(); ++i) {
+                const auto* row = instance_owners[i];
+                const auto bank_writer = unique({row->instance}, "RasterInstanceBankCS");
+                const auto count = ordered ? kRasterSourceBankCounts[i] : row->instance_count;
+                if (!bank_writer || !consume(*bank_writer, bank_writer->bound, "RasterInstanceBankCS", count)) return false;
+            }
+            std::vector<std::uint32_t> arguments;
+            if (ordered) {
+                for (const auto first : kRasterSourceFirstRows) arguments.push_back(rows[first].arguments);
+                std::size_t previous_upload = uploads.count(bank.group_table) ? uploads.at(bank.group_table) : init.size();
+                for (const auto id : {rows[0].vertex, rows[0].index, rows[2].vertex, rows[2].index}) {
+                    if (!uploads.count(id) || uploads.at(id) <= previous_upload || uploads.at(id) >= order.front()) return false;
+                    previous_upload = uploads.at(id);
+                }
+            } else arguments = {carrier.arguments, repeat.arguments, room.arguments};
+            for (const auto id : arguments) {
+                const auto args_writer = unique({bank.group_table, id}, "RasterArgumentsCS");
+                if (!args_writer || !consume(*args_writer, args_writer->bound, "RasterArgumentsCS", 5u)) return false;
+            }
+        } else {
         const RasterInitBlock* final = nullptr;
         for (const auto& block : blocks) if (block.bound.size() >= 2u &&
+            (!bank.group_table || shaders.at(block.shader)->entry_point == "RasterMeshCS") &&
             block.bound[block.bound.size()-2u] == bank.vertex && block.bound.back() == bank.index) {
             if (final) return false;
             final = &block;
@@ -3178,7 +3834,15 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
         const auto final_position = resources.at(final->bound.front());
         const auto n = final_position->binding_slot;
         if (final_position->pass_family != kRasterInit || n > 2u) return false;
-        const auto final_count = resources.at(bank.vertex)->size_bytes/32u, faces = resources.at(bank.index)->size_bytes/24u;
+        auto final_count = resources.at(bank.vertex)->size_bytes/32u, faces = resources.at(bank.index)->size_bytes/24u;
+        const RasterPart* primary = nullptr;
+        if (bank.group_table) {
+            const auto& rows = part_tables.at(bank.group_table);
+            primary = &rows.front();
+            const auto& auxiliary = *std::find_if(rows.begin(), rows.end(), [](const auto& row) { return row.reserved == 1u; });
+            if (auxiliary.index_count % 6u) return false;
+            final_count = auxiliary.vertex_count; faces = auxiliary.index_count/6u;
+        }
         if (final_count != faces+2u || final_position->size_bytes != final_count*12u) return false;
         std::vector<std::uint32_t> positions(n+1u);
         positions[n] = final_position->resource_id;
@@ -3210,18 +3874,51 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
         for (std::uint32_t level = 1u; level <= n; ++level)
             if (!consume(*subs[level-1u], {positions[level-1u], positions[level]}, "RasterSubdivideCS", resources.at(positions[level])->size_bytes/12u)) return false;
         if (!consume(*final, {positions[n], bank.vertex, bank.index}, "RasterMeshCS", (std::max)(final_count, faces*6u))) return false;
-        const RasterInitBlock* instance = nullptr;
-        for (const auto& block : blocks) if (block.bound == std::vector<std::uint32_t>{bank.instance, bank.arguments}) {
-            if (instance) return false;
-            instance = &block;
+        auto instance = [&](const std::vector<std::uint32_t>& ids, const std::uint32_t instance_slot,
+                            const std::uint32_t argument_slot) {
+            if (resources.at(ids[ids.size()-2u])->binding_slot != instance_slot ||
+                resources.at(ids.back())->binding_slot != argument_slot) return false;
+            const RasterInitBlock* selected = nullptr;
+            for (const auto& block : blocks) if (block.bound == ids) {
+                if (selected) return false;
+                selected = &block;
+            }
+            return selected && consume(*selected, ids, "RasterInstanceCS", 20u);
+        };
+        if (primary) {
+            if (!instance({bank.group_table, bank.auxiliary_instance, bank.auxiliary_arguments}, 10u, 18u)) return false;
+            if (bank.cage_vertex) {
+                if (!uploads.count(bank.cage_index) || uploads.at(bank.cage_index) >= order.front()) return false;
+            } else {
+                const RasterInitBlock* section = nullptr;
+                const std::vector<std::uint32_t> shared{bank.vertex, bank.index};
+                for (const auto& block : blocks) if (block.bound == shared && shaders.at(block.shader)->entry_point == "RasterSectionCS") {
+                    if (section) return false;
+                    section = &block;
+                }
+                if (!section || !consume(*section, shared, "RasterSectionCS",
+                                         (std::max)(primary->vertex_count, primary->index_count))) return false;
+            }
+            if (!instance({bank.group_table, bank.instance, bank.arguments}, 9u, 17u)) return false;
+        } else if (!instance({bank.instance, bank.arguments}, 5u, 6u)) return false;
         }
-        if (!instance || !consume(*instance, {bank.instance, bank.arguments}, "RasterInstanceCS", 20u)) return false;
         for (const auto image : bank.images) {
             std::vector<const RasterInitBlock*> image_blocks;
             for (const auto& block : blocks) if (block.bound == std::vector<std::uint32_t>{image}) image_blocks.push_back(&block);
             if (image_blocks.size() < 2u || image_blocks.size() > 9u) return false;
             for (const auto block : image_blocks) if (block->root != image_blocks.front()->root) return false;
+            if (hierarchy && bank.roots.count(image_blocks.front()->root)) return false;
             std::vector<std::uint64_t> counts;
+            if (hierarchy) {
+                const auto row = std::find_if(hierarchy->directory[4].begin(),hierarchy->directory[4].end(),
+                    [&](const auto& r) { return r[1] == image; });
+                if (row == hierarchy->directory[4].end() || row->at(4) != image_blocks.size()) return false;
+                auto w = row->at(2), h = row->at(3);
+                for (std::size_t level = 0u; level < image_blocks.size(); ++level) {
+                    counts.push_back(w*h);
+                    w = (std::max)(1u,w/2u); h = (std::max)(1u,h/2u);
+                }
+            }
             for (std::uint32_t ew = 1u; ew <= 8u && counts.empty(); ++ew) for (std::uint32_t eh = 1u; eh <= 8u && counts.empty(); ++eh) {
                 auto w = 1u << ew, h = 1u << eh;
                 std::vector<std::uint64_t> candidate;
@@ -3240,13 +3937,32 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             for (std::size_t j = 0u; j < counts.size(); ++j)
                 if (!consume(*image_blocks[j], {image}, j ? "RasterMipCS" : "RasterImageCS", counts[j])) return false;
         }
-        if (!std::is_sorted(order.begin(), order.end())) return false;
+        if (!std::is_sorted(order.begin(), order.end()) || (legacy_l3 && immutable_l3)) return false;
+        if (!stencil_uploads.empty()) {
+            if (!uploads.count(bank.group_table)) return false;
+            auto last = uploads.at(bank.group_table);
+            for (const auto upload : stencil_uploads) {
+                if (upload <= last || upload >= order.front()) return false;
+                last = upload;
+            }
+        }
+        if (bank.group_table && (!uploads.count(bank.group_table) || uploads.at(bank.group_table) >= order.front() ||
+            !consumed_group_tables.insert(bank.group_table).second)) return false;
         for (const auto id : bank.resources)
-            if (!RasterV1DescriptorShape(*resources.at(id)) || !proof.resources.insert(id).second) return false;
+            if (!(RasterSpatialDescriptorShape(*resources.at(id)) || (RasterV1DescriptorShape(*resources.at(id)) &&
+                (!bank.group_table || resources.at(id)->pass_family == kRasterSurface)) ||
+                (bank.group_table && (generated ? RasterGeneratedDescriptorShape(*resources.at(id)) :
+                                                  RasterGroupedDescriptorShape(*resources.at(id)))) ||
+                ((bank.cage_vertex || ordered) && RasterCageDescriptorShape(*resources.at(id))) ||
+                (ordered && RasterSourceDescriptorShape(*resources.at(id))) ||
+                (hierarchy && RasterHierarchyDescriptorShape(*resources.at(id))) ||
+                (immutable_l3 && IsRasterSubdivisionStencilResource(*resources.at(id)))) ||
+                !proof.resources.insert(id).second) return false;
         for (const auto id : bank.roots) if (!proof.roots.insert(id).second) return false;
         for (const auto id : bank.shaders) if (!proof.shaders.insert(id).second) return false;
     }
-    if (multipart_banks.size() != part_tables.size() || uploads.size() != part_tables.size()) return false;
+    if (multipart_banks.size()+group_tables.size() != part_tables.size() || uploads.size() != part_tables.size()+cage_payloads.size()+stencil_payloads.size() ||
+        consumed_group_tables != group_tables) return false;
     for (auto& [table, bank] : multipart_banks) {
         if (!uploads.count(table) || !MultipartInitialization(bank, uploads.at(table), blocks, resources,
                                                                roots, shaders, proof, used_blocks)) return false;
@@ -3281,7 +3997,9 @@ bool ValidateRootSignatures(
     std::set<std::uint32_t> ids;
     for (const auto& record : records) {
         const bool proved_raster = raster && raster->roots.count(record.root_signature_id);
-        const bool proved_multipart = proved_raster && record.convention == record.family + ".v2";
+        const bool proved_multipart = proved_raster &&
+            (record.convention == record.family + ".v2" || record.convention == record.family + ".v3" ||
+             record.convention == record.family + ".v4" || record.convention == record.family + ".v5");
         const bool proved_retained = proved_raster && IsRetainedFamily(record.family);
         auto error = [&](std::string code, std::string message) {
             AddDiagnostic(diagnostics, std::move(code), std::move(message),
@@ -3767,11 +4485,11 @@ bool ValidateCrossReferences(const CapabilityRecord& capability,
 std::optional<std::vector<RasterDrawArguments>> RasterArgumentBindings(const Package& package) {
     std::vector<RasterDrawArguments> result;
     for (const auto& parameter : package.parameters) {
-        if (parameter.type != kRasterPartsType) continue;
+        if (!IsRasterPartsType(parameter.type)) continue;
         std::uint32_t table = 0u;
         std::vector<RasterPart> parts;
         if (!ReadRasterPartTable(parameter, table, parts)) return std::nullopt;
-        for (const auto& part : parts) result.push_back({part.vs, part.arguments});
+        for (const auto& part : parts) result.push_back({part.vs, part.arguments, part.vertex, part.index});
     }
     return result;
 }
@@ -3779,7 +4497,7 @@ std::optional<std::vector<RasterDrawArguments>> RasterArgumentBindings(const Pac
 std::optional<std::vector<RetainedDrawBinding>> ReadRetainedDrawBindings(const Package& package) {
     std::vector<RetainedDrawBinding> result;
     for (const auto& parameter : package.parameters) {
-        if (parameter.type != kRetainedDrawsType) continue;
+        if (!IsRetainedDrawsType(parameter.type)) continue;
         std::uint32_t table = 0u;
         std::vector<RetainedRow> rows;
         if (!ReadRetainedRows(parameter, table, rows)) return std::nullopt;
@@ -4070,8 +4788,23 @@ constexpr std::uint32_t kSupportedPackageFlags = 1u
 #endif
 #if NW_PACKAGE_AUDIO
     | kAudioExtensionFlag
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    | kLinkedFilmExtensionFlag
+#endif
 #endif
     ;
+
+// Exact PARM v1 cost. This includes all record envelopes and retained inputs,
+// without allocating another encoded copy merely to decide a format bound.
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+std::uint64_t ParameterSectionBytes(const std::vector<ParameterRecord>& parameters) {
+    std::uint64_t bytes = 6u;
+    for (const auto& p : parameters)
+        bytes += 40u + std::uint64_t(p.value.size()) + p.name.size() + p.type.size() +
+                 p.phase.size() + p.timeline_interpolation.size();
+    return bytes;
+}
+#endif
 }
 
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
@@ -4119,7 +4852,8 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     std::set<std::string_view> parameter_names;
     for (const auto& p : package.parameters) {
         if (!parameter_names.insert(p.name).second) return false;
-        if (!raster || (p.type != kRasterPartsType && p.type != kRetainedDrawsType)) params.emplace(p.name, &p);
+        if (!raster || (!IsRasterInitializationType(p.type) && !IsRetainedDrawsType(p.type) &&
+                       !IsRetainedGeometryRecipeType(p.type) && p.type != kRetainedPrototypeRecipeType && !IsRetainedShellImageType(p.type) && p.type != kRetainedSpatialType && !RetainedV12PayloadLimit(p.type))) params.emplace(p.name, &p);
     }
     auto param = [&](std::string_view name) -> const ParameterRecord* {
         const auto it = params.find(name);
@@ -4143,15 +4877,31 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     const auto clock = atlas && atlas->type == "film_overlay_v1" ? FilmOverlayClock(atlas->value) : std::nullopt;
     if (!clock) return false;
     const auto width = clock->width, height = clock->height;
+    const auto glare_data=param(glarewire::kParameter);
+    const auto glare=glare_data?glarewire::Read(glare_data->value):std::nullopt;
+    std::map<std::string_view,std::uint32_t> glare_roles;
+    for (const auto& [id,record] : shaders) if (record->entry_point.starts_with("FilmGlare")) {
+        if (!glare_roles.try_emplace(record->entry_point,id).second) return false;
+    }
+    if (glare_data) {
+        if (!glare || clock->IsObserver() || !glare->Intersects(0u,clock->score_end) ||
+            glare_data->parameter_id!=glarewire::kResource || glare_data->type!=glarewire::kType ||
+            glare_data->phase!="initialization" || glare_data->component_count!=15u ||
+            !resource(glarewire::kResource,"input","srv",0u,"DXGI_FORMAT_R32_UINT",60u) ||
+            glare_roles.size()!=glarewire::kStages.size()) return false;
+        for (const auto name : glarewire::kStages) if (!glare_roles.count(name)) return false;
+    } else if (!glare_roles.empty()) return false;
     const bool has_scenes = std::any_of(package.parameters.begin(), package.parameters.end(),
         [](const auto& p) { return p.type == "film_scene_v1"; });
-    // Both color and depth attachments of every closed raster bank must use
-    // the same canvas as CFA1, Present and the shared output. A matching byte
-    // area alone does not grant a bank an independent presentation extent.
+    // The V9, V10 and V12 surface families and ordered source raster prove
+    // their fixed attachments separately from the common CFA1 canvas.
     if (raster) for (const auto& r : package.resources)
-        if (raster->resources.count(r.resource_id) &&
+        if (raster->resources.count(r.resource_id) && !raster->fixed_source_attachments.count(r.resource_id) &&
+            r.pass_family != kRetainedSurfaceV9 && r.pass_family != kRetainedSurfaceV10 &&
+            r.pass_family != kRetainedSurfaceV12 &&
             (r.pass_family == kRasterSurface ||
-             (r.pass_family == kRetainedSurface && (r.binding_slot == 2u || r.binding_slot == 3u))) &&
+             ((r.pass_family == kRetainedSurfaceV3 || r.pass_family == kRetainedSurfaceV5 || r.pass_family == kRetainedSurfaceV6 || r.pass_family == kRetainedSurfaceV7 || r.pass_family == kRetainedSurfaceV8) ? r.binding_slot < 2u :
+              (IsRetainedSurfaceFamily(r.pass_family) && (r.binding_slot == 2u || r.binding_slot == 3u)))) &&
             (r.width != width || r.height != height)) return false;
     if ((width > 1920u && (clock->HasCoda() || !AdvertisesCueBuffers(package.capability))) || (clock->HasCoda() && starts.size() < 2u) ||
         (clock->IsObserver() && (starts.size() != 1u || raster)) ||
@@ -4169,6 +4919,7 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
     constexpr std::string_view prefix = "nw.buffer.init.";
     std::map<std::uint32_t,const std::vector<std::uint8_t>*> scene;
     std::set<std::uint32_t> upload_ids{1u, 8u};
+    if (glare) upload_ids.insert(glarewire::kResource);
     for (const auto& p : package.parameters) if (p.type == "film_scene_v1") {
         const std::string_view name = p.name;
         if (!name.starts_with(prefix)) return false;
@@ -4185,19 +4936,16 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
             !scene.try_emplace(id, &p.value).second) return false;
         upload_ids.insert(id);
     }
-    if ((!raster && scene.empty()) || params.size() != 5u + scene.size() || resources.size() != (has_scenes ? 4u : 3u) + scene.size()) return false;
+    const auto glare_count=glare?1u:0u;
+    if ((!raster && scene.empty()) || params.size() != 5u + scene.size() + glare_count ||
+        resources.size() != (has_scenes ? 4u : 3u) + scene.size() + glare_count) return false;
 
     // All immutable GPU inputs come from distinct subspans of one bounded
     // PARM section. Apart from them there is one 64-byte CB, one full output,
     // and one shared maximum workspace (never one allocation per cue).
-    if (width > 1920u) {
-        std::size_t remaining = kMaxSectionBytes - atlas->value.size(); // atlas <= kMaxBlobBytes
-        for (const auto& [id, data] : scene) {
-            (void)id;
-            if (data->size() > remaining) return false;
-            remaining -= data->size();
-        }
-    }
+    const auto parameter_bound = package.flags & kLinkedFilmExtensionFlag
+        ? kMaxLinkedFilmParameterBytes : kMaxSectionBytes;
+    if (ParameterSectionBytes(package.parameters) > parameter_bound) return false;
 
     bool root_ready = false;
     std::set<std::uint32_t> created, uploaded, pipelines;
@@ -4250,7 +4998,8 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
         "FilmSurfaceDofQuarter","FilmSurfaceDofBlur","FilmSurfaceDofComposite"};
 
     std::uint32_t cursor = 0u, compose_id = 0u;
-    std::uint64_t scratch = 0u;
+    std::uint64_t scratch = glare?glarewire::ScratchBytes(width,height):0u;
+    if (scratch>kMaxBufferBytes) return false;
     std::set<std::uint32_t> used_scenes;
     for (std::size_t j = 0; j < starts.size(); ++j) {
         const bool last = j + 1 == starts.size();
@@ -4262,17 +5011,33 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
         if (begin != cursor || (clock->IsObserver() && local != 0u) ||
             end <= begin || end > max_tick || local > max_tick - (end - begin)) return false;
         cursor = end;
-        const auto o = stop_op - 8u;
-        const auto compose = shader(o+6, (width+7)/8, (height+7)/8, 1u);
-        if (!at(o, "frame.global_clock", {}) || !root(o+1) || !constants(o+2) || !table(o+3,1u,2u) ||
-            !table(o+4,2u,8u) || !barrier(o+5,2u) || !entry_is(compose, "FilmCompose") ||
+        const bool glare_active=glare && begin<clock->score_end && glare->Intersects(begin,end);
+        if (glare_active && raster && raster->bodies.count(begin_op+1u)) return false;
+        auto o = stop_op - (glare_active?4u:8u);
+        const auto compose = shader(stop_op-2u, (width+7)/8, (height+7)/8, 1u);
+        if ((!glare_active && (!at(o,"frame.global_clock",{}) || !root(o+1u) || !constants(o+2u) || !table(o+3u,1u,2u))) ||
+            !table(stop_op-4u,2u,8u) || !barrier(stop_op-3u,2u) || !entry_is(compose, "FilmCompose") ||
             (compose_id && compose_id != compose->shader_id) ||
-            !at(o+7, "frame.present", {{Type::ResourceRef, 2u}})) return false;
+            !at(stop_op-1u, "frame.present", {{Type::ResourceRef, 2u}})) return false;
         compose_id = compose->shader_id;
         const auto b = begin_op + 1u;
         if (last && clock->HasCoda()) {
             if (o != b + 1 || !timeline(b) || begin != clock->score_end || end != clock->end || local) return false;
             continue;
+        }
+        if (glare_active) {
+            if (o-b<glarewire::kFrameCommands) return false;
+            o-=glarewire::kFrameCommands;
+            if (!at(o,"frame.global_clock",{}) || !root(o+1) || !constants(o+2) ||
+                !table(o+3,1u,2u) || !table(o+4,2u,glarewire::kResource) || !table(o+5,3u,7u) ||
+                !barrier(o+6,2u) || !barrier(o+7,7u)) return false;
+            for (std::size_t index=0u;index<glarewire::kStages.size();++index) {
+                const auto op=o+glarewire::kPrefixCommands+2u*index;
+                const bool full=index==0u || index+1u==glarewire::kStages.size();
+                const auto s=shader(op,full?(width+7u)/8u:glarewire::kWide/8u,
+                                       full?(height+7u)/8u:glarewire::kHigh/8u,1u);
+                if (!s || s->shader_id!=glare_roles.at(glarewire::kStages[index]) || (index && !barrier(op-1u,7u))) return false;
+            }
         }
         if (raster && raster->bodies.count(b)) {
             if (end > clock->score_end || raster->bodies.at(b) != o) return false;
@@ -4305,7 +5070,8 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
             !entry_is(shader(b+11, layout.particle_x, 1u, 1u), "FilmParticles") || !barrier(b+12,7u))) return false;
         const auto primary = b + (particles ? 13u : 11u);
         if (!entry_is(shader(primary, (width+7)/8, (height+7)/8, 1u), "CSMain") ||
-            (o - primary - 1u)%3u || (particles && o != primary + 1u)) return false;
+            (o - primary - 1u)%3u || ((particles || filmwire::IsOrderedScene(ReadU32(blob.data()+4u)))
+                                      && o != primary + 1u)) return false;
         std::uint64_t needed = layout.bytes;
         std::vector<std::string_view> entries;
         for (auto k = primary + 1; k < o; k += 3) {
@@ -4349,6 +5115,18 @@ bool ValidateCueFilm(const Package& package, bool& extended, const RasterOwnersh
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
 // A completed native NFS1 program, never a shader-only compiler intermediate.
 // Preparse candidates only bound descriptors; this authorizes larger surfaces.
+bool ValidateRetainedV12Uhd(const Package& package,const RasterOwnership* retained) {
+    if(!retained||!AdvertisesNativeUhdBuffers(package.capability)||retained->bodies.size()!=1u||
+        package.frame.size()<2u||package.frame[package.frame.size()-2u].opcode!="frame.dispatch")return false;
+    const auto table=std::find_if(package.parameters.begin(),package.parameters.end(),[](const auto& p){
+        return p.type==kRetainedDrawsTypeV12;});
+    if(table==package.parameters.end()||table->value.size()<128u||
+        ReadU32(table->value.data()+104u)!=3840u||ReadU32(table->value.data()+108u)!=2160u||
+        std::count_if(package.parameters.begin(),package.parameters.end(),[](const auto& p){
+            return IsRetainedDrawsType(p.type);})!=1)return false;
+    return std::all_of(package.resources.begin(),package.resources.end(),[](const auto& r){
+        return r.size_bytes<=kMaxBufferBytes||(r.resource_id==2u&&NativeUhdSurfaceDescriptor(r));});
+}
 bool ValidateNativeUhd(const Package& package) {
     constexpr std::string_view family = "compute.math_noise";
     constexpr std::uint32_t width = 3840u, height = 2160u;
@@ -4537,7 +5315,7 @@ bool ValidatePackage(const Package& package,
     }
     bool has_bunt = HasRasterRecords(package);
     if (retained) {
-        has_bunt = std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return p.type == kRasterPartsType; }) ||
+        has_bunt = std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return IsRasterInitializationType(p.type); }) ||
             std::any_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return IsRasterFamily(r.pass_family); }) ||
             std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [](const auto& r) { return IsRasterFamily(r.family); }) ||
             std::any_of(package.shaders.begin(), package.shaders.end(), [](const auto& r) { return IsRasterFamily(r.family); });
@@ -4579,6 +5357,15 @@ bool ValidatePackage(const Package& package,
     };
     cue_film = has_opcode("frame.select_cue");
     const bool cue_valid = cue_film && ValidateCueFilm(package, extended_cue_buffers, raster);
+    const bool linked_film = (package.flags & kLinkedFilmExtensionFlag) != 0u;
+    const bool needs_linked_film = ParameterSectionBytes(package.parameters) > kMaxSectionBytes ||
+        (raster && std::any_of(package.parameters.begin(), package.parameters.end(),
+            [](const auto& p) { return p.type == glarewire::kType; }));
+    if ((linked_film && ((package.flags != 12u && package.flags != 13u) || !cue_valid ||
+                         !package.history.empty() || !package.release_checkpoints.empty() || !needs_linked_film)) ||
+        (cue_film && needs_linked_film && !linked_film))
+        AddDiagnostic(diagnostics, "package_linked_film_extension_mismatch",
+            "linked-film extension requires a complete stateless audio Common cue film and a qualifying PARM or mixed Glare feature");
     dormant_film_prepared = cue_valid && raster &&
         std::none_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) { return p.type == "film_scene_v1"; }) &&
         std::none_of(package.resources.begin(), package.resources.end(), [](const auto& r) { return r.resource_id == 7u; });
@@ -4589,9 +5376,9 @@ bool ValidatePackage(const Package& package,
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION && !NW10_COMPACT_PACKAGE && NW13_NATIVE_UHD_READER
     if (!cue_film && package.capability.limit_max_buffer_bytes > kMaxBufferBytes) {
-        native_uhd = ValidateNativeUhd(package);
+        native_uhd = ValidateNativeUhd(package) || ValidateRetainedV12Uhd(package,retained);
         if (!native_uhd) AddDiagnostic(diagnostics, "package_native_uhd_program",
-            "native UHD is not a complete bounded Common NFS1 program", std::string(kSectionFrame));
+            "native UHD is not a complete bounded Common NFS1 or retained v12 program", std::string(kSectionFrame));
     }
 #endif
     ValidateCapability(package.capability, package.resources,
@@ -4682,13 +5469,17 @@ bool ValidatePackage(const Package& package,
             });
         }
     }
-    if(!cue_film && (prepared || post_count || (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count)))){
+    const bool ordered_scene=scene_table && scene_table->value.size()>=8u &&
+        filmwire::IsOrderedScene(ReadU32(scene_table->value.data()+4u));
+    if(!cue_film && (ordered_scene || prepared || post_count ||
+                    (has_scene_table && (prepared_shader_count || refit_shader_count || particle_shader_count)))){
         const auto r=std::find_if(package.resources.begin(),package.resources.end(),
             [](const ResourceDescriptor& v){return v.name=="film_prepared";});
         const auto s=std::find_if(package.shaders.begin(),package.shaders.end(),
             [](const ShaderRecord& v){return v.entry_point=="FilmPrepare";});
         const std::uint32_t shader_id=prepared_history?3u:2u;
-        bool valid=screen_valid && prepared_count==1 && prepared_shader_count==1 && scene_table &&
+        bool valid=screen_valid && (!ordered_scene || (refit && !post_count && !particles && !prepared_history)) &&
+            prepared_count==1 && prepared_shader_count==1 && scene_table &&
             prepared_layout.bytes && prepared_layout.bytes<=kMaxBufferBytes &&
             prepared_layout.groups_x && prepared_layout.groups_x<=65535u &&
             r->resource_id==7u && r->kind=="buffer" && r->format=="DXGI_FORMAT_R32_UINT" &&
@@ -5339,7 +6130,8 @@ std::vector<std::uint8_t> EncodePackage(
                               "' exceeds the v1 writer limits");
             return {};
         }
-        if (payload.size() > kMaxSectionBytes) {
+        if (payload.size() > SectionByteLimit(name, (package.flags & kLinkedFilmExtensionFlag)
+                                                   ? kVersionMinorLinkedFilm : kVersionMinor)) {
             AddDiagnostic(diagnostics, "package_decode_limit",
                           "section '" + name +
                               "' exceeds the v1 section size limit");
@@ -5379,7 +6171,8 @@ std::vector<std::uint8_t> EncodePackage(
 #else
     constexpr bool audio = false;
 #endif
-    writer.U16(audio ? kVersionMinorAudio : (stateful ? kVersionMinorStateful : kVersionMinor));
+    writer.U16((package.flags & kLinkedFilmExtensionFlag) ? kVersionMinorLinkedFilm :
+               (audio ? kVersionMinorAudio : (stateful ? kVersionMinorStateful : kVersionMinor)));
     writer.U32(kHeaderSize);
     writer.U32(package.flags | (stateful ? kStatefulExtensionFlag : 0u) |
                (audio ? kAudioExtensionFlag : 0u));
@@ -5456,7 +6249,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     if (major != kVersionMajor ||
         (minor != kVersionMinor && minor != kVersionMinorStateful
 #if NW_PACKAGE_AUDIO
-         && minor != kVersionMinorAudio
+         && minor != kVersionMinorAudio && minor != kVersionMinorLinkedFilm
 #endif
         )) {
 #else
@@ -5469,6 +6262,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     if ((flags & ~kSupportedPackageFlags) != 0u) {
         NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_header_flags",
                                 "unsupported package header flags", {}, 16, true);
+        return false;
+    }
+    const bool linked_film = (flags & kLinkedFilmExtensionFlag) != 0u;
+    if (linked_film != (minor == kVersionMinorLinkedFilm) ||
+        (linked_film && flags != 12u && flags != 13u)) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_linked_film_extension_mismatch",
+            "linked-film version/flags mismatch", {}, 10, true);
         return false;
     }
     if (header_size != kHeaderSize) {
@@ -5595,7 +6395,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           entry_offset, true);
             return false;
         }
-        if (section_size > max_section_bytes) {
+        if (section_size > (std::min)(max_section_bytes, SectionByteLimit(name, minor))) {
             NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_decode_limit",
                           "section size exceeds configured limit", name,
                           entry_offset, true);
@@ -5969,6 +6769,9 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(kSectionParameters));
             return false;
         }
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        std::uint32_t remaining_cage_bytes = kMaxCageBankBytes;
+#endif
         for (std::uint32_t i = 0; i < count; ++i) {
             ParameterRecord parameter;
             if (!reader.U32(parameter.parameter_id) ||
@@ -5977,17 +6780,44 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 !reader.String(parameter.phase) ||
                 !reader.U32(parameter.component_count)) return false;
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
-                // Frozen scalar/vector parameters are at most four words.
-                // The indexed specialization also admits bounded raster part and retained draw metadata.
+            // Frozen scalar/vector parameters are at most four words.
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-            const std::uint32_t value_limit = parameter.type == kRasterPartsType ? 16u + 64u * 8u :
-                parameter.type == kRetainedDrawsType ? kMaxRetainedDrawBytes : 16u;
+            std::uint32_t value_limit = parameter.type == kRasterHierarchyPartsType ? kRasterHierarchyTableBytes :
+                parameter.type == kRasterSourcePartsType ? kRasterSourceTableBytes :
+                IsRasterPartsType(parameter.type) ? 16u + 64u * 8u :
+                (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type)) ? kMaxBlobBytes :
+                (parameter.type == kRetainedDrawsTypeV8 || parameter.type == kRetainedDrawsTypeV9 || parameter.type == kRetainedDrawsTypeV10 || parameter.type == kRetainedDrawsTypeV11) ? kMaxRetainedDrawBytesV8 :
+                parameter.type == kRetainedDrawsTypeV7 ? kMaxRetainedDrawBytesV7 :
+                (parameter.type == kRetainedDrawsTypeV4 || parameter.type == kRetainedDrawsTypeV6) ? kMaxRetainedDrawBytesV4 :
+                IsRetainedDrawsType(parameter.type) ? kMaxRetainedDrawBytes : 16u;
 #else
             constexpr std::uint32_t value_limit = 16u;
+            if (IsRetainedGeometryRecipeType(parameter.type) || parameter.type == kRetainedPrototypeRecipeType || IsRetainedShellImageType(parameter.type) || parameter.type == kRetainedSpatialType || IsRasterCagePayload(parameter.type) ||
+                parameter.type == kRasterCagePartsType) return false;
+#endif
+#else
+            std::uint32_t value_limit = kMaxBlobBytes;
+#endif
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if(parameter.type==kRetainedShellRecipeType)value_limit=160u*1024u;
+            if(parameter.type==kRetainedDotsRecipeType)value_limit=64u;
+            if(parameter.type==kRetainedSpatialType)value_limit=kMaxRetainedSpatialBytes;
+            if(parameter.type==kRetainedDrawsTypeV12)value_limit=kMaxRetainedDrawBytesV12;
+            if(const auto limit=RetainedV12PayloadLimit(parameter.type))value_limit=limit;
+            if (IsRasterCagePayload(parameter.type)) {
+                const auto maximum = parameter.type == kRasterCageVerticesType ? kMaxCageVertexBytes : kMaxCageIndexBytes;
+                value_limit = (std::min)(remaining_cage_bytes, maximum);
+            }
+#endif
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (parameter.type == kRasterSubdivisionStencilType) value_limit = kMaxRasterSubdivisionStencilBytes;
+#else
+            if (parameter.type == kRasterSubdivisionStencilType) return false;
 #endif
             if (!reader.Blob(parameter.value, value_limit)) return false;
-#else
-            if (!reader.Blob(parameter.value)) return false;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (IsRasterCagePayload(parameter.type))
+                remaining_cage_bytes -= static_cast<std::uint32_t>(parameter.value.size());
 #endif
             if (!reader.U64(parameter.timeline_start_frame) ||
                 !reader.U64(parameter.timeline_end_frame) ||
@@ -5995,8 +6825,77 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 !reader.String(parameter.timeline_interpolation)) {
                 return false;
             }
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION && NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            if (parameter.type == kRetainedPrototypeRecipeType) {
+                RetainedPrototypeRecipeBinding packet;
+                const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
+                    [&](const auto& descriptor) { return descriptor.resource_id == parameter.parameter_id; });
+                if (resource == package.resources.end() || !IsRetainedPrototypeRecipeResource(*resource) ||
+                    resource->size_bytes != parameter.value.size() ||
+                    parameter.name != "nw.buffer.init." + std::to_string(parameter.parameter_id) ||
+                    parameter.phase != "initialization" || parameter.timeline_start_frame || parameter.timeline_end_frame ||
+                    parameter.timeline_step || parameter.timeline_interpolation != "none" ||
+                    parameter.component_count * 4ull != parameter.value.size() ||
+                    !ReadRetainedPrototypeRecipe(parameter.value.data(), parameter.value.size(), &packet, nullptr)) return false;
+            }
+            if (IsRetainedGeometryRecipeType(parameter.type)) {
+                RetainedRecipe recipe;
+                const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
+                    [&](const auto& descriptor) { return descriptor.resource_id == parameter.parameter_id; });
+                if (resource == package.resources.end() || !IsRetainedGeometryRecipeResource(*resource) ||
+                    resource->size_bytes != parameter.value.size()) return false;
+                // The composition ordinal domain is supplied by the owner
+                // directory after all typed parameters have been decoded.
+                if (resource->pass_family == kRetainedInitV8 || resource->pass_family == kRetainedInitV9 || resource->pass_family == kRetainedInitV10) {
+                    if (parameter.value.size() < 32u) return false;
+                } else if ((parameter.type == kRetainedDeformedRecipeType && resource->pass_family != kRetainedInitV6) ||
+                    !ReadRetainedRecipe(parameter, recipe, resource->pass_family == kRetainedInitV6 || resource->pass_family == kRetainedInitV7)) return false;
+            }
+#endif
             package.parameters.push_back(std::move(parameter));
         }
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION && NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        if (!ValidateRasterCageBanks(package)) return false;
+        std::map<std::uint32_t,RetainedCompositionShape> shell_owners;
+        if(!ReadRetainedShellImageBindings(package,shell_owners))return false;
+        // The frozen player has already authenticated the entire package.
+        // Still require its compact raw SRVs to agree with the owning draw
+        // table, independent of the serialization order of those parameters.
+        for (const auto& raw : package.parameters) {
+            const bool prototype = raw.type == kRetainedPrototypeRecipeType;
+            if (!IsRetainedGeometryRecipeType(raw.type) && !prototype) continue;
+            const auto owner = ReadU32(raw.value.data() + (prototype ? 8u : 16u));
+            const auto table = std::find_if(package.parameters.begin(), package.parameters.end(),
+                [&](const auto& t) { return IsRetainedDrawsType(t.type) && t.value.size() >= 16u &&
+                                            ReadU32(t.value.data() + 12u) == owner; });
+            const auto resource = std::find_if(package.resources.begin(), package.resources.end(),
+                [&](const auto& r) { return r.resource_id == raw.parameter_id; });
+            if (table == package.parameters.end() || resource == package.resources.end()) return false;
+            if (table->type == kRetainedDrawsTypeV8 || table->type == kRetainedDrawsTypeV9 || table->type == kRetainedDrawsTypeV10 || table->type == kRetainedDrawsTypeV11) {
+                RetainedCompositionShape shape;
+                RetainedRecipe recipe;
+                const auto family = (table->type == kRetainedDrawsTypeV10 || table->type == kRetainedDrawsTypeV11) ? kRetainedInitV10 : table->type == kRetainedDrawsTypeV9 ? kRetainedInitV9 : kRetainedInitV8;
+                if (prototype || resource->pass_family != family || !ReadRetainedCompositionHeader(*table, shape)) return false;
+                const RetainedRecipeOwnerContext context{owner, shape.geometry_count};
+                if (!ReadRetainedRecipe(raw, recipe, true, &context)) return false;
+                const auto& geometry = shape.geometries[recipe.ordinal];
+                if (geometry.recipe != recipe.resource || geometry.version != (recipe.deformed ? 2u : 1u) ||
+                    geometry.vertices != 3ull * recipe.Count(RecipeWork) || geometry.primitives != recipe.Count(RecipePrimitive) ||
+                    geometry.placements != recipe.Count(RecipePlacement)) return false;
+            } else if (table->type == kRetainedDrawsTypeV7) {
+                if (resource->pass_family != kRetainedInitV7 || table->parameter_id != owner ||
+                    table->value.size() < 128u || ReadU32(table->value.data() + 16u) != 2u) return false;
+            } else if (prototype) return false;
+            else if (table->type == kRetainedDrawsTypeV6) {
+                if (resource->pass_family != kRetainedInitV6 || table->parameter_id != owner ||
+                    table->value.size() < 64u || ReadU32(table->value.data() + 16u) != 2u) return false;
+            } else if (table->type == kRetainedDrawsTypeV4) {
+                if (resource->pass_family != kRetainedInitV4 || table->value.size() < 64u) return false;
+                const auto mask = ReadU32(table->value.data() + 20u);
+                if (mask != 1u && mask != 2u) return false;
+            } else if (table->type != kRetainedDrawsTypeV2 || resource->pass_family != kRetainedInitV2) return false;
+        }
+#endif
         if (!reader.AtEnd()) {
             NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_trailing_data",
                           "PARM section has trailing bytes",
@@ -6227,7 +7126,11 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     const auto audio_name = std::string(kSectionAudio);
     const bool audio_present = names.count(audio_name) != 0u;
     if (audio_present != ((flags & kAudioExtensionFlag) != 0u) ||
-        audio_present != (minor == kVersionMinorAudio)) return false;
+        audio_present != (minor == kVersionMinorAudio || minor == kVersionMinorLinkedFilm)) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_audio_extension_mismatch",
+            "audio flag/version/section mismatch", audio_name);
+        return false;
+    }
     if (audio_present) {
         const auto* payload = payloads[audio_name];
         const auto length = payload_sizes[audio_name];
@@ -6321,7 +7224,29 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     // performs all bounded header/section/record parsing above. The exporter
     // already ran the full semantic validator over these exact immutable bytes,
     // so linking that entire validator into the 256 KiB release would only
-    // repeat an offline proof without changing runtime acceptance.
+    // repeat an offline proof without changing runtime acceptance. Stencil
+    // offsets index a newly introduced raw SRV: close this typed INIT/FRAME
+    // path at decode before the player can use those bytes, also in a mixed film.
+    const bool stencil_program =
+        std::any_of(package.parameters.begin(), package.parameters.end(),
+                    [](const auto& p) { return p.type == kRasterSubdivisionStencilType; }) ||
+        std::any_of(package.resources.begin(), package.resources.end(),
+                    [](const auto& r) { return r.name == "subdivision_stencils3" && r.pass_family == kRasterInit; }) ||
+        std::any_of(package.shaders.begin(), package.shaders.end(),
+                    [](const auto& s) { return s.entry_point == "RasterSubdivideStencilsCS"; });
+    if (stencil_program) {
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        RasterOwnership raster_proof, retained_proof;
+        const RasterOwnership* retained = nullptr;
+        if (HasRetainedRecords(package)) {
+            if (!ParseRetainedOwnership(package, retained_proof, true)) return false;
+            retained = &retained_proof;
+        }
+        if (!ParseRasterOwnership(package, raster_proof, retained, true)) return false;
+#else
+        return false;
+#endif
+    }
     (void)allow_dev;
     return diagnostics.empty();
 #else
@@ -6383,7 +7308,8 @@ std::string InspectJson(const Package& package, bool valid,
     out << "{\"valid\":" << (valid ? "true" : "false")
         << ",\"format\":\"nwp\",\"version\":{\"major\":1,\"minor\":"
 #if NW_PACKAGE_AUDIO
-        << (package.audio_song.has_value() ? 2 : (!package.history.empty() || !package.release_checkpoints.empty() ? 1 : 0))
+        << ((package.flags & kLinkedFilmExtensionFlag) ? 3 :
+            (package.audio_song.has_value() ? 2 : (!package.history.empty() || !package.release_checkpoints.empty() ? 1 : 0)))
 #elif !NW05_FROZEN_EMBEDDED_SPECIALIZATION
         << (!package.history.empty() || !package.release_checkpoints.empty() ? 1 : 0)
 #else

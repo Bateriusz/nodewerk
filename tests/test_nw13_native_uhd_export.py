@@ -112,7 +112,8 @@ def test_ordinary_export_uses_uhd_budget_and_preserves_explicit_override(
     graph, audio, _ = shipping.project_native(ROOT, plan, shipping.selected(plan, identifier),
                                              shipping.PROFILES[2], tmp_path)
     expected = exporter.NATIVE_UHD_MEMORY_BUDGET if override is None else override
-    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"])
+    image = build_synthetic_pe64(["kernel32.dll", "d3d12.dll"],
+                                 rdata_tail=exporter.MANIFEST_BINDING_PLACEHOLDER)
     template = tmp_path / "synthetic-link-boundary.exe"
     template.write_bytes(image)
     calls = []
@@ -129,7 +130,9 @@ def test_ordinary_export_uses_uhd_budget_and_preserves_explicit_override(
     assert artifact.manifest["link_metadata"]["memory_budget_bytes"] == expected
     assert artifact.manifest["present_geometry"] == {"width": 3840, "height": 2160}
     assert artifact.package.audio_song == audio
-    assert len(calls) == 2
+    assert len(calls) == 1
+    assert "link_manifest_sha256=deferred" in calls[0][0]
+    assert exporter.MANIFEST_BINDING_PLACEHOLDER not in artifact.executable_bytes
     assert all(f"config.memory_budget_bytes = {expected}ULL;" in source and
                memory == expected and profile == nwp.COMMON_PROFILE_ID for source, memory, profile in calls)
     from nw11_production_binding import embedded_payloads
@@ -150,7 +153,7 @@ def test_ordinary_uhd_link_rejects_compact_reader_before_linking(tmp_path, monke
     from types import SimpleNamespace
     monkeypatch.setattr(exporter, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(exporter, "_cmake_build_root_from_template", lambda _: tmp_path)
-    monkeypatch.setattr(exporter, "_template_build_configuration", lambda _: {"NW10_COMPACT_PACKAGE": "ON"})
+    monkeypatch.setattr(exporter, "_template_build_configuration", lambda _: {"NW10_COMPACT_PACKAGE": "ON", "NW_CI_FAST_BUILD": "OFF"})
     def forbidden(*_, **__):
         raise AssertionError("compact UHD reached a linker")
     monkeypatch.setattr(exporter, "_specialized_tool_hashes", forbidden)
@@ -166,7 +169,8 @@ def test_ordinary_uhd_link_rejects_disabled_native_reader_before_linking(tmp_pat
     monkeypatch.setattr(exporter, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(exporter, "_cmake_build_root_from_template", lambda _: tmp_path)
     monkeypatch.setattr(exporter, "_template_build_configuration", lambda _: {
-        "NW10_COMPACT_PACKAGE": "OFF", "NW13_NATIVE_UHD_READER": disabled})
+        "NW10_COMPACT_PACKAGE": "OFF", "NW13_NATIVE_UHD_READER": disabled,
+        "NW_CI_FAST_BUILD": "OFF"})
     def forbidden(*_, **__):
         raise AssertionError("disabled native UHD reader reached a linker")
     monkeypatch.setattr(exporter, "_specialized_tool_hashes", forbidden)

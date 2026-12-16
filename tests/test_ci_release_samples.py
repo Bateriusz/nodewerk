@@ -19,7 +19,7 @@ import payload
 import release_sample_delivery as delivery
 import release_samples as rs
 import nodewerkc
-from test_ci_product_plan import plan, states
+from test_ci_product_plan import plan, legacy_plan, states
 from test_nw20_cube_delivery import pe
 from test_nw29_whole_film import portable_dxc
 
@@ -162,17 +162,23 @@ def test_independent_lanes_and_mixed_union(monkeypatch):
         c[s]={"inputs":{graph:{"role":"graph"},score:{"role":"score"}},"graph":graph,"score":score,"score_sha256":sha,"end":end}
     monkeypatch.setattr(rs,"catalog",lambda *a,**kw:c)
     left,right=list(c)[1:];graph=c[left]["graph"]
-    assert set(plan([graph])["release_samples"])=={left}
-    assert set(plan([c[left]["score"],"README.md"])["release_samples"])=={left}
-    assert set(plan([graph,c[right]["graph"]])["release_samples"])=={left,right}
-    assert set(plan(["src/player/other.cpp"])["release_samples"])==set(c)
+    assert set(legacy_plan([graph])["release_samples"])=={left}
+    assert set(legacy_plan([c[left]["score"],"README.md"])["release_samples"])=={left}
+    assert set(legacy_plan([graph,c[right]["graph"]])["release_samples"])=={left,right}
+    assert set(legacy_plan(["src/player/other.cpp"])["release_samples"])==set(c)
     assert plan(["src/nw11/capability_probe.cpp"])["release_samples"]=={}
-    assert {k for k,v in plan([graph,"README.md"])["jobs"].items() if v}=={"portable-contracts",rs.JOB}
+    for paths in ([graph], [c[left]["score"],"README.md"], [graph,c[right]["graph"]]):
+        assert not plan(paths)["release_samples"] and not plan(paths)["jobs"][rs.JOB]
+    assert set(plan(["src/player/other.cpp"])["release_samples"])=={FIX}
+    assert {k for k,v in legacy_plan([graph,"README.md"])["jobs"].items() if v}=={"portable-contracts",rs.JOB}
     historical="fixtures/nw14/hotel_corridor.production.json"
-    old=plan([historical]);mixed=plan([historical,graph])
+    old=legacy_plan([historical]);mixed=legacy_plan([historical,graph])
     assert mixed["groups"]==old["groups"] and mixed["targets"]==old["targets"] and mixed["cube_target"]==old["cube_target"]
     assert all(v==mixed["jobs"][k] for k,v in old["jobs"].items() if k!=rs.JOB)
     assert mixed["release_samples"]=={left:c[left]}
+    engine=plan([historical,graph])
+    assert not engine["release_samples"] and not engine["groups"]["native"] and not engine["targets"]
+    assert not engine["jobs"]["windows-production-native"]
     with pytest.raises(ValueError):plan(["samples/unowned/extra.nwgraph"])
 def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeypatch):
     first=rs.catalog(ROOT)[FIX]
@@ -187,11 +193,13 @@ def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeyp
         "tools/nw01/toolchain-sources.json", "tools/nw01/tool-version-identities.json",
         "tools/ci/portable_cache_key.py", "tools/ci/profile_command.py", "tools/ci/profiling.py",
         "tools/nw11_pe_dependencies.py", "tools/ci/cube_delivery.py", "tools/ci/whole_film_proof.py",
+        "tools/nwp_retained_v7.py", "tools/nwp_retained_v8.py",
     )
     for path in paths:
         assert (ROOT/path).is_file()
         current=plan([path]); assert current["jobs"][rs.JOB],path
-        assert set(current["release_samples"])==set(pair),path
+        assert set(current["release_samples"])=={FIX},path
+        assert set(legacy_plan([path])["release_samples"])==set(pair),path
         historical=plan([path],event="workflow_dispatch",profile="examples")
         assert not historical["jobs"][rs.JOB] and not historical["release_samples"],path
     for path in ("tools/nw01/capture-hardware.ps1","tools/nw01/evidence-summary.ps1",
@@ -393,7 +401,29 @@ def test_workflow_round_trip_and_one_export_per_film():
     assert before.index(" preflight ")<before.index("windows-build")<before.index(" build --out")<before.index("payload.py seal")<before.index("upload-artifact")
     verdict=flow.split("\n  ci-verdict:\n")[1]
     assert verdict.index("product_plan.py verdict")<verdict.index("needs.windows-release-samples.outputs.samples_id")<verdict.index("release_sample_delivery.py verify")
-    assert 'value.pop("windows-release-samples")["result"]=="skipped"' in verdict
+    # Exercise the actual workflow pre-verdict code, not obsolete literal syntax.
+    import json, os, subprocess, sys, textwrap
+    gate = verdict.split("NEEDS=\"$(python - <<'PY'\n", 1)[1].split("\n        PY", 1)[0]
+    gate = textwrap.dedent(gate)
+    role = "windows-release-samples"
+    roles = ("windows-nw23-proof", "windows-whole-film-proof", "windows-release-samples",
+             "windows-native-raster-base", "windows-python-harness-a", "windows-python-harness-b",
+             "windows-authoring-compact", "windows-production-native", "windows-native-work-graphs",
+             "windows-release-samples-extra")
+    portable = ("portable-prep", "portable-ancillary", "portable-debris", "portable-theta", "portable-stairwell")
+    planned = {"portable-contracts": False, **{r: False for r in roles if r != role}}
+    needs = {r: {"result": "skipped"} for r in (*roles, *portable)}
+    def run(mode, explicit, actual):
+        return subprocess.run([sys.executable, "-c", gate], capture_output=True, text=True,
+                              env={**os.environ, "PLAN": json.dumps({"jobs": planned}), "NEEDS": json.dumps(actual),
+                                   "PORTABLE_MODE": mode, "EXPLICIT_SOURCE": explicit})
+    good = run("v1", "true", needs)
+    assert good.returncode == 0 and role not in json.loads(good.stdout)
+    for mode, explicit in (("v1", "false"), ("v2", "true")):
+        assert run(mode, explicit, needs).returncode != 0
+    for result in ("success", "failure", "cancelled"):
+        assert run("v1", "true", {**needs, role: {"result": result}}).returncode != 0
+    assert run("v1", "true", {r: v for r,v in needs.items() if r != role}).returncode != 0
 
 LOCAL="nw45-stairwell"
 LOCAL_FOLDER="samples/"+LOCAL+"/"
@@ -570,9 +600,11 @@ def test_local_score_actual_merge_continuity_and_conservative_check(tmp_path,mon
     # Legitimate addition from an absent root.
     rs.git(root,"update-ref","refs/remotes/origin/main",initial)
     ctx=merge(base,initial,initial)
-    record=pp.observed(ctx);assert set(record["release_samples"])=={LOCAL}
+    record=pp.observed(ctx);assert not record["release_samples"]
     pp.check(record)
-    assert delivery.identity(record,root)["source"]==base
+    explicit=pp.make(ctx[0],record["paths"],record["revision"],record["tree"],record["base"],legacy_demo=True)
+    assert set(explicit["release_samples"])=={LOCAL}
+    assert delivery.identity(explicit,root)["source"]==base
     rs.git(root,"update-ref","refs/remotes/origin/main",base)
     # A surviving enrollment with a peer addition/removal and a score edit.
     rs.git(root,"checkout","-q","--detach",base)
@@ -583,11 +615,14 @@ def test_local_score_actual_merge_continuity_and_conservative_check(tmp_path,mon
     modify(folder/"delivery.json",lambda d:d["docs"].remove("old.md"))
     song=folder/"local.song.json";song.write_bytes(song.read_bytes()+b"\n")
     surviving=commit(root);ctx=merge(surviving,base,prior)
-    record=pp.observed(ctx);assert record["base"]==prior and set(record["release_samples"])=={LOCAL}
+    record=pp.observed(ctx);assert record["base"]==prior and not record["release_samples"]
     assert record["paths"] and LOCAL_FOLDER+"old.md" in record["paths"]
-    pp.check(record);assert delivery.identity(record,root)["source"]==surviving
+    pp.check(record)
+    explicit=pp.make(ctx[0],record["paths"],record["revision"],record["tree"],record["base"],legacy_demo=True)
+    assert set(explicit["release_samples"])=={LOCAL}
+    assert delivery.identity(explicit,root)["source"]==surviving
     fallback=pp.observed(ctx,conservative=True);pp.check(fallback)
-    assert fallback["routing_error"]==pp.DIFF_FALLBACK and LOCAL in fallback["release_samples"]
+    assert fallback["routing_error"]==pp.DIFF_FALLBACK and LOCAL not in fallback["release_samples"]
     # Delete the last v2 root; the advertised base predates enrollment.
     rs.git(root,"checkout","-q","--detach",prior)
     shutil.rmtree(folder);removed=commit(root)

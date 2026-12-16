@@ -1,0 +1,34 @@
+{
+  "version": 2,
+  "children": [
+    "blau_raum_fx0.nwgraph",
+    "blau_raum_fx8.nwgraph",
+    "blau_raum_fx8_2.nwgraph",
+    "blau_raum_fx9.nwgraph",
+    "blau_raum_fxs.nwgraph",
+    "bunt.nwgraph",
+    "rotate_josie_fx.nwgraph",
+    "start.nwgraph",
+    "start003.nwgraph",
+    "start004.nwgraph",
+    "start01.nwgraph",
+    "start02.nwgraph",
+    "walk_scene_fx1.nwgraph",
+    "walk_scene_fx2.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "README.md",
+    "SOURCE-MAP.md"
+  ],
+  "tools": [
+    "build.ps1",
+    "test_candytron_start004_controls.py",
+    "verify_start004_clock.py"
+  ],
+  "evidence": [],
+  "score": {
+    "source": "neutral-clock.song.json",
+    "sha256": "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023"
+  }
+}

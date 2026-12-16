@@ -20,7 +20,10 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
+import time
+from os import environ as _process_environ
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -45,6 +48,13 @@ EMBED_MAGIC = b"NWEMB1\x00\x00"
 EMBED_VERSION = 1
 EMBED_FOOTER = struct.Struct("<8sIQQ32s32s")
 EMBED_FOOTER_SIZE = EMBED_FOOTER.size
+# A compiler-owned, read-only record. A zero value is never executable
+# manifest evidence. Finalization replaces exactly the middle uint64.
+MANIFEST_BINDING_HEAD = 0x4E574D42494E4431
+MANIFEST_BINDING_TAIL = 0xB1A8B2BDB6B1BBCE
+MANIFEST_BINDING_RECORD = struct.Struct("<QQQ")
+MANIFEST_BINDING_PLACEHOLDER = MANIFEST_BINDING_RECORD.pack(
+    MANIFEST_BINDING_HEAD, 0, MANIFEST_BINDING_TAIL)
 
 DEFAULT_BYTE_CEILING = 48 * 1024 * 1024
 DEFAULT_MEMORY_BUDGET = 256 * 1024 * 1024
@@ -1009,6 +1019,25 @@ def _audio_playback_source(audio: Mapping[str, Any], *, benchmark=False) -> str:
 """
 
 
+def _manifest_fnv64(payload: bytes) -> int:
+    value = 1469598103934665603
+    for byte in payload:
+        value = ((value ^ byte) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
+    return value
+
+
+FROZEN_RPT5_ASSET_VERIFICATION = "embedded-cpu-v1"
+
+
+
+def frozen_rpt5_asset_record(package_sha256: str) -> tuple[str, str, str]:
+    """The typed linked image contains this one NUL-separated literal record."""
+    if len(package_sha256) != 64 or any(c not in "0123456789abcdef" for c in package_sha256):
+        raise ExportError("frozen RPT5 asset record requires an exact SHA-256")
+    return ("NW05_RPT5_FROZEN_CPU_V1", "NW05_FROZEN_ASSETS_INVALID_ARGS",
+            "NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:" + package_sha256)
+
+
 def generate_player_source(
     *,
     package_sha256: str,
@@ -1018,6 +1047,7 @@ def generate_player_source(
     width: int = 1280,
     height: int = 720,
     present_sync_interval: int = 1,
+    deferred_manifest_binding: bool = False,
 ) -> str:
     """Generate a specialized-player main with no per-demo content logic.
 
@@ -1030,6 +1060,69 @@ def generate_player_source(
         raise ExportError(
             "generated player present sync interval must be 0 (uncapped) or 1 (vsync)"
         )
+    frozen_asset_mode = manifest.get("rpt5_frozen_asset_verification")
+    if frozen_asset_mode not in (None,FROZEN_RPT5_ASSET_VERIFICATION):
+        raise ExportError("unsupported frozen RPT5 asset verification mode")
+    frozen_rpt5 = frozen_asset_mode == FROZEN_RPT5_ASSET_VERIFICATION
+    frozen_rpt5_headers = (
+        "#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+        '#error "RPT5 CPU verification requires the frozen package/player ABI"\n'
+        "#endif\n"
+        '#include "package/nwp_format.h"\n'
+    ) if frozen_rpt5 else ""
+    frozen_rpt5_markers = ""
+    if frozen_rpt5:
+        magic, failure, success = frozen_rpt5_asset_record(package_sha256)
+        frozen_rpt5_markers = (
+            "#if defined(_MSC_VER)\n"
+            '#pragma section(".rdata$NWR5", read)\n'
+            '__declspec(allocate(".rdata$NWR5"))\n'
+            "#endif\n"
+            "static const volatile char nw_rpt5_cpu_record[] =\n"
+            f'    "{magic}\\0" "{failure}\\0" "{success}";\n'
+            f'static constexpr std::size_t nw_rpt5_bad_args = sizeof("{magic}");\n'
+            f'static constexpr std::size_t nw_rpt5_verified = nw_rpt5_bad_args + sizeof("{failure}");\n'
+            "static void nw_rpt5_cpu_line(std::size_t offset, std::FILE* out) {\n"
+            "    while (offset < sizeof(nw_rpt5_cpu_record)) {\n"
+            "        const char byte = nw_rpt5_cpu_record[offset++];\n"
+            "        if (byte == '\\0') break;\n"
+            "        std::fputc(byte, out);\n"
+            "    }\n"
+            "    std::fputc('\\n', out);\n"
+            "}\n"
+            "static void nw_rpt5_cpu_argv0(const char* invoked, std::FILE* out) {\n"
+            "    const auto sha = nw::package::Sha256Hex(\n"
+            "        reinterpret_cast<const std::uint8_t*>(invoked), std::strlen(invoked));\n"
+            '    std::fprintf(out, "NW05_FROZEN_ASSETS_ARGV0_SHA256=%s\\n", sha.c_str());\n'
+            "}\n\n"
+        )
+    frozen_rpt5_args = (
+        "    bool verify_assets = false;\n"
+        "    for (int index = 1; index < argc; ++index) {\n"
+        '        if (std::strncmp(argv[index], "--verify-assets", sizeof("--verify-assets") - 1u) != 0) continue;\n'
+        '        if (argc != 2 || index != 1 || std::strcmp(argv[index], "--verify-assets") != 0) {\n'
+        "            nw_rpt5_cpu_argv0(argv[0], stderr);\n"
+        "            nw_rpt5_cpu_line(nw_rpt5_bad_args, stderr);\n"
+        "            return static_cast<int>(nw::player::ExitCode::InvalidArguments);\n"
+        "        }\n"
+        "        verify_assets = true;\n"
+        "    }\n"
+    ) if frozen_rpt5 else ""
+    frozen_rpt5_verify = (
+        "    if (verify_assets) {\n"
+        "        nw::package::Package decoded;\n"
+        "        std::vector<nw::package::Diagnostic> diagnostics;\n"
+        "        if (embedded.manifest_size != 32u || !nw::package::DecodePackage(\n"
+        "                embedded.bytes, embedded.size, decoded, diagnostics, /*allow_dev=*/false,\n"
+        "                nw::package::kMaxPackageBytes, nw::package::kMaxSectionBytes, /*verify_integrity=*/true)) {\n"
+        '            std::fputs("NW05_FROZEN_ASSETS_DECODE_FAILED\\n", stderr);\n'
+        "            return 70;\n"
+        "        }\n"
+        "        nw_rpt5_cpu_argv0(argv[0], stdout);\n"
+        "        nw_rpt5_cpu_line(nw_rpt5_verified, stdout);\n"
+        "        return 0;\n"
+        "    }\n"
+    ) if frozen_rpt5 else ""
     feature_requirements = manifest.get("feature_requirements", {})
     link_wave_ops = bool(feature_requirements.get("wave_ops", False))
     link_fp16 = bool(feature_requirements.get("fp16_shader_ops", False))
@@ -1199,15 +1292,8 @@ def generate_player_source(
     manifest_payload = optimizer.manifest_bytes(manifest) if manifest else b""
     frozen_manifest_binding = hashlib.sha256(manifest_payload).digest()
 
-    def _fnv64(payload: bytes) -> int:
-        value = 1469598103934665603
-        for byte in payload:
-            value ^= byte
-            value = (value * 1099511628211) & 0xFFFFFFFFFFFFFFFF
-        return value
-
-    manifest_fnv = _fnv64(manifest_payload)
-    frozen_manifest_fnv = _fnv64(frozen_manifest_binding)
+    manifest_fnv = 0 if deferred_manifest_binding else _manifest_fnv64(manifest_payload)
+    frozen_manifest_fnv = 0 if deferred_manifest_binding else _manifest_fnv64(frozen_manifest_binding)
     return (
         "// Generated by nodewerkc export NW-05. Do not edit.\n"
         "// The graph is the sole demo source; this main only binds the\n"
@@ -1216,7 +1302,7 @@ def generate_player_source(
         "#include \"player/embedded_package.h\"\n"
         "#include \"player/exit_codes.h\"\n"
         "#include \"player/nw07_capture_controls.h\"\n"
-        + clock_includes +
+        + frozen_rpt5_headers + clock_includes +
         "#include <chrono>\n"
         "#ifdef _WIN32\n"
         "#include <windows.h>\n"
@@ -1230,7 +1316,22 @@ def generate_player_source(
         "#include <string>\n"
         "#include <vector>\n"
         "#endif\n\n"
+        "#if defined(_MSC_VER)\n"
+        '#pragma section(".rdata$NWMB", read)\n'
+        '__declspec(allocate(".rdata$NWMB"))\n'
+        "#endif\n"
+        "static const volatile std::uint64_t nw_manifest_binding[3] = {\n"
+        f"    {MANIFEST_BINDING_HEAD}ULL,\n"
+        "#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+        f"    {frozen_manifest_fnv}ULL,\n"
+        "#else\n"
+        f"    {manifest_fnv}ULL,\n"
+        "#endif\n"
+        f"    {MANIFEST_BINDING_TAIL}ULL\n"
+        "};\n\n"
+        + frozen_rpt5_markers +
         "int main(int argc, char** argv) {\n"
+        + frozen_rpt5_args +
         "    nw::player::EmbeddedPackage embedded;\n"
         "    if (!nw::player::LoadEmbeddedPackage(&embedded)) {\n"
         "        std::fprintf(stderr, \"embedded package invalid\\n\");\n"
@@ -1247,12 +1348,10 @@ def generate_player_source(
         "        manifest_hash ^= embedded.manifest[i];\n"
         "        manifest_hash *= 1099511628211ULL;\n"
         "    }\n"
-        "#if NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
-        f"    constexpr std::uint64_t expected_manifest_hash = {frozen_manifest_fnv}ULL;\n"
-        "#else\n"
-        f"    constexpr std::uint64_t expected_manifest_hash = {manifest_fnv}ULL;\n"
-        "#endif\n"
-        "    if (manifest_hash != expected_manifest_hash) {\n"
+        "    const std::uint64_t expected_manifest_hash = nw_manifest_binding[1];\n"
+        f"    if (nw_manifest_binding[0] != {MANIFEST_BINDING_HEAD}ULL ||\n"
+        f"        nw_manifest_binding[2] != {MANIFEST_BINDING_TAIL}ULL ||\n"
+        "        expected_manifest_hash == 0 || manifest_hash != expected_manifest_hash) {\n"
         "        std::fprintf(stderr, \"NW05_LINK_MANIFEST_MISMATCH\\n\");\n"
         "        return 70;\n"
         "    }\n"
@@ -1276,6 +1375,7 @@ def generate_player_source(
         "    }\n"
         "    std::printf(\"NW05_LINK_MANIFEST_VERIFIED=1\\n\");\n"
         "    std::printf(\"NW05_RUNTIME_IMPLEMENTATION_MASK=%u\\n\", nw::player::PackagePlayer::specialized_implementation_mask());\n"
+        + frozen_rpt5_verify +
         "    nw::player::PlayerConfig config;\n"
         + ("    config.allow_audio_package = true;\n" if manifest.get("audio") else "") +
         "    config.window_title = \"Nodewerk NW-05 Procedural Image\";\n"
@@ -1521,7 +1621,7 @@ def generate_player_source(
         "#endif\n"
         "}\n"
         f"// package_sha256={package_sha256}\n"
-        f"// link_manifest_sha256={manifest_sha256}\n"
+        f"// link_manifest_sha256={'deferred' if deferred_manifest_binding else manifest_sha256}\n"
     )
 
 
@@ -1686,6 +1786,91 @@ def _refresh_manifest_sha256(manifest: dict[str, Any]) -> None:
     ).hexdigest()
 
 
+def _bind_specialized_manifest(image: bytes, manifest_data: bytes, *, frozen: bool) -> bytes:
+    """Seal the one-link image; never edit instructions, imports or signed PEs.
+
+    MSVC/clang-cl allocate the volatile record in a read-only .rdata
+    subsection. Search the loaded bytes, not padding or arbitrary overlays.
+    Only an exact, unique zero-valued record can be finalized. The runtime
+    rejects an unfinalized image. Full PE facts are rechecked after sealing.
+    """
+    try:
+        facts = dependency_check.parse_pe64_sections_and_imports(image)
+        pe = struct.unpack_from("<I", image, 0x3C)[0]
+        optional = pe + 24
+        if facts["machine"] != 0x8664:
+            raise ValueError("manifest binding requires x64 PE")
+        if struct.unpack_from("<I", image, optional + 64)[0] != 0:
+            raise ValueError("refusing to alter a checksummed PE")
+        directories = struct.unpack_from("<I", image, optional + 108)[0]
+        if directories > 4 and any(struct.unpack_from("<II", image, optional + 112 + 8 * 4)):
+            raise ValueError("refusing to alter a signed PE")
+        sections = [s for s in facts["sections"] if s["name"] == ".rdata"]
+        if len(sections) != 1:
+            raise ValueError("expected exactly one read-only .rdata section")
+        section = sections[0]
+        flags = section["characteristics_flags"]
+        if flags & 0xA0000000 or not flags & 0x40000000 or not flags & 0x40:
+            raise ValueError("manifest binding section must be initialized, read-only data")
+        start = section["raw_ptr"]
+        end = start + min(section["raw_size_bytes"], section["virtual_size_bytes"])
+        if start <= 0 or end > len(image) or end <= start:
+            raise ValueError("invalid manifest binding section extent")
+        record = MANIFEST_BINDING_PLACEHOLDER
+        data = image[start:end]
+        position = data.find(record)
+        if position < 0 or data.find(record, position + 1) != -1:
+            raise ValueError("missing or duplicate unbound manifest record")
+        slot = start + position + 8
+        if slot % 8:
+            raise ValueError("unaligned manifest binding slot")
+        payload = hashlib.sha256(manifest_data).digest() if frozen else manifest_data
+        value = _manifest_fnv64(payload)
+        if value == 0:
+            raise ValueError("manifest hash collides with the unbound sentinel")
+        result = image[:slot] + struct.pack("<Q", value) + image[slot + 8:]
+        if (len(result) != len(image) or
+                dependency_check.parse_pe64_sections_and_imports(result) != facts):
+            raise ValueError("manifest sealing changed the PE structure or imports")
+        return result
+    except (ValueError, KeyError, struct.error) as error:
+        raise ExportError(f"specialized player manifest sealing failed: {error}",
+                          dependency_path=["specialized_player", "manifest_binding"]) from error
+
+
+def _link_specialized_manifest(template_path, package_bytes, manifest, profile_id,
+                               *, memory_budget_bytes, width, height,
+                               present_sync_interval, **build_options):
+    """Single native link, exact import discovery, then deterministic sealing."""
+    frozen = bool(build_options.get("frozen_embedded_specialization", False))
+    # The non-frozen preprocessor path never consumes this package SHA.
+    # Normalize it and the manifest comment so identical runtime specializations
+    # can reuse Ninja's existing object and unbound image in a private root.
+    package_sha = hashlib.sha256(package_bytes).hexdigest() if frozen else "0" * 64
+
+    def source():
+        return generate_player_source(
+            package_sha256=package_sha, manifest_sha256=manifest["manifest_sha256"],
+            manifest=manifest, memory_budget_bytes=memory_budget_bytes,
+            width=width, height=height, present_sync_interval=present_sync_interval,
+            deferred_manifest_binding=True)
+
+    before = source()
+    image = _build_specialized_player(template_path, before, manifest, profile_id, **build_options)
+    imports = _pe_runtime_dependencies(image)
+    manifest["retained"]["dependencies"] = imports
+    manifest["dependencies_source"] = "specialized-pe-imports"
+    _refresh_manifest_sha256(manifest)
+    if source() != before:
+        raise ExportError("dependency discovery changed generated executable semantics",
+                          dependency_path=["specialized_player", "manifest_binding"])
+    result = _bind_specialized_manifest(image, optimizer.manifest_bytes(manifest), frozen=frozen)
+    if _pe_runtime_dependencies(result) != imports:
+        raise ExportError("sealed executable changed its dependency closure",
+                          dependency_path=["specialized_player", "imports"])
+    return result
+
+
 def _cmake_build_root_from_template(template_path: Path) -> Path:
     for candidate in (template_path.parent, *template_path.parents):
         if (candidate / "CMakeCache.txt").is_file():
@@ -1754,12 +1939,14 @@ def _template_build_configuration(template_path: Path) -> dict[str, str]:
             "NW07_CAPTURE_CONTROLS",
             "NW10_COMPACT_PACKAGE",
             "NW13_NATIVE_UHD_READER",
+            "NW_CI_FAST_BUILD",
         }:
             values[key] = value
     # Older template caches predate the explicit reader option. Their effective
     # full-reader default is ON, which a fresh configure now writes explicitly.
     # Compare and propagate that same effective value across the cache upgrade.
     values.setdefault("NW13_NATIVE_UHD_READER", "ON")
+    values.setdefault("NW_CI_FAST_BUILD", "OFF")
     if values.get("NW_ENFORCE_PINNED_TOOLCHAIN", "").upper() != "ON":
         raise ExportError(
             "release player template was configured without "
@@ -1785,13 +1972,24 @@ def _specialized_tool_hashes(configuration: Mapping[str, str]) -> dict[str, str]
 
 CI_NATIVE_BUILD_JOBS = 2
 _CI_BUILD_PARALLELISM = ContextVar("ci-native-export-build-parallelism", default=None)
+_CI_FAST_EXPORT = ContextVar("ci-nonshipping-functional-export", default=False)
+
+
+@contextmanager
+def ci_functional_build():
+    """Permit the separate, nonshipping test template only in a functional proof."""
+    token = _CI_FAST_EXPORT.set(True)
+    try:
+        yield
+    finally:
+        _CI_FAST_EXPORT.reset(token)
 
 
 @contextmanager
 def bounded_ci_native_build(jobs=CI_NATIVE_BUILD_JOBS):
     """Apply the validated per-build Ninja cap only inside a controlled CI proof."""
-    if type(jobs) is not int or jobs not in (1, 2, 4):
-        raise ValueError("controlled CMake jobs must be 1, 2, or 4")
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("controlled CMake jobs must be a positive integer")
     token = _CI_BUILD_PARALLELISM.set(jobs)
     try:
         yield
@@ -1829,6 +2027,8 @@ def _build_specialized_player(
         raise ExportError("bounded native export requires a private specialized build root")
     build_root.mkdir(parents=True, exist_ok=True)
     inherited = _template_build_configuration(template_path)
+    if inherited["NW_CI_FAST_BUILD"].upper() == "ON" and not _CI_FAST_EXPORT.get():
+        raise ExportError("CI fast template is restricted to nonshipping functional proofs")
     if (inherited.get("NW10_COMPACT_PACKAGE", "OFF").upper() == "ON"
             and manifest.get("film_workload", {}).get("profile") == "production-v1"
             and manifest.get("present_geometry") == {"width": 3840, "height": 2160}):
@@ -1854,7 +2054,9 @@ def _build_specialized_player(
     generated_dir = build_root / "nw05-generated-src"
     generated_dir.mkdir(parents=True, exist_ok=True)
     source_path = generated_dir / f"{_profile_file_stem(profile_id)}.cpp"
-    source_path.write_text(source_text, encoding="utf-8", newline="\n")
+    source_bytes = source_text.encode("utf-8")
+    if not source_path.is_file() or source_path.read_bytes() != source_bytes:
+        source_path.write_bytes(source_bytes)
 
     requirements = manifest.get("feature_requirements", {})
     flags = {
@@ -1897,6 +2099,7 @@ def _build_specialized_player(
         "NW07_CAPTURE_CONTROLS",
         "NW10_COMPACT_PACKAGE",
         "NW13_NATIVE_UHD_READER",
+        "NW_CI_FAST_BUILD",
     ):
         if name in inherited:
             value = inherited[name]
@@ -1915,6 +2118,14 @@ def _build_specialized_player(
     if streamline_include_dir:
         configure.append(f"-DNW_STREAMLINE_INCLUDE_DIR:PATH={Path(streamline_include_dir).resolve()}")
     build = [inherited["CMAKE_COMMAND"], "--build", str(build_root), "--target", "nw05_generated_player"]
+    hosted = sys.platform == "win32" and _process_environ.get("GITHUB_ACTIONS") == "true"
+    if hosted:
+        from ci.runner_budget import build_slots
+        # An independently scheduled export cannot consume the full host
+        # budget when its parent has divided that budget between workers.
+        inner = parallelism if parallelism is not None else build_slots()
+        configure.append(f"-DNW_CI_SPECIALIZED_LINK_THREADS={inner}")
+        print(f"[specialized] {build_root}: Ninja={inner} link-budget={inner}", flush=True)
     if parallelism is not None:
         build.extend(("--parallel", str(parallelism)))
     for command in (configure, build):
@@ -1924,6 +2135,7 @@ def _build_specialized_player(
             configured = _template_build_configuration(build_root / "staging/procedural_image_player/nw_procedural_image_player.exe")
             if configured != inherited or _specialized_tool_hashes(configured) != inherited_hashes:
                 raise ExportError("specialized player effective toolchain/profile differs from its verified template")
+        began = time.perf_counter()
         completed = subprocess.run(
             command,
             cwd=str(REPO_ROOT),
@@ -1945,6 +2157,17 @@ def _build_specialized_player(
                 + (completed.stderr.strip() or completed.stdout.strip()),
                 dependency_path=["specialized_player", "build"],
             )
+
+        if hosted:
+            phase = "build" if command is build else "configure"
+            print(f"[specialized] {phase} completed in {time.perf_counter()-began:.3f}s: {build_root}", flush=True)
+            if command is build:
+                # Successful native builds formerly discarded all linker output.
+                # Keep the Ninja work/no-work and /TIME phase lines visible.
+                for line in (completed.stdout + "\n" + completed.stderr).splitlines():
+                    lowered = line.lower()
+                    if any(term in lowered for term in ("time", "pass ", "linking", "no work to do", "code generation")):
+                        print(f"[specialized] {line}", flush=True)
 
     executable = build_root / "nw05-generated" / "nw05_generated_player.exe"
     if not executable.is_file():
@@ -3145,6 +3368,12 @@ def _compile_profile_package(
         generation_modes=generation_modes,
         apply_accepted_fusions=not has_composed_shader,
     )
+    import film_point_shadow_casters
+    try:
+        film_point_shadow_casters.export_options(document, profile_id=profile_id,
+            requirements_digest=requirements_digest, reconstruction=film_reconstruction)
+    except ValueError as exc:
+        raise ExportError(str(exc)) from exc
     width, height = _graph_render_dimensions(document, optimized)
     film_root = next((document.nodes[node.node_id] for node in optimized.nodes
                       if node.operator_id == "nw.shader.film"), None)
@@ -3532,7 +3761,7 @@ def export_film_composition(
     output_directory: str | os.PathLike[str],
     *, settings: ExportSettings, report_path=None, dxc_executable=None, optimization="O2",
     cache_dir=None, allow_unpinned_dxc=False, allow_test_payloads=False, observe_source=None,
-    render_profile=None, generic_assets=False,
+    render_profile=None, generic_assets=False, validate_read=None,
 ) -> ExportResult:
     """Export a complete editable film to its single native package."""
     from nw20_whole_film import export as export_whole_film
@@ -3546,7 +3775,7 @@ def export_film_composition(
                      optimization=optimization, cache_dir=cache_dir, allow_unpinned_dxc=allow_unpinned_dxc,
                      byte_ceiling=settings.byte_ceiling, observe_source=observe_source,
                      render_profile="1080p" if render_profile is None else render_profile,
-                     generic_assets=generic_assets)
+                     generic_assets=generic_assets, validate_read=validate_read)
     except (KeyError, ValueError, TypeError, OSError, nw03.CompilerError) as exc:
         raise ExportError(str(exc), getattr(exc, "diagnostics", ()), dependency_path=["composition"]) from exc
     if report_path is not None:
@@ -3575,9 +3804,20 @@ def export_graph(
     film_optional_provenance: Mapping[str, Any] | None = None,
     composition_render_profile: str | None = None,
     composition_generic_assets: bool = False,
+    _package_host_preview: bool = False,
 ) -> ExportResult:
-    """Export one artifact per capability profile with transactional publication."""
+    """Export one artifact per capability profile with transactional publication.
+
+    The private package-host preview route uses the real graph compiler and
+    runtime package validation but never builds a standalone player. It is
+    not a production export or evidence of its PE dependency closure.
+    """
     settings = settings or ExportSettings()
+    if _package_host_preview:
+        if film_optional_provenance or settings.film_inline_ray_payload_dir:
+            raise ExportError("inline ray export requires a standalone specialized player")
+        settings = replace(settings, player_template="", specialized_build_root="",
+                           byte_ceiling=None)
     if bool(settings.film_inline_ray_payload_dir) != bool(film_optional_provenance):
         raise ExportError("NW-13 inline ray exports require both an offline payload and capability provenance")
     if film_optional_provenance and (
@@ -3599,6 +3839,15 @@ def export_graph(
                     render_profile=composition_render_profile, generic_assets=composition_generic_assets)
     if composition_render_profile is not None or composition_generic_assets:
         raise ExportError("film export settings are supported only for a whole-film composition")
+    import film_point_shadow_casters
+    try:
+        film_point_shadow_casters.export_options(document, profile_id=settings.target_profile,
+            requirements_digest=settings.requirements_digest or nwp.COMMON_REQUIREMENTS_DIGEST,
+            optional_profiles=settings.optional_profiles, allow_optional_profiles=settings.allow_optional_profiles,
+            inline_ray=bool(film_optional_provenance or settings.film_inline_ray_payload_dir),
+            reconstruction=settings.reconstruction_mode != "native")
+    except ValueError as exc:
+        raise ExportError(str(exc)) from exc
     reconstruction = None
     if settings.reconstruction_mode != "native":
         import nw17_reconstruction
@@ -3660,7 +3909,7 @@ def export_graph(
                 presentation_cues = audio_presentation_cues.from_film(document, audio_payload)
         except (ValueError, OSError) as exc:
             raise ExportError(f"invalid audio song: {exc}") from exc
-        if not settings.player_template and not allow_test_payloads:
+        if not settings.player_template and not allow_test_payloads and not _package_host_preview:
             raise ExportError("audio export requires a configured Windows player template")
         if settings.player_template and allow_test_payloads:
             raise ExportError("audio executable cannot use a test player template")
@@ -3850,7 +4099,7 @@ def export_graph(
             if template_path is not None and template_path.is_file()
             else b""
         )
-        if not allow_test_payloads and not template_bytes:
+        if not allow_test_payloads and not template_bytes and not _package_host_preview:
             raise ExportError(
                 "production NW-09 stateful export requires a configured "
                 "Windows player template so the generated specialized main "
@@ -3982,65 +4231,19 @@ def export_graph(
             # Reuse the established specialized-player generation and import
             # accounting instead of shipping a bare package.  The generated
             # main drives the same PackagePlayer stateful schedule.
-            preliminary_source = generate_player_source(
-                package_sha256=hashlib.sha256(package_bytes).hexdigest(),
-                manifest_sha256=manifest["manifest_sha256"],
-                manifest=manifest,
+            specialized_player_bytes = _link_specialized_manifest(
+                template_path, package_bytes, manifest, nwp.COMMON_PROFILE_ID,
                 memory_budget_bytes=settings.memory_budget,
-                width=render_width,
-                height=render_height,
+                width=render_width, height=render_height,
                 present_sync_interval=settings.present_sync_interval,
-            )
-            preliminary_player = _build_specialized_player(
-                template_path,
-                preliminary_source,
-                manifest,
-                nwp.COMMON_PROFILE_ID,
-                build_root_override=(
-                    Path(settings.specialized_build_root)
-                    if settings.specialized_build_root
-                    else None
-                ),
+                build_root_override=(Path(settings.specialized_build_root)
+                                     if settings.specialized_build_root else None),
                 frozen_embedded_specialization=settings.frozen_embedded_specialization,
                 film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
                 streamline_include_dir=settings.streamline_include_dir,
             )
-            actual_dependencies = _pe_runtime_dependencies(preliminary_player)
-            manifest["retained"]["dependencies"] = actual_dependencies
-            manifest["dependencies_source"] = "specialized-pe-imports"
-            _refresh_manifest_sha256(manifest)
             manifest_data = optimizer.manifest_bytes(manifest)
-            final_source = generate_player_source(
-                package_sha256=hashlib.sha256(package_bytes).hexdigest(),
-                manifest_sha256=manifest["manifest_sha256"],
-                manifest=manifest,
-                memory_budget_bytes=settings.memory_budget,
-                width=render_width,
-                height=render_height,
-                present_sync_interval=settings.present_sync_interval,
-            )
-            specialized_player_bytes = _build_specialized_player(
-                template_path,
-                final_source,
-                manifest,
-                nwp.COMMON_PROFILE_ID,
-                build_root_override=(
-                    Path(settings.specialized_build_root)
-                    if settings.specialized_build_root
-                    else None
-                ),
-                frozen_embedded_specialization=settings.frozen_embedded_specialization,
-                film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
-                streamline_include_dir=settings.streamline_include_dir,
-            )
-            final_dependencies = _pe_runtime_dependencies(specialized_player_bytes)
-            if final_dependencies != actual_dependencies:
-                raise ExportError(
-                    "specialized executable dependency closure changed after "
-                    "final manifest linkage",
-                    dependency_path=["stateful_extension", "specialized_player", "imports"],
-                )
-            runtime_dependencies = final_dependencies
+            runtime_dependencies = manifest["retained"]["dependencies"]
             dependency_source = "specialized-pe-imports"
         executable_bytes: bytes | None = None
         executable_name = ""
@@ -4141,6 +4344,8 @@ def export_graph(
             raise _byte_ceiling_error(nwp.COMMON_PROFILE_ID, size_report, executable_bytes,
                                       ["budget", "stateful_extension", "byte_ceiling"],
                                       accounting_phase="stateful-prepublication", label="common")
+        if _package_host_preview:
+            stateful_report["artifact_purpose"] = "package-host-preview"
         stateful_report.update(
             {
                 "success": True,
@@ -4334,7 +4539,7 @@ def export_graph(
                 if template_path is not None and template_path.is_file()
                 else b""
             )
-            if not allow_test_payloads and not template_bytes:
+            if not allow_test_payloads and not template_bytes and not _package_host_preview:
                 raise ExportError(
                     "production NW-05 export requires a configured Windows player template "
                     "so the generated specialized main can be compiled and linked",
@@ -4417,6 +4622,14 @@ def export_graph(
                 player_width, player_height = reconstruction.output_extent
                 manifest["present_geometry"] = {"width": player_width, "height": player_height}
             _attach_audio_manifest(manifest, audio_payload, presentation_cues)
+            if is_common and template_bytes and not allow_test_payloads and settings.frozen_embedded_specialization:
+                import nwp_raster_grouped as grouped
+                stencils = grouped.stencil_fingerprints(package.parameters,package.root_signatures,package.initialization)
+                slots = {shader.shader_id for shader in package.shaders if shader.entry_point == grouped.STENCIL_ENTRY}
+                if slots != {record["shader"] for record in stencils}:
+                    raise ExportError("frozen RPT5 CPU verification requires exact stencil ownership")
+                if stencils:
+                    manifest["rpt5_frozen_asset_verification"] = FROZEN_RPT5_ASSET_VERIFICATION
             manifest["manifest_sha256"] = "sha256:v1:" + hashlib.sha256(
                 nwp.canonical_json_bytes(
                     {
@@ -4429,66 +4642,19 @@ def export_graph(
             manifest_data = optimizer.manifest_bytes(manifest)
             specialized_player_bytes: bytes | None = None
             if template_bytes and not allow_test_payloads:
-                preliminary_source = generate_player_source(
-                    package_sha256=hashlib.sha256(package_bytes).hexdigest(),
-                    manifest_sha256=manifest["manifest_sha256"],
-                    manifest=manifest,
+                specialized_player_bytes = _link_specialized_manifest(
+                    template_path, package_bytes, manifest, profile_id,
                     memory_budget_bytes=settings.memory_budget,
-                    width=player_width,
-                    height=player_height,
+                    width=player_width, height=player_height,
                     present_sync_interval=settings.present_sync_interval,
-                )
-                preliminary_player = _build_specialized_player(
-                    template_path,
-                    preliminary_source,
-                    manifest,
-                    profile_id,
-                    build_root_override=(
-                        Path(settings.specialized_build_root)
-                        if settings.specialized_build_root
-                        else None
-                    ),
+                    build_root_override=(Path(settings.specialized_build_root)
+                                         if settings.specialized_build_root else None),
                     frozen_embedded_specialization=settings.frozen_embedded_specialization,
                     film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
                     streamline_include_dir=settings.streamline_include_dir,
                 )
-                actual_dependencies = _pe_runtime_dependencies(preliminary_player)
-                manifest["retained"]["dependencies"] = actual_dependencies
-                manifest["dependencies_source"] = "specialized-pe-imports"
-                _refresh_manifest_sha256(manifest)
                 manifest_data = optimizer.manifest_bytes(manifest)
-
-                final_source = generate_player_source(
-                    package_sha256=hashlib.sha256(package_bytes).hexdigest(),
-                    manifest_sha256=manifest["manifest_sha256"],
-                    manifest=manifest,
-                    memory_budget_bytes=settings.memory_budget,
-                    width=player_width,
-                    height=player_height,
-                    present_sync_interval=settings.present_sync_interval,
-                )
-                specialized_player_bytes = _build_specialized_player(
-                    template_path,
-                    final_source,
-                    manifest,
-                    profile_id,
-                    build_root_override=(
-                        Path(settings.specialized_build_root)
-                        if settings.specialized_build_root
-                        else None
-                    ),
-                    frozen_embedded_specialization=settings.frozen_embedded_specialization,
-                    film_inline_ray_payload_dir=settings.film_inline_ray_payload_dir,
-                    streamline_include_dir=settings.streamline_include_dir,
-                )
-                final_dependencies = _pe_runtime_dependencies(specialized_player_bytes)
-                if final_dependencies != actual_dependencies:
-                    raise ExportError(
-                        "specialized executable dependency closure changed after "
-                        "final manifest linkage",
-                        dependency_path=["specialized_player", "imports"],
-                    )
-                runtime_dependencies = final_dependencies
+                runtime_dependencies = manifest["retained"]["dependencies"]
                 dependency_source = "specialized-pe-imports"
             decisions = plan_generation_vs_bake(
                 optimized,
@@ -4807,6 +4973,8 @@ def export_graph(
             },
             "success": True,
             }
+            if _package_host_preview:
+                payload["artifact_purpose"] = "package-host-preview"
             instrumentation = compile_reports.get(
                 nwp.COMMON_PROFILE_ID, {}
             ).get("instrumentation", {})

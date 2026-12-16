@@ -26,6 +26,12 @@ The Wz3 records below use the pinned [word-framing/strings](https://github.com/f
 
 ## NW-43 — theta ([#112](https://github.com/Bateriusz/nodewerk/issues/112))
 
+- **Paired receiver support.** The [two-group fixture](nw06-retained-groups.md)
+  covers the selected branches 586 and 585 with common translation 589.
+  It exercises a capped cylinder, repeated ordered transforms and two independent
+  images sharing camera depth. The nine-actor scene, score synchronization and
+  full-sequence visual correspondence remain separate production work.
+
 - **Early deformation/title witness [R]:** exact final graph and score identity. Sample beats 19, 19.5, 20, 22 and 23 through the Demo 534 root; the enabled, half-open outer events gate the reachable operands. Wormhole #45 (1467) maps [16,23) to [0,.25]; #32 resumes [.25,.5] through beat 38. Transform 1455 reaches Bend2 1431 (center ~(-103.222,0,0), length 512, 2 **turns**; [mesh runtime](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4801-L4836) applies τ). Distinct Layer2D roots 540/541 are both structurally active; their intervals change at beats 20 and 22, so the end of one event is not the disappearance of its layer. Static root closure includes the target path, but the time-gated root reaches neither writer 1195 nor reader 1177/1877 at those early checkpoints. Compare curve/warp silhouette and title time/order for this witness, not offscreen target parity.
 - **Later target witness [R], independent of the early cut:** enabled events #49 (writer branch) and #84/#85 (generation/reader branches) make both routes structurally active in the half-open [448,449) interval. Select 1823 has ordered inputs 1817 then viewport 1816; as [Select implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1589-L1617) executes inputs, the first route reaches [writer 1195](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1620-L1645) and the second reaches bitmap consumer 1177 bound by material-use op 1877. Both use target 1185 `rt.g10finale` 1024² A8R8G8B8 ([editor](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkops.cpp#L419-L424), [runtime format](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genbitmap.cpp#L485-L493)). The [NW-43 time-gated trace](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7462027625) checks the entry/interior/exit (447.999, 448, 448.5, 448.999, 449), plus a reader-only observation at 480 and neither route at 512. Source order and structural eligibility do not establish an observed render write, sampled pixels, retained content, a previous-frame recurrence, or any requirement for a generalized History API.
 - **Readiness evidence:** test early Bend2-equivalent geometry and independent title timing on stock film. Separately test a neutral ordered later target producer/reader, the exact reader-only conditions and reset/seek only if observable lifetime matters; compare stock composition before proposing a narrowly demonstrated contract. Do not equate this evidence with Candytron’s independently rooted same-frame chain. OGG timing/event relation is separate from rights to any procedural adaptation. Identify and clear every live separately embedded/linked asset, including investigating the eye image rather than asserting its use.
@@ -40,6 +46,19 @@ The Wz3 records below use the pinned [word-framing/strings](https://github.com/f
 
 - **Authority and spatial first witness [R]:** choose the editable `kkrieger3383.k` above, compatible code branch and a reproducible environment selection, not the compiled legacy binary. `root_2` store31158→Demo31153→Viewport31147→Load31141→`chaos-scene` 31081→Load31074→`wood.01` store14869→…→Load14800→`s.end.stairs01` 17170 (`final.stairs`). 977-record static subtree with no unresolved/ambiguous names, while larger root has seven references to duplicated `mat.fliesen03`. No silent arbitrary binding. Portal 17164 → `sc.es01` 17161 and `sc.en01` 14794; door-kind box X[-.5,1.5], Y[-1,16], Z[-8,8]. Bend17134→wood stair model; a separate brick material (17836) points to procedural wall store `t.wall.04d` 25047. [Editor representation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3_kkrieger/werkops.cpp#L2135-L2147) and [sector traversal](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3_kkrieger/genscene.cpp#L1335-L1400) establish actual sectors/portal jobs.
 - **Readiness evidence:** document exact authored location/visibility, coordinates, surface quality and two camera poses straddling a doorway. An explicitly new bounded camera/timing makes this an environment cinematic, not a full game/importer, original game's camera timing, interactive AI, combat, weapons, HUD or another gameplay path. Test transitions for flicker/shadow/reveal and ordinary author/edit/export; reuse any NW42 verified material capability if needed. No assumption to restore a portal engine if visible scoped geometry is faithfully expressible. Propose music/SFX only if live reference, cleared use and intended new timeline warrant them. Keep actors/weapons outside scope.
+
+NW-45's [reviewed point-shadow addition](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7663507560)
+maps the roof-only `ShadowEnable(false)` chain
+`17099 → 17094 → 17057 → 17053 → 17046 → 17040` to the ordinary film
+`point_shadow_casters` v1 member. The gallery excludes only
+`outer_es07_shell`; primary visibility, the separate rib, 200 objects,
+six lights, material recipes, camera tracks, thirteen cues and score remain.
+This is reusable per-object point-light occlusion support, without an
+inherited-name/material rule or a new geometry representation. Exact source
+reversal, neutral CPU controls and pinned Linux program distinctions are
+local evidence. Windows native proof, whole-room playback, moving stability
+and owner fidelity acceptance remain distinct obligations of
+[#224](https://github.com/Bateriusz/nodewerk/pull/224) and #114.
 
 ## Other upstream tooling: useful analogies, not observed dependencies
 

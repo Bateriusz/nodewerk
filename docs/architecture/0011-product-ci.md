@@ -6,7 +6,19 @@ of NW-10A, not historical evidence or hardware adoption decisions.
 
 The [development/integration/delivery separation](../ci/workflow-separation.md)
 amends execution cadence from baseline `7577edffcc455b11826f9ccaf5b4a344cf113f13`
-without erasing the evidence or proof responsibilities below. Ordinary PR
+without erasing historical evidence. The unified adaptive design in PR #222
+supersedes historical fixed worker counts, demo-specific integration gates
+and job topology. The NW-56 amendment in PR #225 extends this design with
+bounded ownership, early parallelism within individual proofs, the clean
+focused dispatcher/lifecycle and source-scoped latest-main production
+retirement, subject to the existing adoption and qualification requirements.
+It also applies the shared bounded scheduler to current-source native
+artifact candidates, including RTX film-native. Historical-source delivery
+and immutable redelivery preserve their original claims and compatibility.
+The [CI design contract](../ci/design-contract.md), [routing](../ci-routing.md),
+[workflow separation](../ci/workflow-separation.md) and
+[engineering process](../engineering-process.md) own current policy;
+subsequent historical sections record prior observations, not current defaults. Ordinary PR
 open/reopen/synchronize events run **PR Build** (`pr-build`) for real compiler,
 player and Studio compilation. Explicit PR **Ready for review** starts
 `ci.yml` integration on its synthetic merge SHA/tree. Only **ci-verdict**
@@ -17,25 +29,29 @@ Unknown files or unavailable diffs still select conservative comprehensive
 coverage when integration is requested. The verdict consumes native Actions
 job outcomes and source-bound receipts. Do not infer a physical PASS from a
 hosted export or WARP result.
-All workflow changes must follow the [CI design contract](../ci/design-contract.md)
-and [CI preflight checklist](../ci/preflight.md).
+All CI-facing validation must follow the [CI design contract](../ci/design-contract.md#ci-design-and-change-admission)
+and applicable [CI preflight checklist](../ci/preflight.md), including inspection
+of the [focused-test reference and its qualification status](../ci/design-contract.md#focused-test-reference-and-qualification-status).
+Do not treat historical timing objectives as prescribed CI targets. Focused
+validation is dispatched by parameters and its disposable lifecycle is
+checked during ordinary engineering review, without an additional gate.
 
-| Family | Portable obligation (single broad collection) | Additional actual native mode |
+| Family | Portable obligation (complete collection, exact mandatory engine complement) | Additional actual native mode |
 |---|---|---|
 | Core | Schema, dependency closure, typed graph, compiler, scheduler, host PackagePlayer and capability targets; unique NW01/03/04/05 verifiers | Pinned bootstrap/idempotence, MSVC and clang-cl configurations, failure recovery; genuine Windows harness; real generated NW05/09 PE build and transferred runtime; NW04 native WARP/debug lifecycle |
 | Studio | NW08 authoring invariants and ContractsOnly | Generated headers from the primary release configuration; build Studio Debug, run real GUI/CLI equivalence, error recovery and device recreation |
 | Canonical | Frozen-host compile, NW07 graph/release invariants | Independent clean A/B templates and exports, PE closure, actual bytes and 262144-byte canonical contract |
 | Presentation | Geometry and size policy | Generic/frozen native fixtures; exported aspect cases exercised at three window sizes, not fabricated matrices |
 | Compact | Codec, deterministic A/B evidence regeneration, parser, stripping | Decoder-ON and decoder-OFF distinct; shared canonical A/B, intro, packaged decoder fuzz/parity, closure/PE ledger; hardware transfer profiles only on demand |
-| GPU | Schema, capability, graph/cost and stripping contracts | Two independently configured variant builds; exact canonical package binding; one WARP group for common/fallback/optional commands; absent optional capability is not a PASS on hardware |
-| Film | Full graph/audio/temporal tests, catalog regeneration and independent reference proofs | 48x27 WARP controls (CPU oracle vs Common, then optional vs Common and CPU mutations); offline 320x180 inspection and native Full HD builds; native CPU crops run only on explicit manual RTX Artifacts or the historical Artifact Delivery route. Work Graphs remains a rejected isolated experiment, never a production lowering |
+| GPU | Schema, capability, graph/cost and stripping contracts | Two independently configured variant builds; exact canonical package binding; supported Common/fallback commands; Mesh/Ray execution requires physical evidence for current plans |
+| Film | Reusable graph/audio/temporal, neutral package and independent reference predicates | Neutral UHD package/PE/decoder and bounded engine readbacks with independent oracles. Authored demo reference, full-film and fidelity checks are explicit; shipping profiles are verified after merge. Work Graphs remains an isolated non-production experiment |
 
-The GPU and Film rows describe the existing plan, not an assertion that a
+The GPU and Film rows describe current responsibility, not an assertion that a
 particular hosted run selected WARP or executed an optional feature. For
 each claim use the [CI eligibility and transfer rules](../ci/design-contract.md#decide-by-claim-not-by-fixture-size).
 Small raster size and offline export do not qualify a driver-dependent
-physical operation; existing required checks remain binding until their
-reviewed replacement is adopted.
+physical operation. The owner-authorized demo retirement needs no hosted demo
+substitute; moving a reusable engine obligation still needs reviewed replacement.
 
 See `ci/test-ownership.v1.json` for file ownership, the portable collection artifact
 for actual node IDs and dispositions, and the workflow's native commands for exact
@@ -65,8 +81,9 @@ When the intended candidate is ready, use the explicit draft-to-ready
 transition to request integration. A PR opened directly as ready still needs
 that transition. Ordinary updates and labels do not invoke broad integration;
 after a relevant head/base change, qualify the changed merge explicitly.
-Keep full portable and selected native/runtime/readback coverage until its
-separately reviewed replacement is adopted.
+Keep complete collection, the exact mandatory engine complement and selected
+native/runtime predicates. Authored demo qualification is explicit; do not
+restore historical production-fidelity checks to ordinary integration.
 
 After integration to main, the production workflow plans the registered native
 demos, Cube and non-fixture editable release samples at the exact current main.
@@ -129,6 +146,11 @@ point remains available with its original source identity contract.
 
 This run rebuilds the same independent arms, generates all planned native Full
 HD CPU crops, verifies them, and packages the crop-bearing physical handoff.
+Current-source candidates follow the
+[native artifact export contract](../ci/design-contract.md#current-native-artifact-export):
+one CPU/RAM-limited pool of independently owned exports and reference tasks,
+with immutable input reuse and unchanged arm/crop predicates. This is not
+postmerge Production Demos distribution.
 It does not run physical hardware. Use the resulting revision and tree for
 validation; a subsequent source change requires new evidence. PR labels and
 ordinary CI do not generate or promote this handoff. A retained historical
@@ -271,7 +293,12 @@ build and cap both worker count and Ninja jobs. Report all proof and operation
 counts, hashes/semantics, route-specific waits and remaining bottlenecks before
 claiming an improvement over the measured reference.
 
-### Bounded offline export trial
+### Historical bounded offline export trial (NW-18)
+
+This section records the original trial, not the current defaults.
+In particular, its explicit-delivery legacy policy does not apply to
+current-source native artifact candidates governed by the NW-56
+[native artifact export contract](../ci/design-contract.md#current-native-artifact-export).
 
 The exact main push baseline qualified at 23m36s and 109.00 aggregate
 runner-minutes. Its production lane was the critical path at 1393s,
@@ -394,7 +421,7 @@ packages, 560 crops, seven graph files and the link manifests. The six
 differing native JSON files changed only in hosted export durations or
 their derived hashes and seals.
 
-Keep two native workers and one film worker, both with two Ninja jobs per
+Historical decision at this observation: keep two native workers and one film worker, both with two Ninja jobs per
 build, as provisional defaults. Film's two-worker trial remains selectable.
 The mixed defaults are not themselves measured by this pair. The two-worker R7 run, **19m56s wall and 98.27 aggregate
 runner-minutes**, is the measured comprehensive reference for [NW-18](https://github.com/Bateriusz/nodewerk/issues/57).
@@ -459,9 +486,10 @@ inspect both elapsed and aggregate runner-minutes. Record at least two
 successful comparable warm observations per policy used to justify final
 defaults. Record native-only/selected-scope ordinary PR results separately
 with their exact scope, not as substitutes for comprehensive dispatches.
-Explicit/historical delivery and physical or standalone tools retain
-their original uncapped serial behavior; don't use those as controlled
-trial substitutes. The 19m56s/98.27 reference remains an observation, not a
+At the time of this historical trial, explicit/historical delivery and
+physical or standalone tools retained their original uncapped serial
+behavior; they were not controlled trial substitutes. This does not exempt
+current-source candidate delivery from the adaptive execution policy. The 19m56s/98.27 reference remains an observation, not a
 gate, and these matrix settings are not yet measured results.
 
 ### Opt-in Windows film toolchain provisioning trial

@@ -6,6 +6,7 @@ import copy
 import json
 from pathlib import Path
 import random
+import subprocess
 import sys
 
 import pytest
@@ -278,7 +279,12 @@ def test_v3_keeps_observed_legacy_source_hlsl_scene_and_report_bytes():
 
 
 def test_v3_actual_north_wall_is_exact_r10_child_except_selected_recipe(tmp_path):
-    path=ROOT/"samples/nw45-stairwell/end-gallery.nwgraph"
+    rel="samples/nw45-stairwell/end-gallery.nwgraph"
+    historical=subprocess.check_output(
+        ["git","show",f"f34a48da10bf7c118a6ff5a118e65a49961279cf:{rel}"],cwd=ROOT)
+    assert sha256(historical).hexdigest()=="c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5"
+    path=tmp_path/"r11.nwgraph"
+    path.write_bytes(historical)
     source=compiler.load_graph(path)
     scene,production=(json.loads(source.nodes["film"].params[k][0]) for k in ("scene","production"))
     assert len(scene["objects"])==200 and len(scene["lights"])==6

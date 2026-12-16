@@ -15,6 +15,7 @@ SAMPLE_MODULES = (
     "samples/galloping-horse/proofs_test.py",
     "samples/black-hole-gargantua/test_gargantua_project.py",
     "samples/in-walks-barbarella/test_barbarella_project.py",
+    "samples/candytron/test_candytron_start004_controls.py",
 )
 
 

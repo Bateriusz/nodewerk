@@ -806,6 +806,7 @@ def test_real_generated_stateful_player_launches_with_link_metadata(
         byte_ceiling=64 * 1024 * 1024,
         memory_budget=512 * 1024 * 1024,
         player_template=str(template),
+        specialized_build_root=str(tmp_path / "stateful-link"),
     )
     result = nw05_export.export_graph(
         FEEDBACK,
