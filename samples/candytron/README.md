@@ -423,6 +423,35 @@ development packages have identical 61 DXIL blobs, root signatures,
 init/frame programs and audio. No new shader, operator, image claim,
 physical timing or `#146` projection capability is implied.
 
+## Blue-room walk, beats 120–136: late color
+
+Clip 15 (`blau_raum_fxs.nwgraph`) keeps the editable environment study and
+restores the original late multiply. The
+[ordered source layers](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3275-L3285)
+use `blender` (multiply from white) followed by `blender_white` (add black).
+Only the first receives the
+[Spline 46 callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4287-L4294).
+The second adds zero and needs no stock pass. The RGB mask begins at
+(88,88,101)/255, reaches white, and closes to black before the next room.
+
+One existing Common screen layer stores 31 editable linear RGB keys over
+master ticks `[2618123,2967206)`, child ticks `[0,349083)`. The source
+[knots](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3709-L3714),
+[nonuniform cubic](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L515)
+and Q8 conversion define the portable reference. At local tick `t`,
+`sample = floor((2618123+t)*147/160)`,
+`beatQ = floor(sample*65536/20045)` and
+`phaseQ = floor((beatQ-120*65536)/16)`.
+After the spline and RGB8 clamp, the compact table differs by at most
+one code value per channel at any active tick. The layer uses the original
+normalized rectangle in the current study's output viewport; this is not
+a reproduction of the legacy viewport, blend-driver, or x87 behavior.
+The omitted blur fork, animated actor and original soundtrack remain
+outside this increment. Camera, geometry, light roles, other cuts and
+marker audio are unchanged. Edit the child in Studio and export the
+linked `candytron.nwgraph` master; standalone screen-layer child export
+is not an admitted route.
+
 ## Known gaps
 
 - The remaining environment-study children contain bounded environment
