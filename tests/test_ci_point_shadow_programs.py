@@ -87,7 +87,7 @@ class CodecReplay:
 
 
 def codec_model(shaders):
-    return SimpleNamespace(capability=SimpleNamespace(toolchain_dxc_version="1.8.2407.7",
+    return nwp.NwpPackage(capability=nwp.CapabilityRecord(toolchain_dxc_version="1.8.2407.7",
         toolchain_identity="dxc:1.8.2407.7"), shaders=[nwp.ShaderRecord(
         i, shader.entry_point, shader.target, codec_blob(shader.hlsl, shader.entry_point),
         1, shader.family, *shader.thread_group) for i, shader in enumerate(shaders, 1)])
@@ -146,8 +146,12 @@ def test_linked_delivery_keeps_both_program_receipts_and_archive(tmp_path, monke
 
     archive = tmp_path / "pinned.tar.gz"
     extent = (1920, 1080)
-    document, film, model = object(), object(), object()
-    data = tuple(object() for _ in range(7))
+    document, film = object(), object()
+    # Peer receipts are mocked, but the independent stencil check still sees an
+    # actual empty package and the corresponding empty lowered collections.
+    model = nwp.NwpPackage()
+    data = (model.resources, model.parameters, model.initialization, model.frame,
+            tuple(model.root_signatures), (), 0)
     point_receipt = {"format": "nodewerk.point-shadow-program-replay", "primary_comparisons": 3}
     fracture_receipt = {"records": ["fracture slot"], "seconds": 1.0}
     sampled_receipt = {"records": ["retained slot"], "seconds": 2.0}
@@ -222,7 +226,9 @@ def test_combined_common_roles_replay_each_actual_slot_once_and_reject_same_entr
         return replace(reference,clips=(cue,))
     film=candidate(lambda p:None)
     program=lowered(graph,film,extent)
-    model=codec_model(program[5])
+    resources,parameters,initialization,frame,roots,shaders,_ = program
+    model=replace(codec_model(shaders),resources=resources,parameters=parameters,initialization=initialization,
+                  frame=frame,root_signatures=whole.program_roots(roots))
     CodecReplay.instances=[]
     monkeypatch.setattr(replay_module,"SolidSurfaceReplay",CodecReplay)
     result=shipping.verify_linked_programs(graph,film,model,program,extent,archive=None,sampled_remaining=800)
@@ -243,7 +249,7 @@ def test_combined_common_roles_replay_each_actual_slot_once_and_reject_same_entr
         substituted=[replace(shader,blob=codec_blob(donor.hlsl,entry)) if shader.entry_point==entry else shader
                      for shader in model.shaders]
         with pytest.raises(ValueError,match="actual program differs from expected source"):
-            shipping.verify_linked_programs(graph,film,SimpleNamespace(capability=model.capability,shaders=substituted),
+            shipping.verify_linked_programs(graph,film,replace(model,shaders=substituted),
                 program,extent,archive=None,sampled_remaining=800)
 
 

@@ -36,11 +36,17 @@ def seed(scene):
 """
 
 
+def subdivision_tables(stencils):
+    offsets, terms = [0], []
+    for row in stencils:
+        terms.extend(row)
+        offsets.append(len(terms))
+    return offsets, terms
+
+
 def subdivide(scene,level, *, slots=(0, 1, 2)):
     stencils=scene.levels[level].stencils
-    offsets=[0];terms=[]
-    for row in stencils:
-        terms.extend(row);offsets.append(len(terms))
+    offsets,terms=subdivision_tables(stencils)
     return _HEADER+f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
 RWBuffer<uint> Position : register(u{slots[level]});
 """+array("uint","Offsets",(f"{n}u" for n in offsets))+array("uint2","Terms",(f"uint2({i}u,0x{bits(weight):08x}u)" for i,weight in terms))+_THREAD+f"""void RasterSubdivideCS(uint3 id:SV_DispatchThreadID){{
@@ -50,6 +56,29 @@ RWBuffer<uint> Position : register(u{slots[level]});
         uint2 term=Terms[q];uint j=term.x*3u;
         precise float3 old=asfloat(uint3(Previous[j],Previous[j+1u],Previous[j+2u]));
         p+=old*asfloat(term.y);
+    }}
+    Position[i*3u]=asuint(p.x);Position[i*3u+1u]=asuint(p.y);Position[i*3u+2u]=asuint(p.z);
+}}
+"""
+
+
+def subdivide_stencils(scene, level, *, slots):
+    """Same ordered binary32 calculation, with an immutable byte-address table."""
+    count = len(scene.levels[level].stencils)
+    terms = 4 * (count + 1)
+    return _HEADER + f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
+RWBuffer<uint> Position : register(u{slots[level]});
+ByteAddressBuffer Stencils : register(t0);
+""" + _THREAD + f"""void RasterSubdivideStencilsCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;if(i>={count}u)return;
+    uint begin=Stencils.Load(4u*i),end=Stencils.Load(4u*(i+1u));
+    precise float3 p=0;
+    for(uint q=begin;q<end;++q){{
+        uint at={terms}u+8u*q;
+        uint j=Stencils.Load(at)*3u;
+        uint weight=Stencils.Load(at+4u);
+        precise float3 old=asfloat(uint3(Previous[j],Previous[j+1u],Previous[j+2u]));
+        p+=old*asfloat(weight);
     }}
     Position[i*3u]=asuint(p.x);Position[i*3u+1u]=asuint(p.y);Position[i*3u+2u]=asuint(p.z);
 }}

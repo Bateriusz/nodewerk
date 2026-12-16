@@ -2042,6 +2042,34 @@ def test_film_local_linux_owner_keeps_queued_and_finished_work_inside_cutoff(tmp
         os.kill(int(pid_file.read_text()), 0)
 
 
+def test_owned_stencil_demand_cannot_admit_written_record_before_peer_retirement(tmp_path):
+    if sys.platform != "linux":
+        return
+    import os
+    from ci.linux_owned import Command, LinuxOwner
+    observed = []
+    late = tmp_path / "late"
+    late.mkdir()
+    peer = tmp_path / "peer"
+    peer.mkdir()
+    argv = [sys.executable,"-c",(
+        "from pathlib import Path; import os,subprocess,sys,time;"
+        "p = subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)']);"
+        "Path('descendant').write_text(str(p.pid));Path('stencil-demand.json').write_text('partial');"
+        "time.sleep(20)")]
+    healthy = [sys.executable,"-c","from pathlib import Path; Path('stencil-demand.json').write_bytes(b'complete')"]
+    began = time.monotonic()
+    owner = LinuxOwner(2,.3)
+    with pytest.raises(RuntimeError,match="late-demand: work deadline exceeded"):
+        owner.run([Command("late-demand",argv,late,dict(os.environ),.75,lambda:observed.append("late")),
+                   Command("healthy-demand",healthy,peer,dict(os.environ),1.5,
+                           lambda:observed.append((peer/"stencil-demand.json").read_bytes()))],workers=2)
+    assert observed == [b"complete"] and (late/"stencil-demand.json").read_text() == "partial"
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((late/"descendant").read_text()),0)
+    assert time.monotonic()-began < 2
+
+
 def test_candidate_linux_pool_joins_exact_four_films_and_gallery_with_one_pinned_archive(tmp_path, monkeypatch):
     if sys.platform != "linux":
         return
@@ -2054,7 +2082,7 @@ def test_candidate_linux_pool_joins_exact_four_films_and_gallery_with_one_pinned
     helper_source = tmp_path / "helper.cpp"
     helper_source.write_text("int main() { return 0; }\n")
     monkeypatch.setattr(compiler, "_nw02_digest_sources", lambda: [helper_source])
-    anchors = {"id": "42", "index": "5" * 64}
+    anchors = {"id": "42", "archive": "5" * 64}
     packet = tmp_path / anchors["id"]
     production = packet / "production"
     for slug in local.SLUGS:
@@ -2063,15 +2091,22 @@ def test_candidate_linux_pool_joins_exact_four_films_and_gallery_with_one_pinned
         delivery.save(folder / delivery.production.RECEIPT, {"target": slug})
     ctx = dict(CTX, plan_id="a" * 64)
     candidate = {"role": delivery.service.LOCAL_PR_ROLE, "pr": "228", "source_ref": "refs/heads/topic", "base": "b" * 40}
-    monkeypatch.setattr(local, "verify", lambda *args: dict(ctx, production=candidate, files=[]))
+    index = dict(ctx, production=candidate, files=[], pair=local.PAIR)
+    delivery.save(packet / local.INDEX, index)
+    anchors["index"] = delivery.sha(packet / local.INDEX)
+    (packet / "pair").mkdir()
+    monkeypatch.setattr(local, "verify", lambda *args: index)
     observed = []
     monkeypatch.setattr(delivery, "verify_packet_metadata", lambda p, c, binding, root, pins, end: observed.append(binding))
     script = """
 import json, os, sys, time
 from pathlib import Path
 import solid_surface_shader_verify as replay
+import film_local_delivery as delivery
 request = Path(sys.argv[1])
-row = json.loads(request.read_bytes())
+mode = sys.argv[3]
+initial = request.read_bytes()
+row = json.loads(initial)
 folder = request.parent
 work = folder.parent
 assert os.getpgrp() == os.getpid() and os.environ['NW_CI_CPU_SLOTS'] == '2'
@@ -2088,27 +2123,81 @@ def acquire(path=None):
         stream.write(b'1')
     return data
 replay._official_archive_bytes = acquire
-with replay.shared_replay_archive(cache, owned_group=True):
+def authenticate(ctx, candidate):
+    assert ctx == row['context'] and ctx['repository'] == 'Bateriusz/nodewerk'
+    assert candidate == row['candidate']
+delivery.require_candidate_worker = authenticate
+import nw03_compiler as compiler
+from contextlib import nullcontext
+def helper(path, scratch, *, expected_hash):
+    assert path == folder / 'nw_graph_cli' and scratch == folder
+    assert delivery.sha(path) == expected_hash
+    assert mode == "verify-candidate", "no-demand preparation must not run golden helper"
+    return nullcontext()
+compiler._verified_nw02_executable = helper
+def gallery(pair, deadline):
     assert replay._shared_archive_bytes(cache) == data
-if row['target'] == sys.argv[2]:
-    while not (work / 'gallery-live').is_file():
-        assert time.monotonic() < row['deadline']
-        time.sleep(.01)
-if row['role'] == 'gallery':
+    assert pair.name == 'pair'
     (work / 'gallery-live').touch()
-    demo, proof = None, {'distinct_compiles': 5, 'matched_slots': 8}
+    return {'distinct_compiles': 5, 'matched_slots': 8}
+delivery.pair_replay = gallery
+delivery.candidate_targets = lambda ctx, slugs, **kwargs: [{'id':'sample.'+slugs[0]}]
+delivery.production.verify_sources = lambda *_: None
+def prepare_source(target, root, profile, authority, *, helper_scope):
+    assert mode == "prepare-candidate-demand" and root.name == row['target']
+    assert authority['plan'] == row['context']['plan_id']
+    assert authority['artifact'] == {'id':'42','sha256':'5'*64,'index_sha256':row['index']}
+    return {'authority':authority,'extent':profile['extent'],'demand':None}
+delivery.production._profile_stencil_demand = prepare_source
+def verify_film(ctx, candidate, root, target, deadline, *, sampled_allowance, artifact):
+    assert replay._shared_archive_bytes(cache) == data
+    assert artifact == {'id':'42','sha256':'5'*64,'index_sha256':row['index']}
+    if row['target'] == sys.argv[2]:
+        while not (work / 'gallery-live').is_file():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+    return {'target':target['id'],'receipt':row['input']}, None
+delivery.verify_candidate_film = verify_film
+for value in (None, '', 'A'*64):
+    bad = dict(row)
+    if value is None:
+        del bad['archive']
+    else:
+        bad['archive'] = value
+    request.write_text(json.dumps(bad))
+    try:
+        delivery.verify_candidate_worker(request)
+    except ValueError as error:
+        assert 'invalid verifier worker request' in str(error), error
+    else:
+        raise AssertionError('missing or noncanonical archive digest accepted')
+request.write_bytes(initial)
+delivery.verify_candidate_worker(request,prepare=mode == "prepare-candidate-demand")
+if mode == "verify-candidate":
+    assert json.loads((folder / 'result.json').read_bytes())['archive'] == '5'*64
 else:
-    demo, proof = {'target': 'sample.' + row['target'], 'receipt': row['input']}, None
-(folder / 'result.json').write_text(json.dumps(dict(row, demo=demo, proof=proof)))
+    record = json.loads((folder / delivery.production.DEMAND_RECORD).read_bytes())
+    assert record['prepared']['authority']['plan'] == row['context']['plan_id']
 """
     monkeypatch.setenv("PYTHONPATH", str(ROOT / "tools/ci"))
-    monkeypatch.setattr(delivery, "worker_command", lambda _, request:
-                        [sys.executable, "-c", script, str(request), local.SLUGS[-1]])
+    monkeypatch.setattr(delivery, "worker_command", lambda mode, request:
+                        [sys.executable, "-c", script, str(request), local.SLUGS[-1], mode])
     delivery.verify_candidate_packet(ctx, candidate, packet, anchors, tmp_path, time.monotonic() + 300)
     assert len(observed) == 1 and observed[0]["production"] == candidate
     assert [row["target"] for row in observed[0]["demos"]] == ["sample." + slug for slug in local.SLUGS]
     work = tmp_path / "candidate-verifier"
     assert (work / "downloads").read_bytes() == b"1"
+    candidate_folder = work / local.SLUGS[0]
+    request_raw = (candidate_folder / "request.json").read_bytes()
+    candidate_row = delivery.read(candidate_folder / "request.json")
+    prepared = delivery.production.receive_profile_stencil_demand(
+        candidate_folder,request_raw,
+        delivery._candidate_profile_authority(ctx,"sample."+local.SLUGS[0],candidate_row["input"],
+                     {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]}),
+        delivery.production.PROFILES[0])
+    with pytest.raises(ValueError,match="foreign parent-authenticated FHD demand"):
+        delivery.check_worker_result(candidate_folder,candidate_row,[],prepared={
+            **prepared,"authority":{**prepared["authority"],"plan":"f"*64}})
     folder = work / "gallery"
     saved = delivery.read(folder / "result.json")
     delivery.save(folder / "result.json", dict(saved, role="FHD"))
@@ -2400,7 +2489,7 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     cfg = {"fixture":"toolchain"}
     monkeypatch.setattr(delivery,"candidate_targets",lambda ctx:targets)
     monkeypatch.setattr(release_sample_delivery,"toolchain",lambda *a:cfg)
-    seen = []
+    seen, bound = [], []
     def verify_sources(repo,target,folder):
         assert (folder/"source/graph.nwgraph").read_bytes()==target["id"].encode()
     def verify_facts(facts,*args):
@@ -2408,6 +2497,7 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     def verify_film(target,folder,profile,row,**kwargs):
         assert profile==delivery.production.PROFILES[0] and row=={"fixture":True}
         seen.append(target["id"])
+        bound.append(kwargs["replay_authority"].get("artifact"))
     monkeypatch.setattr(delivery.production,"verify_sources",verify_sources)
     monkeypatch.setattr(delivery.production,"verify_build_facts",verify_facts)
     monkeypatch.setattr(delivery.production,"verify_film",verify_film)
@@ -2431,6 +2521,30 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
         return delivery.verify_candidate_films(ctx,candidate,tmp_path,time.monotonic()+10)
     assert reopen()=={"production":candidate,"demos":[{"target":t["id"]} for t in targets]}
     assert seen==[t["id"] for t in targets]
+    assert bound == [None]*4
+    import shutil
+    artifact = {"id":"1234","sha256":"a"*64,"index_sha256":"b"*64}
+    packet = tmp_path / artifact["id"]
+    packet.mkdir()
+    product = packet / "production"
+    product.mkdir()
+    for slug in local.SLUGS:
+        shutil.copytree(tmp_path / slug,product / slug)
+    checks = []
+    def check(root, identity, deadline):
+        assert root == packet and identity == artifact["index_sha256"]
+        checks.append(identity)
+        return dict(ctx,production=candidate)
+    with monkeypatch.context() as sealed:
+        sealed.setattr(local,"verify",check)
+        bound.clear()
+        assert delivery.verify_candidate_films(ctx,candidate,product,time.monotonic()+10,
+                    authenticated_artifact=artifact)["production"] == candidate
+        assert len(checks) == 2 and bound == [artifact]*4
+        with pytest.raises(ValueError,match="original packet root"):
+            delivery.verify_candidate_films(ctx,candidate,product,time.monotonic()+10,
+                    authenticated_artifact={**artifact,"id":"1235"})
+    shutil.rmtree(packet)
     path = tmp_path/local.SLUGS[0]/delivery.production.RECEIPT
     original = local.read(path)
     for changes in (dict(candidate=dict(candidate,base="c"*40)),dict(role=delivery.production.ROLE),
