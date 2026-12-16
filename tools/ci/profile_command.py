@@ -25,16 +25,30 @@ def subprocess_stage(command):
 
 def main(args):
     out = Path(os.environ["RUNNER_TEMP"]) / "ci-profile"
-    if args and args[0] == "--exec":
+    if args and args[0] in ("--exec", "--owned-bootstrap"):
         if len(args) < 3:
             raise ValueError("missing stage or external command to profile")
         target = label(args[1])
         with record_to(out / f"{target}-{os.getpid()}.jsonl"), stage(target, kind="command") as row:
-            result = subprocess.run(args[2:], check=False)
-            row["returncode"] = result.returncode
-            if result.returncode:
+            if args[0] == "--owned-bootstrap":
+                if target != "toolchain.bootstrap" or sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true":
+                    raise ValueError("owned bootstrap requires the hosted Windows provisioning route")
+                from ci.windows_provision import bootstrap_owner
+                from ci.runner_budget import BoundedCommandFailure
+                owner, env = bootstrap_owner()
+                try:
+                    result = owner.call(target, owner.family(), args[2:], cwd=Path.cwd(), env=env, phase="build")
+                    code = result.returncode
+                except BoundedCommandFailure as exc:
+                    row["returncode"] = exc.result.returncode
+                    row["status"] = "nonzero"
+                    raise
+            else:
+                code = subprocess.run(args[2:], check=False).returncode
+            row["returncode"] = code
+            if code:
                 row["status"] = "nonzero"
-            return result.returncode
+            return code
 
     script = Path(args[0]).resolve()
     target = label(script.stem)

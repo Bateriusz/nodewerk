@@ -1,7 +1,9 @@
 """Closed Debris wire, reader feature and schedule checks without GPU execution."""
 from dataclasses import replace
 from pathlib import Path
+import hashlib
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -12,7 +14,7 @@ import pytest
 from test_nw06_raster_package import encode_invalid, op, with_capability
 from test_nw03_package_contract import make_dxil_container
 from test_nw06_retained_lowering import two_producers, node, clothing_graph
-from test_nw06_retained_film import FOLDER, mixed_program, structural_program
+from test_nw06_retained_film import FOLDER, mixed_parent, mixed_program, mixed_score, structural_program
 
 import nw03_compiler as compiler
 import nw05_schedule as schedule
@@ -259,139 +261,248 @@ def transposed_camera(model):
     return changed
 
 
-def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tmp_path, monkeypatch):
-    direct, auxiliary = standalone(), standalone(auxiliary=True)
-    mixed_source = tmp_path / "mixed"
-    mixed_source.mkdir()
-    document, film, lowered, linked = mixed_program(mixed_source)
-    cases = {"direct": direct, "two-producers": auxiliary, "mixed-reentry": linked}
-    for extent in ((2560, 1440), (3840, 2160)):
-        source = tmp_path / f"mixed-{extent[0]}"
-        source.mkdir()
-        cases[f"mixed-reentry-{extent[0]}"] = mixed_program(source, extent)[-1]
-    for name, model in cases.items():
-        bank, = nwp_retained.parse_ownership(model).banks
-        assert len(bank.rows) == (36 if name == "two-producers" else 35)
-        assert len(bank.resources) == (69 if name == "two-producers" else 62)
-        assert all((r.width, r.height) == (512, 512) for r in model.resources
-                   if r.pass_family == abi.SURFACE and r.binding_slot not in (2, 3))
-        data = wire.encode_package(model)
-        assert wire.encode_package(wire.decode_package(data, allow_dev=True)) == data
-        logical = schedule.build_logical_schedule(model, frames_in_flight=2)
-        resources = {r.resource_id: r for r in logical.resources}
-        draw_table = resources[bank.table]
-        assert draw_table.lifetime.persistent and not draw_table.alias_eligible
-        assert sum(a.opcode == "init.dispatch" and a.access == "read" for a in draw_table.access) == len(bank.rows)
-        assert not any(a.phase == "frame" for a in draw_table.access)
+@pytest.fixture(scope="session")
+def retained_public_reader(tmp_path_factory, pytestconfig):
+    """Compile the public reader once per controller, not per wire family.
 
-    # A new material key can be structurally valid but cannot preserve the
-    # source-selected PSO and shader transcript for the original material.
-    from release_sample_delivery import check_raster_program
-    table = next(p for p in linked.parameters if p.type == abi.TABLE_TYPE)
-    altered = bytearray(table.value)
-    struct.pack_into("<I", altered, 16 + 4 * abi.MATERIAL, 65535)
-    changed = replace(linked, parameters=[replace(p, value=bytes(altered)) if p == table else p for p in linked.parameters])
-    assert wire.decode_package(wire.encode_package(changed), allow_dev=True).shaders == list(linked.shaders)
-    with pytest.raises(ValueError, match="schedule disagrees with source"):
-        check_raster_program(document, film, changed, lowered)
-
-    # Reuse this test's single public-reader build for both wire versions,
-    # every R3 extent/view, and the same-bank v2/v1/v2 return.
-    v2_cases = {name: standalone(document=clothing_graph(name)) for name in
-                ("dual-image0", "dual-image1", "dual-receiver-fhd", "wrong-clothing-clock-fhd")}
-    v2_cases["single-v2"] = standalone(document=single_receiver_graph())
-    v2_cases["mixed-v2-v1-return"] = structural_program(clothing_graph("mixed-return-fhd"))[-1]
-    # The complete authored consumer exercises the larger aggregate capacity
-    # and adjacent repeated-material source-pass ranges through the same reader.
-    v2_cases["full-facades"] = standalone(document=compiler.load_graph(FOLDER / "retained-facades.nwgraph"))
-    v2_cases["full-facades-film"] = structural_program(compiler.load_graph(FOLDER / "debris-village-study.nwgraph"))[-1]
-    cases.update(v2_cases)
-    static_folder = tmp_path / "static-mixed"
-    static_folder.mkdir()
-    v3_cases = {"static-neutral": standalone(document=static_document()),
-                "static-source": standalone(document=static_document("bwsquare-static-source")),
-                "static-max-image": standalone(document=static_maximum_image_document()),
-                "static-mixed-return": static_mixed_program(static_folder)[-1]}
-    cases.update(v3_cases)
-    from test_nw06_retained_sampled_wire import (sampled_document, single_sampled_document,
-        first_map_document, two_map_document, maximum_image_document,
-        repeated_sampled_pass_document, maximum_rows_document, rdl4_mutations)
-    from test_nw06_sampled_film import sampled_mixed_program
-    sampled_folder = tmp_path / "sampled-mixed"
-    sampled_folder.mkdir()
-    v4_cases = {
-        "sampled-neutral": standalone(document=sampled_document("proposed-neutral")),
-        "sampled-source": standalone(document=sampled_document()),
-        "sampled-edit": standalone(document=sampled_document("proposed-source-edited")),
-        "sampled-first-bank": standalone(document=first_map_document()),
-        "sampled-single": standalone(document=single_sampled_document()),
-        "sampled-only-zero": standalone(document=single_sampled_document(sampled_only=True, material=0)),
-        "sampled-both-banks": standalone(document=two_map_document()),
-        "sampled-max-image": standalone(document=maximum_image_document()),
-        "sampled-repeated-pass": standalone(document=repeated_sampled_pass_document()),
-        "sampled-max-rows": standalone(document=maximum_rows_document()),
-        "sampled-mixed-return": sampled_mixed_program(sampled_folder)[-1],
-    }
-    cases.update(v4_cases)
+    The controller owns fresh scratch outside the checkout. The lock covers
+    compilation/publication only; tests use the finished binary independently.
+    Local pytest without the controller keeps a session-scoped private build.
+    """
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 reader; native Windows runs its separate player")
-    reader = tmp_path / "reader"
-    subprocess.run([cxx, "-std=c++20", "-O1", "-Werror=shadow", "-I", str(ROOT / "src"),
-        str(ROOT / "tests/nw06_raster_package_contract.cpp"), str(ROOT / "src/package/nwp_format.cpp"),
-        str(ROOT / "src/player/resource_plan.cpp"), "-o", str(reader)], check=True, timeout=120)
+    shared = os.environ.get("NW_CI_PORTABLE_SHARED_ROOT")
+    controller_worker = "nodewerk_xdist_selection" in getattr(pytestconfig, "workerinput", {})
+    use_shared = sys.platform == "linux" and controller_worker
+    if use_shared:
+        if not shared:
+            raise ValueError("missing controller-owned shared reader root")
+        root = Path(shared).resolve(strict=True)
+        expected = Path(pytestconfig.option.basetemp).resolve().parent.parent / "shared-readers"
+        if root != expected or not root.is_dir() or root.is_relative_to(ROOT):
+            raise ValueError("invalid controller-owned shared reader root")
+        import fcntl
+    else:
+        root = tmp_path_factory.mktemp("retained-reader")
+    reader = root / "retained-public-reader"
+    stamp = root / "retained-public-reader.sha256"
+    failure = root / "retained-public-reader.failed"
+
+    def prepare():
+        if failure.exists():
+            raise RuntimeError("current-attempt retained reader build previously failed")
+        if not reader.exists() and not stamp.exists():
+            building = root / "retained-public-reader.building"
+            if building.exists():
+                raise RuntimeError("interrupted retained reader build")
+            # Mark admission before spawning the compiler. A failed/interrupted
+            # build cannot turn into a silent retry or an accepted partial file.
+            failure.touch(exist_ok=False)
+            try:
+                subprocess.run([cxx, "-std=c++20", "-O1", "-Werror=shadow", "-I", str(ROOT / "src"),
+                    str(ROOT / "tests/nw06_raster_package_contract.cpp"), str(ROOT / "src/package/nwp_format.cpp"),
+                    str(ROOT / "src/player/resource_plan.cpp"), "-o", str(building)], check=True, timeout=120)
+                if not building.is_file() or building.stat().st_size == 0:
+                    raise RuntimeError("retained reader compiler emitted no executable")
+                digest = hashlib.sha256(building.read_bytes()).hexdigest()
+                building.chmod(0o555)
+                building.replace(reader)
+                stamp.write_text(digest + "\n", encoding="ascii")
+                failure.unlink()
+                print(f"CI retained public reader built sha256={digest}", flush=True)
+            finally:
+                building.unlink(missing_ok=True)
+        if (reader.is_symlink() or stamp.is_symlink() or not reader.is_file()
+                or not stamp.is_file() or not os.access(reader, os.X_OK)
+                or hashlib.sha256(reader.read_bytes()).hexdigest() != stamp.read_text(encoding="ascii").strip()):
+            raise RuntimeError("incomplete or modified same-attempt retained reader")
+        return reader
+
+    if use_shared:
+        with (root / "retained-public-reader.lock").open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return prepare()
+    return prepare()
+
+
+def assert_public_roundtrip(reader, package, result, name, data):
+    package.write_bytes(data)
+    run = subprocess.run([str(reader), str(package), str(result), "roundtrip"], capture_output=True,
+                         text=True, timeout=20)
+    assert run.returncode == 0, (name, run.stderr)
+    assert result.read_bytes() == data
+
+
+def test_authored_debris_retained_packages_round_trip_public_reader(tmp_path, retained_public_reader):
+    direct = standalone(document=compiler.load_graph(FOLDER / "retained-facades.nwgraph"))
+    linked = structural_program(compiler.load_graph(FOLDER / "debris-village-study.nwgraph"))[-1]
+    for name, model in (("full-facades", direct), ("full-facades-film", linked)):
+        assert_public_roundtrip(retained_public_reader, tmp_path / "package.nwp", tmp_path / "roundtrip.nwp",
+                                name, wire.encode_package(model))
+
+
+@pytest.mark.parametrize("version", ["rdl1", "rdl2", "rdl3", "rdl4"])
+def test_retained_wire_ownership_requires_complete_init_frame_and_owned_views(tmp_path, monkeypatch, request, version):
+    # Independent node IDs let xdist schedule the wire families without
+    # nested pools, duplicate builds or shared mutable package paths.
+    encoded = {}
+    if version == "rdl1":
+        direct, auxiliary = standalone(), standalone(auxiliary=True)
+        mixed_source = tmp_path / "mixed"
+        mixed_source.mkdir()
+        document, film, lowered, linked = mixed_program(mixed_source)
+        cases = {"direct": direct, "two-producers": auxiliary, "mixed-reentry": linked}
+        for extent in ((2560, 1440), (3840, 2160)):
+            source = tmp_path / f"mixed-{extent[0]}"
+            source.mkdir()
+            cases[f"mixed-reentry-{extent[0]}"] = mixed_program(source, extent)[-1]
+        for name, model in cases.items():
+            bank, = nwp_retained.parse_ownership(model).banks
+            assert len(bank.rows) == (36 if name == "two-producers" else 35)
+            assert len(bank.resources) == (69 if name == "two-producers" else 62)
+            assert all((r.width, r.height) == (512, 512) for r in model.resources
+                       if r.pass_family == abi.SURFACE and r.binding_slot not in (2, 3))
+            data = wire.encode_package(model)
+            encoded[name] = data
+            assert wire.encode_package(wire.decode_package(data, allow_dev=True)) == data
+            logical = schedule.build_logical_schedule(model, frames_in_flight=2)
+            resources = {r.resource_id: r for r in logical.resources}
+            draw_table = resources[bank.table]
+            assert draw_table.lifetime.persistent and not draw_table.alias_eligible
+            assert sum(a.opcode == "init.dispatch" and a.access == "read" for a in draw_table.access) == len(bank.rows)
+            assert not any(a.phase == "frame" for a in draw_table.access)
+
+        # A new material key can be structurally valid but cannot preserve the
+        # source-selected PSO and shader transcript for the original material.
+        from release_sample_delivery import check_raster_program
+        table = next(p for p in linked.parameters if p.type == abi.TABLE_TYPE)
+        altered = bytearray(table.value)
+        struct.pack_into("<I", altered, 16 + 4 * abi.MATERIAL, 65535)
+        changed = replace(linked, parameters=[replace(p, value=bytes(altered)) if p == table else p for p in linked.parameters])
+        assert wire.decode_package(wire.encode_package(changed), allow_dev=True).shaders == list(linked.shaders)
+        with pytest.raises(ValueError, match="schedule disagrees with source"):
+            check_raster_program(document, film, changed, lowered)
+    elif version == "rdl2":
+        v2_cases = {name: standalone(document=clothing_graph(name)) for name in
+                    ("dual-image0", "dual-image1", "dual-receiver-fhd", "wrong-clothing-clock-fhd")}
+        v2_cases["single-v2"] = standalone(document=single_receiver_graph())
+        v2_cases["mixed-v2-v1-return"] = structural_program(clothing_graph("mixed-return-fhd"))[-1]
+        cases = v2_cases
+    elif version == "rdl3":
+        static_folder = tmp_path / "static-mixed"
+        static_folder.mkdir()
+        v3_cases = {"static-neutral": standalone(document=static_document()),
+                    "static-source": standalone(document=static_document("bwsquare-static-source")),
+                    "static-max-image": standalone(document=static_maximum_image_document()),
+                    "static-mixed-return": static_mixed_program(static_folder)[-1]}
+        cases = v3_cases
+    elif version == "rdl4":
+        from test_nw06_retained_sampled_wire import (sampled_document, single_sampled_document,
+            first_map_document, two_map_document, maximum_image_document,
+            repeated_sampled_pass_document, maximum_rows_document, rdl4_mutations)
+        from test_nw06_sampled_film import sampled_mixed_program
+        sampled_folder = tmp_path / "sampled-mixed"
+        sampled_folder.mkdir()
+        v4_cases = {
+            "sampled-neutral": standalone(document=sampled_document("proposed-neutral")),
+            "sampled-source": standalone(document=sampled_document()),
+            "sampled-edit": standalone(document=sampled_document("proposed-source-edited")),
+            "sampled-first-bank": standalone(document=first_map_document()),
+            "sampled-single": standalone(document=single_sampled_document()),
+            "sampled-only-zero": standalone(document=single_sampled_document(sampled_only=True, material=0)),
+            "sampled-both-banks": standalone(document=two_map_document()),
+            "sampled-max-image": standalone(document=maximum_image_document()),
+            "sampled-repeated-pass": standalone(document=repeated_sampled_pass_document()),
+            "sampled-max-rows": standalone(document=maximum_rows_document()),
+            "sampled-mixed-return": sampled_mixed_program(sampled_folder)[-1],
+        }
+        cases = v4_cases
+    else:
+        raise AssertionError(f"unknown retained wire family: {version}")
+
+    reader = request.getfixturevalue("retained_public_reader")
     nwp = tmp_path / "package.nwp"
     result = tmp_path / "roundtrip.nwp"
     for name, model in cases.items():
-        nwp.write_bytes(wire.encode_package(model))
-        run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
-        assert run.returncode == 0, (name, run.stderr)
-        assert result.read_bytes() == nwp.read_bytes()
-    for model in (direct, linked):
-        for name, malformed in mutations(model):
+        assert_public_roundtrip(reader, nwp, result, name,
+                                encoded[name] if name in encoded else wire.encode_package(model))
+    if version == "rdl1":
+        for model in (direct, linked):
+            for name, malformed in mutations(model):
+                data = encode_invalid(malformed, monkeypatch)
+                valid, diagnostics = wire.validate_package_bytes(data)
+                assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (name, diagnostics)
+                nwp.write_bytes(data)
+                run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+                assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (name, run.stderr)
+        for name, model in cases.items():
+            if not name.startswith("mixed-reentry"):
+                continue
+            data = encode_invalid(transposed_camera(model), monkeypatch)
+            valid, diagnostics = wire.validate_package_bytes(data)
+            assert not valid and "package_film_cue_schedule" in {d["code"] for d in diagnostics}, (name, diagnostics)
+            nwp.write_bytes(data)
+            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+            assert run.returncode == 3 and "package_film_cue_schedule" in run.stderr, (name, run.stderr)
+    elif version == "rdl2":
+        for source in ("single-v2", "dual-receiver-fhd", "mixed-v2-v1-return"):
+            for name, malformed in rdl2_mutations(v2_cases[source]):
+                data = encode_invalid(malformed, monkeypatch)
+                valid, diagnostics = wire.validate_package_bytes(data)
+                assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (source, name, diagnostics)
+                nwp.write_bytes(data)
+                run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+                assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (source, name, run.stderr)
+        # Preserve the authored master's stale-table and wrong-light negative
+        # predicates on the existing small V2/V1/V2 engine fixture.
+        model = v2_cases["mixed-v2-v1-return"]
+        bank = next(b for b in nwp_retained.parse_ownership(model).banks if b.version == 2)
+        table = next(p for p in model.parameters if p.type == abi.V2_TABLE_TYPE)
+        wrong = bytearray(table.value)
+        struct.pack_into("<I", wrong, 12, 1 if bank.table != 1 else 2)
+        stale = replace(model, parameters=[replace(p, value=bytes(wrong)) if p == table else p
+                                           for p in model.parameters])
+        light = next(row for row in bank.rows if row.role == abi.LIGHT_ROLE)
+        foreign = next(row.depth for row in bank.rows if row.role == abi.SHADOW_ROLE
+                       and row.light != light.light)
+        frame = list(model.frame)
+        start = next(i for i, instr in enumerate(frame)
+                     if instr.opcode == "frame.set_graphics_root_signature"
+                     and instr.operands[0].value == light.root)
+        site = next(i for i in range(start, len(frame))
+                    if frame[i].opcode == "frame.set_graphics_descriptor_table"
+                    and frame[i].operands[0].value == 3)
+        assert frame[site].operands[-1].value != foreign
+        operands = list(frame[site].operands)
+        operands[-1] = replace(operands[-1], value=foreign)
+        frame[site] = replace(frame[site], operands=tuple(operands))
+        for name, malformed in (("stale-table-header", stale),
+                                ("foreign-light-shadow-face", replace(model, frame=frame))):
             data = encode_invalid(malformed, monkeypatch)
             valid, diagnostics = wire.validate_package_bytes(data)
             assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (name, diagnostics)
             nwp.write_bytes(data)
             run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
             assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (name, run.stderr)
-
-    for source in ("single-v2", "dual-receiver-fhd", "mixed-v2-v1-return"):
-        for name, malformed in rdl2_mutations(v2_cases[source]):
-            data = encode_invalid(malformed, monkeypatch)
-            valid, diagnostics = wire.validate_package_bytes(data)
-            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (source, name, diagnostics)
-            nwp.write_bytes(data)
-            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
-            assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (source, name, run.stderr)
-
-    for source, model in v3_cases.items():
-        for name, malformed in rdl3_mutations(model):
-            data = encode_invalid(malformed, monkeypatch)
-            valid, diagnostics = wire.validate_package_bytes(data)
-            assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (source, name, diagnostics)
-            nwp.write_bytes(data)
-            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
-            assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (source, name, run.stderr)
-
-    for source, model in v4_cases.items():
-        for name, malformed in rdl4_mutations(model):
-            data = encode_invalid(malformed, monkeypatch)
-            valid, diagnostics = wire.validate_package_bytes(data)
-            assert not valid, (source, name, diagnostics)
-            nwp.write_bytes(data)
-            run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
-            assert run.returncode == 3, (source, name, run.stderr)
-
-    for name, model in cases.items():
-        if not name.startswith("mixed-reentry"):
-            continue
-        data = encode_invalid(transposed_camera(model), monkeypatch)
-        valid, diagnostics = wire.validate_package_bytes(data)
-        assert not valid and "package_film_cue_schedule" in {d["code"] for d in diagnostics}, (name, diagnostics)
-        nwp.write_bytes(data)
-        run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
-        assert run.returncode == 3 and "package_film_cue_schedule" in run.stderr, (name, run.stderr)
+    elif version == "rdl3":
+        for source, model in v3_cases.items():
+            for name, malformed in rdl3_mutations(model):
+                data = encode_invalid(malformed, monkeypatch)
+                valid, diagnostics = wire.validate_package_bytes(data)
+                assert not valid and "package_retained_schedule" in {d["code"] for d in diagnostics}, (source, name, diagnostics)
+                nwp.write_bytes(data)
+                run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+                assert run.returncode == 3 and "package_retained_schedule" in run.stderr, (source, name, run.stderr)
+    elif version == "rdl4":
+        for source, model in v4_cases.items():
+            for name, malformed in rdl4_mutations(model):
+                data = encode_invalid(malformed, monkeypatch)
+                valid, diagnostics = wire.validate_package_bytes(data)
+                assert not valid, (source, name, diagnostics)
+                nwp.write_bytes(data)
+                run = subprocess.run([str(reader), str(nwp), str(result), "roundtrip"], capture_output=True, text=True, timeout=20)
+                assert run.returncode == 3, (source, name, run.stderr)
 
 
 def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
@@ -400,10 +511,16 @@ def test_retained_studio_overlay_replays_the_whole_init_chain(tmp_path):
     source = (tmp_path / "package_player.cpp").read_text()
     site = source.index("const bool authoring_retained_dispatch")
     guard = source[site:source.index("++authoring_skipped_init_dispatches_", site)]
-    assert "package::IsRetainedInitFamily(init_root_record->family)" in guard
-    assert "authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch" in guard
-    assert "authoring_signature_unchanged && authoring_root_reused" in guard
-    assert "authoring_pipeline_reused && authoring_resources_clean" in guard
+    declaration, condition = guard.split("if (", 1)
+    assert " ".join(declaration.split()) == (
+        "const bool authoring_retained_dispatch = init_root_record != nullptr && "
+        "package::IsRetainedInitFamily(init_root_record->family);"
+    )
+    assert {part.strip() for part in condition.split(") {", 1)[0].split("&&")} == {
+        "authoring_reload_in_progress_", "!complete_raster_init", "!authoring_retained_dispatch",
+        "authoring_signature_unchanged", "authoring_root_reused", "authoring_pipeline_reused",
+        "authoring_resources_clean",
+    }
 
 
 def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypatch):
@@ -421,7 +538,7 @@ def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypat
     film = SimpleNamespace(
         clips=(composition.Clip("retained", "retained", source.name, 0, 12000, 0,
                                 source.read_text(encoding="utf-8"), {}),),
-        credit=None, titles=(), width=160, height=90, score_end=12000, end=12000,
+        credit=None, titles=(), glare=None, width=160, height=90, score_end=12000, end=12000,
         score=nw13_audio.compile_to_nwas(score))
     document = compiler.load_graph(FOLDER / "debris-village-study.nwgraph")
     cases = []
@@ -447,15 +564,24 @@ def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypat
     _exercise_readers(tmp_path, cases)
 
 
-def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path):
+def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path, monkeypatch):
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 frozen feature check")
     nwp = tmp_path / "retained.nwp"
     from test_nw06_retained_sampled_wire import sampled_document, maximum_rows_document
+    from retained_composition_cases import composition_document
+    from test_nw06_retained_source_window import source_window_document
+    from retained_shell_cases import shell_document
     cases = (standalone(), standalone(document=single_receiver_graph()),
              standalone(document=clothing_graph()), standalone(document=sampled_document()),
-             standalone(document=maximum_rows_document()))
+             standalone(document=maximum_rows_document()),
+             standalone(document=compiler.load_graph(
+                 ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")),
+             standalone(document=static_document("neutral-two-group")),
+             standalone(document=static_document("neutral-ordered-surfaces")),
+             standalone(document=composition_document()), standalone(document=source_window_document()),
+             standalone(document=shell_document()))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
@@ -463,7 +589,7 @@ def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(t
 #include <fstream>
 #include <iterator>
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;
     std::ifstream input(argv[1], std::ios::binary);
     std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
     nw::package::Package model;
@@ -473,7 +599,7 @@ int main(int argc, char** argv) {
     if (!parsed) return 3;
     const auto rows = nw::package::ReadRetainedDrawBindings(model);
     if (!rows || rows->size() != std::strtoul(argv[2], nullptr, 10) ||
-        rows->front().phase != 0u || rows->back().phase != 1u) return 4;
+        rows->front().phase != std::strtoul(argv[3], nullptr, 10) || rows->back().phase != 1u) return 4;
     // Exact-SHA frozen decode omits CAP opcode lists. Restore the declared
     // flags here to independently exercise compiled ownership admission.
     model.capability.required_init_instructions.push_back("init.create_graphics_pipeline_state");
@@ -495,7 +621,25 @@ int main(int argc, char** argv) {
         for model in cases:
             nwp.write_bytes(wire.encode_package(model))
             bank, = nwp_retained.parse_ownership(model).banks
-            subprocess.run([str(reader), str(nwp), str(len(bank.rows))], check=True, timeout=20)
+            # Grouped and composition geometry initializes with compute; all
+            # of its raster draws belong to the frame phase.
+            first_phase = 1 if bank.version in (6, 7, 8, 9, 10) else 0
+            subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)], check=True, timeout=20)
+            if enabled and bank.version == 10:
+                # The frozen feature still authenticates typed recipes before
+                # interpreting the source-free directory or copying its data.
+                for kind, word, value in (("retained_subdivided_shell_v1", 2, 0),
+                                           ("retained_subdivided_shell_v1", 16, 0xffffffff),
+                                           ("retained_ordered_dots_v1", 11, 0xffffffff)):
+                    selected = next(p for p in model.parameters if p.type == kind)
+                    data = bytearray(selected.value)
+                    struct.pack_into("<I", data, 4*word, value)
+                    changed = replace(model, parameters=[replace(p,value=bytes(data)) if p == selected else p
+                                                        for p in model.parameters])
+                    nwp.write_bytes(encode_invalid(changed, monkeypatch))
+                    rejected = subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)],
+                                              capture_output=True, timeout=20)
+                    assert rejected.returncode == 3, (kind,word,rejected.stderr)
 
 
 def static_document(name="neutral-static-lit"):
@@ -516,7 +660,7 @@ def static_mixed_program(tmp_path):
     from copy import deepcopy
     from hashlib import sha256
     import nw13_audio
-    source=compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
+    source=mixed_parent()
     template=source.nodes["shot"]
     source.nodes={key:node for key,node in source.nodes.items() if node.operator_id!="nw.film.clip"}
     child=static_document();child.nodes["render"].params["duration_ticks"]=["1000"]
@@ -529,7 +673,7 @@ def static_mixed_program(tmp_path):
         clip.params={"duration":["1000"],"local_start":["0"],"label":[name],"production":[target]}
         clip.inputs={"previous":(previous,"out")};source.nodes[name]=clip;previous=name
     source.nodes["sequence"].inputs["clips"]=(previous,"out")
-    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=3000
+    song=mixed_score(3000)
     score=nw13_audio.compile_to_nwas(song)
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song),encoding="utf-8")
     source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]

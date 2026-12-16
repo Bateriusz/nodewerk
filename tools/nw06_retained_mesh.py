@@ -29,11 +29,11 @@ POSSIBILITY OF SUCH DAMAGE.
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import lru_cache
 import math
 
-from nw06_raster_mesh import QuadMesh, box, add, sub, mul, dot, cross
+from nw06_raster_mesh import QuadMesh, box, grid, add, sub, mul, dot, cross
 from nw06_raster import rotation
+from nw06_retained_geometry_wire import GRADIENTS, Random, permutation
 
 
 def unit(v):
@@ -47,45 +47,6 @@ def srt(p, values):
 
 
 IDENTITY = (1., 1., 1., 0., 0., 0., 0., 0., 0.)
-
-
-def _skip(m, h, count):
-    for _ in range(abs(count)): h = m.get(h, "n" if count >= 0 else "p")
-    return h
-
-
-def _multi_split(m, e, splits):
-    a = m.positions[m.get(e, "v")]
-    b = m.positions[m.get(m.get(e, "n"), "v")]
-    for i in range(splits):
-        v = len(m.positions); t = (i+1)/(splits+1)
-        m.positions.append(add(a, mul(sub(b, a), t)))
-        m._bridge(m.next_vertex(e ^ 1), m.previous_vertex(e ^ 1), v)
-        e = m.get(e, "n"); m.edges[e//2]["selected"] = True
-
-
-def _quad_split(m, e, splits, offs, offt):
-    if not splits: return
-    e1 = _skip(m, e, offs); e2 = _skip(m, e1, 2)
-    for q in (e1, e2):
-        if not m.edges[q//2].get("selected", False):
-            m.edges[q//2]["selected"] = True; _multi_split(m, q, splits)
-    for _ in range(splits):
-        e2 = _skip(m, e, offt+1)
-        m._split(e2, _skip(m, e2, -3)); e = _skip(m, e2, -offt)
-
-
-@lru_cache(maxsize=64)
-def grid(u, v):
-    """Old GenMesh Grid face/Face.Edge order, both sides before deletion."""
-    m = QuadMesh()
-    m.positions = [(x, 0., y) for x, y, _ in m.positions]
-    _quad_split(m, m.faces[0]["e"], v-1, 0, 0)
-    _quad_split(m, m.faces[1]["e"], v-1, 0, 2)
-    for e in m.edges: e["selected"] = False
-    for i in range(v*2): _quad_split(m, m.faces[i]["e"], u-1, -1, 1)
-    m.verify()
-    return m
 
 
 @dataclass(frozen=True)
@@ -224,35 +185,6 @@ def assembly_ranges(recipe, material_order, active_faces=None):
         ranges.append(span)
         triangles.extend(rows); first += count
     return tuple(ranges), tuple(triangles)
-
-
-class Random:
-    def __init__(self, seed=1):
-        initial = (seed+17*seed+121*seed+(121*seed//17)) & 0xffffffff
-        self.seed = initial
-        for _ in range(3): self.next(); self.seed ^= initial
-        self.next()
-
-    def next(self):
-        a = (self.seed*0x343fd+0x269ec3) & 0xffffffff
-        self.seed = (a*0x343fd+0x269ec3) & 0xffffffff
-        return ((self.seed >> 10) & 0xffff) | ((a << 6) & 0xffff0000)
-
-    def uniform(self): return (self.next() & 0x3fffffff)/0x40000000
-
-
-@lru_cache(maxsize=1)
-def permutation():
-    rng = Random(); values = [rng.next() % 65536 for _ in range(256)]; order = list(range(256))
-    for i in range(255):
-        for j in range(i+1, 256):
-            if values[i] > values[j]:
-                values[i], values[j] = values[j], values[i]; order[i], order[j] = order[j], order[i]
-    return tuple(order*2)
-
-
-GRADIENTS = ((1,1,0),(-1,1,0),(1,-1,0),(-1,-1,0),(1,0,1),(-1,0,1),(1,0,-1),(-1,0,-1),
-             (0,1,1),(0,-1,1),(0,1,-1),(0,-1,-1),(1,1,0),(-1,1,0),(0,-1,1),(0,-1,-1))
 
 
 def vector_perlin(point):

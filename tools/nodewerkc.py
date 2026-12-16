@@ -371,7 +371,9 @@ def command_export(args: argparse.Namespace) -> int:
             )
             requested_file = requested_output
         film_exe = False
-        if (requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest or args.film_build_dir or args.film_dxr_comparison:
+        owned_film_bounds = getattr(args, "film_owned_build_window", None)
+        if ((requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest or
+                args.film_build_dir or args.film_dxr_comparison or owned_film_bounds is not None):
             import nw20_composition
             is_film = nw20_composition.is_composition(nw03_compiler.load_graph(args.graph))
             if is_film and args.link_manifest:
@@ -381,6 +383,8 @@ def command_export(args: argparse.Namespace) -> int:
                 raise nw05_export.ExportError("--film-dxr-comparison requires a whole-film .exe output")
             if args.film_build_dir and not film_exe:
                 raise nw05_export.ExportError("--film-build-dir requires a whole-film .exe output")
+            if owned_film_bounds is not None and not film_exe:
+                raise nw05_export.ExportError("--film-owned-build-window requires a whole-film .exe output")
         options = dict(settings=settings, dxc_executable=args.dxc, optimization=args.optimization,
                        cache_dir=args.cache_dir, allow_unpinned_dxc=args.allow_unpinned_dxc,
                        allow_test_payloads=args.allow_test_payloads, allocation_query=allocation_query,
@@ -389,7 +393,8 @@ def command_export(args: argparse.Namespace) -> int:
             import film_executable
             report = film_executable.link(args.graph, requested_file, artifact_directory,
                         build_directory=args.film_build_dir, export_options=options, report_path=args.report,
-                        dxr_comparison=args.film_dxr_comparison)
+                        dxr_comparison=args.film_dxr_comparison,
+                        **({} if owned_film_bounds is None else {"owned_build_bounds": owned_film_bounds}))
             _emit({"ok": True,"valid": True,"output_directory": str(artifact_directory),
                    "artifact": str(requested_file),"common_artifact_key": report["package_sha256"],
                    "artifacts": [nwp_package.COMMON_PROFILE_ID],"report": report})
@@ -623,6 +628,9 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--film-dxr-comparison", action="store_true",
                         help="embed an opt-in inline DXR comparison; ordinary playback stays Common")
     export.add_argument("--film-build-dir", help="optional reusable Windows CMake build directory for a whole-film EXE")
+    export.add_argument("--film-owned-build-window", type=float, nargs=4,
+                        metavar=("OWNER_WORK", "CONFIGURE_WORK", "BUILD_WORK", "CLEANUP"),
+                        help="explicit current hosted whole-film CMake bounds in seconds; no default activation")
     export.add_argument("--render-profile", choices=("1080p", "1440p", "2160p"),
                         help="native whole-film output raster (default: 1080p)")
     export.add_argument("--allow-unpinned-dxc", action="store_true")

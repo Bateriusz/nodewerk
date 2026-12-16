@@ -484,18 +484,52 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
     schema = json.loads((ROOT / "schemas/nw06-operator-contracts.schema.json").read_text())
     validate_instance(contracts,schema)
     version3 = [row for row in contracts["operators"] if row["operator_version"] == "3.0.0"]
-    assert {row["operator_id"] for row in version3} == {"nw.render.retained_passes", "nw.texture.render_once"}
+    assert sorted(row["operator_id"] for row in version3) == [
+        "nw.camera.tracked", "nw.light.directional", "nw.material.raster_pass", "nw.mesh.assembly",
+        "nw.render.retained_passes", "nw.scene.affine", "nw.texture.channels15", "nw.texture.layered", "nw.texture.render_once",
+    ]
     version4 = [row for row in contracts["operators"] if row["operator_version"] == "4.0.0"]
-    assert len(version4) == 1 and version4[0]["operator_id"] == "nw.render.retained_passes"
-    version5 = [row for row in contracts["operators"] if row["operator_version"] == "5.0.0"]
-    assert len(version5) == 1 and version5[0]["operator_id"] == "nw.render.retained_passes"
-    assert {row["port"] for row in version5[0]["inputs"]} == {"texture", "mesh", "model_transform", "scene_translation"}
-    affine2 = [row for row in contracts["operators"]
-               if (row["operator_id"], row["operator_version"]) == ("nw.scene.affine", "2.0.0")]
-    assert len(affine2) == 1 and affine2[0]["frequencies"] == ["initialization"]
-    for operator, version in (("nw.mesh.assembly", "3.0.0"), ("nw.texture.render_once", "4.0.0"),
-                              ("nw.texture.channels15", "4.0.0"), ("nw.scene.affine", "3.0.0"),
-                              ("nw.texture.render_once", "5.0.0"), ("nw.texture.channels15", "5.0.0")):
+    assert sorted(row["operator_id"] for row in version4) == [
+        "nw.light.directional", "nw.mesh.assembly", "nw.render.raster_passes", "nw.render.retained_passes", "nw.scene.affine", "nw.texture.channels15",
+    ]
+    version5 = {row["operator_id"]: row for row in contracts["operators"] if row["operator_version"] == "5.0.0"}
+    assert set(version5) == {"nw.mesh.assembly", "nw.render.raster_passes", "nw.render.retained_passes", "nw.scene.affine"}
+    retained5 = version5["nw.render.retained_passes"]
+    assert {row["port"] for row in retained5["inputs"]} == {"texture", "mesh", "model_transform", "scene_translation"}
+    affine = {row["operator_version"]: row for row in contracts["operators"] if row["operator_id"] == "nw.scene.affine"}
+    for version in ("2.0.0", "3.0.0", "4.0.0", "5.0.0"):
+        assert affine[version]["frequencies"] == ["initialization"]
+    assert affine["5.0.0"]["inputs"] == [
+        {"port": "bank", "logical_type": "scene_table", "residency": "cpu", "optional": True},
+    ]
+    version10 = [row["operator_id"] for row in contracts["operators"] if row["operator_version"] == "10.0.0"]
+    assert sorted(version10) == ["nw.render.raster_passes", "nw.render.retained_passes"]
+    version11 = [row["operator_id"] for row in contracts["operators"] if row["operator_version"] == "11.0.0"]
+    assert version11 == ["nw.render.retained_passes"]
+    version13 = [row["operator_id"] for row in contracts["operators"] if row["operator_version"] == "13.0.0"]
+    assert version13 == ["nw.render.retained_passes"]
+    retained14, = [row for row in contracts["operators"] if row["operator_version"] == "14.0.0"]
+    retained15, = [row for row in contracts["operators"] if row["operator_version"] == "15.0.0"]
+    assert retained14["operator_id"] == "nw.render.retained_passes"
+    assert retained15 == {
+        **retained14,
+        "operator_version": "15.0.0",
+        "parameters": [*retained14["parameters"], {"name": "spatial_post", "type": "string", "required": True}],
+    }
+    retained16, = [row for row in contracts["operators"] if row["operator_version"] == "16.0.0"]
+    assert retained16["operator_id"] == retained15["operator_id"]
+    assert retained16["parameters"] == retained15["parameters"]
+    assert {row["port"] for row in retained16["inputs"]} == {f"{kind}_{i}" for kind in ("geometry", "image") for i in range(8)}
+    mesh6, = [row for row in contracts["operators"] if row["operator_id"] == "nw.mesh.assembly" and row["operator_version"] == "6.0.0"]
+    assert mesh6["parameters"] == version5["nw.mesh.assembly"]["parameters"]
+    for operator, version in (("nw.texture.render_once", "4.0.0"),
+                              ("nw.texture.channels15", "6.0.0"), ("nw.scene.affine", "7.0.0"),
+                              ("nw.texture.render_once", "5.0.0"), ("nw.texture.channels15", "5.0.0"),
+                              ("nw.mesh.assembly", "10.0.0"), ("nw.render.raster_passes", "11.0.0"),
+                              ("nw.render.raster_passes", "13.0.0"), ("nw.render.raster_passes", "14.0.0"),
+                              ("nw.render.raster_passes", "15.0.0"), ("nw.texture.channels15", "15.0.0"),
+                              ("nw.render.raster_passes", "16.0.0"), ("nw.mesh.assembly", "16.0.0"),
+                              ("nw.mesh.subdivided_shell", "2.0.0")):
         changed=deepcopy(contracts)
         next(row for row in changed["operators"] if row["operator_id"] == operator)["operator_version"]=version
         with pytest.raises(SchemaValidationError):

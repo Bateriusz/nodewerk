@@ -4,6 +4,7 @@
 fixtures/graphs/channels15/static-lit-spec.json text eol=lf
 fixtures/graphs/channels15/motion-lit-spec.json text eol=lf
 fixtures/graphs/channels15/two-light-spec.json text eol=lf
+fixtures/graphs/channels15/two-group-lit-spec.json text eol=lf
 *.txt text eol=lf
 # Film provenance and image sidecars bind exact fixture bytes on every OS.
 fixtures/nw13/*.json text eol=lf
@@ -229,6 +230,7 @@ fixtures/nw06/retained-sampled/sampled-controls.json text eol=lf
 fixtures/nw06/raster-lighting/room-clock.song.json text eol=lf
 # Frozen spatial recipes, numerical controls and provenance bind exact bytes.
 fixtures/nw06/raster-spatial/*.json text eol=lf
+fixtures/nw06/section-surface/*.json text eol=lf
 fixtures/whole_film/candytron-start004-raster/readme.md text eol=lf
 fixtures/whole_film/candytron-start004-raster/source-authority.json text eol=lf
 fixtures/whole_film/projection-translation/readme.md text eol=lf
@@ -240,6 +242,7 @@ tools/ci/joint_material_native.py text eol=lf
 tools/ci/layered_material_native.py text eol=lf
 tools/ci/release_sample_delivery.py text eol=lf
 tools/ci/release_samples.py text eol=lf
+tools/ci/catalog_blobs.py text eol=lf
 tools/nw08_authoring_runtime_overlay.py text eol=lf
 # Independent production verification compares this actual CMake input with Git.
 cmake/toolchains/msvc-x64.cmake text eol=lf
@@ -251,3 +254,33 @@ tools/ci/raster_shader_verify.py text eol=lf
 tools/ci/film_shader_roles.py text eol=lf
 tools/ci/solid_surface_shader_verify.py text eol=lf
 tools/ci/theta_film_native.py text eol=lf
+
+# Fixed historical gallery calibration retains its original authenticated bytes.
+fixtures/nw13/nw45-point-shadow-r3.nwgraph text eol=lf
+# Finite-patch compiler inputs and neutral byte-bound controls are portable.
+tools/film_finite_patches.py text eol=lf
+tools/film_patch_runtime.py text eol=lf
+tools/film_patch_orientation.py text eol=lf
+tests/linked_film_wire_cases.py text eol=lf
+tests/finite_patch_cases.py text eol=lf
+tests/test_nw13_finite_patches.py text eol=lf
+# Actual Debris source ownership and local score are byte-bound evidence.
+samples/debris-village-study/tumble-hund-source-map.json text eol=lf
+samples/debris-village-study/silent-clock.song.json text eol=lf
+samples/debris-village-study/delivery.json text eol=lf
+# Source hierarchy helpers participate in authenticated source/reader closure.
+tools/nw06_exact_float.py text eol=lf
+tools/nw06_source_tcb.py text eol=lf
+tools/nw06_raster_hierarchy*.py text eol=lf
+tools/nwp_raster_hierarchy.py text eol=lf
+src/package/nwp_raster_hierarchy.inl text eol=lf
+tests/test_nw06_source_tcb.py text eol=lf
+tests/test_nw06_raster_hierarchy*.py text eol=lf
+
+# Neutral RPT7 proof source and focused selector are byte-bound evidence inputs.
+tools/ci/rpt7_hierarchy_native.py text eol=lf
+tools/ci/rpt7_hierarchy_reference.py text eol=lf
+tests/focused_windows_rpt7_hierarchy.py text eol=lf
+tools/film_quad_radial.py text eol=lf
+tools/film_quad_radial_math.py text eol=lf
+src/package/film_quad_radial.h text eol=lf

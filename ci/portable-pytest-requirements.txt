@@ -1,0 +1,9 @@
+# Nodewerk NW-53 baseline pytest with the execution/audit plugin stack pinned.
+pytest==9.2.0
+pytest-xdist==3.9.0
+execnet==2.1.2
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+pygments==2.21.0
+colorama==0.4.6; sys_platform == "win32"

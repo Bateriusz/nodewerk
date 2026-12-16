@@ -2,7 +2,11 @@
 [CmdletBinding()]
 param(
     [string]$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path,
-    [string]$SummaryPath = ""
+    [string]$SummaryPath = "",
+    [double]$OwnedFixtureWorkSeconds,
+    [double]$OwnedFixtureConfigureSeconds,
+    [double]$OwnedFixtureBuildSeconds,
+    [double]$OwnedFixtureCleanupSeconds
 )
 
 Set-StrictMode -Version Latest
@@ -27,7 +31,20 @@ try {
     if (-not $python) { $python = Get-Command python3 -ErrorAction SilentlyContinue }
     if (-not $python) { throw "Python 3 was not found in PATH." }
 
-    & $python.Source (Join-Path $RepoRoot "tools\verify_nw01.py") --mode BuildChecks --summary-json $SummaryPath
+    $verifyArgs = @("--mode", "BuildChecks", "--summary-json", $SummaryPath)
+    $ownerKeys = @("OwnedFixtureWorkSeconds", "OwnedFixtureConfigureSeconds",
+                   "OwnedFixtureBuildSeconds", "OwnedFixtureCleanupSeconds")
+    $ownerSelected = @($ownerKeys | Where-Object { $PSBoundParameters.ContainsKey($_) })
+    if ($ownerSelected.Count -gt 0) {
+        if ($ownerSelected.Count -ne $ownerKeys.Count) {
+            throw "Supply all four owned fixture bounds: owner work, configure work, build work, cleanup."
+        }
+        $ownerWindows = @($OwnedFixtureWorkSeconds, $OwnedFixtureConfigureSeconds,
+                          $OwnedFixtureBuildSeconds, $OwnedFixtureCleanupSeconds)
+        $verifyArgs += "--owned-fixture-window"
+        $verifyArgs += @($ownerWindows | ForEach-Object { $_.ToString("R", [Globalization.CultureInfo]::InvariantCulture) })
+    }
+    & $python.Source (Join-Path $RepoRoot "tools\verify_nw01.py") @verifyArgs
     $code = $LASTEXITCODE
     if (-not (Test-Path $SummaryPath -PathType Leaf)) {
         throw "BuildChecks did not produce summary JSON (exit code $code)."

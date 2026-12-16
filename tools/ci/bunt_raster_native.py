@@ -11,6 +11,7 @@ visual-equivalence evidence.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
 import math
@@ -74,13 +75,13 @@ def remaining(limit):
     return seconds
 
 
-def command(args, *, cwd, log, timeout=360):
+def command(args, *, cwd, log, timeout=360, env=None):
     """Keep the actual command and both output streams, including failures."""
     with Path(log).open("w", encoding="utf-8") as out:
         out.write(json.dumps([str(a) for a in args]) + "\n")
         out.flush()
         result = subprocess.run([str(a) for a in args], cwd=cwd, stdout=out,
-                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False)
+                                stderr=subprocess.STDOUT, timeout=remaining(timeout), check=False, env=env)
     need(result.returncode == 0, f"command failed ({result.returncode}); see {Path(log).name}")
 
 
@@ -90,7 +91,7 @@ def git(repo, *args):
     return result.stdout.strip()
 
 
-def toolchain(repo, bootstrap_path, dxc, revision):
+def toolchain(repo, bootstrap_path, dxc, revision, *, probe=None):
     """Bind real executable paths/hashes to the existing bootstrap receipt."""
     data = json.loads(bootstrap_path.read_text(encoding="utf-8-sig"))
     need(data.get("schema_version") == "1" and data.get("source_commit") == revision,
@@ -113,8 +114,12 @@ def toolchain(repo, bootstrap_path, dxc, revision):
     for name in ("dxcompiler.dll", "dxil.dll"):
         path = dxc.parent / name
         files[name] = {"path": str(path), "sha256": digest(path)}
-    version = subprocess.run([str(dxc), "--version"], capture_output=True, text=True,
-                             timeout=remaining(20), check=True)
+    args = [str(dxc), "--version"]
+    if probe is None:
+        version = subprocess.run(args, capture_output=True, text=True, timeout=remaining(20), check=True)
+    else:
+        version = probe("dxc-version", args, cwd=repo, timeout=20)
+        need(version.returncode == 0, "DXC version probe failed")
     banner = (version.stdout + "\n" + version.stderr).strip()
     identities = json.loads((repo / "tools/nw01/tool-version-identities.json").read_bytes())
     # The pinned distribution reports separate compiler and DXIL-validator
@@ -132,18 +137,24 @@ def toolchain(repo, bootstrap_path, dxc, revision):
             "identity_rules_sha256": digest(repo / "tools/nw01/tool-version-identities.json")}
 
 
-def build_reader(repo, runtime, output, identity):
-    """Reuse root-generated shaders; build the stock authoring overlay only."""
+def reader_build_command(build, build_slots):
+    need(type(build_slots) is int and build_slots > 0, "invalid reader build CPU budget")
+    return ["cmake", "--build", build, "--target", "nodewerk-studio-preview", "--parallel", str(build_slots)]
+
+
+def build_reader(repo, runtime, output, identity, *, build_slots=2, run=None):
+    """Reuse root-generated shaders; legacy qualification defaults to two slots."""
+    run = run or command
     for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h"):
         need((runtime / "shaders/generated" / name).is_file(), "existing runtime header missing: " + name)
     build = output.parent / (output.name + "-reader-build")
     need(not build.exists(), "reader build directory must be fresh")
-    command(["cmake", "-S", repo / "src/studio", "-B", build, "-G", "Ninja",
+    run(["cmake", "-S", repo / "src/studio", "-B", build, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Debug", "-DNW_BUILD_PROFILE=dev",
              "-DCMAKE_TOOLCHAIN_FILE=" + str(repo / "cmake/toolchains/clang-cl-x64.cmake"),
              "-DNW_STUDIO_ROOT=" + str(repo), "-DNW_STUDIO_RUNTIME_BUILD_DIR=" + str(runtime)],
             cwd=repo, log=output / "reader-configure.log", timeout=180)
-    command(["cmake", "--build", build, "--target", "nodewerk-studio-preview", "--parallel", "2"],
+    run(reader_build_command(build, build_slots),
             cwd=repo, log=output / "reader-build.log", timeout=180)
     compiler_files = list((build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake"))
     need(len(compiler_files) == 1, "ambiguous configured compiler metadata")
@@ -168,13 +179,18 @@ def build_reader(repo, runtime, output, identity):
     return reader
 
 
-def scan_capture(path, *, source_tick=None, extent=(WIDTH, HEIGHT)):
+def scan_capture(path, *, source_tick=None, extent=(WIDTH, HEIGHT), linear_rgb=False):
+    # Common films expose linear float output before display clipping. Raster
+    # witnesses retain their normalized [0,1] contract unless explicitly opted in.
+    need(type(linear_rgb) is bool and (not linear_rgb or source_tick is None),
+         "linear-film readback cannot select a normalized raster source control")
     raw = Path(path).read_bytes()
     need(len(raw) == extent[0] * extent[1] * 16, "incomplete RGBA32F capture")
     nonblack = 0
     maximum = 0.0
     for rgba in struct.iter_unpack("<4f", raw):
-        need(all(math.isfinite(v) and 0 <= v <= 1 for v in rgba) and rgba[3] == 1,
+        need(all(math.isfinite(v) and v >= 0 for v in rgba) and rgba[3] == 1
+             and (linear_rgb or all(v <= 1 for v in rgba[:3])),
              "nonfinite, out-of-range or nonopaque presented pixel")
         nonblack += any(v != 0 for v in rgba[:3])
         maximum = max(maximum, *rgba[:3])
@@ -206,8 +222,16 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     extent=(WIDTH, HEIGHT), frame_budget=16, reload_after_first=None,
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
-                    on_frame=None):
+                    on_frame=None, warp_only=False, linear_rgb=False, record_stdout=False,
+                    physical_snapshot=None, memory_budget_bytes=None):
     """Do not enqueue another frame until the current result/capture is valid."""
+    need(memory_budget_bytes is None or
+         (type(memory_budget_bytes) is int and 0 < memory_budget_bytes < 2**64 and warp_only),
+         "expected a positive WARP memory budget in bytes")
+    need(type(record_stdout) is bool, "invalid stdout transcript selection")
+    need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
+    need(type(linear_rgb) is bool and (not linear_rgb or not source),
+         "linear-film readback cannot select a normalized raster source control")
     need(offline_frame_wait_ms is None or
          (type(offline_frame_wait_ms) is int and 1 <= offline_frame_wait_ms <= 360000), "invalid offline frame wait")
     roles = observation_roles() if offline_frame_wait_ms is not None else {}
@@ -215,6 +239,16 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
          (offline_frame_wait_ms is not None and observation_role in roles), "invalid Bunt observation role")
     need(reload_expected_init_counts is None or reload_after_first is not None,
          "invalid expected INIT counts without an edited reload")
+    physical = physical_snapshot is not None
+    options = {}
+    if physical:
+        from film_local_device import reader_identity
+        need(not any((validation, warp_only, source, offline_frame_wait_ms, reload_after_first))
+             and record_stdout and observe_native_failure and linear_rgb and len(ticks) == 1,
+             "hardware session requires one ordinary linear capture with full custody")
+        expected_adapter = reader_identity(physical_snapshot)
+        options["env"] = {**os.environ,
+                          "NODEWERK_ADAPTER_LUID": physical_snapshot["adapter"]["adapter_luid"]}
     folder.mkdir()
     package_sha, reader_sha = digest(package), digest(reader)
     final_package_sha = package_sha
@@ -236,8 +270,14 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
     argv = [str(reader), "--package", str(package), "--session", "--allow-software-adapter",
             "--width", str(extent[0]), "--height", str(extent[1]), "--stats-json", str(stats_path),
             "--capture-dir", str(folder)]
+    if physical:
+        argv.remove("--allow-software-adapter")
     if validation:
         argv.append("--validation")
+    if warp_only:
+        argv.append("--software-adapter-only")
+    if memory_budget_bytes is not None:
+        argv.extend(("--memory-budget", str(memory_budget_bytes)))
     if observe_native_failure:
         argv.append("--observe-native-failure")
     if offline_frame_wait_ms is not None:
@@ -260,21 +300,37 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 roles=roles, package_sha256=package_sha)
             raise wait_observation.OuterDeadlineExpired()
         raise ValueError("native capture time budget exhausted")
+    phase_end = deadline
+
+    def begin_phase(name, seconds):
+        nonlocal phase_end
+        if physical:
+            now = time.monotonic()
+            phase_end = min(deadline, now + seconds)
+            body.setdefault("phase_starts", {})[name] = now
+            print(f"START hardware session {name}", flush=True)
+
     def time_left():
-        remaining = deadline - time.monotonic()
+        remaining = phase_end - time.monotonic()
         if remaining <= 0:
             expiry()
         return remaining
     time_left()
     if offline_frame_wait_ms is not None:
         journal = wait_observation.CommandJournal(commands_path, observation_role, package_sha, roles)
-    with (folder / "stderr.log").open("w", encoding="utf-8") as errors:
-        proc = subprocess.Popen(argv, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=errors, text=True, encoding="utf-8")
+    transcript = (folder / "stdout.jsonl").open("xb", buffering=0) if record_stdout else nullcontext()
+    with transcript as raw_stdout, (folder / "stderr.log").open("w", encoding="utf-8") as errors:
+        begin_phase("load", 15)
+        proc = subprocess.Popen(argv, cwd=reader.parent, **options, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=errors, text=not record_stdout, encoding=None if record_stdout else "utf-8")
         def pump():
             try:
                 for line in proc.stdout:
+                    if raw_stdout is not None:
+                        need(raw_stdout.write(line) == len(line), "incomplete native stdout transcript write")
                     pending.put(line)
+            except (OSError, ValueError) as error:
+                pending.put(error)
             finally:
                 pending.put(None)
         thread = threading.Thread(target=pump, daemon=True)
@@ -286,18 +342,36 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 expiry()
             time_left()
             need(line is not None, "reader exited before the required event")
+            if isinstance(line, Exception):
+                raise ValueError("could not read or retain native stdout transcript") from line
             row = json.loads(line)
             need(type(row) is dict, "invalid reader event")
             events.append(row)
             return row
         def send(text):
-            proc.stdin.write(text + "\n")
+            line = text + "\n"
+            if physical:
+                with commands_path.open("ab", buffering=0) as log:
+                    log.write((json.dumps({"command": text, "at": time.monotonic()}) + "\n").encode())
+            proc.stdin.write(line.encode("utf-8") if record_stdout else line)
             proc.stdin.flush()
         succeeded = False
         try:
-            adapter = check_ready(event(), package_sha)
+            ready = event()
+            if warp_only:
+                from debris_retained_geometry import adapter_identity
+                adapter = adapter_identity(ready, package_sha, "ready")
+            else:
+                adapter = check_ready(ready, package_sha)
+            if physical:
+                need(adapter == expected_adapter and
+                     all(type(adapter[k]) is type(v) for k, v in expected_adapter.items()),
+                     "reader differs from queried hardware before first submission")
+                time_left()
+                begin_phase("render", 24)
             previous = receipt.setdefault("adapter", adapter)
-            need(previous == adapter, "adapter changed between diagnostic/source sessions")
+            need(previous == adapter, "adapter changed between diagnostic/source sessions: "
+                 f"expected {previous!r}, observed {adapter!r}")
             for index, tick in enumerate(ticks):
                 if index == 1 and reload_after_first is not None:
                     send("load " + str(edited_path.resolve()))
@@ -323,11 +397,15 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 capture_path = folder / f"tick_{tick}.rgba32f"
                 if index == 0 and reload_after_first is not None:
                     capture_path = capture_path.rename(folder / "before-edit.rgba32f")
-                measured = scan_capture(capture_path, source_tick=tick if source else None, extent=extent)
+                measured = scan_capture(capture_path, source_tick=tick if source else None,
+                                        extent=extent, linear_rgb=linear_rgb)
                 body["captures"].append({"tick": tick, **measured})
                 receipt["frames_captured"] += 1
                 if on_frame is not None:
                     on_frame(tick, capture_path)
+            if physical:
+                time_left()
+                begin_phase("retire", 10)
             if journal is not None:
                 journal.quit("normal")
             send("quit")
@@ -345,6 +423,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             if offline_frame_wait_ms is not None:
                 need(type(stats.get("offline_frame_wait_ms")) is int and
                      stats["offline_frame_wait_ms"] == offline_frame_wait_ms, "wrong effective offline frame wait")
+            if physical:
+                need(stats.get("adapter_identity_queried") is True
+                     and all(type(stats[k]) is type(v) for k, v in expected_adapter.items()),
+                     "unqueried or ill-typed hardware statistics")
+                body["retired_at"] = time.monotonic()
             body["stats_sha256"] = digest(stats_path)
             need(digest(package) == package_sha and digest(reader) == reader_sha, "native input changed during capture")
             if reload_after_first is not None:
@@ -381,6 +464,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                 cleanup_failed("events_save", exc)
             # Quit can retire pending work, but never requests another frame.
             operation = "quit_poll"
+            quit_pipe_error = None
+            quit_pipe_reaped = False
             try:
                 if proc.poll() is None:
                     if journal is not None:
@@ -388,11 +473,20 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                         journal.quit("cleanup")
                     if cleanup_left() > 0:
                         operation = "quit_send"
-                        send("quit")
+                        try:
+                            send("quit")
+                        except BrokenPipeError as exc:
+                            # The reader can close its input and exit between
+                            # poll and send. Only an actually reaped process
+                            # makes that pipe race harmless; a live reader
+                            # still requires failure reporting and termination.
+                            quit_pipe_error = exc
                         operation = "quit_wait"
-                        proc.wait(timeout=min(10, cleanup_left()))
+                        proc.wait(timeout=min(5 if physical else 10, cleanup_left()))
+                        quit_pipe_reaped = quit_pipe_error is not None and proc.returncode is not None
             except Exception as exc:
-                cleanup_failed(operation, exc)
+                cleanup_failed("quit_send" if quit_pipe_error is not None else operation,
+                               quit_pipe_error if quit_pipe_error is not None else exc)
             operation = "kill_poll"
             try:
                 if proc.poll() is None:
@@ -409,6 +503,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
             if proc.returncode is not None:
                 try:
                     proc.stdin.close()
+                except BrokenPipeError as exc:
+                    # close may flush the same unsent quit bytes after wait
+                    # confirmed the child exited; it cannot retire more work.
+                    if not quit_pipe_reaped:
+                        cleanup_failed("stdin_close", exc)
                 except Exception as exc:
                     cleanup_failed("stdin_close", exc)
             operation = "pump_join"

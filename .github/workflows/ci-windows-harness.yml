@@ -1,0 +1,66 @@
+name: Reusable Windows engine harness
+'on':
+  workflow_call:
+    inputs:
+      role:
+        type: string
+        required: true
+      plan:
+        type: string
+        required: true
+    outputs:
+      receipt:
+        value: ${{ jobs.harness.outputs.receipt }}
+permissions:
+  contents: read
+jobs:
+  harness:
+    name: ${{ inputs.role }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      PLAN: ${{ inputs.plan }}
+      CI_REVISION: ${{ fromJSON(inputs.plan).revision }}
+      NW56_NEUTRAL_NATIVE_QUALIFICATION: ${{ !github.event.inputs.source && 'hosted-v1' || '' }}
+      NODEWERK_STRICT_NATIVE: '1'
+      NW_HARNESS_BEHAVIOR_TESTS: '1'
+      HARNESS_ROLE: ${{ inputs.role }}
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+    steps:
+    - name: Require a closed Windows harness role
+      shell: pwsh
+      env:
+        HARNESS_ROLE: ${{ inputs.role }}
+      run: |
+        if ($env:HARNESS_ROLE -notin @('windows-python-harness-a','windows-python-harness-b')) { throw 'Unknown harness role' }
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ env.CI_REVISION }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      run: python tools/ci/product_plan.py check
+    - name: Install pinned pytest runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Run isolated required Windows Python harness shard
+      shell: pwsh
+      run: |
+        python tools/ci/native_harness_partition.py --role $env:HARNESS_ROLE --out "$env:RUNNER_TEMP/nw55-python-harness"
+        exit $LASTEXITCODE
+    - name: Retain harness collection and outcomes
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.role }}-${{ env.CI_REVISION }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: ${{ runner.temp }}/nw55-python-harness/
+        if-no-files-found: error
+        retention-days: 7
+    - name: Record exact-source completion
+      id: receipt
+      run: python tools/ci/product_plan.py receipt --job $env:HARNESS_ROLE

@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import replace
 from hashlib import sha256
 import json
+import shutil
 from pathlib import Path
 import struct
 import sys
@@ -24,9 +25,30 @@ import nwp_package as nwp
 import nwp_retained
 import nwp_raster
 import release_sample_delivery as delivery
+import debris_material_source as source
 from test_nw03_package_contract import make_dxil_container
 
 FOLDER=ROOT/"samples/debris-village-study"
+NEUTRAL_FOLDER=ROOT/"fixtures/nw08/linked-film"
+
+
+def mixed_parent():
+    # Generic bank tests own their complete composition. Production additions
+    # such as timed post effects must not leak into their shorter clip lane.
+    document=compiler.load_graph(NEUTRAL_FOLDER/"sequence.nwgraph")
+    document.nodes["score"].params["source"]=["silent-clock.song.json"]
+    return document
+
+
+def mixed_score(duration):
+    # Preserve the existing silent 24-tick fixture note without depending on
+    # the growing production's score, duration or future soundtrack.
+    song=json.loads((NEUTRAL_FOLDER/"tone.song.json").read_bytes())
+    song["duration_ticks"]=duration
+    song["instruments"][0]["gain"]=0
+    song["tracks"][0]["id"]="clock_only"
+    song["tracks"][0]["notes"][0].update(duration=24,velocity=0)
+    return song
 
 
 def structural_program(document,render_extent=(1920,1080)):
@@ -50,11 +72,18 @@ def structural_program(document,render_extent=(1920,1080)):
 
 
 @pytest.fixture(scope="module")
-def actual():
-    return structural_program(compiler.load_graph(FOLDER/"debris-village-study.nwgraph"))
+def actual(tmp_path_factory):
+    source.authenticated(source.MASTER.read_bytes(), source.MASTER_SHA)
+    history = shutil.copytree(FOLDER, tmp_path_factory.mktemp("history") / FOLDER.name)
+    (history / source.CHILD.name).write_bytes(source.historical_projection(source.CHILD.read_bytes()))
+    return structural_program(compiler.load_graph(history / source.MASTER.name))
 
 
 def test_actual_master_appends_after_original_sixteen_cues_and_extends_both_score_hashes(actual):
+    check_cues(actual, (118,802,543,261,20))
+
+
+def check_cues(actual, inventory):
     document,film,lowered,model=actual
     durations=[235033,235032,235033,235032,470065,235032,235033,235032,
                235032,352549,554006,209849,235032,293791,470065,705097,705097]
@@ -72,26 +101,35 @@ def test_actual_master_appends_after_original_sixteen_cues_and_extends_both_scor
     assert set(manifest["children"])=={name+".nwgraph" for name in names}
     assert sha256(film.score).hexdigest()==manifest["score"]["sha256"]==document.nodes["score"].params["sha256"][0]
     assert nw13_audio.decode_nwas(film.score)["duration_ticks"]==5875810
-    assert len(model.resources)==115 and len(model.shaders)==261
+    assert (len(model.resources),len(model.initialization),len(model.frame),
+            len(model.shaders),len(model.root_signatures))==inventory
     assert sum(op.opcode=="frame.present" for op in model.frame)==17
     assert nwp.decode_package(nwp.encode_package(model),allow_dev=True)==model
 
 
 def test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source(actual):
+    check_bank(actual, abi.V2_TABLE_TYPE, (62,98,19,212))
+
+
+def check_bank(actual, table_type, inventory):
     document,film,lowered,model=actual
     proof=nwp_retained.parse_ownership(model);bank,=proof.banks
-    assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==(62,95,19,212)
+    assert (len(bank.rows),len(bank.resources),len(bank.roots),len(bank.shaders))==inventory
+    sidecars=[p for p in model.parameters if p.type=="retained_geometry_recipe_v1"]
+    assert len(sidecars)==3 and {p.parameter_id for p in sidecars}<=bank.resources
+    assert [struct.unpack_from("<3I",p.value,8) for p in sidecars]==[
+        (1,0,bank.table),(1,1,bank.table),(2,0,bank.table)]
     assert len(proof.body_spans)==1 and len(bank.body)==198
     assert not nwp_raster.present(model,proof)
     assert 1 not in bank.resources and 2 not in bank.resources
     assert bank.table!=abi.TABLE
-    table=next(p for p in model.parameters if p.type==abi.V2_TABLE_TYPE)
+    table=next(p for p in model.parameters if p.type==table_type)
     assert table.name==f"nw.buffer.init.{bank.table}"
     assert struct.unpack_from("<I",table.value,12)==(bank.table,)
     assert all(row.table==bank.table for row in bank.rows)
     rows=delivery.raster_program_rows(document,film,model,lowered)
     owned=[row for row in rows if row["slot"] in bank.shaders]
-    assert len(owned)==212
+    assert len(owned)==inventory[-1]
     assert all(row["occurrences"]==[[16,sha256(film.clips[16].graph.encode()).hexdigest()]] for row in owned)
     assert {row["entry"] for row in owned}>={"RetainedProducerCS","RetainedProducerPS","RetainedReceiverCS",
         "RetainedPoseCS","RetainedShadowVS","RetainedLightPS","RetainedPostPS","RetainedOutputCS"}
@@ -99,8 +137,12 @@ def test_actual_master_retained_roles_are_relocated_and_owned_by_terminal_source
 
 
 def test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face(actual):
+    check_corruption(actual, abi.V2_TABLE_TYPE)
+
+
+def check_corruption(actual, table_type):
     _,_,_,model=actual
-    table=next(p for p in model.parameters if p.type==abi.V2_TABLE_TYPE)
+    table=next(p for p in model.parameters if p.type==table_type)
     payload=bytearray(table.value);struct.pack_into("<I",payload,12,abi.TABLE)
     changed=replace(model,parameters=[replace(p,value=bytes(payload)) if p==table else p for p in model.parameters])
     with pytest.raises(nwp.PackageValidationError):nwp.encode_package(changed)
@@ -121,11 +163,21 @@ def test_actual_master_rejects_stale_draw_upload_and_wrong_light_shadow_face(act
     with pytest.raises(nwp.PackageValidationError):nwp.encode_package(replace(model,frame=frame))
 
 
+def test_sampled_master_preserves_predecessors_and_owns_the_terminal_bank(actual):
+    live = structural_program(compiler.load_graph(source.MASTER))
+    check_cues(live, (121,935,543,269,22))
+    check_bank(live, abi.V4_TABLE_TYPE, (62,101,21,220))
+    check_corruption(live, abi.V4_TABLE_TYPE)
+    assert live[1].score == actual[1].score
+    assert [c.graph for c in live[1].clips[:16]] == [c.graph for c in actual[1].clips[:16]]
+    assert live[1].clips[16].graph.encode() == source.CHILD.read_bytes()
+
+
 def mixed_program(tmp_path,render_extent=(1920,1080)):
     # This separate source-selected test composition contains a predecessor,
     # unrelated Bunt bank, successor and retained re-entry. It is not appended
     # to the actual Debris product chronology above.
-    source=compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
+    source=mixed_parent()
     clips={"stock":("fixtures/release-samples/joint-material-layers/stock.nwgraph",1000,0),
            "bunt":("samples/candytron-opening/bunt.nwgraph",1000,0),
            "red":("fixtures/nw06/retained-clothing/full-red-v1.nwgraph",1000,40000),
@@ -141,7 +193,7 @@ def mixed_program(tmp_path,render_extent=(1920,1080)):
         node.params={"duration":[str(duration)],"local_start":[str(local)],"label":[name],"production":[child]}
         node.inputs={"previous":(previous,"out")};source.nodes[name]=node;previous=name
     source.nodes["sequence"].inputs["clips"]=(previous,"out")
-    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=sum(duration for _,duration,_ in clips.values())
+    song=mixed_score(sum(duration for _,duration,_ in clips.values()))
     score=nw13_audio.compile_to_nwas(song)
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song))
     source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]
@@ -151,6 +203,7 @@ def mixed_program(tmp_path,render_extent=(1920,1080)):
 
 def test_diagnostic_stock_bunt_retained_reentry_has_disjoint_banks_and_no_product_successor(tmp_path):
     document,film,lowered,model=mixed_program(tmp_path)
+    assert film.glare is None
     retained=nwp_retained.parse_ownership(model);raster=nwp_raster.parse_ownership(model,retained)
     rb,=retained.banks
     bb,=tuple(bank for bank in raster.banks if not bank.parts)

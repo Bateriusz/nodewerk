@@ -121,8 +121,13 @@ def adapter_identity(ready,package_sha):
 
 
 def readback_stats(path,adapter,package_sha,count,*,offline_frame_wait_ms=None,extent=None):
+    return readback_stats_bytes(path.read_bytes(),adapter,package_sha,count,
+                                offline_frame_wait_ms=offline_frame_wait_ms,extent=extent)
+
+
+def readback_stats_bytes(raw,adapter,package_sha,count,*,offline_frame_wait_ms=None,extent=None):
     extent=(WIDTH,HEIGHT) if extent is None else extent
-    data=rs.load(path.read_bytes())
+    data=rs.load(raw)
     expected={**adapter,"adapter_identity_queried":True,"fence_retired":True,"package_sha256":package_sha,
               "session_renders":count,"width":extent[0],"height":extent[1]}
     if offline_frame_wait_ms is not None:expected["offline_frame_wait_ms"]=offline_frame_wait_ms
@@ -194,8 +199,8 @@ def scan_frame(path,*,baseline=None,width=WIDTH,height=HEIGHT):
 def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=NATIVE_FRAME_COUNT,
                      offline_frame_wait_ms=None,
                      observation_role=None,observation_roles=None,deadline=None,extent=None,
-                     validation=False,startup_seconds=None,frame_seconds=None,shutdown_seconds=None,
-                     cleanup_seconds=None,graceful_quit_seconds=None):
+                     validation=False,warp_only=False,startup_seconds=None,frame_seconds=None,shutdown_seconds=None,
+                     cleanup_seconds=None,graceful_quit_seconds=None,reload_packages=None):
     # Theta also uses this reader helper. The omitted option preserves its
     # existing command line and exact statistics; only Bunt's caller opts in.
     need(offline_frame_wait_ms is None or
@@ -210,6 +215,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
     need(type(validation) is bool and all(value is None or
          (type(value) in (int,float) and math.isfinite(value) and 0<value<=SESSION_SECONDS)
          for value in limits),"invalid optional session operation limits")
+    need(type(warp_only) is bool and (not warp_only or validation),"WARP-only sessions require validation")
     need((cleanup_seconds is None)==(graceful_quit_seconds is None) and
          (cleanup_seconds is None or graceful_quit_seconds<=cleanup_seconds),
          "cleanup limit must include its bounded graceful quit")
@@ -228,6 +234,14 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
              tuple(ticks)==roles[observation_role],"capture differs from its declared observation role")
     need((offline_frame_wait_ms is None and observation_role is None) or
          (offline_frame_wait_ms is not None and observation_role in roles),"invalid Bunt observation role")
+    if reload_packages is not None:
+        need(not warp_only and type(reload_packages) is tuple and len(reload_packages) == 2 and reload_packages[-1] == package
+             and reload_packages[0] != package and tuple(ticks) == wait_observation.TWO_LOAD_TICKS
+             and observation_role == wait_observation.TWO_LOAD_ROLE and extent == (96,96)
+             and offline_frame_wait_ms == 5000 and deadline is not None and cleanup_seconds == 30
+             and graceful_quit_seconds == 10, "invalid two-load actor capture selection")
+        return _capture_actor_reload(reader, package, reload_packages[0], folder, receipt, on_frame,
+                                     deadline, frame_limit, validation, frame_seconds)
     folder.mkdir()
     package_sha=filehash(package);reader_sha=filehash(reader)
     stats_path=folder/"stats.json"
@@ -273,6 +287,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
           "--observe-native-failure","--width",str(extent[0]),"--height",str(extent[1]),
           "--stats-json",str(stats_path),"--capture-dir",str(folder)]
     if validation:argv.append("--validation")
+    if warp_only:argv.append("--software-adapter-only")
     if offline_frame_wait_ms is not None:argv.extend(("--offline-frame-wait-ms",str(offline_frame_wait_ms)))
     time_left()
     if offline_frame_wait_ms is not None:
@@ -298,6 +313,7 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
         try:
             ready=event()
             adapter=adapter_identity(ready,package_sha)
+            need(not warp_only or adapter["adapter_is_software"] is True,"reader did not select the requested software adapter")
             need(exact(receipt.setdefault("adapter",adapter),adapter),"adapter changed between direct and linked sessions")
             for count,tick in enumerate(ticks,1):
                 need(receipt["frames_submitted"]<frame_limit,"native proof frame budget exceeded")
@@ -382,6 +398,202 @@ def _capture_session(reader,package,ticks,folder,receipt,on_frame,*,frame_limit=
                     roles=roles,package_sha256=package_sha)
             body["elapsed_ms"]=(time.monotonic_ns()-started)//1000000
             if succeeded:receipt.pop("failure_session",None)
+
+
+
+def _capture_actor_reload(reader, package_a, package_c, folder, receipt, on_frame,
+                          deadline, frame_limit, validation, frame_seconds):
+    """Collect only the reviewed binary A/C/A sequence with original pipe custody."""
+    from time import monotonic_ns
+
+    need(all(path.is_file() and not path.is_symlink() for path in (reader, package_a, package_c)),
+         "nonordinary actor reader or package")
+    folder.mkdir()
+    a_sha, c_sha, reader_sha = (filehash(path) for path in (package_a, package_c, reader))
+    end_ns = int(deadline * 1_000_000_000)
+    work_ns = end_ns - 30_000_000_000
+    started_ns = monotonic_ns()
+    operation_end = work_ns
+    commands_path, stdout_path, stderr_path = (folder / name for name in ("commands.jsonl", "stdout.log", "stderr.log"))
+    stats_path = folder / "stats.json"
+    tick = wait_observation.TWO_LOAD_TICKS[0]
+    frame_path = folder / f"tick_{tick}.rgba32f"
+    body = {"journal_version": 2, "package_sha256": a_sha, "edited_package_sha256": c_sha,
+            "deadline_ns": end_ns, "captures": []}
+    receipt["sessions"].append(body)
+    failure = {"journal_version": 2, "commands": str(commands_path), "stdout": str(stdout_path),
+               "stderr": str(stderr_path), "package_sha256": a_sha, "edited_package_sha256": c_sha}
+    receipt["failure_session"] = failure
+    journal = wait_observation.TwoLoadJournal(commands_path, a_sha, c_sha, end_ns)
+    pending = queue.Queue()
+    captured_stdout = bytearray()
+    observed_stdout = consumed_stdout = 0
+    snapshots = {}
+    expired = succeeded = False
+    current = "a"
+
+    def pump():
+        nonlocal observed_stdout
+        try:
+            while raw := proc.stdout.readline(wait_observation.MAX_LINE + 1):
+                before = observed_stdout
+                observed_stdout += len(raw)
+                left = wait_observation.EVENT_BYTES - len(captured_stdout)
+                captured_stdout.extend(raw[:left])
+                if before < wait_observation.EVENT_BYTES:
+                    pending.put(raw)
+        finally:
+            pending.put(None)
+
+    def time_left():
+        nonlocal expired
+        now = monotonic_ns()
+        if now >= operation_end:
+            expired = True
+            try:
+                journal.deadline(now, os.fstat(errors.fileno()).st_size, consumed_stdout)
+            except (OSError,ValueError) as exc:
+                failure["expiry_record_error"] = str(exc)
+            raise wait_observation.OuterDeadlineExpired()
+        return (operation_end - now) / 1_000_000_000
+
+    def event():
+        nonlocal consumed_stdout
+        try:
+            line = pending.get(timeout=time_left())
+        except queue.Empty:
+            time_left()
+            raise
+        time_left()
+        need(line is not None, "actor reader exited before acknowledgement")
+        consumed_stdout += len(line)
+        need(consumed_stdout <= wait_observation.EVENT_BYTES, "actor stdout exceeds the bounded transcript")
+        return line
+
+    def send(command):
+        need("\n" not in command and "\r" not in command, "invalid actor session command")
+        proc.stdin.write((command + "\n").encode("utf-8"))
+        proc.stdin.flush()
+
+    argv = [str(reader), "--package", str(package_a), "--session", "--allow-software-adapter",
+            "--observe-native-failure", "--width", "96", "--height", "96", "--stats-json", str(stats_path),
+            "--capture-dir", str(folder), "--offline-frame-wait-ms", "5000"]
+    if validation:
+        argv.append("--validation")
+    with tempfile.TemporaryFile(mode="w+b") as errors:
+        time_left()
+        proc = subprocess.Popen(argv, cwd=reader.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=errors, bufsize=0)
+        thread = threading.Thread(target=pump, daemon=True)
+        thread.start()
+        try:
+            adapter = wait_observation.two_load_ready(event(), a_sha)
+            need(exact(receipt.setdefault("adapter", adapter), adapter), "actor adapter changed across sessions")
+            for i, alias in enumerate(("a", "c", "a"), 1):
+                if i > 1:
+                    deadline_for_op = work_ns if frame_seconds is None else min(work_ns,monotonic_ns()+int(frame_seconds*1e9))
+                    operation_end = deadline_for_op
+                    journal.submit_load(alias, os.fstat(errors.fileno()).st_size, deadline_for_op)
+                    time_left()
+                    send(f"load {package_a if alias == 'a' else package_c}")
+                    journal.acknowledge(event())
+                    current = alias
+                need(receipt["frames_submitted"] < frame_limit, "actor frame budget exceeded")
+                deadline_for_op = work_ns if frame_seconds is None else min(work_ns,monotonic_ns()+int(frame_seconds*1e9))
+                operation_end = deadline_for_op
+                journal.submit_render(tick, os.fstat(errors.fileno()).st_size, deadline_for_op)
+                time_left()
+                send(f"render {tick}")
+                receipt["frames_submitted"] += 1
+                receipt["first_pending"] = (frame_path, None)
+                journal.acknowledge(event())
+                expected = a_sha if current == "a" else c_sha
+                snap_stats = folder / f"{i}-{current}-stats.json"
+                snap_frame = folder / f"{i}-{current}-frame.rgba32f"
+                raw_stats = wait_observation._snapshot_bytes(stats_path, 64*1024)
+                raw_frame = wait_observation._snapshot_bytes(frame_path, 96*96*16)
+                need(0 < len(raw_stats) <= 64*1024 and len(raw_frame) == 96*96*16, "actor snapshot extent differs")
+                stats = readback_stats_bytes(raw_stats, adapter, expected, i, offline_frame_wait_ms=5000, extent=(96,96))
+                snap_stats.write_bytes(raw_stats)
+                snap_frame.write_bytes(raw_frame)
+                frame_path.unlink()
+                receipt["first_pending"] = (snap_frame, None)
+                measured = on_frame(tick, snap_frame, (monotonic_ns()-started_ns)//1_000_000, stats)
+                time_left()
+                row = journal.frame(snap_stats, snap_frame)
+                snapshots[i] = (snap_stats, snap_frame)
+                body["captures"].append({**row, **measured})
+                receipt["frames_captured"] += 1
+                receipt.pop("first_pending", None)
+            operation_end = work_ns
+            journal.quit("normal")
+            send("quit")
+            wait_observation.two_load_shutdown(event())
+            need(proc.wait(timeout=time_left()) == 0, "actor reader did not retire")
+            thread.join(timeout=time_left())
+            need(not thread.is_alive() and event_end(pending), "unexpected trailing actor reader event")
+            need(filehash(package_a) == a_sha and filehash(package_c) == c_sha and filehash(reader) == reader_sha,
+                 "actor package or reader changed during reload")
+            body["journal"] = wait_observation.validate_two_load_success(commands_path.read_bytes(), bytes(captured_stdout),
+                snapshots, a_sha256=a_sha, c_sha256=c_sha, end_ns=end_ns, stderr_size=os.fstat(errors.fileno()).st_size)
+            time_left()
+            succeeded = True
+            return body
+        finally:
+            cleanup_errors = []
+            if proc.poll() is None:
+                try:
+                    if expired and "expiry_record_error" not in failure:
+                        journal.quit("cleanup")
+                    if time.monotonic() < deadline:
+                        send("quit")
+                        proc.wait(timeout=max(0.,min(10.,deadline-time.monotonic())))
+                except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+                    cleanup_errors.append(type(exc).__name__)
+                try:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=max(0.,deadline-time.monotonic()))
+                except (OSError,ValueError,subprocess.TimeoutExpired) as exc:
+                    cleanup_errors.append(type(exc).__name__)
+            try:
+                proc.stdin.close()
+            except (OSError,ValueError) as exc:
+                cleanup_errors.append(type(exc).__name__)
+            thread.join(timeout=max(0.,min(1.,deadline-time.monotonic())))
+            stdout = bytes(captured_stdout)
+            failure["return_code"] = proc.returncode
+            failure["stdout_bytes_observed"] = observed_stdout
+            failure["stdout_incomplete"] = thread.is_alive() or observed_stdout > len(stdout)
+            try:
+                if not thread.is_alive():
+                    proc.stdout.close()
+                stdout_path.write_bytes(stdout)
+                stderr_size = os.fstat(errors.fileno()).st_size
+                errors.seek(0)
+                stderr = errors.read(wait_observation.STDERR_BYTES)
+                stderr_path.write_bytes(stderr)
+                failure["stderr_bytes_observed"] = stderr_size
+                if expired and not thread.is_alive() and "expiry_record_error" not in failure:
+                    failure["outer_deadline"] = wait_observation.replay_two_load_outer_expiry(
+                        commands_path.read_bytes(), stdout, stderr, snapshots,
+                        a_sha256=a_sha, c_sha256=c_sha, end_ns=end_ns,
+                        stdout_size=observed_stdout, stderr_size=stderr_size)
+            except (OSError,ValueError) as exc:
+                cleanup_errors.append(str(exc))
+            if cleanup_errors:
+                failure["cleanup_errors"] = cleanup_errors
+            body["elapsed_ms"] = (monotonic_ns() - started_ns) // 1_000_000
+            if succeeded:
+                need(not cleanup_errors, "actor evidence cleanup failed")
+                receipt.pop("failure_session", None)
+
+
+def event_end(pending):
+    try:
+        return pending.get_nowait() is None and pending.empty()
+    except queue.Empty:
+        return False
 
 
 def collect(reader,packages,work,stills,receipt=None):
@@ -513,20 +725,48 @@ def check_png(raw):
          and all(decoded[i*(1+WIDTH*3)]==0 for i in range(HEIGHT)),"invalid derived PNG pixels")
 
 
+def direct_payload(role,image):
+    # The single-cue film player stores the NWP in RCDATA and has no footer
+    # manifest. The source role fixes the envelope before any artifact is read.
+    if role=="generation11":
+        from film_pe import embedded_package
+        return embedded_package(image),b""
+    import nw05_export
+    return nw05_export.extract_embedded_package(image)
+
+
 def direct_program(source,image,*,allow_dev=False):
     """Rebuild the direct packet's source-selected records without invoking DXC."""
+    import nw03_compiler as compiler
+
+    source=Path(source)
+    raw,manifest=direct_payload(source.stem,image)
+    model=nwp.decode_package(raw,allow_dev=allow_dev)
+    versions=rs.load((Path(__file__).resolve().parents[2]/"tools/nw01/tool-version-identities.json").read_bytes())
+    version=model.capability.toolchain_dxc_version
+    need(version in versions["dxc"][compiler.PINNED_DXC_VERSION]["reported_versions"]
+         and model.capability.toolchain_identity=="dxc:"+version,"direct export requires genuine pinned Windows DXIL")
+    if source.stem=="generation11":
+        import theta_film_native
+        expected,generated=theta_film_native.generation11_program(source,model,version)
+    else:
+        expected,generated=_standalone_program(source,model,version,allow_dev)
+    need(expected==model,"direct artifact records or source/compiler identity differ from ordinary lowering")
+    return {"source_sha256":sha(Path(source).read_bytes()),"exe_sha256":sha(image),"package_sha256":sha(raw),
+        "manifest_sha256":sha(manifest),"package_bytes":len(raw),"exe_bytes":len(image),
+        "compiler_fingerprint":model.capability.compiler_fingerprint,
+        "shaders":[{"slot":i,"entry":shader.entry_point,"target":shader.target,"family":shader.family,
+             "group":list(shader.thread_group),"root_id":actual.root_signature_id,"hlsl":shader.hlsl}
+             for i,(shader,actual) in enumerate(zip(generated,model.shaders,strict=True),1)]}
+
+
+def _standalone_program(source,model,version,allow_dev):
     import nw03_compiler as compiler
     import nw05_export as export
     import nw05_optimizer as optimizer
     import nw06_raster as raster
     import nw13_film
 
-    raw,manifest=export.extract_embedded_package(image)
-    model=nwp.decode_package(raw,allow_dev=allow_dev)
-    versions=rs.load((Path(__file__).resolve().parents[2]/"tools/nw01/tool-version-identities.json").read_bytes())
-    version=model.capability.toolchain_dxc_version
-    need(version in versions["dxc"][compiler.PINNED_DXC_VERSION]["reported_versions"]
-         and model.capability.toolchain_identity=="dxc:"+version,"direct export requires genuine pinned Windows DXIL")
     document=compiler.load_graph(source)
     optimized=optimizer.optimize_graph(document)
     modes=export._generation_mode_map(optimized,export.ExportSettings(byte_ceiling=None))
@@ -567,13 +807,7 @@ def direct_program(source,image,*,allow_dev=False):
         need(not optimized.quantization,"direct unchanged SDF witness has unexpected quantization")
         expected=export._build_graph_derived_package(materialized,optimized,expected,report,
                  width=WIDTH,height=HEIGHT,dispatch_groups=dispatch.groups)
-    need(expected==model,"direct artifact records or source/compiler identity differ from ordinary lowering")
-    return {"source_sha256":sha(Path(source).read_bytes()),"exe_sha256":sha(image),"package_sha256":sha(raw),
-        "manifest_sha256":sha(manifest),"package_bytes":len(raw),"exe_bytes":len(image),
-        "compiler_fingerprint":model.capability.compiler_fingerprint,
-        "shaders":[{"slot":i,"entry":shader.entry_point,"target":shader.target,"family":shader.family,
-             "group":list(shader.thread_group),"root_id":actual.root_signature_id,"hlsl":shader.hlsl}
-             for i,(shader,actual) in enumerate(zip(generated,model.shaders,strict=True),1)]}
+    return expected,generated
 
 
 def require_trusted_helper(root,revision):
@@ -606,11 +840,10 @@ def ordinary_identity(zip_sha,image,fields,source_hashes,*,roles=DIRECT):
 
 def program_receipt(programs,images,*,roles=DIRECT):
     """Keep a bounded source/role identity, while replay consumes full HLSL."""
-    import nw05_export
     result={}
     need(set(programs)==set(images)==set(roles),"wrong direct program inventory")
     for role,program in programs.items():
-        raw,_=nw05_export.extract_embedded_package(images[role])
+        raw,_=direct_payload(role,images[role])
         model=nwp.decode_package(raw,allow_dev=False)
         need(program["exe_sha256"]==sha(images[role]) and program["package_sha256"]==sha(raw)
              and len(program["shaders"])==len(model.shaders),"direct program does not bind literal artifact")
@@ -645,22 +878,31 @@ def proof_for(slug):
     raise ValueError("unknown direct/linked raster subject: "+slug)
 
 
-def shipping_programs(sdk,sources,images,slug=rs.BUNT_FIXTURE):
+def shipping_programs(sdk,sources,images):
+    """Historical Bunt replay. Theta owns its cold canonical compiler separately."""
     env={k:os.environ[k] for k in ("PATH","TMPDIR","TEMP","TMP","SystemRoot","LANG","LC_ALL") if k in os.environ}
     env["PYTHONDONTWRITEBYTECODE"]="1"
     result=subprocess.run([sys.executable,"-B",str(sdk/HELPER),"_direct-program","--sources",str(sources),
-                           "--images",str(images),"--slug",slug],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
+                           "--images",str(images),"--slug",rs.BUNT_FIXTURE],cwd=sdk,env=env,check=True,stdout=subprocess.PIPE,timeout=120)
     programs=rs.load(result.stdout)
-    need(type(programs) is dict and set(programs)==set(proof_for(slug).sources),"wrong independently lowered direct programs")
+    need(type(programs) is dict and set(programs)==set(SOURCE_FILES),"wrong independently lowered direct programs")
     return programs
 
 
 def export_direct(source,output,template,build,dxc):
     """Ordinary exporter; no package assembler, test payload or shader override."""
     import nw05_export
-    need(sys.platform=="win32" and template.is_file() and dxc.is_file(),"pinned Windows direct exporter required")
+    need(sys.platform=="win32" and dxc.is_file(),"pinned Windows direct exporter required")
+    if source.stem=="generation11":
+        import theta_film_native
+        return theta_film_native.export_generation11(source,output,dxc)
+    need(template is not None and template.is_file() and build is not None,"ordinary direct template and build required")
     settings=nw05_export.ExportSettings(byte_ceiling=None,player_template=str(template),specialized_build_root=str(build))
-    with nw05_export.bounded_ci_native_build():
+    jobs=nw05_export.CI_NATIVE_BUILD_JOBS
+    if source.stem=="wormhole":
+        from ci.runner_budget import build_slots
+        jobs=min(jobs,build_slots())
+    with nw05_export.bounded_ci_native_build(jobs):
         result=nw05_export.export_graph(source,output.with_suffix(".export"),settings=settings,dxc_executable=str(dxc))
     artifact=result.artifacts[nwp.COMMON_PROFILE_ID]
     need(type(artifact.executable_bytes) is bytes and artifact.executable_bytes,"ordinary direct executable missing")
@@ -751,7 +993,6 @@ def _failure_diagnostics(private,exc,capture,*,proof_role=ROLE):
 def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reader_cache=None):
     """All ordinary ZIPs already exist; the separate proof cannot replace them."""
     from whole_film_proof import windows_imports
-    import nw05_export
     case=proof_for(slug)
     archive=dest/case.archive
     stage="freeze ordinary ZIP";frozen=None;reader_record=None;direct=None;capture={}
@@ -794,21 +1035,27 @@ def produce(root,sdk,ident,cfg,dest,work,freeze,*,dxc,slug=rs.BUNT_FIXTURE,reade
                 template=runtime/"staging/procedural_image_player/nw_procedural_image_player.exe"
                 need(template.is_file() and not template.is_symlink(),"missing ordinary direct player template")
                 image_folder=private/"direct";image_folder.mkdir()
-                env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
-                env["PYTHONDONTWRITEBYTECODE"]="1"
-                for role,source in case.sources.items():
-                    subprocess.run([sys.executable,"-B",str(shipping/HELPER),"_export-direct","--source",str(sources/source),
-                        "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
-                        "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
-                images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
-                programs=shipping_programs(shipping,sources,image_folder,slug)
+                if slug=="theta":
+                    import theta_film_native
+                    images,programs=theta_film_native.direct_proof(root,ident["source"],sources,dxc=dxc,template=template)
+                    for role,image in images.items():(image_folder/(role+".exe")).write_bytes(image)
+                else:
+                    # Bunt's three specialized exports reuse one mutable build tree.
+                    env={k:v for k,v in os.environ.items() if k not in ("PYTHONPATH","PYTHONHOME")}
+                    env["PYTHONDONTWRITEBYTECODE"]="1"
+                    for role,source in case.sources.items():
+                        subprocess.run([sys.executable,"-B",str(shipping/HELPER),"_export-direct","--source",str(sources/source),
+                            "--output",str(image_folder/(role+".exe")),"--template",str(template),"--build",str(private/"direct-build"),
+                            "--dxc",str(dxc)],cwd=shipping,env=env,check=True,timeout=360)
+                    images={role:(image_folder/(role+".exe")).read_bytes() for role in case.sources}
+                    programs=shipping_programs(shipping,sources,image_folder)
                 direct=program_receipt(programs,images,roles=case.sources)
                 need({k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
                      "direct exports differ from frozen linked child sources")
                 packages={}
                 for role,image in images.items():
                     packages[role]=private/(role+".nwp")
-                    packages[role].write_bytes(nw05_export.extract_embedded_package(image)[0])
+                    packages[role].write_bytes(direct_payload(role,image)[0])
                 packages["mixed"]=private/"mixed.nwp";packages["mixed"].write_bytes(mixed)
                 need({k:filehash(v) for k,v in packages.items()}==
                      {**{k:v["package_sha256"] for k,v in direct.items()},"mixed":frozen["package_sha256"]},
@@ -940,7 +1187,6 @@ def check_failure(body,files,frozen,*,proof_role=ROLE,frame_limit=NATIVE_FRAME_C
 def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay,slug=rs.BUNT_FIXTURE):
     """Independent host: source replay and receipt checks, no delivered PE execution."""
     from whole_film_proof import windows_imports
-    import nw05_export
     from raster_shader_verify import RasterShaderReplay
     require_trusted_helper(root,ident["source"])
     case=proof_for(slug)
@@ -966,20 +1212,25 @@ def verify(root,ident,cfg,archive,frozen,raw,sources,work,replay,slug=rs.BUNT_FI
     measured=reader_contract._reader_record(reader_files,reader_contract.reader_sources(root,ident["source"]),cfg,
                                             record["build_elapsed_ms"],windows_imports(reader))
     need(exact(record,measured),"stock reader source, toolchain, headers, overlay or executable identity differs")
-    images=work/"direct";images.mkdir()
-    for role,name in case.executables.items():(images/(role+".exe")).write_bytes(files[name])
-    sdk=work/"shipping"
-    rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
-    try:
-        need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong direct replay checkout")
-        programs=shipping_programs(sdk,sources,images,slug)
-    finally:rs.git(root,"worktree","remove","--force",str(sdk))
-    direct=program_receipt(programs,{role:files[name] for role,name in case.executables.items()},roles=case.sources)
+    images={role:files[name] for role,name in case.executables.items()}
+    if slug=="theta":
+        import theta_film_native
+        _,programs=theta_film_native.direct_proof(root,ident["source"],sources,images=images)
+    else:
+        folder=work/"direct";folder.mkdir()
+        for role,image in images.items():(folder/(role+".exe")).write_bytes(image)
+        sdk=work/"shipping"
+        rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
+        try:
+            need(rs.git(sdk,"rev-parse","HEAD").decode().strip()==ident["source"],"wrong direct replay checkout")
+            programs=shipping_programs(sdk,sources,folder)
+        finally:rs.git(root,"worktree","remove","--force",str(sdk))
+    direct=program_receipt(programs,images,roles=case.sources)
     need(exact(body["direct"],direct) and {k:v["source_sha256"] for k,v in direct.items()}==frozen["direct_source_sha256"],
          "direct exports disagree with exact linked sources or source-selected programs")
     shader_replay=RasterShaderReplay(replay)
     for role,program in programs.items():
-        model=nwp.decode_package(nw05_export.extract_embedded_package(files[case.executables[role]])[0],allow_dev=False)
+        model=nwp.decode_package(direct_payload(role,files[case.executables[role]])[0],allow_dev=False)
         for row,shader in zip(program["shaders"],model.shaders,strict=True):
             shader_replay.verify(hlsl=row["hlsl"],slot=row["slot"],actual_dxil=shader.blob,entry_point=row["entry"],
                                   target=row["target"],thread_group=row["group"],family=row["family"])
@@ -1000,12 +1251,22 @@ def main():
     probe=sub.add_parser("_direct-program")
     probe.add_argument("--sources",type=Path,required=True);probe.add_argument("--images",type=Path,required=True)
     probe.add_argument("--slug",choices=(rs.BUNT_FIXTURE,"theta"),default=rs.BUNT_FIXTURE)
+    probe.add_argument("--result",type=Path)
+    probe.add_argument("--generation11-only",action="store_true")
     build=sub.add_parser("_export-direct")
-    for name in ("source","output","template","build","dxc"):build.add_argument("--"+name,type=Path,required=True)
+    for name in ("source","output","dxc"):build.add_argument("--"+name,type=Path,required=True)
+    for name in ("template","build"):build.add_argument("--"+name,type=Path)
     args=parser.parse_args()
     if args.command=="_direct-program":
-        print(json.dumps({role:direct_program(args.sources/source,(args.images/(role+".exe")).read_bytes())
-                          for role,source in proof_for(args.slug).sources.items()},separators=(",",":"),allow_nan=False))
+        need((args.result is not None)==(args.slug=="theta") and
+             (not args.generation11_only or args.slug=="theta"),"wrong direct replay mode")
+        sources=proof_for(args.slug).sources
+        if args.generation11_only:sources={"generation11":sources["generation11"]}
+        encoded=json.dumps({role:direct_program(args.sources/source,(args.images/(role+".exe")).read_bytes())
+                            for role,source in sources.items()},separators=(",",":"),allow_nan=False)
+        if args.result is None:print(encoded)
+        else:
+            with args.result.open("xb") as file:file.write(encoded.encode())
     else:export_direct(args.source,args.output,args.template,args.build,args.dxc)
 
 

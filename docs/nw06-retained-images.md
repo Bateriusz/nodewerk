@@ -45,6 +45,37 @@ The v2 `lights` object omits the v1 global `ambient` field because ambient is
 owned by each receiver. It retains exactly the existing directional then
 point light, six shadow faces each, and their fixed shadow contract.
 
+### Geometry data storage (renderer v8)
+
+`nw.render.retained_passes@8.0.0` has the same inputs and artist parameters as
+the version-2 renderer. Its owned assemblies, fragment recipes and
+`render_once` images remain at `@2.0.0`. Select version 8 on the renderer to
+store source-derived procedural geometry records in immutable buffers and
+generate the geometry with small shared INIT kernels. The ordinary editable
+source still defines the complete geometry; no final mesh is baked into the
+package. Source version 7 is reserved for the separate two-group renderer.
+
+The operator preserves RDL2 draw ownership, camera and material behavior,
+receiver-local random sequences and animation clocks. Its buffers retain
+source-live topology and authored transform/step records, including original
+cylinder face ordinals and signed-zero representatives. Existing source
+versions keep their original representation. Selection is explicit and does
+not depend on source size, adapter vendor or a compilation failure.
+
+Use the ordinary Studio save/reopen, source compiler and linked-film export.
+An actual renderer-version edit changes the child source identity and its
+linked package receipts. A recipe-data edit reruns the affected geometry
+initialization even when the shared shader's code remains identical. The
+normal per-role and aggregate package limits still apply and report a
+bounded admission error before shader/PE work when the data cannot fit.
+
+Both readers validate the closed
+[RGR1 storage and ownership contract](nwp-format-v1.md#source-selected-geometry-recipe-storage-rgr1).
+The linked fingerprint and independent shipping source replay bind recipe
+bytes, owner and root bindings. A successful export or structurally valid
+package alone does not establish physical startup, GPU numerical agreement
+or visual fidelity of the authored scene.
+
 ## Editable producer geometry and ranges
 
 Assembly JSON contains `version`, `prototypes`, `placements` and `transform`.
@@ -619,6 +650,21 @@ versions and output ports; compatible logical value types alone do not admit
 a different producer. Receiver materials, camera, lights, clocks, output extent,
 grade and output-view restrictions keep RDL2 semantics. `retained_level0`
 requires 512×512 and selects an owned retained image.
+
+### Combining one sampled image and raw geometry
+
+Select `nw.render.retained_passes@9.0.0` to pair the version-4 renderer ports
+with the version-8 raw geometry kernels. Use exactly one
+`nw.texture.render_once@3.0.0` image. A second image, if present, must be
+`nw.texture.render_once@2.0.0`. Either bank can own the sampled image. All
+assemblies and fragment recipes retain version 2. A zero-map or two-map scene
+fails validation under this selector. Version 4 still allows two mapped images.
+
+The compiler emits the RDL4 map and draw schedule plus one private RGR1
+recipe per producer and one for the combined receiver. The geometry kernels
+read typed source records during INIT. Editing the map changes the sampled
+program without changing those records. A geometry edit refreshes the
+affected INIT data even when the geometry kernel itself is unchanged.
 
 ### Sampled draw and initialization
 

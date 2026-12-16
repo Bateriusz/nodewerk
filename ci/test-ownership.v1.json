@@ -17,6 +17,8 @@
     {
       "name": "hardware-evidence",
       "patterns": [
+        "tests/test_film_local_collector.py",
+        "tests/test_film_local_device.py",
         "tests/test_hardware_evidence_host.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
@@ -134,7 +136,9 @@
         "tests/test_nw14_*.py",
         "tests/test_nw15_*.py",
         "tests/test_nw17_*.py",
+        "tests/test_nw45_point_shadow_source.py",
         "tests/test_film_scene_scalability.py",
+        "tests/test_film_convex_*.py",
         "tests/test_geometry_dag_scale.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",

@@ -69,13 +69,23 @@ jobs:
         Path('production-plan.json').write_bytes(raw)
         PY
     - uses: ./.github/actions/windows-build
-    - name: Build this demo serially at FHD, QHD and UHD
+    - name: Build the three-resolution demo with bounded independent native arms
       shell: pwsh
       env:
         PRODUCTION_TARGET: ${{ inputs.target }}
       run: |
-        python tools/ci/production_distribution.py build --plan production-plan.json --target $env:PRODUCTION_TARGET --out build/production-distribution --dxc (Get-Command dxc).Source
+        python tools/ci/production_distribution.py build --plan production-plan.json --target $env:PRODUCTION_TARGET --out build/production-distribution --dxc (Get-Command dxc).Source --owned
         exit $LASTEXITCODE
+    - name: Reject a superseded main before transferring inputs
+      uses: actions/github-script@v7
+      env:
+        PRODUCTION_SOURCE: ${{ inputs.source }}
+      with:
+        script: |
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== process.env.PRODUCTION_SOURCE || context.sha !== process.env.PRODUCTION_SOURCE) {
+            throw new Error('Main moved; superseded producer inputs must not be transferred');
+          }
     - name: Bind the complete inventory before transfer
       id: receipt
       shell: bash
@@ -101,6 +111,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+    - name: Reject a superseded main before independent verification
+      uses: actions/github-script@v7
+      env:
+        PRODUCTION_SOURCE: ${{ inputs.source }}
+      with:
+        script: |
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== process.env.PRODUCTION_SOURCE || context.sha !== process.env.PRODUCTION_SOURCE) {
+            throw new Error('Main moved; superseded inputs must not consume verifier resources');
+          }
     - uses: actions/checkout@v4
       with:
         ref: ${{ inputs.source }}
@@ -162,6 +182,8 @@ jobs:
       env:
         PRODUCTION_TARGET: ${{ inputs.target }}
         EXPECTED_RECEIPT: ${{ needs.build.outputs.receipt_digest }}
+        PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_digest }}
       run: |
         python - <<'PY'
         import hashlib, os, re
@@ -171,7 +193,7 @@ jobs:
         if not re.fullmatch('[0-9a-f]{64}', expected) or actual != expected:
             raise SystemExit('Downloaded inventory differs from the independent producer receipt')
         PY
-        python tools/ci/production_distribution.py verify --plan production-plan.json --target "$PRODUCTION_TARGET" --root build/production-distribution
+        python tools/ci/production_distribution.py verify --parallel --plan production-plan.json --target "$PRODUCTION_TARGET" --root build/production-distribution
     - name: Reject a superseded main before publication
       uses: actions/github-script@v7
       env:

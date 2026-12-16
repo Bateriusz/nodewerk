@@ -139,6 +139,12 @@ def _write(path: Path, record: dict):
     path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def _needs_windows_harness(selected):
+    return sys.platform == "win32" and any(
+        item.split("::", 1)[0].casefold() == "tests/test_nw01_windows_harness.py"
+        for item in selected)
+
+
 def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT) -> int:
     # No environment-provided pytest switches or automatically loaded packages
     # may widen an explicitly selected invocation. Repository conftest still runs.
@@ -147,8 +153,23 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
     import pytest
     audit = FocusedAudit()
     start = time.monotonic()
-    code = int(pytest.main(["-q", "-p", "no:cacheprovider", "-o", "addopts=",
-                           "--rootdir", str(root), "--", *selected], plugins=[audit]))
+    # Forward flushed phase markers from selected Windows native proofs.
+    capture = ["--capture=no"] if sys.platform == "win32" else []
+    harness = _needs_windows_harness(selected)
+    previous = os.environ.get("NW_HARNESS_BEHAVIOR_TESTS")
+    try:
+        # Set before collection, including changed-input and cross-shard
+        # serial selections. Never grant parallel admission via this flag.
+        if harness:
+            os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = "1"
+        code = int(pytest.main(["-q", "-p", "no:cacheprovider", "-o", "addopts=",
+                               *capture, "--rootdir", str(root), "--", *selected], plugins=[audit]))
+    finally:
+        if harness:
+            if previous is None:
+                os.environ.pop("NW_HARNESS_BEHAVIOR_TESTS", None)
+            else:
+                os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = previous
     failure = None
     try:
         audit.verify(selected)
@@ -165,7 +186,248 @@ def focused(selected: list[str], output: Path, identity: dict, root: Path = ROOT
     return code
 
 
-def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False) -> list[tuple[str, list[str]]]:
+
+def _focused_declarations(document):
+    """Compare workload declarations semantically, not registry file bytes."""
+    if (not isinstance(document, dict) or set(document) != {"schema", "workloads"} or
+            document["schema"] != "nodewerk-focused-workloads-v1" or not isinstance(document["workloads"], list)):
+        raise ValueError("invalid reviewed focused workload registry")
+    declarations = []
+    for item in document["workloads"]:
+        if (not isinstance(item, dict) or set(item) != {"mode", "nodes", "inputs"} or
+                item["mode"] not in {"isolated-cpu", "isolated-native", "isolated-harness"} or
+                not isinstance(item["nodes"], list) or not item["nodes"] or
+                not all(isinstance(n, str) and "::" in n for n in item["nodes"]) or
+                not isinstance(item["inputs"], list) or not item["inputs"] or
+                not all(isinstance(p, str) and p and "\\" not in p and not p.startswith("/") and
+                        all(part not in {"", ".", ".."} for part in p.rstrip("/").split("/"))
+                        for p in item["inputs"])):
+            raise ValueError("malformed reviewed focused workload")
+        nodes = frozenset(item["nodes"])
+        inputs = frozenset(rule.casefold() for rule in item["inputs"])
+        if len(nodes) != len(item["nodes"]) or len(inputs) != len(item["inputs"]):
+            raise ValueError("duplicate focused workload member")
+        declarations.append((item["mode"], nodes, inputs))
+    if len(set(declarations)) != len(declarations):
+        raise ValueError("duplicate focused workload declaration")
+    return declarations
+
+
+def focused_workload(root, identity, selected, runner):
+    """Route exact focused selectors; this is scheduling, not merge authorization."""
+    if runner == "ubuntu":
+        return "linux-portable"
+    if runner != "windows":
+        raise ValueError("unknown focused runner")
+    base = identity.get("base_sha", "")
+    if not SHA.fullmatch(base):
+        return "native-serial"
+    registry = "ci/focused-workloads.v1.json"
+    try:
+        # The dispatcher runs the authenticated PR's own code read-only.
+        candidate = _focused_declarations(json.loads(git(root, "show", "HEAD:" + registry)))
+        changed = {path.casefold() for path in
+                   git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0")}
+        prior = candidate
+        if registry.casefold() in changed:
+            # Initial adoption is distinct from an unreadable or malformed
+            # base. Only a genuinely absent registry admits all new classes.
+            if git(root, "ls-tree", base, "--", registry):
+                prior = _focused_declarations(json.loads(git(root, "show", base + ":" + registry)))
+            else:
+                prior = []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "native-serial"
+    requested = set(selected)
+    matches = [declaration for declaration in candidate if requested and requested <= declaration[1]]
+    if len(matches) != 1:
+        return "native-serial"
+    mode, nodes, inputs = declaration = matches[0]
+    affected = any(path == rule or (rule.endswith("/") and path.startswith(rule))
+                   for path in changed for rule in inputs)
+    # Changing a separate declaration, order or formatting cannot qualify an
+    # affected, unchanged class. The exemption is local to the selected class.
+    if declaration not in prior or not affected:
+        return mode
+    return "native-serial"
+
+
+_SOURCE_DOTFILES = frozenset({".gitattributes", ".gitignore"})
+
+
+def _focused_file_digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _verify_focused_source_kits(output, evidence, ordinary, hidden, identity, root):
+    """Admit metadata only in an exact, tracked, attempt-sealed source kit."""
+    if not identity or identity.get("role") != "focused-tests":
+        raise ValueError("hidden focused evidence requires an authenticated source")
+    receipt_path = output / "focused-receipt.json"
+    if receipt_path.is_symlink() or not receipt_path.is_file():
+        raise ValueError("hidden focused evidence lacks its selected-test receipt")
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if (receipt.get("schema") != "nodewerk-focused-tests-v1" or receipt.get("identity") != identity
+            or receipt.get("exit_code") != 0 or receipt.get("selection_failure") is not None):
+        raise ValueError("hidden focused evidence has foreign or failed selection")
+    revision = identity["source_sha"]
+    if (git(root, "rev-parse", "HEAD") != revision or
+            git(root, "rev-parse", "HEAD^{tree}") != identity["tree"]):
+        raise ValueError("hidden focused evidence has foreign checkout")
+    catalog = release_samples.catalog(root, revision)
+    checked_seals = set()
+    for kit in {path.parent for path in hidden}:
+        # The source kit's full relative member inventory must match one
+        # registered editable-source closure. The directory can be nested in
+        # any generic focused evidence role; no selector-specific branch.
+        members = {path.relative_to(kit).as_posix(): path for path in ordinary
+                   if path.is_relative_to(kit)}
+        matches = []
+        for sample in catalog.values():
+            expected = {entry["name"]: entry for entry in sample["inputs"].values()}
+            if set(members) != set(expected):
+                continue
+            if any(expected[path.name]["role"] != "repo-metadata"
+                   for path in hidden if path.parent == kit):
+                continue
+            if all(path.read_bytes() == release_samples.git(root, "cat-file", "blob", expected[name]["blob"])
+                   for name, path in members.items()):
+                matches.append(sample)
+        if len(matches) != 1:
+            raise ValueError("hidden focused evidence is not an exact tracked source kit")
+
+        seal_root = kit
+        while seal_root.is_relative_to(evidence) and seal_root / "ci-payload.json" not in ordinary:
+            seal_root = seal_root.parent
+        if not seal_root.is_relative_to(evidence):
+            raise ValueError("hidden focused evidence lacks its enclosing source-bound seal")
+        if seal_root in checked_seals:
+            continue
+        seal_path = seal_root / "ci-payload.json"
+        seal = json.loads(seal_path.read_text(encoding="utf-8"))
+        if not isinstance(seal, dict) or set(seal) != {"role", "identity", "files"}:
+            raise ValueError("hidden focused evidence has malformed seal")
+        bound = seal["identity"]
+        selector = bound.get("selector") if isinstance(bound, dict) else None
+        if (not isinstance(seal["role"], str) or not seal["role"] or not isinstance(selector, str)
+                or bound != {**identity, "selector": selector}
+                or selector not in receipt.get("requested", [])
+                or selector not in receipt.get("collected", [])
+                or receipt.get("results", {}).get(selector) !=
+                    {"setup": "passed", "call": "passed", "teardown": "passed"}):
+            raise ValueError("hidden focused evidence has foreign or unselected seal")
+        actual = {path.relative_to(seal_root).as_posix(): _focused_file_digest(path)
+                  for path in ordinary if path != seal_path and path.is_relative_to(seal_root)}
+        if seal["files"] != actual:
+            raise ValueError("hidden focused evidence differs from sealed upload inventory")
+        checked_seals.add(seal_root)
+
+
+def validate_focused_evidence(output: Path, identity=None, root: Path = ROOT):
+    """Only ordinary files and exact sealed tracked source kits are transferred."""
+    if not output.is_dir() or output.is_symlink() or getattr(output, "is_junction", lambda: False)():
+        raise ValueError("missing ordinary focused output")
+    evidence = output / "evidence"
+    if not evidence.exists():
+        return
+    if evidence.is_symlink() or getattr(evidence, "is_junction", lambda: False)() or not evidence.is_dir():
+        raise ValueError("linked focused evidence root")
+    ordinary, hidden, folded = set(), set(), set()
+    for directory, folders, files in os.walk(evidence, followlinks=False):
+        for name in list(folders):
+            path = Path(directory) / name
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                raise ValueError("linked focused evidence directory")
+            if name == ".git":
+                folders.remove(name)
+                continue
+            if name.startswith("."):
+                raise ValueError("hidden focused evidence directory")
+        for name in files:
+            path = Path(directory) / name
+            if name.startswith(".") and name not in _SOURCE_DOTFILES:
+                raise ValueError("unapproved hidden focused evidence file")
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)() or not path.is_file():
+                raise ValueError("nonregular focused evidence file")
+            key = path.relative_to(evidence).as_posix().casefold()
+            if key in folded:
+                raise ValueError("case-aliased focused evidence file")
+            folded.add(key)
+            ordinary.add(path)
+            if name in _SOURCE_DOTFILES:
+                hidden.add(path)
+    if hidden:
+        _verify_focused_source_kits(output, evidence, ordinary, hidden, identity, root)
+
+
+def focused_hosted(selected: list[str], output: Path, identity: dict, root: Path = ROOT) -> int:
+    # Only the authenticated workflow CLI calls this entry point. The public
+    # in-process focused() helper is used by bounded nested regressions and
+    # deliberately keeps the existing serial contract.
+    platform = "windows" if sys.platform == "win32" else "linux" if sys.platform == "linux" else None
+    if platform is None:
+        raise ValueError("unsupported focused worker host")
+    mode = focused_workload(root, identity, selected, "windows" if platform == "windows" else "ubuntu")
+    if platform == "windows" and mode not in {"isolated-cpu", "isolated-native", "isolated-harness"}:
+        raise ValueError("Windows parallel focused execution requires a reviewed isolated workload")
+    if os.environ.get("GITHUB_ACTIONS") != "true" or identity.get("role") != "focused-tests":
+        raise ValueError("hosted focused pytest requires the authenticated Actions entry point")
+    sys.path.insert(0, str(root))
+    from tools.ci import portable_cpu, portable_lane, portable_xdist
+    portable_xdist.guard_top_level()
+    output.mkdir(parents=True, exist_ok=False)
+    receipt = {"schema": "nodewerk-focused-tests-v1", "identity": identity,
+               "claim": "only the recorded selected tests; no integration or hardware qualification",
+               "requested": selected, "collected": [], "results": {},
+               "collection_skips": [], "selection_failure": None, "exit_code": 1}
+    started = time.monotonic()
+    previous_harness = os.environ.get("NW_HARNESS_BEHAVIOR_TESTS")
+    try:
+        if mode == "isolated-harness":
+            os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = "1"
+        allocation = portable_cpu.capacity()
+        portable_cpu.validate_record(allocation, platform=platform)
+        receipt["allocation"] = allocation
+        print(f"Focused allocated CPUs: {json.dumps(allocation, sort_keys=True)}", flush=True)
+        collected = sorted(portable_lane.collect(selected, root=root))
+        receipt["collected"] = collected
+        if any(not any(_selected(node, request) for node in collected) for request in selected):
+            raise ValueError("a requested selector collected no tests")
+        if any(not any(_selected(node, request) for request in selected) for node in collected):
+            raise ValueError("pytest collected outside the requested selection")
+        workers = allocation["workers"]
+        if platform == "windows":
+            if mode == "isolated-native":
+                from runner_budget import hosted_build_slots
+                workers = min(workers, hosted_build_slots())
+            workers = min(workers, len(collected))
+        receipt["workload"] = mode
+        receipt["effective_workers"] = workers
+        audit = portable_xdist.run(root=root, selectors=selected, owned_nodes=collected,
+                                  selected=collected, output=output / "workers",
+                                  workers=workers, allowed_skips={})
+        receipt["results"] = {node: {phase["when"]: phase["outcome"] for phase in item["reports"]
+                                    if not phase["subtest"]}
+                              for node, item in audit["tests"].items()}
+        receipt["actual_workers"] = sorted(audit["workers"])
+        receipt["exit_code"] = 0
+    except (ValueError, OSError) as err:
+        receipt["selection_failure"] = str(err)
+        print(f"hosted focused pytest rejected: {err}", file=sys.stderr)
+    finally:
+        if mode == "isolated-harness":
+            if previous_harness is None:
+                os.environ.pop("NW_HARNESS_BEHAVIOR_TESTS", None)
+            else:
+                os.environ["NW_HARNESS_BEHAVIOR_TESTS"] = previous_harness
+        receipt["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        _write(output / "focused-receipt.json", receipt)
+    return receipt["exit_code"]
+
+def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False, jobs: int = 2) -> list[tuple[str, list[str]]]:
+    if type(jobs) is not int or jobs < 1:
+        raise ValueError("invalid build CPU budget")
     runtime = output / "runtime"
     studio = output / "studio"
     commands = [
@@ -174,7 +436,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
         ("studio-cli", [sys.executable, "tools/nw08_studio.py", "--help"]),
         ("configure-release", ["cmake", "--preset", "nw07-release", "-B", str(runtime)]),
         ("build-compiler-player", ["cmake", "--build", str(runtime), "--target", "nodewerkc",
-                                   "nw_procedural_image_player", "--parallel", "2"]),
+                                   "nw_procedural_image_player", "--parallel", str(jobs)]),
         ("configure-studio", ["cmake", "-S", "src/studio", "-B", str(studio), "-G", "Ninja",
                               "-DCMAKE_BUILD_TYPE=Debug", "-DNW_BUILD_PROFILE=dev",
                               "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
@@ -182,7 +444,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
                               f"-DNW_STUDIO_ROOT={root}",
                               f"-DNW_STUDIO_RUNTIME_BUILD_DIR={runtime.resolve()}"]),
         ("build-studio", ["cmake", "--build", str(studio), "--target",
-                          "nodewerk-studio-preview", "--parallel", "2"]),
+                          "nodewerk-studio-preview", "--parallel", str(jobs)]),
         ("native-compiler-entry", [str((runtime / "nodewerkc.exe").resolve()), "validate",
                                    "fixtures/nw03/math_noise.nwgraph"]),
     ]
@@ -192,7 +454,7 @@ def build_commands(output: Path, root: Path = ROOT, *, diagnostic: bool = False)
             ("configure-diagnostics", ["cmake", "--preset", "nw07-diagnostics", "-B", str(sibling)]),
             ("build-diagnostics", ["cmake", "--build", str(sibling), "--target",
                                    "nw_procedural_image_player", "nw_package_player_fixture",
-                                   "nw_clear_present_fixture", "nw_compute_shader_fixture", "--parallel", "2"]),
+                                   "nw_clear_present_fixture", "nw_compute_shader_fixture", "--parallel", str(jobs)]),
         ]
     return commands
 
@@ -247,30 +509,112 @@ def stage_diagnostics(output: Path, record: dict, root: Path = ROOT):
     _write(bundle / "sha256.json", hashes)
 
 
-def build(output: Path, identity: dict, root: Path = ROOT, *, diagnostic: bool = False) -> int:
+
+def run_hosted_build(output, identity, root, record):
+    """One bounded owner; share headers, never concurrently mutate a Ninja tree."""
+    from threading import Lock
+    from runner_budget import (OwnedBuilds, child_environment, hosted_build_slots,
+                               partition_slots, run_independent_owned)
+
+    if os.environ.get("GITHUB_ACTIONS") != "true" or identity["role"] != "buildability":
+        raise ValueError("parallel development build requires authenticated hosted PR Build")
+    total = hosted_build_slots()
+    budgets = partition_slots(total, 2)
+    link_threads = min(budgets)
+    owner = OwnedBuilds(600, 150, 360, 20)
+    lock = Lock()
+    record["configuration"].update(outer_workers=len(budgets), ninja_jobs=total,
+                                   release_link_threads=link_threads, child_budgets=list(budgets))
+    runtime = output / "runtime"
+
+    def run(arm, name, argv, slots, family, phase):
+        start = time.monotonic()
+        entry = {"operation": name, "slots": slots, "started_monotonic": start, "exit_code": 1}
+        try:
+            env = child_environment(slots)
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            result = owner.call(arm + "/" + name, family, argv, cwd=root, env=env, phase=phase)
+            entry["exit_code"] = result.returncode
+        except Exception as error:
+            result = getattr(error, "result", None)
+            entry["exit_code"] = getattr(result, "returncode", None)
+            entry["failure"] = str(error)
+            raise
+        finally:
+            entry["elapsed_seconds"] = round(time.monotonic() - start, 3)
+            with lock:
+                record["commands"].append(entry)
+
+    def prepare(slots, family):
+        commands = dict(build_commands(output, root, jobs=slots))
+        run("release-headers", "configure-release", commands["configure-release"] + [
+            "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
+            "-DNW_CI_SINGLE_LINK_TARGET=nw_procedural_image_player",
+            f"-DNW_CI_SINGLE_LINK_THREADS={link_threads}"], slots, family, "configure")
+        run("release-headers", "build-offline-headers", ["cmake", "--build", str(runtime),
+            "--target", "nw_offline_shaders", "nw_offline_display_shader",
+            "--parallel", str(slots)], slots, family, "build")
+
+    def python_checks(slots, family):
+        commands = dict(build_commands(output, root, jobs=slots))
+        for name in ("python-syntax", "compiler-cli", "studio-cli"):
+            run("python-checks", name, commands[name], slots, family, "source")
+
+    def release(slots, family):
+        commands = dict(build_commands(output, root, jobs=slots))
+        # One Release tree. A multi-target invocation could run another link
+        # while player LTCG uses its child slots, so admit single target links.
+        for target in ("nodewerkc", "nw_procedural_image_player"):
+            run("release", "build-" + target, ["cmake", "--build", str(runtime),
+                "--target", target, "--parallel", str(slots)], slots, family, "build")
+        run("release", "native-compiler-entry", commands["native-compiler-entry"], slots, family, "source")
+
+    def studio(slots, family):
+        commands = dict(build_commands(output, root, jobs=slots))
+        run("studio", "configure-studio", commands["configure-studio"], slots, family, "configure")
+        run("studio", "build-studio", commands["build-studio"], slots, family, "build")
+
+    run_independent_owned([("release-headers", "development", prepare),
+                           ("python-checks", "development", python_checks)],
+                          owner=owner, total=total).require_success()
+    # Only the generated headers are a prerequisite of the Debug/dev Studio.
+    run_independent_owned([("release", "development", release),
+                           ("studio", "development", studio)],
+                          owner=owner, total=total).require_success()
+
+
+def build(output: Path, identity: dict, root: Path = ROOT, *, diagnostic: bool = False, owned_parallel: bool = False) -> int:
     if os.name != "nt":
         raise ValueError("native development builds require the pinned Windows environment")
     output = output if output.is_absolute() else root / output
     if output.exists():
         raise ValueError("build output must be fresh; old executables cannot satisfy buildability")
+    from runner_budget import build_slots
+    jobs = build_slots()
+    print(f"[development] CMake/Ninja slots: {jobs}", flush=True)
     output.mkdir(parents=True)
     record = {"schema": "nodewerk-development-build-v1", "identity": identity,
               "claim": "diagnostic-build-only" if diagnostic else "buildability-only",
               "configuration": {"runtime": "nw07-release", "studio": "Debug/dev",
-                                "diagnostics": diagnostic, "outer_workers": 1, "ninja_jobs": 2},
+                                "diagnostics": diagnostic, "outer_workers": 1, "ninja_jobs": jobs},
               "toolchain_manifest_sha256": hashlib.sha256(
                   (root / "benchmarks/toolchain-manifest.v1.json").read_bytes()).hexdigest(),
               "commands": [], "outputs": {}, "status": "failure"}
     code = 1
     try:
-        for label, command in build_commands(output, root, diagnostic=diagnostic):
-            print(f"[development] {label}", flush=True)
-            start = time.monotonic()
-            result = subprocess.run(command, cwd=root, check=False)
-            record["commands"].append({"operation": label, "exit_code": result.returncode,
-                                       "elapsed_seconds": round(time.monotonic() - start, 3)})
-            if result.returncode:
-                return result.returncode
+        if owned_parallel:
+            if diagnostic:
+                raise ValueError("owned PR Build route cannot publish diagnostics")
+            run_hosted_build(output, identity, root, record)
+        else:
+            for label, command in build_commands(output, root, diagnostic=diagnostic, jobs=jobs):
+                print(f"[development] {label}", flush=True)
+                start = time.monotonic()
+                result = subprocess.run(command, cwd=root, check=False)
+                record["commands"].append({"operation": label, "exit_code": result.returncode,
+                                           "elapsed_seconds": round(time.monotonic() - start, 3)})
+                if result.returncode:
+                    return result.returncode
         record["outputs"] = output_hashes(output, diagnostic=diagnostic)
         record["status"] = "success"
         if diagnostic:
@@ -289,30 +633,50 @@ def main(argv: list[str] | None = None) -> int:
     native = sub.add_parser("build")
     native.add_argument("--output", type=Path, required=True)
     native.add_argument("--diagnostic", action="store_true")
+    native.add_argument("--owned-parallel", action="store_true")
     select = sub.add_parser("select")
     select.add_argument("--tests-json", required=True)
     sub.add_parser("check")
+    classify = sub.add_parser("classify")
+    classify.add_argument("--tests-json", required=True)
+    classify.add_argument("--runner", choices=("ubuntu", "windows"), required=True)
+    evidence = sub.add_parser("validate-evidence")
+    evidence.add_argument("--output", type=Path, required=True)
     test = sub.add_parser("focused")
     test.add_argument("--tests-json", required=True)
     test.add_argument("--output", type=Path, required=True)
+    test.add_argument("--hosted-workers", action="store_true")
     args = parser.parse_args(argv)
     try:
         identity = context()
         if args.command == "check":
             print(json.dumps(identity, sort_keys=True))
             return 0
-        if args.command in ("focused", "select"):
+        if args.command == "validate-evidence":
+            if identity["role"] != "focused-tests":
+                raise ValueError("focused evidence requires its authenticated PR dispatch")
+            validate_focused_evidence(args.output, identity, ROOT)
+            return 0
+        if args.command in ("focused", "select", "classify"):
             if identity["role"] != "focused-tests":
                 raise ValueError("focused execution needs its authenticated PR dispatch")
             selection = selectors(args.tests_json)
             if args.command == "select":
                 print(json.dumps(selection))
                 return 0
+            if args.command == "classify":
+                mode = focused_workload(ROOT, identity, selection, args.runner)
+                print("Focused workload: " + mode, flush=True)
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                    print("mode=" + mode, file=output)
+                return 0
+            if args.hosted_workers:
+                return focused_hosted(selection, args.output, identity)
             return focused(selection, args.output, identity)
         expected_role = "diagnostic" if args.diagnostic else "buildability"
         if identity["role"] != expected_role:
             raise ValueError("build mode differs from the authenticated workflow role")
-        return build(args.output, identity, diagnostic=args.diagnostic)
+        return build(args.output, identity, diagnostic=args.diagnostic, owned_parallel=args.owned_parallel)
     except (ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
         print(f"development command rejected: {exc}", file=sys.stderr)
         return 1

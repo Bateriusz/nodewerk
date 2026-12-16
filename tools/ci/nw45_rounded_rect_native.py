@@ -37,11 +37,13 @@ ROLE = "nw45-rounded-rect-common.v1"
 ISOLATED_ROLE = "nw45-isolated-wall-common.v1"
 ISOLATED_ROI_PATH = "fixtures/nw13/nw45-isolated-wall-roi.json"
 ISOLATED_ROI_SHA = "005860b8535de18c2be0da71925122896c4ad6e2e0f7b3ba8b21555345c26d3c"
+HISTORICAL_R11_SHA = "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5"
+LIVE_AFTER_SHA = "35f903f6c1739a428852acdab7a516a511fe54ef4a9f6deeb4a5171dff167b41"
 ISOLATED_WALL = "north_terminal_masonry"
 ISOLATED_GEOMETRY = "box_north_terminal_masonry"
 ISOLATED_ORIGINAL = {
     "before": "a0b5652fae8e28f19311bdf10e8cef44ed950b5ac1fb48757480f336db90a43f",
-    "after": "c9903a77c8a3fd202ab125d5ec7a15e90c2fc773e35cfb3ba5036b8c6dcb05d5",
+    "after": LIVE_AFTER_SHA,
 }
 ISOLATED_NEAR = {
     "before": "924c6a88d16fbf32713c3cb8d179d05a6c9fde71396e712e4373506ed88344cd",
@@ -174,11 +176,40 @@ def wall_pixel_result(raw, arm, roi):
     return {"tested_pixels": len(errors), "rejected_pixels": rejected, "max_absolute_rgb_error": max(errors)}
 
 
+def material_comparison_after(live):
+    """Reverse only the reviewed target key for the unchanged R10/R11 comparison."""
+    need(digest(live) == LIVE_AFTER_SHA, "room live after source drift")
+    _, _, scene, _ = parsed(live)
+    shots = [shot for camera in scene["cameras"] for shot in camera["shots"]
+             if shot["id"] == "the_terminal_gallery"]
+    need(len(shots) == 1, "room live after must contain one terminal gallery shot")
+    keys = [key for key in shots[0]["target_track"]["keys"] if key["tick"] == 540000]
+    need(len(keys) == 1 and keys[0]["value"] == [-26.1, 5.4, -7.76],
+         "room live after must contain the reviewed target key")
+    # The scene document is stored as a quoted JSON string. Locate the exact
+    # raw key record and splice only its value; parsed/serialized bytes cannot
+    # prove that unrelated whitespace, duplicate fields, or line endings stayed put.
+    prefix = br'{\"interpolation\":\"smoothstep\",\"tick\":540000,\"value\":'
+    new = b"[-26.1,5.4,-7.76]"
+    record = prefix + new + b"}"
+    need(live.count(record) == 1, "room live after must contain the unique raw target record")
+    start = live.index(record) + len(prefix)
+    projected = live[:start] + b"[-27.9,7.36,-1.44]" + live[start + len(new):]
+    need(digest(projected) == HISTORICAL_R11_SHA,
+         "room live after differs beyond the reviewed target key")
+    return projected
+
+
 def source_pair(root, revision):
     before = rs.git(root, "cat-file", "blob", BEFORE_BLOB)
-    after = rs.git(root, "show", f"{revision}:{SOURCE}")
-    need(digest(before) == BEFORE_SHA and (root / SOURCE).read_bytes() == after,
+    live = rs.git(root, "show", f"{revision}:{SOURCE}")
+    need(digest(before) == BEFORE_SHA and (root / SOURCE).read_bytes() == live,
          "room comparison source differs from its authenticated Git bytes")
+    after = live
+    if digest(live) != LIVE_AFTER_SHA:
+        from nw45_point_shadow_source import historical_projection
+        after = historical_projection(live)
+    need(digest(after) == LIVE_AFTER_SHA, "room historical material source drift")
     return before, after
 
 
@@ -331,8 +362,13 @@ def observer_source(source):
     return document, program
 
 
-def replay_package(raw, source, dxc, stage):
-    """Resolve roles from the saved graph, then bind decoded wire and fresh DXIL."""
+def replay_package(raw, source, dxc, stage, *, expected_dxc_version=None):
+    """Reassemble stock source roles; optionally verify bytes with pinned DXC.
+
+    The independent Linux consumer authenticates the Windows producer receipt
+    separately and only uses already validated package DXIL as opaque bytes.
+    It does not execute the delivered reader, DXIL or a Windows compiler.
+    """
     document, program = observer_source(source)
     atlas = whole.overlay_atlas(program, EXTENT, observer=True)
     resources, params, init, frame, root, shaders, _ = whole.lower_program(
@@ -353,7 +389,12 @@ def replay_package(raw, source, dxc, stage):
         need({"#define RAY_SAMPLES 1", "#define TONEMAP_ENABLED 0", "#define BLOOM_GAIN 0.0"}
              <= set(primary.hlsl.splitlines()), "swatch source did not lower to the direct linear control")
     package = nwp.decode_package(raw, allow_dev=False)
-    version = compiler.query_dxc_version(str(dxc))
+    if dxc is None:
+        from production_distribution import pinned_dxc_version
+        version = pinned_dxc_version(package.capability)
+    else:
+        version = compiler.query_dxc_version(str(dxc))
+    need(expected_dxc_version is None or expected_dxc_version == version, "observer package DXC differs from the observed reader setup")
     need(package.capability.profile_id == nwp.COMMON_PROFILE_ID and
          package.capability.toolchain_dxc_version == version and
          package.capability.toolchain_identity == f"dxc:{version}" and
@@ -361,12 +402,20 @@ def replay_package(raw, source, dxc, stage):
          nwp.encode_package(package) == raw and (list(package.resources), list(package.parameters),
          list(package.initialization), list(package.frame), list(package.root_signatures), package.audio_song) ==
          (resources, params, init, frame, [root], program.score), "observer package differs from source lowering")
-    stage.mkdir()
     records = []
+    if dxc is not None:
+        stage.mkdir()
     for i, (shader, stored) in enumerate(zip(shaders, package.shaders, strict=True), 1):
-        result = compiler.compile_generated_shader(shader, stage/f"replay-{i}.dxil", dxc_executable=str(dxc),
-                                                   pinned_dxc_version=compiler.load_pinned_dxc_version(ROOT))
-        need(stored == nwp.ShaderRecord(i, shader.entry_point, shader.target, result["blob"], 1, whole.FAMILY,
+        if dxc is None:
+            validation = compiler.validate_dxil_container(stored.blob, allow_test_container=False,
+                                                         reject_debug_reflection=True)
+            need(not validation.get("is_test_container"), "observer package contains test DXIL")
+            blob = stored.blob
+        else:
+            result = compiler.compile_generated_shader(shader, stage/f"replay-{i}.dxil", dxc_executable=str(dxc),
+                                                       pinned_dxc_version=compiler.load_pinned_dxc_version(ROOT))
+            blob = result["blob"]
+        need(stored == nwp.ShaderRecord(i, shader.entry_point, shader.target, blob, 1, whole.FAMILY,
                                        *shader.thread_group), "observer scheduled shader differs from its exact replay")
         records.append({"slot": i, "entry": shader.entry_point, "hlsl_sha256": shader.hlsl_sha256,
                         "dxil_sha256": digest(stored.blob)})
@@ -733,6 +782,10 @@ def main():
         need(receipt["dxc"][dxc.name]["sha256"] == stock.FIXED_DXC_EXE, "observer DXC executable differs from its pin")
         receipt["dxc_version"] = compiler.query_dxc_version(str(dxc))
         before,after = source_pair(ROOT,revision)
+        live = (ROOT / SOURCE).read_bytes()
+        if live != after:
+            from nw45_point_shadow_source import projection_record
+            receipt["source_projection"] = projection_record(live)
         receipt["room_camera"] = {"position":NEAR_POSITION,"target":NEAR_TARGET,"fov_degrees":52}
         receipt["room_original"] = {"before":digest(before),"before_git_blob":BEFORE_BLOB,"after":digest(after),"path":SOURCE}
         (directory/"room-original-before.nwgraph").write_bytes(before)
@@ -741,7 +794,7 @@ def main():
             print("NW-45 qualification remains failed at c669; retained the separate D3D12 validation observation.",
                   file=sys.stderr)
             return 1
-        control,old_course = swatch_source(before,after)
+        control,old_course = swatch_source(before,material_comparison_after(after))
         (directory/"room-original-after.nwgraph").write_bytes(after)
         rows = intervals(control,old_course)
         (directory/"swatch-intervals.json").write_text(encode(rows)+"\n",encoding="utf-8")

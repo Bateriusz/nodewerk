@@ -177,7 +177,15 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
         if count:
             owners[start.group(1)]=count
     ordinary={k:v for k,v in owners.items() if k not in ("windows-nw23-proof", product_plan.WHOLE_FILM_JOB, product_plan.release_samples.JOB)}
-    assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs"),1)
+    assert ordinary.pop("windows-native-raster-base") == 1
+    raster_owner = ci.split("\n  windows-native-raster-base:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    assert "tools/ci/neutral_spatial_native.py" in raster_owner
+    assert "verification_policy == 'engine-only-v1'" in raster_owner
+    assert raster_owner.index("tools/ci/neutral_spatial_native.py") < raster_owner.index("receipt --job windows-native-raster-base")
+    assert "tools/ci/bunt_raster_native.py" not in raster_owner
+    assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs",
+                                   "windows-authoring-compact","windows-production-native","windows-native-work-graphs",
+                                   "windows-release-samples-extra"),1)
     assert owners["windows-nw23-proof"]==owners[product_plan.WHOLE_FILM_JOB]==owners[product_plan.release_samples.JOB]==1
     optional=product_plan.make("pull_request",["tools/nw23_warp_fixture.py"],"a"*40,"b"*40,"c"*40,
                                nw23_head="d"*40)
@@ -268,9 +276,28 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     cases=json.loads(case_path.read_text(encoding="utf-8"))["planned_cases"]
     assert set(cases)=={"docs","native-production","shared-core","isolated-feature","comprehensive"}
     for name,case in cases.items():
-        actual=product_plan.make(case["event"],case["paths"],"a"*40,"b"*40,
-                                 "c"*40 if case["event"]=="pull_request" else None)
-        provisioned=[lane for lane in ordinary if actual["jobs"][lane]]
+        # The recorded benchmark is for the original topology. Reproduce its
+        # historical route and separately verify the current engine-only plan.
+        args=(case["event"],case["paths"],"a"*40,"b"*40,
+              "c"*40 if case["event"]=="pull_request" else None)
+        actual=product_plan.make(*args,legacy_demo=True)
+        current=product_plan.make(*args)
+        assert not current["targets"]
+        assert not any(current["groups"][g] for g in ("native","inspection","cpu"))
+        assert not current["jobs"]["windows-production-native"]
+        assert current["jobs"]["windows-native-raster-base"] == current["groups"]["core"]
+        if name=="native-production":
+            assert not current["jobs"]["windows-production"]
+        assert actual["jobs"]["windows-native-raster-base"] == actual["groups"]["core"]
+        for role, job in product_plan.NATIVE_WITNESSES.items():
+            assert job not in current["jobs"] and not product_plan.native_witness_selected(current, role)
+            assert job not in actual["jobs"]
+            # The historical same-host route retains both native witnesses on
+            # shared-core and comprehensive changes; the other pinned cases
+            # do not select them. Do not change the historical selector.
+            assert product_plan.native_witness_selected(actual, role) is (name in {"shared-core", "comprehensive"})
+        # Compare the original benchmark inventory without the new lanes.
+        provisioned=[lane for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs") if actual["jobs"][lane]]
         assert provisioned==case["provisioned_windows_jobs"]
         assert len(provisioned)==case["provisioned_windows_lanes"]
         assert {g for g,enabled in actual["groups"].items() if enabled}==set(case["groups"])
@@ -297,6 +324,46 @@ def test_runtime_sensitive_workflows_use_windows_2025():
 
 
 def test_runtime_split_helpers_preserve_build_and_launch_phases():
+    from ci import bunt_raster_native as spatial_native
+    from ci import runner_budget
+    from unittest.mock import patch
+
+    for total, tasks, expected in ((1,4,(1,)),(2,4,(1,1)),(3,2,(2,1)),(4,2,(2,2)),(4,4,(1,1,1,1))):
+        assert runner_budget.partition_slots(total,tasks)==expected
+        assert sum(expected)==total
+        for slots in expected:
+            child=runner_budget.child_environment(slots)
+            assert all(child[key]==str(slots) for key in
+                       (runner_budget.ENV,"CMAKE_BUILD_PARALLEL_LEVEL","CTEST_PARALLEL_LEVEL"))
+    gib=1024**3
+    assert runner_budget.memory_limited_slots(4,16*gib,10*gib)==4
+    assert runner_budget.memory_limited_slots(4,16*gib,3*gib)==1
+    assert runner_budget.memory_limited_slots(4,None,None)==1
+    for slots in (1, 4):
+        with patch.dict("os.environ", {runner_budget.ENV: str(slots)}):
+            command = spatial_native.reader_build_command("reader", runner_budget.build_slots())
+        assert command == ["cmake", "--build", "reader", "--target", "nodewerk-studio-preview", "--parallel", str(slots)]
+    with pytest.raises(ValueError, match="reader build CPU budget"):
+        spatial_native.reader_build_command("reader", 0)
+    caller = (ROOT / "tools/ci/neutral_spatial_native.py").read_text(encoding="utf-8")
+    assert "slots = runner_budget.build_slots()" in caller
+    assert "build_reader(repo, runtime, out, identity, build_slots=slots)" in caller
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    compact = workflow.split("\n  windows-authoring-compact:\n",1)[1].split("\n  windows-release-samples-extra:\n",1)[0]
+    assert compact.index("Build release player template and clean-system fixture") < compact.index("Locate authenticated release-template")
+    authoring = workflow.split("\n  windows-authoring:\n", 1)[1].split("\n  windows-authoring-compact:\n", 1)[0]
+    wait = authoring.index("Locate authenticated release-template")
+    assert authoring.index("Build generic and frozen package-player fixtures") < wait
+    assert authoring.index("Check out pinned public Streamline headers") < authoring.index("Build optional NW-17 Windows reconstruction artifacts") < wait
+    assert wait < authoring.index("Install authenticated release inputs") < authoring.index("Export and verify optional NW-17 Windows reconstruction artifacts")
+    early_nw17 = authoring.split("Build optional NW-17 Windows reconstruction artifacts", 1)[1].split("Locate authenticated release-template", 1)[0]
+    assert "NW08A_PLAYER_TEMPLATE" not in early_nw17 and "tools/nodewerkc.py export" not in early_nw17
+    assert compact.index("Verify canonical source, configuration and binary hash") < compact.index("Export canonical NW-07 proof and compact candidate")
+    nw01 = (ROOT / "tools/verify_nw01.py").read_text(encoding="utf-8")
+    assert "ThreadPoolExecutor(max_workers=2)" in nw01
+    assert "runner_budget.child_environment(slots)" in nw01
+    assert "NW_CI_NW01_PARALLEL_CLEAN" in workflow
+    assert "runner_budget.hosted_build_slots()" in nw01
     nw05 = (ROOT / "tests" / "test_nw05_real_export.py").read_text(encoding="utf-8")
     nw09 = (ROOT / "tests" / "test_nw09_review_fixes.py").read_text(encoding="utf-8")
     examples = (ROOT / "tools" / "nw09_ci_examples.py").read_text(encoding="utf-8")
@@ -306,6 +373,43 @@ def test_runtime_split_helpers_preserve_build_and_launch_phases():
     assert "NW09_REAL_PLAYER_RUNTIME_INPUT" in nw09
     assert "--skip-smoke-launch" in examples
     assert "--smoke-only" in examples
+    # Exercise the actual shared scheduler, not just worker-count arithmetic.
+    from threading import Barrier, Lock
+    both = Barrier(2, timeout=5)
+    lock = Lock()
+    active = 0
+    peak = 0
+
+    def work(slots):
+        nonlocal active, peak
+        with lock:
+            active += slots
+            peak = max(peak, active)
+        both.wait()
+        with lock:
+            active -= slots
+        return slots
+
+    assert runner_budget.run_independent([("a", work), ("b", work)], total=4) == [2, 2]
+    assert peak == 4 and active == 0
+    assert runner_budget.run_independent([("a", lambda slots: slots), ("b", lambda slots: slots)],
+                                         total=1) == [1, 1]
+    with pytest.raises(ValueError, match="duplicate independent"):
+        runner_budget.run_independent([("a", work), ("a", work)], total=4)
+    def failed(slots):
+        raise RuntimeError("real build failure")
+    with pytest.raises(RuntimeError, match="real build failure"):
+        runner_budget.run_independent([("bad", failed)], total=1)
+
+    assert "NW01_FIXTURE_TARGETS" in nw01 and "_prepare_hosted_fixture_builds" in nw01
+    assert '"--target",\n                            *NW01_FIXTURE_TARGETS' in nw01
+    assert "independent_builds.py nw11" in workflow
+    assert "independent_builds.py package-fixtures" in workflow
+    assert "independent_builds.py runtime-smoke" in workflow
+    recipes = (ROOT / "tools/ci/independent_builds.py").read_text(encoding="utf-8")
+    assert "shared_digest_environment()" in recipes
+    assert "publish_engine_examples(staged, examples)" in recipes
+    assert "independent_builds.py runtime-template" in workflow
 
 
 def test_windows_full_pytest_is_not_duplicated():

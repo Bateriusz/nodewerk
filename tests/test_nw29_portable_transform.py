@@ -527,7 +527,8 @@ def test_historical_direct_uses_unchanged_legacy_cached_policy(monkeypatch):
 
 
 def test_portable_tripod_rods_follow_animated_parent_with_exact_local_inverse(monkeypatch):
-    graph = whole.compiler.load_graph(ROOT / "samples/theta/tripod_array.nwgraph")
+    # Preserve the historical affine regression as the live demo changes renderer.
+    graph = whole.compiler.load_graph(ROOT / "fixtures/nw29/theta-tripod-array-legacy.nwgraph")
     film_root = whole.compiler._reachable_shader_roots(graph)[0]
     film, _, _ = whole.nw13_film.admit_film(graph, film_root, portable_scene=True)
     objects = film[3].objects

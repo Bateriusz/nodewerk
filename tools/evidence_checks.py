@@ -120,11 +120,19 @@ def assert_measured_source(root, measured, target):
         raise ValueError("Measured source pins differ from target source pins")
 
 
-def assert_checkout_inputs(root, revision):
-    if source_head(root) != revision:
+def assert_checkout_inputs(root, revision, *, git=None):
+    if git is None:
+        head = source_head(root)
+        def git(*args):
+            return _git(root, *args)
+    else:
+        head = git("rev-parse", "HEAD")
+        if not re.fullmatch(r"[0-9a-f]{40}", head):
+            raise ValueError("Missing full source revision")
+    if head != revision:
         raise ValueError("Checked-out source revision changed")
-    changed = _git(root, "diff", "--name-only", revision).splitlines()
-    untracked = _git(root, "ls-files", "--others", "--exclude-standard").splitlines()
+    changed = git("diff", "--name-only", revision).splitlines()
+    untracked = git("ls-files", "--others", "--exclude-standard").splitlines()
     if any(not MEASURED_PATH.fullmatch(path) for path in changed + untracked):
         raise ValueError("Uncommitted authored build inputs cannot establish reproducibility")
 

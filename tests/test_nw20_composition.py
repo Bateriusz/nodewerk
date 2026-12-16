@@ -317,6 +317,14 @@ def test_linked_film_rejects_missing_invalid_recursive_and_unconfined_children(t
         child.write_bytes(content)
         with pytest.raises(ValueError, match=diagnostic):
             _read(source)
+    # Production manifests retain the established JSON reader's encoding and
+    # semantic diagnostics; catalog reservation must not impose graph UTF-8.
+    parent.nodes["shot"].params["production"] = ["lens.production.json"]
+    for content, error, diagnostic in [(b"\xff", UnicodeDecodeError, "utf-8"),
+                                       ("{}".encode("utf-16"), ValueError, "invalid production identity: lens.production.json")]:
+        (project / "lens.production.json").write_bytes(content)
+        with pytest.raises(error, match=diagnostic):
+            composition.read(parent)
     # A legitimate Studio document may still be inadmissible for this parent.
     child.write_text(child_text.replace("1920", "1280"), encoding="utf-8")
     with pytest.raises(ValueError, match="authored canvas"):

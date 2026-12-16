@@ -20,16 +20,30 @@ class Recipe:
     passes: tuple[TapPass, ...]
     subtract_rgb8: tuple
     output_gain_code: int
+    input_add_rgb8: tuple | None = None
 
 
-def read_recipe(raw, label="rgb_filter"):
+SOURCE_EXTENT = (1024, 1024)
+SOURCE_POOL = (256, 256)
+
+
+@dataclass(frozen=True)
+class SourceRecipe:
+    spatial: Recipe
+    tint_rgb8: tuple
+    tint_alpha: int
+
+
+def read_recipe(raw, label="rgb_filter", *, version=1):
     # The ordinary raster strict JSON decoder owns text, duplicate keys and
     # nonfinite tokens. This function owns the finite semantic descriptor.
     from nw06_raster import fail, integer, object_exact, vector
     from nwp_package import MAX_BUFFER_BYTES
-    object_exact(raw, ("version", "pool_extent", "input_gain_code", "passes",
-                       "subtract_rgb8", "output_gain_code"), label)
-    integer(raw["version"], 1, 1, label + ".version")
+    integer(version, 1, 2, label + ".selected version")
+    fields = ("version", "pool_extent", "input_gain_code", "passes", "subtract_rgb8", "output_gain_code")
+    object_exact(raw, fields + (("input_add_rgb8",) if version == 2 else ()), label)
+    integer(raw["version"], version, version, label + ".version")
+    addition = vector(raw["input_add_rgb8"], 3, 0, 255, label + ".input_add_rgb8", True) if version == 2 else None
     extent = vector(raw["pool_extent"], 2, 1, 8192, label + ".pool_extent", True)
     # The generic Common texture reader already enforces this per-resource
     # byte bound. Diagnose it at the authored field before emitting shaders;
@@ -53,7 +67,21 @@ def read_recipe(raw, label="rgb_filter"):
                         for value in offsets)
         passes.append(TapPass(offsets, integer(row["weight_code"], 0, 255,
                                                at + ".weight_code")))
-    return Recipe(extent, input_gain, tuple(passes), subtract, output_gain)
+    return Recipe(extent, input_gain, tuple(passes), subtract, output_gain, addition)
+
+
+def read_source_recipe(raw, label="rgb_filter"):
+    from nw06_raster import fail, integer, object_exact, vector
+
+    object_exact(raw, ("version", "input_gain_code", "passes", "tint_rgb8", "tint_alpha"), label)
+    integer(raw["version"], 3, 3, label + ".version")
+    if type(raw["passes"]) is not list or len(raw["passes"]) != 3:
+        fail(label, "source target requires exactly three ordered tap passes")
+    spatial = read_recipe(dict(version=1, pool_extent=list(SOURCE_POOL), passes=raw["passes"],
+                               input_gain_code=raw["input_gain_code"], subtract_rgb8=[0, 0, 0],
+                               output_gain_code=255), label)
+    return SourceRecipe(spatial, vector(raw["tint_rgb8"], 3, 0, 255, label + ".tint_rgb8", True),
+                        integer(raw["tint_alpha"], 0, 255, label + ".tint_alpha"))
 
 
 # All products used below have explicit full-domain bounds. A resample's
@@ -91,13 +119,24 @@ uint3 SpatialCodes(float3 value){return uint3(floor(value*255.0+0.5));}
 struct SpatialNumerator{uint3 lo;uint3 hi;};
 """
 
+# Emitted only for a nonzero v2 addition. With D<=2**28, both operands
+# are <=255D and the sum is <=510D (high limb<=31). Clamping before gain
+# restores the existing <2**52 product / <2**53 doubled quantizer bounds.
+PRE_ADD_HLSL = """uint2 SpatialPreAdd(uint2 code,uint divisor,uint addition){
+    uint2 sum=SpatialAdd(code,SpatialMul32x16(divisor,addition));
+    uint2 cap=SpatialMul32x16(divisor,255u);
+    bool atCap=sum.y>cap.y||(sum.y==cap.y&&sum.x>=cap.x);
+    return atCap?cap:sum;
+}
+"""
 
-def resample_hlsl(texture, source_extent, destination_extent, origin=(0, 0)):
+
+def resample_hlsl(texture, source_extent, destination_extent, origin=(0, 0), *, name="SpatialSample", helpers=True):
     """Four explicit loads; exact center map with reduced 2*extent axes."""
     sw, sh = source_extent
     dw, dh = destination_extent
     ox, oy = origin
-    return SAMPLE_HLSL + f"""SpatialNumerator SpatialSample(uint2 pixel){{
+    return (SAMPLE_HLSL if helpers else "") + f"""SpatialNumerator {name}(uint2 pixel){{
     int nx=int((2u*pixel.x+1u)*{sw}u)-{dw};
     int ny=int((2u*pixel.y+1u)*{sh}u)-{dh};
     int ix=SpatialFloor(nx,{2*dw}),iy=SpatialFloor(ny,{2*dh});
@@ -120,14 +159,27 @@ def resample_hlsl(texture, source_extent, destination_extent, origin=(0, 0)):
 
 
 def seed(scene):
-    recipe = scene.rgb_filter
+    return _seed(scene.rgb_filter, scene.viewport)
+
+
+def source_seed(recipe):
+    return _seed(recipe.spatial, (0, 0, *SOURCE_EXTENT))
+
+
+def _seed(recipe, viewport):
     pw, ph = recipe.pool_extent
-    x, y, width, height = scene.viewport
+    x, y, width, height = viewport
     denominator = 4 * pw * ph
+    value = "uint2(sample.lo[channel],sample.hi[channel])"
+    pre_add = ""
+    if recipe.input_add_rgb8 is not None and any(recipe.input_add_rgb8):
+        addition = "uint3(" + ",".join(f"{code}u" for code in recipe.input_add_rgb8) + ")"
+        value = f"SpatialPreAdd({value},{denominator}u,{addition}[channel])"
+        pre_add = PRE_ADD_HLSL
     return """// nodewerk raster v3 exact frame-local RGB8 seed.
 Texture2D<float4> SpatialInput:register(t0);
 RWTexture2D<float4> SpatialOutput:register(u0);
-""" + WIDE_HLSL + resample_hlsl("SpatialInput", (width, height), (pw, ph), (x, y)) + f"""
+""" + WIDE_HLSL + resample_hlsl("SpatialInput", (width, height), (pw, ph), (x, y)) + pre_add + f"""
 [numthreads(8,8,1)]
 void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
     uint2 pixel=id.xy;if(pixel.x>={pw}u||pixel.y>={ph}u)return;
@@ -135,14 +187,21 @@ void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
     uint2 denominator=SpatialMul32x16({denominator}u,255u);
     uint3 codes;
     [unroll]for(uint channel=0u;channel<3u;++channel)
-        codes[channel]=SpatialQ8(SpatialMulWide16(uint2(sample.lo[channel],sample.hi[channel]),{recipe.input_gain_code}u),denominator);
+        codes[channel]=SpatialQ8(SpatialMulWide16({value},{recipe.input_gain_code}u),denominator);
     SpatialOutput[pixel]=float4(float3(codes)/255.0,1);
 }}
 """
 
 
 def tap(scene, index):
-    recipe = scene.rgb_filter
+    return _tap(scene.rgb_filter, index)
+
+
+def source_tap(recipe, index):
+    return _tap(recipe.spatial, index)
+
+
+def _tap(recipe, index):
     pw, ph = recipe.pool_extent
     row = recipe.passes[index]
     samples = "\n".join(f"    uint3 t{i}=SpatialTap(pixel,int2({x},{y}));"
@@ -173,6 +232,57 @@ void RasterSpatialTapCS(uint3 id:SV_DispatchThreadID){{
     uint3 first=min(255u,((t0+t1)*{row.weight_code}u+2040u)/4080u);
     uint3 codes=min(255u,(first*4080u+(t2+t3)*{row.weight_code}u+2040u)/4080u);
 {grade}    SpatialOutput[pixel]=float4(float3(codes)/255.0,1);
+}}
+"""
+
+
+def source_tint(recipe):
+    from nw06_raster_shaders import u
+
+    tint = u(recipe.tint_rgb8)
+    width, height = SOURCE_POOL
+    return SAMPLE_HLSL + f"""Texture2D<float4> SpatialInput:register(t0);
+RWTexture2D<float4> SpatialOutput:register(u0);
+[numthreads(8,8,1)]
+void RasterSpatialTintCS(uint3 id:SV_DispatchThreadID){{
+    if(id.x>={width}u||id.y>={height}u)return;
+    uint3 code=SpatialCodes(SpatialInput.Load(int3(id.xy,0)).rgb);
+    uint3 tinted=min(255u,(code*{tint}*{4*recipe.tint_alpha}u+32512u)/65025u);
+    SpatialOutput[id.xy]=float4(float3(tinted)/255.0,1.0);
+}}
+"""
+
+
+def source_output(scene):
+    import film_screen_layers_hlsl
+
+    x, y, width, height = scene.viewport
+    late = film_screen_layers_hlsl.shader_source(scene.layers, width, height, raster_step_tables=True)
+    apply = f"color=nwSLApply(color,pixel-uint2({x}u,{y}u),min(Tick,{scene.duration}u));" if scene.layers else ""
+    denominator = 4 * width * height
+    samplers = resample_hlsl("Color", SOURCE_EXTENT, (width, height), name="SampleScene")
+    samplers += resample_hlsl("SpatialBranch", SOURCE_POOL, (width, height), name="SampleTint", helpers=False)
+    return """cbuffer RasterTime:register(b0){uint Tick;};
+Texture2D<float4> Color:register(t0);
+Texture2D<float4> SpatialBranch:register(t1);
+RWByteAddressBuffer Output:register(u0);
+""" + WIDE_HLSL + samplers + late + f"""
+[numthreads(8,8,1)]
+void RasterOutputCS(uint3 id:SV_DispatchThreadID){{
+    uint2 pixel=id.xy;if(pixel.x>={scene.width}u||pixel.y>={scene.height}u)return;
+    float3 color=0.0;
+    if(pixel.x>={x}u&&pixel.x<{x+width}u&&pixel.y>={y}u&&pixel.y<{y+height}u){{
+        uint2 site=pixel-uint2({x}u,{y}u);
+        SpatialNumerator base=SampleScene(site), branch=SampleTint(site);
+        uint3 code;
+        [unroll]for(uint channel=0u;channel<3u;++channel){{
+            uint2 sum=SpatialAdd(uint2(base.lo[channel],base.hi[channel]),uint2(branch.lo[channel],branch.hi[channel]));
+            code[channel]=SpatialQ8(sum,uint2({denominator}u,0u));
+        }}
+        color=float3(code)/255.0;
+        {apply}
+    }}
+    Output.Store4(16u*(pixel.x+{scene.width}u*pixel.y),asuint(float4(color,1.0)));
 }}
 """
 

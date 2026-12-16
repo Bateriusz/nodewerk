@@ -256,6 +256,12 @@ def read(document, *, _independent_lights=False):
             if not any(x != 0 for x in cross):
                 retained.fail("assembly", "degenerate static triangle")
     _checked_geometry(recipe, active)
+    return StaticScene(**render_fields(document, render, rv, _independent_lights),
+                       assembly=recipe, image=im, ranges=ranges, triangles=triangles,
+                       receivers=(SimpleNamespace(material=material, ambient=ambient),))
+
+
+def render_fields(document, render, rv, independent_lights):
     grade = strict_json(rv["grade"], render.node_id)
     object_exact(grade, ("c0", "c1", "gain"), "grade")
     grade = dict(c0=retained._rgb(grade["c0"], "grade"), c1=retained._rgb(grade["c1"], "grade"),
@@ -265,12 +271,11 @@ def read(document, *, _independent_lights=False):
     aspect = vector(rv["content_aspect"], 2, 1, 65535, "aspect", True)
     if math.gcd(*aspect) != 1:
         retained.fail("aspect", "must be reduced")
-    return StaticScene(render.node_id, tuple(sorted(nodes)), width, height,
-                       integer(rv["duration_ticks"], 1, 0xfffffffe, "duration"), aspect,
-                       recipe, im, retained.camera(strict_json(rv["camera"], render.node_id)),
-                       retained.lights(strict_json(rv["lights"], render.node_id), version=3,
-                                       independent_rows=_independent_lights), grade,
-                       ranges, triangles, (SimpleNamespace(material=material, ambient=ambient),))
+    return dict(node_id=render.node_id, source_nodes=tuple(sorted(document.nodes)), width=width, height=height,
+                duration=integer(rv["duration_ticks"], 1, 0xfffffffe, "duration"), aspect=aspect,
+                camera=retained.camera(strict_json(rv["camera"], render.node_id)),
+                lights=retained.lights(strict_json(rv["lights"], render.node_id), version=3,
+                                       independent_rows=independent_lights), grade=grade)
 
 
 def lower_program(document, scene, extent=None):
@@ -286,36 +291,63 @@ def lower_program(document, scene, extent=None):
     if min(scene.viewport[2:]) < 1:
         retained.fail("viewport", "aspect produces an empty viewport")
     w, h = scene.width, scene.height
-    iw, ih, branches = scene.image["width"], scene.image["height"], len(scene.image["branches"])
-    vertices = 3*len(scene.triangles)
-    span = scene.ranges[0]
-    rows = abi.static_draw_rows(vertices, span["material"], span["source_pass"])
-    table = abi.static_draw_blob(rows, iw, ih, branches)
-    stages = tuple(images.source15_stages(scene.image))
-    computes = abi.static_computes(rows, vertices, ((s.entry, s.threads) for s in stages), (w, h))
-    rootspec = abi.static_roots()
+    import nw06_retained_geometry_wire as wire
+    paired = scene.version == 6
+    deformed = paired and scene.deformed
+    banks = scene.image if paired else (scene.image,)
+    dimensions = tuple((im["width"], im["height"], len(im["branches"])) for im in banks)
+    chains = tuple(tuple(images.source15_stages(im)) for im in banks)
+    recipes = {}
+    if paired:
+        from nw06_static_group import payload
+        if deformed:
+            from nw06_static_deform_shader import kernel
+        else:
+            from nw06_static_group_shader import kernel
+        import nw06_retained_motion as motion
+        init_family, surface, output, table_type = abi.V6_INIT, abi.V6_SURFACE, abi.V6_OUTPUT, abi.V6_TABLE_TYPE
+        vertices = sum(span[0] for span in scene.ranges)
+        rows = abi.group_rows(scene.ranges, scene.caster_mask)
+        table = abi.group_blob(rows, dimensions, scene.caster_mask)
+        computes = abi.group_computes(rows, scene.ranges, chains, (w, h), deformed=deformed)
+        rootspec = abi.group_roots(scene.caster_mask)
+        recipes = {rid: payload(scene.assembly[i], i, abi.TABLE) for i, rid in enumerate(wire.PRODUCER_IDS)}
+    else:
+        init_family, surface, output, table_type = abi.V3_INIT, abi.V3_SURFACE, abi.V3_OUTPUT, abi.V3_TABLE_TYPE
+        vertices = 3*len(scene.triangles)
+        span = scene.ranges[0]
+        rows = abi.static_draw_rows(vertices, span["material"], span["source_pass"])
+        table = abi.static_draw_blob(rows, *dimensions[0])
+        computes = abi.static_computes(rows, vertices, ((s.entry, s.threads) for s in chains[0]), (w, h))
+        rootspec = abi.static_roots()
 
     def ins(op, *args):
         return nwp.Instruction(op, tuple(nwp.InstructionOperand(k, v) for k, v in args))
 
     def buffer(ident, slot, size):
         name, usage, fmt = abi.V3_BUFFER_ROLES[slot]
-        return nwp.ResourceDescriptor(ident, name, "buffer", fmt, usage, abi.V3_INIT, slot, 0, size_bytes=size)
+        return nwp.ResourceDescriptor(ident, name, "buffer", fmt, usage, init_family, slot, 0, size_bytes=size)
 
     def target(ident, slot, width, height):
         name, usage, fmt = abi.V3_TARGET_ROLES[slot]
-        return nwp.ResourceDescriptor(ident, name, "texture2d", fmt, usage, abi.V3_SURFACE, slot, 0,
+        return nwp.ResourceDescriptor(ident, name, "texture2d", fmt, usage, surface, slot, 0,
                                       width=width, height=height, size_bytes=4*width*height)
 
-    texels = sum(x*y for _, x, y in abi.static_mip_layout(iw, ih))
+    image_buffers = []
+    for i, (iw, ih, branches) in enumerate(dimensions):
+        image = abi.V6_IMAGES[i]
+        texels = sum(x*y for _, x, y in abi.static_mip_layout(iw, ih))
+        image_buffers.extend((buffer(image, 4, 4*texels), buffer(image+1, 5, 8*iw*ih*branches),
+                              buffer(image+2, 6, 8*iw*ih*branches)))
     resources = [
         nwp.ResourceDescriptor(1, "params", "buffer", abi.FLOAT4, "cbv", compiler.PASS_FAMILY, 0, 0,
                                 size_bytes=compiler.PARAMETER_BUFFER_BYTES),
         nwp.ResourceDescriptor(2, "output", "buffer", abi.UINT, "uav", compiler.PASS_FAMILY, 0, 0, size_bytes=16*w*h),
         buffer(abi.TABLE, 0, len(table)), buffer(abi.ATTENUATION, 1, 32**3*4),
         buffer(abi.VERTICES, 2, vertices*32), buffer(abi.INDICES, 3, vertices*4),
-        buffer(abi.V3_IMAGE, 4, 4*texels), buffer(abi.V3_WORK_A, 5, 8*iw*ih*branches),
-        buffer(abi.V3_WORK_B, 6, 8*iw*ih*branches),
+        *image_buffers,
+        *(nwp.ResourceDescriptor(rid, wire.RESOURCE_NAME, "buffer", abi.UINT, "srv", init_family,
+                                 wire.SLOT, 0, size_bytes=len(data)) for rid, data in recipes.items()),
         target(abi.COLOR, 0, w, h), target(abi.DEPTH, 1, w, h), target(abi.SHADOW_COLOR, 2, 512, 512),
         *(target(rid, 3, 512, 512) for rid in abi.SHADOW_DEPTHS),
         *(buffer(row[abi.ARGUMENT], 7, 20) for row in rows),
@@ -330,8 +362,13 @@ def lower_program(document, scene, extent=None):
                 ("nw06.timeline.stateless_scene", 1, "frame"))
     parameters = [nwp.ParameterRecord(i+1, name, "uint", phase, 1, struct.pack("<I", value))
                   for i, (name, value, phase) in enumerate(metadata)]
-    parameters.append(nwp.ParameterRecord(abi.TABLE, f"nw.buffer.init.{abi.TABLE}", abi.V3_TABLE_TYPE,
+    parameters.append(nwp.ParameterRecord(abi.TABLE, f"nw.buffer.init.{abi.TABLE}", table_type,
                                           "initialization", len(table)//4, table))
+    if paired:
+        recipe_type = wire.DEFORMED_TYPE if deformed else wire.TYPE
+        parameters.extend(nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}", recipe_type, "initialization",
+                                              len(data)//4, data) for rid, data in recipes.items())
+        nwp.check_geometry_recipe_parameter_budget(parameters)
     roots = tuple(_root_signature(r.id, r.family,
                   tuple((name, usage, slot, 0, i) for i, (name, usage, slot, _) in enumerate(r.bindings)),
                   constant_dwords={"time": 1}, flags=1 if r.graphics else 0) for r in rootspec)
@@ -344,30 +381,40 @@ def lower_program(document, scene, extent=None):
             execution_root=scene.node_id, execution_order=len(roles), unfused=True)
         roles.append(RasterShader(ident, root, generated))
 
+    header = 16 if paired else 8
     for spec in computes:
-        source = {"arguments": lambda: shaders.arguments(rows[spec.index]).replace("uint row=4u+", "uint row=8u+"),
+        source = {"arguments": lambda: shaders.arguments(rows[spec.index]).replace("uint row=4u+", f"uint row={header}u+"),
                   "attenuation": shaders.attenuation,
                   "static": lambda: shaders.static_producer(scene),
-                  "image": lambda: stages[spec.index].source,
+                  "image": lambda: chains[0][spec.index].source,
+                  "group": lambda: kernel(),
+                  "chain": lambda: chains[spec.index][spec.level].source,
                   "output": lambda: shaders.output(scene).replace("Buffer<uint> Image:register(t1);\n", "")}[spec.role]()
-        role(spec.id, spec.root, spec.entry, "cs_6_0", abi.V3_INIT if spec.phase == "init" else abi.V3_OUTPUT,
+        role(spec.id, spec.root, spec.entry, "cs_6_0", init_family if spec.phase == "init" else output,
              source, spec.group)
-    camera_vertex = shaders.static_camera_vertex(scene)
+    views = (tuple(replace(scene, version=3, model_transform=model) for model in scene.model_transform)
+             if paired else (scene,))
+    camera_vertex = motion.camera_vertex if paired else shaders.static_camera_vertex
+    shadow_vertex = motion.shadow_vertex if paired else shaders.static_shadow_vertex
+    cameras = tuple(camera_vertex(view) for view in views)
     for row in rows:
+        i = row[abi.GROUP] if paired else 0
+        view = views[i]
+        iw, ih, _ = dimensions[i]
         kind = row[abi.ROLE]
         if kind == abi.SHADOW_ROLE:
-            vs, ps = shaders.static_shadow_vertex(scene, row[abi.LIGHT_INDEX]-1, row[abi.FACE]), shaders.shadow_pixel()
+            vs, ps = shadow_vertex(view, row[abi.LIGHT_INDEX]-1, row[abi.FACE]), shaders.shadow_pixel()
             ve, pe = "RetainedShadowVS", "RetainedShadowPS"
         else:
-            vs, ve = camera_vertex, "RetainedCameraVS"
+            vs, ve = cameras[i], "RetainedCameraVS"
             if kind == abi.AMBIENT_ROLE:
-                ps, pe = shaders.ambient_pixel(scene), "RetainedAmbientPS"
+                ps, pe = shaders.ambient_pixel(view, i), "RetainedAmbientPS"
             elif kind == abi.LIGHT_ROLE:
-                ps, pe = shaders.light_pixel(scene, row[abi.LIGHT_INDEX]-1), "RetainedLightPS"
+                ps, pe = shaders.light_pixel(view, row[abi.LIGHT_INDEX]-1, i), "RetainedLightPS"
             else:
                 ps, pe = shaders.static_post_pixel(iw, ih), "RetainedPostPS"
-        role(row[abi.VS], row[abi.ROOT], ve, "vs_6_0", abi.V3_SURFACE, vs)
-        role(row[abi.PS], row[abi.ROOT], pe, "ps_6_0", abi.V3_SURFACE, ps)
+        role(row[abi.VS], row[abi.ROOT], ve, "vs_6_0", surface, vs)
+        role(row[abi.PS], row[abi.ROOT], pe, "ps_6_0", surface, ps)
     init = [ins("init.create_resource", ("resource_ref", r.resource_id)) for r in resources]
     init.extend(ins("init.create_root_signature", ("root_signature_ref", r.root_signature_id)) for r in roots)
     init.extend(ins("init.create_pipeline", ("shader_ref", r.shader_id), ("root_signature_ref", r.root_signature_id))
@@ -376,6 +423,7 @@ def lower_program(document, scene, extent=None):
                     ("root_signature_ref", r[abi.ROOT]), ("resource_ref", r[abi.TARGET_COLOR]),
                     ("resource_ref", r[abi.TARGET_DEPTH]), ("u32", r[abi.STATE])) for r in rows)
     init.append(ins("init.upload_resource", ("resource_ref", abi.TABLE)))
+    init.extend(ins("init.upload_resource", ("resource_ref", rid)) for rid in recipes)
     root_by_id = {r.id: r for r in rootspec}
 
     def set_root(phase, root, resource_ids=None, graphics=False):
@@ -397,10 +445,10 @@ def lower_program(document, scene, extent=None):
         result.append(ins(spec.phase+".dispatch", *(("u32", x) for x in spec.dispatch), ("shader_ref", spec.id)))
         return result
 
-    def targets(row, viewport):
-        return [ins("frame.set_render_targets", ("resource_ref", row[abi.TARGET_COLOR]), ("resource_ref", row[abi.TARGET_DEPTH])),
+    def targets(color, depth, viewport):
+        return [ins("frame.set_render_targets", ("resource_ref", color), ("resource_ref", depth)),
                 ins("frame.set_viewport_scissor", *(("u32", x) for x in viewport)),
-                ins("frame.set_indexed_mesh", ("resource_ref", row[abi.VERTEX]), ("resource_ref", row[abi.INDEX]))]
+                ins("frame.set_indexed_mesh", ("resource_ref", abi.VERTICES), ("resource_ref", abi.INDICES))]
 
     def draw(row):
         return [*set_root("frame", row[abi.ROOT], graphics=True),
@@ -410,13 +458,18 @@ def lower_program(document, scene, extent=None):
     for spec in computes[:-1]:
         init.extend(dispatch(spec))
     frame = [ins("frame.set_timeline", ("u32", 1), ("u64", 0))]
-    for row in rows[:12]:
-        frame.extend(targets(row, (0, 0, 512, 512))); frame.extend(draw(row))
+    cursor = 0
+    count = scene.caster_mask.bit_count() if paired else 1
+    for depth in abi.SHADOW_DEPTHS:
+        frame.extend(targets(abi.SHADOW_COLOR, depth, (0, 0, 512, 512)))
+        for row in rows[cursor:cursor+count]:
+            frame.extend(draw(row))
+        cursor += count
     frame.extend(ins("frame.barrier", ("u32", 8), ("resource_ref", rid)) for rid in abi.SHADOW_DEPTHS)
-    frame.extend(targets(rows[12], scene.viewport))
-    for row in rows[12:]:
+    frame.extend(targets(abi.COLOR, abi.DEPTH, scene.viewport))
+    for row in rows[cursor:]:
         if row[abi.ROLE] == abi.POST_ROLE:
-            frame.append(ins("frame.barrier", ("u32", 8), ("resource_ref", abi.V3_IMAGE)))
+            frame.append(ins("frame.barrier", ("u32", 8), ("resource_ref", row[abi.IMAGE])))
         frame.extend(draw(row))
     frame.extend(dispatch(computes[-1]))
     return RasterLeafProgram(tuple(resources), tuple(parameters), roots, tuple(roles), tuple(init), tuple(frame), scene.duration)
