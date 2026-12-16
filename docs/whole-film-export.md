@@ -94,7 +94,7 @@ proof](ci/whole-film-proof.md) uses an original, independent two-cut project.
 
 ## Global display Glare
 
-An ordinary all-SDF composition may author one optional `glare` JSON parameter
+An ordinary composition may author one optional `glare` JSON parameter
 on `nw.film.compose@2.0.0`. Version 1.0.0 keeps its original empty parameter
 schema and canonical identity; it rejects `glare`. Graphs select version 2
 explicitly and Studio never upgrades a version-1 node on edit. The closed
@@ -105,8 +105,9 @@ binary32 `radii` in 2^-16..0.125, two `gains` in 0..4, and `smooth` in 0..1.
 Reject extra/duplicate members, nonfinite values, nonzero subnormal controls
 and an interval with no primary-film intersection. The owner identifies the
 authored effect; each cue continues to use its own local camera/action clock.
-Retained/raster peers, the fixed reference and private observer do not select
-this variant. Omitting the parameter keeps the prior program exactly, while
+An interval must intersect an SDF cue and must exclude all retained and raster
+cues. The fixed reference and private observer keep their original program.
+Omitting the parameter keeps the prior program exactly, while
 a version-2 graph retains its distinct source identity. The operator version,
 effect recipe version and NWP package minor version are separate contracts.
 

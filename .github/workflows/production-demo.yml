@@ -182,6 +182,8 @@ jobs:
       env:
         PRODUCTION_TARGET: ${{ inputs.target }}
         EXPECTED_RECEIPT: ${{ needs.build.outputs.receipt_digest }}
+        PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_digest }}
       run: |
         python - <<'PY'
         import hashlib, os, re

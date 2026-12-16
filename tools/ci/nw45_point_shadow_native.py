@@ -207,6 +207,13 @@ def role_record(slot, shader, blob, canonical_ir_sha):
             "windows_dxil_sha256": digest(blob), "canonical_ir_sha256": canonical_ir_sha}
 
 
+def pair_source(packet):
+    mode = packet.get("source_mode", "live")
+    need(type(mode) is str and mode in ("live", source.CALIBRATION_MODE), "unknown gallery source mode")
+    return (source.calibration_source() if mode == source.CALIBRATION_MODE
+            else (ROOT / source.SOURCE).read_bytes())
+
+
 def prepare_pair(request):
     """A deadline-bounded child owns the ordinary compiler and independent replay."""
     packet = focused.read(request)
@@ -214,9 +221,9 @@ def prepare_pair(request):
     tools = packet["tools"]
     work = guard.Deadline(packet["deadline"], "NW-45 source/compile/replay")
     native._command_deadline = work.expires
+    raw = work.call("authenticate selected gallery source", pair_source, packet)
     guard.verify_tools(tools, work)
-    variants = work.call("derive five authenticated gallery source variants", source.reduced_sources,
-                         (ROOT / source.SOURCE).read_bytes())
+    variants = work.call("derive five authenticated gallery source variants", source.reduced_sources, raw)
     oracle = work.call("freeze five independent source controls", reference, variants)
     guard.seal(out / "oracle.json", oracle, work)
     dxc, helper = (Path(tools[key]["path"]) for key in ("dxc", "nw02"))

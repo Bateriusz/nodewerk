@@ -164,6 +164,7 @@ def _buffer_limit(resource, extended, native_uhd=False):
 
 import nwp_raster
 import nwp_raster_cage
+import nwp_raster_grouped
 import nwp_retained
 
 _CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
@@ -184,7 +185,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -1717,7 +1718,7 @@ def linked_film_flags(parameters, *, mixed_glare=False) -> int:
 
 def check_geometry_recipe_parameter_budget(parameters, *, linked_film=False):
     """Reject an opted-in recipe over its selected PARM bound before DXC."""
-    if not any(parameter.type in (*nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE) for parameter in parameters):
+    if not any(parameter.type in (*nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE) for parameter in parameters):
         return
     size = parameter_section_bytes(parameters)
     bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
@@ -1732,6 +1733,13 @@ def check_cage_parameter_budget(parameters, *, linked_film=False):
     if raw_bytes and (raw_bytes > nwp_raster_cage.MAX_PAYLOAD_BYTES or len(parameters) > MAX_RECORD_COUNT
                       or parameter_section_bytes(parameters) > bound):
         raise ValueError("indexed cage payloads exceed the ordinary package parameter budget")
+
+
+def check_stencil_parameter_budget(parameters, *, linked_film=False):
+    if any(p.type == nwp_raster_grouped.STENCIL_TYPE for p in parameters):
+        bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
+        if len(parameters) > MAX_RECORD_COUNT or parameter_section_bytes(parameters) > bound:
+            raise ValueError("subdivision stencils exceed the ordinary package parameter budget")
 
 
 def _decode_parameters(
@@ -1771,10 +1779,14 @@ def _decode_parameters(
         phase = reader.string()
         component_count = reader.u32()
         limit = nwp_raster_cage.VALUE_LIMITS.get(ptype)
-        if ptype == nwp_retained.spatial.TYPE:
+        if ptype in nwp_retained.V12_RECIPE_LIMITS:
+            value=reader.bytes(nwp_retained.V12_RECIPE_LIMITS[ptype])
+        elif ptype == nwp_retained.spatial.TYPE:
             value = reader.bytes(nwp_retained.spatial.MAX_BYTES)
         elif ptype in nwp_retained.SHELL_IMAGE_TYPES:
             value=reader.bytes(160*1024 if ptype=='retained_subdivided_shell_v1' else 64)
+        elif ptype == nwp_raster_grouped.STENCIL_TYPE:
+            value = reader.bytes(nwp_raster_grouped.STENCIL_MAX_BYTES)
         elif limit is None:
             value = reader.bytes()
         else:
@@ -3253,7 +3265,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", *nwp_raster_cage.TYPES}:
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -3261,7 +3273,7 @@ def _validate_parameters(
             expected_components = len(parameter.value) // 4
             if retained_ownership is None:
                 error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule")
-        if parameter.type in (*nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE):
+        if parameter.type in (*nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE):
             expected_components = len(parameter.value) // 4
             if retained_ownership is None or parameter.parameter_id not in retained_ownership.resource_ids:
                 error("package_retained_schedule", "geometry recipe requires a proved retained INIT owner")
@@ -3315,6 +3327,7 @@ def _decode_root_signature_blob(
     blob: bytes | bytearray | memoryview,
     diagnostics: list[dict[str, Any]],
     flags_out: list[int] | None = None,
+    version_out: list[int] | None = None,
 ) -> tuple[tuple[tuple[int, int, int, int, int], ...], tuple[tuple[int, int, int, int, int], ...]] | None:
     """Parse a serialized ``DXBC``/``RTS0`` D3D12 root signature payload.
 
@@ -3385,6 +3398,8 @@ def _decode_root_signature_blob(
             return None
         if flags_out is not None:
             flags_out.append(flags)
+        if version_out is not None:
+            version_out.append(version)
         if parameter_count > MAX_RECORD_COUNT:
             malformed("serialized root signature count exceeds the v1 limit")
             return None
@@ -3464,7 +3479,8 @@ def _validate_root_signatures(
     resource_names = {(item.pass_family, item.name) for item in resources}
     for record in root_signatures:
         proved_raster = raster_ownership is not None and record.root_signature_id in raster_ownership.root_ids
-        proved_versioned = proved_raster and record.convention in (f"{record.family}.v2", f"{record.family}.v3", f"{record.family}.v4")
+        proved_versioned = proved_raster and record.convention in (
+            f"{record.family}.v2", f"{record.family}.v3", f"{record.family}.v4", f"{record.family}.v5")
         proved_retained = proved_raster and record.family in nwp_retained.FAMILIES
         def error(code: str, message: str) -> None:
             diagnostics.append(
@@ -4068,7 +4084,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", *nwp_raster_cage.TYPES, *nwp_retained.RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return
@@ -4429,6 +4445,18 @@ def _native_uhd_program(package: NwpPackage) -> bool:
     return tuple(package.frame) == tuple(frame)
 
 
+
+def _retained_v12_uhd_program(package, ownership):
+    if (ownership is None or not _advertises_native_uhd_buffers(package.capability)
+            or len(ownership.banks)!=1):
+        return False
+    bank=ownership.banks[0]
+    return (bank.version==12 and (bank.width,bank.height)==NATIVE_UHD_EXTENT
+            and package.frame[-2].opcode=="frame.dispatch"
+            and all(r.size_bytes<=MAX_BUFFER_BYTES or
+                    (r.resource_id==2 and r.name=="output" and r.size_bytes==NATIVE_UHD_SURFACE_BYTES)
+                    for r in package.resources))
+
 def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     """Validate a package model and return package-validation diagnostics."""
     diagnostics: list[dict[str, Any]] = []
@@ -4470,10 +4498,10 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
             "linked-film extension requires a complete stateless audio Common cue film and a qualifying PARM or mixed Glare feature"))
     dormant_film_prepared = (cue_film and raster_ownership is not None and not scene_tables
         and len(diagnostics) == before_cue and not any(r.resource_id == 7 for r in package.resources))
-    native_uhd = not cue_film and _native_uhd_program(package)
+    native_uhd = not cue_film and (_native_uhd_program(package) or _retained_v12_uhd_program(package, retained_ownership))
     if _advertises_native_uhd_buffers(package.capability) and not native_uhd:
         diagnostics.append(package_diagnostic("package_native_uhd_program",
-            "native UHD requires the exact completed NFS1 resources and initialization/frame program"))
+            "native UHD requires a complete bounded Common NFS1 or retained v12 program"))
     _validate_capability(
         package.capability,
         diagnostics,

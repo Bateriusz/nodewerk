@@ -327,3 +327,55 @@ unfilled. The alternative landmark and faithful source particles remain
 outside this study. A wider rights/visual
 decision, original title glyph fidelity, remaining scene-material differences,
 later retained surfaces and the unbuilt beats all stay open.
+
+
+## Interlock [112,128)
+
+The [Event 54 source inventory](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7726025331)
+for the same licensed final project supplies the gate placement and camera
+anchors in `interlock.nwgraph`. In Studio, open the film scene and inspect
+`cp2b_0` through `cp2b_9` and `cp2c_0` through `cp2c_9`. Each has six
+tiled faces. Events 55–70 alternate the two branches every beat. The step
+keys sit on the final sample of each outgoing beat because a step holds
+its old value through that key. The inactive group stays behind the camera.
+
+The shared `gate_hinge` moves the core by (0, 0.5, −0.5) before X rotation
+as in 1560/1561. Its face children use the same local offset. The hinge
+positions combine 1572/1573 (Y −0.5 and Z word `beffffff`) with 1579/1580
+(Y −1 and Z −1 or −2). Multiply 1610 adds (0, 0.005, −2) per copy in the
+parent frame. This preserves the local pivot and placement pattern. The
+existing X-angle study, contrasting tiles, rails and lighting remain
+substitutes. Source cp2rot, cp2jump, common echo2, the other geometry,
+original materials, particles and post chain remain open.
+
+Viewport 1622 drives the camera. Local sample `t` uses the phase
+`min(1, (2 + floor((5888 × t + 346) / 1875)) / 1048576)`.
+At each quarter-beat boundary the editable position and target sample
+`cp2.trans` and the forward axis of `cp2.cam.rot`. X is reflected to map
+the source camera to the film renderer's right-vector convention. The
+last key at 333913 sets the interpolation endpoint. The shot uses near
+0.125 and a 90° vertical field of view. Linear tracks between anchors,
+fixed world up, the 16:9 frame and the study's finite far plane differ
+from continuous source rotation, roll and projection. The master placement,
+both subtract fades and the marker score are unchanged.
+
+## Tripod Array [128,160)
+
+`tripod_array.nwgraph` owns the tetra, torus and central cylinder, jumping
+Grid boxes, fixed stars, black shell, gray circles and Sparkles as seven
+editable geometry and material paths. It generates six image pyramids from
+typed source controls. The gray circles and Sparkles each keep their own
+depth-tested additive draw after the opaque and lit passes. Tetra specular
+accumulates in the pre-post alpha channel.
+
+The frame pose bank evaluates the original cp3 camera curves and the repeated
+cp2jump offset on the local cue clock. It also owns the tetra, eleven gray
+circle placements and the two five-box Grid groups. The Grid groups share
+one seed and retain their distinct outer transforms and phase offsets. The
+ordinary Color, Blur and Merge chain feeds the existing aperture and subtractive
+fades. The master retains its neighboring cues and substitute score.
+
+The source uses Nodewerk's bounded binary32 geometry and sampling, fixed
+aperture, and cube-depth point shadows. The original renderer's stencil shadow,
+driver rounding and allocation order differ. The editable source makes no
+claim of pixel identity with the original demo.

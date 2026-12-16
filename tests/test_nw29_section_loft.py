@@ -503,12 +503,140 @@ def test_live_decimal_rotation_keeps_certifiable_signed_curves_through_studio_an
 
 
 
+def _exercise_bounded_hosted_digest(tmp_path, bounded):
+    from subprocess import TimeoutExpired
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    source = "a"*40
+    plan = bounded.product_plan.make("workflow_dispatch", [], source, "b"*40, None)
+    root = tmp_path / "hosted-controls"
+    root.mkdir()
+    reader, dxc = root/"reader.exe", root/"dxc.exe"
+    reader.write_bytes(b"reader")
+    dxc.write_bytes(b"dxc")
+    event_path = root/"event.json"
+    event_path.write_text('{"inputs":{}}', encoding="utf-8")
+
+    for control in ("valid", "legacy", "local", "wrong-source", "compile-failure",
+                    "wrong-helper", "expired", "drift"):
+        case_root = root/control
+        case_root.mkdir()
+        state = SimpleNamespace(now=1000.)
+        children, captures, preps = [], [], []
+        triplet = (bounded.HELPER, bounded.HELPER_SHA, bounded.HELPER_SOURCE)
+        hosted = control not in ("legacy", "local")
+
+        def prepare(scratch, caps, prepared_source, *, parent):
+            assert not children and not captures
+            assert scratch.parent == case_root and not list(scratch.iterdir())
+            assert caps == (150, 20) and prepared_source == source
+            assert parent.work_end == 1580 and parent.hard_end == 1600
+            preps.append(scratch)
+            if control == "compile-failure":
+                raise TimeoutExpired("pinned cl.exe", 120)
+            helper = scratch/"nw02-predecessor"/"nw_graph_cli.exe"
+            helper.parent.mkdir()
+            helper.write_bytes(b"pinned x64 test witness")
+            state.now = 1580. if control == "expired" else 1090.
+            env = dict(zip(triplet, (str(helper), bounded.sha(helper.read_bytes()), source), strict=True))
+            if control == "wrong-helper":
+                env[bounded.HELPER_SHA] = "0"*64
+            return env
+
+        def stage(folder, case):
+            folder.mkdir()
+            graph = folder/"crop.nwgraph"
+            graph.write_text(case)
+            return None, None, graph
+
+        def compile_fixture(command, **kwargs):
+            package = Path(command[4])
+            negative = package.name == "denied.nwp"
+            assert kwargs["timeout"] == (120 if negative else 150)
+            children.append(package.stem)
+            if hosted:
+                assert len(preps) == 1
+                helper = preps[0]/"nw02-predecessor"/"nw_graph_cli.exe"
+                env = kwargs["env"]
+                assert (env[bounded.HELPER], env[bounded.HELPER_SHA], env[bounded.HELPER_SOURCE]) == (
+                    str(helper), bounded.sha(helper.read_bytes()), source)
+                assert env[bounded.runner_budget.ENV] == "1"
+            elif negative:
+                assert "env" not in kwargs  # Legacy negative inherits the previous environment.
+            else:
+                assert not any(key in kwargs["env"] for key in triplet)
+            if negative:
+                if control == "drift":
+                    helper.write_bytes(b"substitution")
+                return SimpleNamespace(returncode=1, stdout=b"section precision exceeds", stderr=b"")
+            package.write_bytes(b"fixture")
+
+        def native(_, package, tick, cap, **kwargs):
+            assert len(children) == 4 and kwargs["timeout"] == 30
+            assert kwargs["extent"] == bounded.EXTENT and kwargs["raw_stats"] is True
+            captures.append((package.stem, tick))
+            # The exact real RGB/depth/oracle comparisons are exercised below.
+            return b"fixture", {}
+
+        env = dict(GITHUB_RUN_ID="42", GITHUB_RUN_ATTEMPT="1", RUNNER_TEMP=str(case_root),
+                   EVENT="workflow_dispatch", EXPECTED_SHA=source,
+                   GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_SHA=source, GITHUB_EVENT_PATH=str(event_path))
+        if control != "local":
+            env.update(GITHUB_ACTIONS="true", NW_CI_CURRENT_BUILD_SCHEDULE="true" if hosted else "false",
+                       CI_REVISION="c"*40 if control == "wrong-source" else source)
+        if hosted:
+            env.update(dict.fromkeys(triplet, "untrusted ambient value"))
+        out = case_root/"out"
+        with (patch.dict(bounded.os.environ, env, clear=True),
+              patch.object(bounded.sys, "platform", "win32"),
+              patch.object(bounded.product_plan, "git",
+                           side_effect=lambda *argv:{("rev-parse","HEAD"):source,
+                                                     ("rev-parse","HEAD^{tree}"):"b"*40}[argv]),
+              patch.object(bounded.time, "monotonic", lambda:state.now),
+              patch.object(bounded.runner_budget, "hosted_build_slots", return_value=4),
+              patch.object(bounded.independent_builds, "prepare_shared_digest_for_checkout", side_effect=prepare),
+              patch.object(bounded, "stage_case", side_effect=stage),
+              patch.object(bounded.legacy, "native_frame", side_effect=native),
+              patch.object(bounded.legacy, "rejected_source", return_value=(case_root/"long.nwgraph", "negative")),
+              patch.object(bounded.engine_film, "common_capture_contract", return_value={}),
+              patch.object(bounded, "check_frame", side_effect=lambda *args:{"tick":args[-1]}),
+              patch.object(bounded, "subprocess", SimpleNamespace(
+                  run=compile_fixture, STDOUT=bounded.subprocess.STDOUT,
+                  CalledProcessError=bounded.subprocess.CalledProcessError, TimeoutExpired=TimeoutExpired))):
+            if control in ("valid", "legacy", "local"):
+                bounded.build(out, reader, dxc, plan)
+                assert (out/"receipt.json").is_file()
+            elif control == "compile-failure":
+                with pytest.raises(TimeoutExpired, match="pinned cl.exe"):
+                    bounded.build(out, reader, dxc, plan)
+            else:
+                error = {"wrong-source":"foreign closed-section hosted source",
+                         "wrong-helper":"changed closed-section NW-02 helper",
+                         "expired":"closed-section deadline",
+                         "drift":"changed closed-section NW-02 helper"}[control]
+                with pytest.raises(ValueError, match=error):
+                    bounded.build(out, reader, dxc, plan)
+            assert all(bounded.os.environ.get(key) == env.get(key) for key in triplet)
+        if control in ("wrong-source", "wrong-helper", "compile-failure", "expired"):
+            assert not children and not captures and not (out/"receipt.json").exists()
+            assert len(preps) == (control != "wrong-source")
+            assert all(scratch.is_dir() for scratch in preps)
+        else:
+            assert set(children[:4]) == set(bounded.CASES) and children[4:] == ["denied"]
+            assert captures == [(name, tick) for name, ticks in bounded.CASES.items() for tick in ticks]
+            assert len(preps) == hosted
+            assert all(scratch.is_dir() == (control == "drift") for scratch in preps)
+            assert (out/"receipt.json").exists() == (control != "drift")
+
+
 def test_bounded_closed_section_crop_preserves_precision_rays(tmp_path):
     import struct
     import tempfile
     import section_loft_bounded as bounded
     import section_loft_delivery as d
 
+    _exercise_bounded_hosted_digest(tmp_path, bounded)
     assert bounded.EXTENT == (96, 54)
     from ci import runner_budget
     assert runner_budget.partition_slots(1,len(bounded.CASES)) == (1,)

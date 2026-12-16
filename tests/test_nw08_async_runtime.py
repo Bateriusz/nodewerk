@@ -916,6 +916,11 @@ def test_authoring_runtime_overlay_preserves_frozen_release_inputs(
     assert "AdapterLuid.LowPart" in generated_cpp
     assert "authoring_retained_resource_ids_" in generated_cpp
     assert "authoring_pass_timings_" in generated_cpp
+    reuse = generated_cpp.split("const bool parameters_unchanged =", 1)[1].split("if (keep) {", 1)[0]
+    assert (reuse.index("slot.resource_id == 1u") < reuse.index("IsRetainedGeometryRecipeResource")
+            < reuse.index('placement->descriptor.name == "parts"')
+            < reuse.index("RasterCagePayloadType") < reuse.index("texture_seed_equal"))
+    assert reuse.count("keep = parameters_unchanged;") == 2
     host_text = (
         REPO_ROOT / "src" / "studio" / "nw_studio_preview_host.cpp"
     ).read_text(encoding="utf-8")

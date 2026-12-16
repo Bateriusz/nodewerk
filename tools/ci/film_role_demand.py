@@ -211,7 +211,8 @@ def authored_cues(film):
             if fracture.KEY in options:
                 binding=options[fracture.KEY]
                 version=binding.get("version")
-                require(type(version) is int and version in (fracture.VERSION,fracture.SOURCE_VERSION),
+                require(type(version) is int and version in (fracture.VERSION,fracture.SOURCE_VERSION,
+                                                               fracture.RADIAL_VERSION),
                         "unsupported authored quad fracture version")
                 features.append(Feature(fracture.KEY,version,_digest(binding),fracture.MARKER,
                                         ("CSMain","FilmPrepare","FilmRefit")))

@@ -490,7 +490,7 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
     ]
     version4 = [row for row in contracts["operators"] if row["operator_version"] == "4.0.0"]
     assert sorted(row["operator_id"] for row in version4) == [
-        "nw.light.directional", "nw.mesh.assembly", "nw.render.raster_passes", "nw.render.retained_passes", "nw.scene.affine",
+        "nw.light.directional", "nw.mesh.assembly", "nw.render.raster_passes", "nw.render.retained_passes", "nw.scene.affine", "nw.texture.channels15",
     ]
     version5 = {row["operator_id"]: row for row in contracts["operators"] if row["operator_version"] == "5.0.0"}
     assert set(version5) == {"nw.mesh.assembly", "nw.render.raster_passes", "nw.render.retained_passes", "nw.scene.affine"}
@@ -516,12 +516,19 @@ def test_retained_new_versions_have_explicit_operator_allowlists():
         "operator_version": "15.0.0",
         "parameters": [*retained14["parameters"], {"name": "spatial_post", "type": "string", "required": True}],
     }
-    for operator, version in (("nw.mesh.assembly", "6.0.0"), ("nw.texture.render_once", "4.0.0"),
-                              ("nw.texture.channels15", "4.0.0"), ("nw.scene.affine", "7.0.0"),
+    retained16, = [row for row in contracts["operators"] if row["operator_version"] == "16.0.0"]
+    assert retained16["operator_id"] == retained15["operator_id"]
+    assert retained16["parameters"] == retained15["parameters"]
+    assert {row["port"] for row in retained16["inputs"]} == {f"{kind}_{i}" for kind in ("geometry", "image") for i in range(8)}
+    mesh6, = [row for row in contracts["operators"] if row["operator_id"] == "nw.mesh.assembly" and row["operator_version"] == "6.0.0"]
+    assert mesh6["parameters"] == version5["nw.mesh.assembly"]["parameters"]
+    for operator, version in (("nw.texture.render_once", "4.0.0"),
+                              ("nw.texture.channels15", "6.0.0"), ("nw.scene.affine", "7.0.0"),
                               ("nw.texture.render_once", "5.0.0"), ("nw.texture.channels15", "5.0.0"),
                               ("nw.mesh.assembly", "10.0.0"), ("nw.render.raster_passes", "11.0.0"),
                               ("nw.render.raster_passes", "13.0.0"), ("nw.render.raster_passes", "14.0.0"),
                               ("nw.render.raster_passes", "15.0.0"), ("nw.texture.channels15", "15.0.0"),
+                              ("nw.render.raster_passes", "16.0.0"), ("nw.mesh.assembly", "16.0.0"),
                               ("nw.mesh.subdivided_shell", "2.0.0")):
         changed=deepcopy(contracts)
         next(row for row in changed["operators"] if row["operator_id"] == operator)["operator_version"]=version

@@ -42,9 +42,11 @@ def advertised(capability):
 
 def present(package, other=None):
     from nwp_raster_cage import TYPES
+    from nwp_raster_grouped import STENCIL_TYPE
     from nwp_raster_source import TYPE as SOURCE_TYPE
+    from nwp_raster_hierarchy import TYPE as HIERARCHY_TYPE
 
-    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, *TYPES} for p in package.parameters)
+    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, HIERARCHY_TYPE, STENCIL_TYPE, *TYPES} for p in package.parameters)
            or any(r.pass_family in FAMILIES for r in package.resources)
            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
     if own:
@@ -99,9 +101,11 @@ def descriptor_shape(resource):
     from nwp_raster_grouped import generated_shape, storage_shape as grouped_shape
     from nwp_raster_cage import descriptor_shape as cage_shape
     from nwp_raster_source import descriptor_shape as source_shape
+    from nwp_raster_hierarchy import descriptor_shape as hierarchy_shape
 
+    from nwp_raster_grouped import stencil_shape
     r = resource
-    return (_v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or
+    return (stencil_shape(r) or _v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or hierarchy_shape(r) or
             (r.pass_family == INIT and r.kind == "buffer" and not (r.width or r.height or r.depth)
              and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and
              (storage_shape(r) or grouped_shape(r) or generated_shape(r))))
@@ -207,6 +211,7 @@ def parse_ownership(package, other=None):
     import nwp_raster_grouped as grouped
     import nwp_raster_cage as cage
     import nwp_raster_source as source
+    import nwp_raster_hierarchy as hierarchy
 
     require(present(package, other) and advertised(package.capability), "raster closure requires its capability opcode")
     require(not package.history and not package.release_checkpoints, "stateless raster closure contains history")
@@ -237,11 +242,25 @@ def parse_ownership(package, other=None):
 
     part_tables, table_by_root = multipart.tables(package.parameters, resources)
     group_tables, group_by_root = grouped.tables(package.parameters, resources)
+    hierarchy_tables, hierarchy_by_root = hierarchy.tables(package.parameters, resources)
+    require(not (group_tables.keys() & hierarchy_tables.keys() or group_by_root.keys() & hierarchy_by_root.keys()),
+            "hierarchy and grouped tables overlap ownership")
+    group_tables.update((rid, table.draws) for rid, table in hierarchy_tables.items())
+    group_by_root.update(hierarchy_by_root)
     cage_tables = {p.parameter_id for p in package.parameters if p.type == grouped.CAGE_TYPE}
     generated_tables = {p.parameter_id for p in package.parameters if p.type == grouped.GENERATED_TYPE}
     source_tables = {p.parameter_id for p in package.parameters if p.type == source.TYPE}
     cage_payloads = cage.validate_ids(package.parameters, resources)
-    upload_ids = part_tables.keys() | group_tables.keys() | cage_payloads.keys()
+    stencil_payloads = {}
+    for parameter in package.parameters:
+        if parameter.type == grouped.STENCIL_TYPE:
+            rid = parameter.parameter_id
+            grouped.stencil_parameter(parameter, resources.get(rid))
+            require(rid not in stencil_payloads, "duplicate subdivision stencil payload")
+            stencil_payloads[rid] = parameter
+    require(set(stencil_payloads) == {rid for rid, r in resources.items() if grouped.stencil_shape(r)},
+            "unpaired subdivision stencil descriptor")
+    upload_ids = part_tables.keys() | group_tables.keys() | cage_payloads.keys() | stencil_payloads.keys()
     require(not (cage_payloads.keys() & (part_tables.keys() | group_tables.keys())), "overlapping cage payload IDs")
     require(not (part_tables.keys() & group_tables.keys() or table_by_root.keys() & group_by_root.keys()),
             "raster table versions overlap ownership")
@@ -292,7 +311,8 @@ def parse_ownership(package, other=None):
                     and rid in new_roots and color in created_resources and depth in created_resources,
                     "raster graphics pipeline requires unique created owned records")
             require(state <= 0x3f and (state & 3 in (0, 1) or
-                    (state & 3 == 2 and roots[rid].convention in (SURFACE + ".v3", f"{SURFACE}.v{source.ROOT_VERSION}"))) and (state >> 4) & 3 != 3
+                    (state & 3 == 2 and roots[rid].convention in (SURFACE + ".v3", f"{SURFACE}.v{source.ROOT_VERSION}",
+                                                               f"{SURFACE}.v{hierarchy.ROOT_VERSION}"))) and (state >> 4) & 3 != 3
                     and (not state & 8 or bool(state & 4)), "undeclared raster pipeline state")
             _shader(shaders[vs], SURFACE, rid, "RasterVS", "vs_6_0", (1, 1, 1))
             _shader(shaders[ps], SURFACE, rid, "RasterPS", "ps_6_0", (1, 1, 1))
@@ -361,8 +381,11 @@ def parse_ownership(package, other=None):
         vertex, index = _args(body[3], "frame.set_indexed_mesh", ("resource_ref", "resource_ref"))
         gr, = _args(body[4], "frame.set_graphics_root_signature", ("root_signature_ref",))
         require(gr in new_roots and roots[gr].family == SURFACE, "missing graphics surface root")
-        ordered = group_by_root.get(gr) in source_tables
+        hierarchical = hierarchy_tables.get(group_by_root.get(gr))
+        ordered = group_by_root.get(gr) in source_tables or hierarchical is not None
         ow, oh = source.output_extent(package.parameters) if ordered else (c.width, c.height)
+        require(hierarchical is None or hierarchical.header[13:15] == (ow, oh),
+                "RPT7 header and shared output dimensions disagree")
         require((c.name, d.name) == ("color", "depth") and (c.width, c.height) == (d.width, d.height)
                 and output.size_bytes == 16 * ow * oh, "attachment pair or output canvas mismatch")
         if cue_starts:
@@ -393,8 +416,10 @@ def parse_ownership(package, other=None):
             table = group_by_root.get(gr)
             draws = group_tables[table]
             require(draws[0].root == gr, "source frame does not start with the first declared draw")
-            at, draw_shaders, images, independent = source.frame_prefix(
-                body, draws, color, depth, resources, roots, pipelines, binding_views)
+            at, draw_shaders, images, independent = (hierarchy.frame_prefix(
+                body, hierarchical, color, depth, resources, roots, pipelines, binding_views)
+                if hierarchical is not None else source.frame_prefix(
+                body, draws, color, depth, resources, roots, pipelines, binding_views))
             instance, arguments = draws[0].instance, draws[0].arguments
             count = len(images)
         elif roots[gr].convention == SURFACE + ".v3":
@@ -452,7 +477,9 @@ def parse_ownership(package, other=None):
             require(remaining >= 10 and remaining % 5 == 0,
                     "spatial suffix requires one seed and at least one complete tap")
             stage_count = remaining // 5
-            require(stage_count == 5 if ordered else stage_count <= 4097, "spatial stage count differs from the admitted contract")
+            require(stage_count == hierarchical.header[11] + 2 if hierarchical is not None else
+                    stage_count == 5 if ordered else stage_count <= 4097,
+                    "spatial stage count differs from the admitted contract")
             spatial_root = suffix_root
             _root(roots[spatial_root], SPATIAL, [("source", "srv", 0), ("destination", "uav", 0)])
             previous = color
@@ -466,8 +493,11 @@ def parse_ownership(package, other=None):
                 require((parameter, heap) == (1, "cbv_srv_uav") and destination != previous,
                         "spatial destination aliases input or uses a foreign table")
                 scratch = resource(destination, stage % 2, SPATIAL)
-                require(not ordered or (scratch.width,scratch.height) == source.POOL_EXTENT,
+                require(not ordered or (scratch.width,scratch.height) ==
+                        (hierarchical.header[17:19] if hierarchical is not None else source.POOL_EXTENT),
                         "ordered source requires an exact fixed pool extent")
+                require(hierarchical is None or destination == hierarchical.header[23 + stage % 2],
+                        "RPT7 post stage uses a foreign pool owner")
                 if stage == 0:
                     a = destination
                 elif stage == 1:
@@ -497,7 +527,8 @@ def parse_ownership(package, other=None):
         require(out_root in new_roots, "missing raster output root")
         output_bindings = [("time", "cbv", 0), ("color", "srv", 0), ("output", "uav", 0)]
         if spatial_root is not None: output_bindings.insert(2, ("filtered", "srv", 1))
-        _root(roots[out_root], OUTPUT, output_bindings, version=source.OUTPUT_VERSION if ordered else 2 if spatial_root is not None else 1)
+        _root(roots[out_root], OUTPUT, output_bindings, version=hierarchy.OUTPUT_VERSION if hierarchical is not None
+              else source.OUTPUT_VERSION if ordered else 2 if spatial_root is not None else 1)
         _exact(body[at + 1], "frame.set_root_constants", ("u32", 0), ("resource_ref", 1), ("u32", 1))
         _exact(body[at + 2], "frame.set_descriptor_table", ("u32", 1), ("string", "cbv_srv_uav"), ("resource_ref", color))
         if spatial_root is not None:
@@ -545,7 +576,13 @@ def parse_ownership(package, other=None):
         if table is not None:
             require(table not in used_group_tables, "RPT3 table owns more than one bank")
             cage_uploads = ()
-            if table in source_tables:
+            if table in hierarchy_tables:
+                cage_ids = []
+                for proto in hierarchy_tables[table].prototypes:
+                    cage.validate_pair(cage_payloads, proto[1], proto[2], proto[3], proto[4])
+                    cage_ids.extend(proto[1:3])
+                used_cage_payloads.update(cage_ids)
+            elif table in source_tables:
                 cage_ids = []
                 for owner in (0,1):
                     draw = next(row for row in draws if row.group == owner)
@@ -558,9 +595,12 @@ def parse_ownership(package, other=None):
                 cage.validate_pair(cage_payloads, vertex, index, primary.vertex_count, primary.index_count)
                 cage_uploads = uploads.get(vertex), uploads.get(index)
                 used_cage_payloads.update((vertex, index))
-            group_owned, group_roots, group_shaders, group_blocks = grouped.prove_initialization(
+            group_owned, group_roots, group_shaders, group_blocks = (hierarchy.prove_initialization(
+                hierarchy_tables[table], uploads, init_blocks, resources, roots, shaders, binding_views)
+                if table in hierarchy_tables else grouped.prove_initialization(
                 table, uploads.get(table), draws, init_blocks, resources, roots, shaders, binding_views,
-                cage_uploads=cage_uploads, generated=table in generated_tables, ordered=table in source_tables)
+                cage_uploads=cage_uploads, generated=table in generated_tables, ordered=table in source_tables,
+                stencil_payloads=stencil_payloads, uploads=uploads))
             used_group_tables.add(table)
             bank_resources.update(group_owned)
             bank_roots.update({*group_roots, *(draw.root for draw in draws)})

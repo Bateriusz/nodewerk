@@ -73,6 +73,22 @@ int main(int argc,char** argv){
         source = tmp_path / (Path(name).stem + ".nwp")
         source.write_bytes(nwp.encode_package(raster_source_model(name)))
         sources.append(source)
+    from dataclasses import replace
+    import struct
+    import nw03_compiler as compiler
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    from nwp_raster_grouped import STENCIL_TYPE
+    stencil_model = structural_model(compiler.load_graph(SOURCE))
+    valid_stencil = tmp_path / "rpt5-stencils.nwp"
+    valid_stencil.write_bytes(nwp.encode_package(stencil_model))
+    stencil, = (parameter for parameter in stencil_model.parameters if parameter.type == STENCIL_TYPE)
+    mutated = bytearray(stencil.value)
+    struct.pack_into("<I", mutated, len(mutated) - 8, 113)  # substitute the destination for the prior position owner
+    invalid_stencil = tmp_path / "rpt5-foreign-stencil.nwp"
+    invalid_model = replace(stencil_model, parameters=[
+        replace(p, value=bytes(mutated)) if p == stencil else p for p in stencil_model.parameters])
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        invalid_stencil.write_bytes(encode_invalid(invalid_model, monkeypatch))
     for frozen,enabled in ((0,0),(0,1),(1,0),(1,1)):
         binary=tmp_path/f"reader-{frozen}-{enabled}"
         result=subprocess.run([cxx,"-std=c++20","-O1",f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}",
@@ -87,6 +103,10 @@ int main(int argc,char** argv){
             # The frozen feature-off decoder keeps its 16-byte scalar payload cap.
             expected = 3 if frozen and not enabled and source.stem == "wormhole" else 1 - enabled
             assert result.returncode == expected, (source.name, result.stderr)
+        for source in (valid_stencil, invalid_stencil):
+            result = subprocess.run([str(binary), str(source)], capture_output=True, text=True, timeout=20)
+            assert (result.returncode == 0) == bool(enabled and source == valid_stencil), (
+                source.name, frozen, enabled, result.returncode, result.stderr)
 
 
 def primitive_diagnostics(init, frame, resources, shaders, roots):
@@ -157,7 +177,7 @@ def raster_source_model(sample="candytron-opening/bunt.nwgraph"):
     return with_capability(result)
 
 
-def theta_linked_model():
+def theta_linked_model(source=None):
     """Lower the real mixed master, using only structural shader containers."""
     import hashlib
     import nw03_compiler as compiler
@@ -165,7 +185,8 @@ def theta_linked_model():
     import nw20_whole_film as whole
     from test_nw03_package_contract import make_dxil_container
 
-    source = Path(__file__).resolve().parents[1] / "samples/theta/theta.nwgraph"
+    if source is None:
+        source = Path(__file__).resolve().parents[1] / "samples/theta/theta.nwgraph"
     document = compiler.load_graph(source)
     film = composition.read(document)
     resources, params, init, frame, selected, generated, _ = whole.lower_program(
@@ -630,7 +651,8 @@ def test_changed_valid_multipart_table_cannot_inherit_source_replay():
         release_sample_delivery.check_raster_program(document,film,changed)
 
 
-def test_archived_theta_tripod_inverse_cannot_inherit_source_replay():
+def test_archived_theta_tripod_inverse_cannot_inherit_source_replay(tmp_path):
+    import shutil
     import pytest
     import nw03_compiler as compiler
     import nw20_composition
@@ -638,9 +660,17 @@ def test_archived_theta_tripod_inverse_cannot_inherit_source_replay():
     sys.path.insert(0, str(root / "tools/ci"))
     import release_sample_delivery as delivery
 
-    doc = compiler.load_graph(root / "samples/theta/theta.nwgraph")
+    # The current Tripod is a retained source16 scene. Replay this historical
+    # NFS affine failure using its exact frozen graph and unchanged master peers.
+    source = tmp_path / "theta"
+    source.mkdir()
+    for path in (root / "samples/theta").iterdir():
+        if path.is_file() and path.suffix in (".nwgraph", ".json"):
+            shutil.copyfile(path, source / path.name)
+    shutil.copyfile(root / "fixtures/nw29/theta-tripod-array-legacy.nwgraph", source / "tripod_array.nwgraph")
+    doc = compiler.load_graph(source / "theta.nwgraph")
     film = nw20_composition.read(doc)
-    package = theta_linked_model()
+    package = theta_linked_model(source / "theta.nwgraph")
     delivery.check_raster_program(doc, film, package)
 
     params = list(package.parameters)

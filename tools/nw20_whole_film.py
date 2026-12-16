@@ -9,6 +9,7 @@ typed initialization and stage roots; SDF entries share prepared scratch.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -28,6 +29,7 @@ from nw21_partition import PARTITION_CLIPS, PHYSICAL_STACK, near_first_source, s
 import nwp_package as nwp
 
 ROOT=Path(__file__).resolve().parents[1]
+GLARE_SHADER = ROOT / "shaders/nw13/film_linked_glare.hlsl"
 FAMILY=compiler.PASS_FAMILY
 WIDTH,HEIGHT=1920,1080
 RENDER_PROFILES={"1080p":(WIDTH,HEIGHT),"1440p":(2560,1440),"2160p":(3840,2160)}
@@ -320,7 +322,7 @@ def raster_inputs(film):
     documents = {}
     for i, clip in enumerate(film.clips):
         if clip.graph not in documents:
-            child, issues = compiler.parse_graph_text(clip.graph, source_name=clip.target)
+            child, issues = compiler.parse_graph_text(clip.graph, source_name=clip.target, _defer_source_admission=True)
             require(child is not None and not issues, f"unusable linked clip: {clip.label}")
             documents[clip.graph] = child
         child = documents[clip.graph]
@@ -350,31 +352,50 @@ def shader_root_ids(initialization):
     return result
 
 
-def lower_program(document,film,atlas,render_extent,*,observer=False):
+def lower_program(document,film,atlas,render_extent,*,observer=False,observe_budget=None):
     """Lower an ordinary whole film; preserve the all-SDF program literally."""
     raster = raster_inputs(film)
     if raster:
         require(not observer, "stock observer requires one SDF scene")
         require(render_extent in RENDER_PROFILES.values(),
                 "linked raster films require a supported FHD/QHD/UHD render profile")
-        result = _lower_raster_program(document,film,atlas,render_extent,raster)
-    else:
-        result = _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
-    parameters = result[1]
-    flags = nwp.linked_film_flags(parameters, mixed_glare=bool(raster) and film.glare is not None)
+        return _lower_raster_program(document,film,atlas,render_extent,raster,observe_budget=observe_budget)
+    result = _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
+    _check_linked_parameters(result[1], mixed_glare=False)
+    return result
+
+
+def _check_linked_parameters(parameters, *, mixed_glare):
+    flags = nwp.linked_film_flags(parameters, mixed_glare=mixed_glare)
     linked_film = bool(flags & nwp.LINKED_FILM_EXTENSION_FLAG)
     bound = nwp.MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else nwp.MAX_SECTION_BYTES
     require(nwp.parameter_section_bytes(parameters) <= bound,
             f"complete linked-film PARM exceeds its selected {bound}-byte format bound")
     nwp.check_geometry_recipe_parameter_budget(parameters, linked_film=linked_film)
     nwp.check_cage_parameter_budget(parameters, linked_film=linked_film)
-    return result
+    nwp.check_stencil_parameter_budget(parameters, linked_film=linked_film)
+
+def _glare_prefix(extent):
+    width, height = extent
+    return f"#define FRAME_WIDTH {width}u\n#define FRAME_HEIGHT {height}u\n"
 
 
-def _linked_glare(first,extent):
-    width,height=extent
-    source=f"#define FRAME_WIDTH {width}u\n#define FRAME_HEIGHT {height}u\n"
-    source+=(ROOT/"shaders/nw13/film_linked_glare.hlsl").read_text(encoding="utf-8")
+def glare_source_reservation(extent):
+    roles = len(glare_wire.STAGES)
+    return roles * (len(_glare_prefix(extent)) + GLARE_SHADER.stat().st_size), roles
+
+
+def _linked_glare(first, extent, *, template_limit=None):
+    width, height = extent
+    prefix = _glare_prefix(extent)
+    if template_limit is None:
+        template = GLARE_SHADER.read_text(encoding="utf-8")
+    else:
+        with GLARE_SHADER.open("rb") as stream:
+            raw = stream.read(template_limit + 1)
+        require(len(raw) <= template_limit, "linked Glare source exceeds its reservation")
+        template = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    source = prefix + template
     shaders=tuple(compiler.GeneratedShader(specialization_id=f"global-glare.{entry}",entry_point=entry,
                   target="cs_6_0",family=FAMILY,hlsl=source,source_map=(),root_expression="whole-film glare",
                   root_node_ids=(),thread_group=(8,8,1)) for entry in glare_wire.STAGES)
@@ -388,7 +409,7 @@ def _linked_glare(first,extent):
 
 
 def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
-                  *,raster=(),observer=False,reference=False):
+                  *,raster=(),observer=False,reference=False,source_plan=None):
     """One shared post bank, only after intersecting complete SDF bodies."""
     if film.glare is None:
         return maximum,set()
@@ -399,26 +420,40 @@ def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
             "glare must intersect SDF cues and cannot overlap a raster cue")
     value=film.glare.wire()
     require(glare_wire.read(value)==film.glare,"glare cannot round-trip its immutable controls")
-    resources.append(gpu_buffer(glare_wire.RESOURCE,"input","DXGI_FORMAT_R32_UINT","srv",len(value)))
-    parameters.append(param(glare_wire.RESOURCE,glare_wire.PARAMETER,glare_wire.TYPE,value))
     maximum=max(maximum,glare_wire.scratch_bytes(*extent))
     require(maximum<=nwp.MAX_BUFFER_BYTES,"glare display copy and ordered work ranges exceed the shared workspace")
-    shaders,commands=_linked_glare(len(generated)+1,extent)
+    if source_plan is None:
+        shaders, commands = _linked_glare(len(generated) + 1, extent)
+    else:
+        reservation = source_plan.reservation("glare")
+        template_limit = reservation.source_bytes // reservation.roles - len(_glare_prefix(extent))
+        with source_plan.preparing("glare"):
+            shaders, commands = _linked_glare(len(generated) + 1, extent, template_limit=template_limit)
+        require(tuple(shader.entry_point for shader in shaders) == glare_wire.STAGES,
+                "linked Glare role order differs from its fixed reservation")
+        source_plan.accept("glare", shaders)
+    resources.append(gpu_buffer(glare_wire.RESOURCE,"input","DXGI_FORMAT_R32_UINT","srv",len(value)))
+    parameters.append(param(glare_wire.RESOURCE,glare_wire.PARAMETER,glare_wire.TYPE,value))
     generated.extend(shaders)
     for index in sorted(selected):
         blocks[index].extend(commands)
     return maximum,selected
 
 
-def _lower_raster_program(document,film,atlas,render_extent,raster):
+def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     from nw06_export import raster_backend
     import nwp_retained
     import nw06_retained_geometry_recipe as recipe
     import nwp_raster_multipart as multipart
     import nwp_raster_grouped as grouped
+    import nwp_raster_hierarchy as hierarchy
     import nwp_raster_cage as cage
+    from nw06_raster_hierarchy_catalog import make_plan
 
+    source_plan=make_plan(film,raster,render_extent)
+    if source_plan is not None and observe_budget is not None:
+        observe_budget(source_plan.receipt())
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
                gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
@@ -439,10 +474,13 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
     for ordinal,clip in enumerate(film.clips):
         if ordinal not in raster:
             resource=16+ordinal
-            data,scratch,shaders,frame=scene_program(
-                clip,ordinal,resource,len(generated)+1,render_extent,
-                partition_stack=False,near_first=False,height_cache=False,
-                pre_height_cache=False,portable_scene=True)
+            with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
+                data,scratch,shaders,frame=scene_program(
+                    clip,ordinal,resource,len(generated)+1,render_extent,
+                    partition_stack=False,near_first=False,height_cache=False,
+                    pre_height_cache=False,portable_scene=True)
+            if source_plan is not None:
+                source_plan.accept(ordinal,shaders)
             resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
             parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
             maximum=max(maximum,scratch)
@@ -453,7 +491,10 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
         key=(clip.graph,render_extent)
         if key not in banks:
             child=raster[ordinal]
-            leaf=raster_backend(child).lower_program(child, extent=render_extent)
+            with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
+                leaf=raster_backend(child).lower_program(child, extent=render_extent)
+            if source_plan is not None:
+                source_plan.accept(ordinal,[row.generated for row in leaf.shaders])
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
                     and not any(p.name.startswith("nw06.params.") for p in leaf.parameters),
                     "linked raster leaf must use the shared first time parameter without a scalar bank")
@@ -476,6 +517,13 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                              for s in leaf.shaders)
             parameter_ids={leaf.parameters[0].parameter_id:1}
             for parameter in leaf.parameters[1:]:
+                if parameter.type in nwp_retained.V12_RECIPE_TYPES:
+                    import nwp_retained_v12 as retained_v12
+                    recipe_id=resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id]=recipe_id
+                    parameters.append(replace(parameter,parameter_id=recipe_id,name=f'{nwp_retained.PREFIX}{recipe_id}',
+                                              value=retained_v12.relocate_recipe(parameter,resource_ids)))
+                    continue
                 if parameter.type == nwp_retained.spatial.TYPE:
                     recipe_id = resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id] = recipe_id
@@ -506,6 +554,12 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                                               name=f"{nwp_retained.PREFIX}{recipe_id}",
                                               value=recipe.relocate(parameter.value, resource_ids)))
                     continue
+                if parameter.type == grouped.STENCIL_TYPE:
+                    payload_id = resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id] = payload_id
+                    parameters.append(replace(parameter, parameter_id=payload_id,
+                        name=f"{grouped.PREFIX}{payload_id}", value=grouped.relocate_stencil(parameter, resource_ids)))
+                    continue
                 if parameter.type in cage.TYPES:
                     payload_id = resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id] = payload_id
@@ -514,6 +568,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                     continue
                 if parameter.type == multipart.TYPE:
                     wire = multipart
+                elif parameter.type == hierarchy.TYPE:
+                    wire = hierarchy
                 elif parameter.type in grouped.TYPES:
                     wire = grouped
                 elif parameter.type in nwp_retained.TYPES:
@@ -543,6 +599,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                     and not any(op.opcode=="frame.present" for op in body),
                     "linked raster body must own its local clock and leave Present to the master")
             banks[key]=(body,leaf.duration,leaf.projection_windows)
+        if source_plan is not None:
+            source_plan.reused(ordinal)
         body,duration,projection_windows=banks[key]
         local_end=clip.local_start+clip.end-clip.start
         require(0<=clip.local_start<local_end<=duration,
@@ -559,14 +617,19 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
                         f"on local ticks [{first},{past})")
         blocks.append([select(clip.start,clip.end,clip.local_start),*body])
     before_glare=len(generated)
-    maximum,glare_cues=_attach_glare(film,render_extent,resources,parameters,generated,blocks,maximum,raster=raster)
+    maximum,glare_cues=_attach_glare(film,render_extent,resources,parameters,generated,blocks,maximum,
+                                    raster=raster,source_plan=source_plan)
     legacy_shaders.extend(range(before_glare+1,len(generated)+1))
     legacy_resources=[r for r in resources if r.pass_family==FAMILY]
     if any(p.type=="film_scene_v1" for p in parameters):
         prepared=gpu_buffer(PREPARED,"film_prepared","DXGI_FORMAT_R32_UINT","uav",maximum,1)
         resources.insert(2,prepared)
         legacy_resources.insert(2,prepared)
-    generated.append(linked_overlay(film,render_extent,False))
+    with source_plan.preparing("compositor") if source_plan is not None else nullcontext():
+        overlay=linked_overlay(film,render_extent,False)
+    if source_plan is not None:
+        source_plan.accept("compositor",[overlay])
+    generated.append(overlay)
     legacy_shaders.append(len(generated))
     init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in legacy_resources]
     init.append(ins("init.create_root_signature",("root_signature_ref",1)))
@@ -581,7 +644,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             ins("frame.present",("resource_ref",OUTPUT))]
     frame=[op for index,block in enumerate(blocks) for op in (*block,*titles[4 if index in glare_cues else 0:])]
     if any(parameter.type in cage.TYPES or parameter.type in (grouped.GENERATED_TYPE, nwp_retained.abi.V7_TABLE_TYPE,
-            nwp_retained.abi.V8_TABLE_TYPE, nwp_retained.abi.V9_TABLE_TYPE, nwp_retained.abi.V10_TABLE_TYPE, nwp_retained.abi.V11_TABLE_TYPE) for parameter in parameters):
+            nwp_retained.abi.V8_TABLE_TYPE, nwp_retained.abi.V9_TABLE_TYPE, nwp_retained.abi.V10_TABLE_TYPE, nwp_retained.abi.V11_TABLE_TYPE, nwp_retained.abi.V12_TABLE_TYPE) for parameter in parameters):
         # A re-entry reuses its bank, but adds its entire command block to FRAM.
         sections = ((nwp.SECTION_RESOURCES, resources), (nwp.SECTION_PARAMETERS, parameters),
                     (nwp.SECTION_INITIALIZATION, init), (nwp.SECTION_FRAME, frame),
@@ -590,6 +653,12 @@ def _lower_raster_program(document,film,atlas,render_extent,raster):
             require(len(records) <= nwp.MAX_RECORD_COUNT,
                     f"linked indexed bank section {section.strip()} has {len(records)} records, "
                     f"exceeding {nwp.MAX_RECORD_COUNT}")
+    _check_linked_parameters(parameters, mixed_glare=film.glare is not None)
+    if source_plan is not None:
+        receipt=source_plan.finish(dict(RES=len(resources),PARM=len(parameters),INIT=len(init),
+                                        FRAM=len(frame),RSIG=len(roots),SHDR=len(generated)))
+        if observe_budget is not None:
+            observe_budget(receipt)
     return resources,parameters,init,frame,tuple(roots),generated,maximum
 
 
@@ -700,6 +769,14 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     if any(p.type in ("retained_draws_v8", "retained_draws_v9", "retained_draws_v10", "retained_draws_v11") for p in parameters):
         from nw06_retained_composition_program import fingerprint_entries, FINGERPRINT_KEY
         fingerprint[FINGERPRINT_KEY] = fingerprint_entries(parameters)
+    import nwp_retained
+    if any(p.type==nwp_retained.abi.V12_TABLE_TYPE for p in parameters):
+        from nw06_retained_v12_program import fingerprint_entries, FINGERPRINT_KEY
+        fingerprint[FINGERPRINT_KEY]=fingerprint_entries(parameters)
+    import nwp_raster_grouped as grouped
+    stencils = grouped.stencil_fingerprints(parameters, roots, init)
+    if stencils:
+        fingerprint[grouped.STENCIL_FINGERPRINT] = stencils
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured
@@ -767,7 +844,7 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
 
 def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2",
            allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p",
-           generic_assets=False):
+           generic_assets=False,validate_read=None):
     """Emit one native NWP and its resource build files through ordinary export."""
     started=time.perf_counter()
     require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
@@ -781,6 +858,8 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
     basename = "the_cube" if reference else "film"
     asset_name = "cube_assets" if reference else "film_assets"
     film=composition.read(document, observe_source=observe_source)
+    if validate_read is not None:
+        validate_read(film)  # Validation only; never replace the actual admitted Film.
     atlas=overlay_atlas(film,render_extent)
     out=Path(output_directory)
     require(not out.is_symlink() and not any(c in out.resolve().as_posix() for c in '"\r\n'),

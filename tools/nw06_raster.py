@@ -478,6 +478,10 @@ def effective_render_extent(document):
 def read(document):
     """Read exactly one presented, fully reached stateless raster closure."""
     nodes=document.nodes
+    if any(n.operator_id == "nw.render.raster_passes" and n.version == contract.HIERARCHY_SCENE_VERSION
+           for n in nodes.values()):
+        from nw06_raster_hierarchy_scene import read_scene
+        return read_scene(document)
     if any(n.operator_id == "nw.render.raster_passes" and n.version == contract.SOURCE_SCENE_VERSION
            for n in nodes.values()):
         from nw06_raster_source_scene import read_source_scene
@@ -605,7 +609,7 @@ def read(document):
     return scene
 
 
-def _material_chain(render, port, source, values, duration, revised, *, source_material=False):
+def _material_chain(render, port, source, values, duration, revised, *, source_material=False, hierarchy=False):
     version = "3.0.0" if source_material else "2.0.0" if revised else "1.0.0"
     chain=[];current=source(render,port,"nw.material.raster_pass",version)
     while True:
@@ -620,8 +624,12 @@ def _material_chain(render, port, source, values, duration, revised, *, source_m
         tex=source(tg,"texture","nw.texture.layered", None if source_material else version)
         texture = strict_json(values[tex.node_id]["recipe"], tex.node_id)
         if revised:
-            from nw06_raster_noise import source_texture_recipe, texture_recipe as gradient_recipe
-            if source_material and tex.version == "3.0.0":
+            from nw06_raster_noise import absolute_texture_recipe, source_texture_recipe, texture_recipe as gradient_recipe
+            if hierarchy and tex.version == "4.0.0":
+                textures.append(absolute_texture_recipe(texture, tex.node_id))
+            elif hierarchy and tex.version == "1.0.0":
+                textures.append(texture_recipe(texture, tex.node_id))
+            elif source_material and tex.version == "3.0.0":
                 textures.append(source_texture_recipe(texture, tex.node_id))
             elif tex.version == "2.0.0":
                 textures.append(gradient_recipe(texture, tex.node_id))
@@ -704,6 +712,10 @@ def lower_program(document, extent=None):
     import nwp_package as nwp
     from nw06_export import _root_signature
     scene=read(document)
+    from nw06_raster_hierarchy_scene import HierarchyScene
+    if isinstance(scene, HierarchyScene):
+        from nw06_raster_hierarchy_program import lower
+        return lower(scene, document, extent)
     from nw06_raster_source_scene import SourceScene, lower_source_scene
 
     if isinstance(scene, SourceScene):
@@ -801,6 +813,7 @@ def lower_program(document, extent=None):
               ("nw06.timeline.stateless_scene",1,"frame"))
     parameters=tuple(nwp.ParameterRecord(i+1,name,"uint",phase,1,struct.pack("<I",value)) for i,(name,value,phase) in enumerate(metadata))
     roots=[];roles=[];dispatches=[];pipelines=[]
+    stencil_ids = []
     def root(family,bindings,graphics=False,version=1):
         id_=len(roots)+1
         roots.append(_root_signature(id_,family,tuple((name,usage,slot,0,i) for i,(name,usage,slot) in enumerate(bindings)),
@@ -815,7 +828,7 @@ def lower_program(document, extent=None):
         roles.append(RasterShader(id_,root_id,generated));return id_
     def generation(bindings,entry,source,count,root_id=None):
         if root_id is None:
-            descriptors = [(name, "srv" if resource == 24 else "uav", slot) for name,slot,resource in bindings]
+            descriptors = [(name, "srv" if resource == 24 or resource in stencil_ids else "uav", slot) for name,slot,resource in bindings]
             root_id = root(contract.INIT_FAMILY,descriptors,version=3 if primary or scene.generated_groups else 1)
         shader_id=role(root_id,entry,"cs_6_0",contract.INIT_FAMILY,source)
         dispatches.append(ins("init.set_root_signature",("root_signature_ref",root_id)))
@@ -826,8 +839,30 @@ def lower_program(document, extent=None):
         for box, (levels, vertices, indices) in zip(models, mesh_resources, strict=True):
             generation([levels[0]], "RasterSeedCS", shaders.seed(box), len(box.grid))
             for i in range(1, len(levels)):
-                generation(levels[i-1:i+1], "RasterSubdivideCS", shaders.subdivide(box, i, slots=generated.POSITION_SLOTS),
-                           len(box.levels[i].positions))
+                bindings = levels[i-1:i+1]
+                if i == 3:
+                    import nwp_raster_grouped as wire
+                    previous, current = (row[2] for row in bindings)
+                    rid = levels[0][2] + 6
+                    offsets, terms = shaders.subdivision_tables(box.levels[i].stencils)
+                    raw = struct.pack(f"<{len(offsets)}I", *offsets) + b"".join(
+                        struct.pack("<II", index, shaders.bits(weight)) for index, weight in terms)
+                    raw += wire.STENCIL_OWNER.pack(wire.STENCIL_MAGIC, rid, previous, current)
+                    storage = buffer(rid, wire.STENCIL_NAME, len(raw), 0, "srv")
+                    if any(r.resource_id == rid for r in resources):
+                        fail("subdivision stencils", "immutable resource ID collides")
+                    parameter = nwp.ParameterRecord(rid, f"nw.buffer.init.{rid}", wire.STENCIL_TYPE,
+                                                    "initialization", len(raw) // 4, raw)
+                    wire.prove_stencil(parameter, storage, next(r for r in resources if r.resource_id == previous),
+                                       next(r for r in resources if r.resource_id == current))
+                    resources.append(storage)
+                    parameters += (parameter,)
+                    stencil_ids.append(rid)
+                    generation((*bindings, (wire.STENCIL_NAME, 0, rid)), wire.STENCIL_ENTRY,
+                               shaders.subdivide_stencils(box, i, slots=generated.POSITION_SLOTS), len(box.levels[i].positions))
+                else:
+                    generation(bindings, "RasterSubdivideCS", shaders.subdivide(box, i, slots=generated.POSITION_SLOTS),
+                               len(box.levels[i].positions))
             generation((levels[-1], vertices, indices), "RasterMeshCS",
                        shaders.final_mesh(box, position_slot=levels[-1][1], mapped_vertices=box.vertices,
                                           mapped_indices=box.indices, zero_normals=box.normals == "zero"),
@@ -946,6 +981,8 @@ def lower_program(document, extent=None):
         init.append(ins("init.upload_resource",("resource_ref",24)))
     if cage is not None:
         init.extend(ins("init.upload_resource", ("resource_ref", rid)) for rid in (cage_vertex, cage_index))
+    init.extend(ins("init.upload_resource", ("resource_ref", rid)) for rid in stencil_ids)
+    nwp.check_stencil_parameter_budget(parameters)
     init.extend(dispatches)
     frame=[ins("frame.set_timeline",("u32",1),("u64",0)),
            ins("frame.set_render_targets",("resource_ref",20),("resource_ref",21)),
@@ -1021,13 +1058,18 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     if len(versions)!=1:fail("toolchain","inconsistent compiler identities")
     version=versions.pop()
     release=not allow_test_payloads and compiler.PINNED_DXC_VERSION in version
+    import nwp_raster_grouped as wire
+    fingerprint = {"graph": semantic_digest,
+        "roles": [{"id": role.shader_id, "root": role.root_signature_id, "target": role.generated.target,
+                   "family": role.generated.family, "hlsl": role.generated.hlsl_sha256} for role in leaf.shaders]}
+    stencils = wire.stencil_fingerprints(leaf.parameters, leaf.roots, leaf.initialization)
+    if stencils:
+        fingerprint[wire.STENCIL_FINGERPRINT] = stencils
     cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),
         required_init_instructions=tuple(sorted({op.opcode for op in leaf.initialization})),
         required_frame_instructions=tuple(sorted({op.opcode for op in frame})),
         toolchain_dxc_version=version,toolchain_identity="dxc:"+version,
-        compiler_fingerprint="sha256:v1:"+hashlib.sha256(nwp.canonical_json_bytes({"graph":semantic_digest,
-            "roles":[{"id":role.shader_id,"root":role.root_signature_id,"target":role.generated.target,
-                      "family":role.generated.family,"hlsl":role.generated.hlsl_sha256} for role in leaf.shaders]})).hexdigest())
+        compiler_fingerprint="sha256:v1:"+hashlib.sha256(nwp.canonical_json_bytes(fingerprint)).hexdigest())
     cap=replace(cap,profile_fingerprint=cap.computed_profile_fingerprint())
     model=nwp.NwpPackage(capability=cap,resources=list(leaf.resources),parameters=list(leaf.parameters),
         initialization=list(leaf.initialization),frame=frame,shaders=records,root_signatures=list(leaf.roots),flags=1 if release else 0)

@@ -109,20 +109,31 @@ def preflight_sources(folder,slug,target):
     if slug in rs.LOCAL_SCORES:
         need(nw13_audio.decode_nwas(score)["duration_ticks"]==target["end"],
              "decoded score endpoint differs before native build")
-def composition(folder,slug,target):
+def composition_source_contract(folder,target):
+    """Observe and validate one ordinary read of the registered editable peers.
+
+    The receiver returns no Film and cannot replace normal source admission.
+    Both delivery and a preparation-only export use these same catalog checks.
+    """
     seen={}
     def observe(dep):
         value=(dep.size,dep.sha256)
         need(dep.name not in seen or seen[dep.name]==value,"source changed while resolving film")
         seen[dep.name]=value
+    def validate(film):
+        expected={v["name"] for v in target["inputs"].values() if v["role"] in rs.RUNTIME-{"graph"}}
+        need(set(seen)==expected,"declared peers differ from actual editable dependency closure")
+        for name,(size,h) in seen.items():
+            p=folder/name
+            need(p.stat().st_size==size and filehash(p)==h,"source changed while reading "+name)
+        need((film.width,film.height)==EXTENT and film.rate==48000 and film.score_end==target["end"]==film.end
+             and rs.sha(film.score)==target["score_sha256"],"wrong native raster, soundtrack or endpoint")
+    return observe,validate
+
+def composition(folder,slug,target):
+    observe,validate=composition_source_contract(folder,target)
     film=nw20_composition.read(nw03_compiler.load_graph(folder/(slug+".nwgraph")),observe_source=observe)
-    expected={v["name"] for v in target["inputs"].values() if v["role"] in rs.RUNTIME-{"graph"}}
-    need(set(seen)==expected,"declared peers differ from actual editable dependency closure")
-    for name,(size,h) in seen.items():
-        p=folder/name
-        need(p.stat().st_size==size and filehash(p)==h,"source changed while reading "+name)
-    need((film.width,film.height)==EXTENT and film.rate==48000 and film.score_end==target["end"]==film.end
-         and rs.sha(film.score)==target["score_sha256"],"wrong native raster, soundtrack or endpoint")
+    validate(film)
     return film
 def describe(slug,target,film,image,report):
     raw=embedded_package(image)
@@ -185,6 +196,40 @@ def check_raster_program(document,film,model,lowered=None):
     return generated
 
 
+def _raster_glare_suffixes(film,model):
+    """Reconstruct the only source-supported global post and title tails."""
+    import film_glare_wire as glare
+    import nw20_whole_film as whole
+
+    recipe=whole.param(glare.RESOURCE,glare.PARAMETER,glare.TYPE,film.glare.wire())
+    need([p for p in model.parameters if p.type==glare.TYPE]==[recipe],
+         "raster replay Glare recipe differs from the authored film")
+    atlases=[p.value for p in model.parameters if p.parameter_id==whole.ATLAS and p.type=="film_overlay_v1"]
+    clock=nwp_package._film_overlay_clock(atlases[0]) if len(atlases)==1 else None
+    need(clock is not None and clock[:2]==(film.score_end,film.end),
+         "raster replay Glare requires the film's exact title clock")
+    width,height=clock[2:]
+    roles={}
+    for shader in model.shaders:
+        entry=shader.entry_point
+        if entry not in (*glare.STAGES,"FilmCompose"):
+            continue
+        need(entry not in roles and (shader.target,shader.family,shader.root_signature_id,
+             shader.thread_group_x,shader.thread_group_y,shader.thread_group_z,shader.flags)==
+             ("cs_6_0",whole.FAMILY,1,8,8,1,0),"invalid or competing global Glare/compositor role")
+        roles[entry]=shader.shader_id
+    need(len(roles)==len(glare.STAGES)+1,"missing global Glare/compositor role")
+    stages=tuple(roles[name] for name in glare.STAGES)
+    output=(whole.ins("frame.global_clock"),whole.root(),whole.constants(),whole.table(1,whole.OUTPUT))
+    titles=(whole.table(2,whole.ATLAS),whole.barrier(whole.OUTPUT),
+            whole.dispatch(((width+7)//8,(height+7)//8,1),roles["FilmCompose"]),
+            whole.ins("frame.present",("resource_ref",whole.OUTPUT)))
+    post=[*output,whole.table(2,glare.RESOURCE),whole.table(3,whole.PREPARED),whole.barrier(whole.OUTPUT)]
+    for index,slot in enumerate(stages):
+        post.extend((whole.barrier(whole.PREPARED),whole.dispatch(glare.groups(index,width,height),slot)))
+    return (*output,*titles),(*post,*titles),stages
+
+
 def raster_role_sources(film,model):
     """Bind bank initialization and frame roles to all actual child occurrences."""
     import nwp_raster
@@ -196,15 +241,33 @@ def raster_role_sources(film,model):
     all_banks=[bank for proof in proofs for bank in proof.banks]
     raster=nw20_whole_film.raster_inputs(film)
     starts=[i for i,op in enumerate(model.frame) if op.opcode=="frame.select_cue"]
-    need(len(starts)==len(film.clips)+(film.credit is not None),"raster replay cue count differs from source")
+    need(starts and starts[0]==0 and len(starts)==len(film.clips)+(film.credit is not None),
+         "raster replay cue count differs from source")
     sources={s.shader_id:[] for s in model.shaders}
     overlay=None
+    glare=getattr(film,"glare",None)
+    if glare is not None:
+        plain,with_glare,glare_slots=_raster_glare_suffixes(film,model)
     for ordinal,(start,end) in enumerate(zip(starts,(*starts[1:],len(model.frame)),strict=True)):
         clip=film.clips[ordinal] if ordinal<len(film.clips) else None
         clock=(clip.start,clip.end,clip.local_start) if clip is not None else (film.score_end,film.end,0)
         need(tuple(a.value for a in model.frame[start].operands)==clock,
              "raster replay cue differs from the source-selected local clock")
-        body=tuple(model.frame[start+1:end-8])
+        active=glare is not None and clip is not None and glare.active_in(clip.start,clip.end)
+        need(not active or ordinal not in raster,"source-selected Glare intersects a raster replay cue")
+        if glare is not None:
+            expected=with_glare if active else plain
+            boundary=end-len(expected)
+            suffix=model.frame[boundary:end]
+            need(start<boundary and tuple(suffix)==expected,
+                 "raster replay has an invalid global Glare or compositor suffix")
+        else:
+            boundary=end-8
+            suffix=model.frame[boundary:end]
+            need(start<boundary and suffix[0].opcode=="frame.global_clock"
+                 and suffix[-2].opcode=="frame.dispatch" and suffix[-1].opcode=="frame.present",
+                 "missing shared compositor/Present suffix")
+        body=tuple(model.frame[start+1:boundary])
         if clip is None:
             need(body==(nw20_whole_film.ins("frame.set_timeline",("u32",1),("u64",0)),),
                  "raster coda must contain only the shared timeline and compositor")
@@ -217,10 +280,10 @@ def raster_role_sources(film,model):
             slots={a.value for op in body for a in op.operands if a.type=="shader_ref"}
         if clip is not None:
             source=rs.sha(clip.graph.encode("utf-8"))
-            for slot in slots:sources[slot].append([ordinal,source])
-        suffix=model.frame[end-8:end]
-        need(suffix[0].opcode=="frame.global_clock" and suffix[-2].opcode=="frame.dispatch"
-             and suffix[-1].opcode=="frame.present","missing shared compositor/Present suffix")
+            if glare is not None:
+                need(set(slots).isdisjoint(glare_slots),"global Glare role appears in a child shader bank")
+            for slot in (*slots,*(glare_slots if active else ())):
+                sources[slot].append([ordinal,source])
         current=suffix[-2].operands[-1].value
         need(overlay is None or current==overlay,"competing global compositor roles")
         overlay=current
@@ -362,7 +425,7 @@ def check_pattern_inventory(authored,candidates):
     return metadata
 
 
-def replay_patterns(root,ident,source,player,work,replay,slug,film):
+def replay_patterns(root,ident,source,player,work,replay,slug,film,*,accepted_stencils=None):
     sdk=work/"shipping"
     # Checked commit IDs are hashes fixed by identity(), not an archive ref.
     rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
@@ -382,7 +445,7 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         rs.git(root,"worktree","remove","--force",str(sdk))
     if nw20_whole_film.raster_inputs(film):
         model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
-        replay_raster_candidates(film,model,candidates,replay,slug)
+        replay_raster_candidates(film,model,candidates,replay,slug,accepted_stencils=accepted_stencils)
         return candidates
     if slug==rs.SOLID_SURFACE_FIXTURE:
         need(len(candidates)>=2,"the two patterned surface fixture consumers are required")
@@ -419,7 +482,7 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
 
 
-def replay_raster_candidates(film,model,candidates,tooling,slug):
+def replay_raster_candidates(film,model,candidates,tooling,slug,*,accepted_stencils=None):
     from raster_shader_verify import RasterShaderReplay
     origins=raster_role_sources(film,model)
     fields={"kind","slot","entry","target","family","group","root_id","source","occurrences","ordinal","hlsl"}
@@ -431,6 +494,16 @@ def replay_raster_candidates(film,model,candidates,tooling,slug):
     if not hasattr(tooling,"raster_replay"):
         tooling.raster_replay=RasterShaderReplay(tooling)
     replay=tooling.raster_replay
+    import nwp_raster_grouped as wire
+    stencil_slots = {row["shader"]:row for row in
+                     wire.stencil_fingerprints(model.parameters,model.root_signatures,model.initialization)}
+    resources = {resource.resource_id:resource for resource in model.resources}
+    accepted = {}
+    if accepted_stencils is not None:
+        from raster_subdivision_verify import validate_receipt
+        validate_receipt(accepted_stencils)
+        accepted = {row["shader"]:row for row in accepted_stencils["records"]}
+        need(accepted.keys() == stencil_slots.keys(), "incomplete reused stencil proof")
     for slot,(row,shader) in enumerate(zip(candidates,model.shaders,strict=True),1):
         need(isinstance(row,dict) and set(row)==fields and row["kind"]=="typed-raster-film-v1"
              and type(row["slot"]) is int and row["slot"]==slot==shader.shader_id
@@ -439,8 +512,20 @@ def replay_raster_candidates(film,model,candidates,tooling,slug):
              and same(row["group"],[shader.thread_group_x,shader.thread_group_y,shader.thread_group_z])
              and row["source"]==film.digest and same(row["occurrences"],origins[slot]),
              "source-selected raster role inventory, child occurrences or typed binding mismatch")
+        kwargs = {}
+        if shader.entry_point == wire.STENCIL_ENTRY:
+            stencil = stencil_slots[slot]
+            need(stencil["root"] == shader.root_signature_id, "stencil replay root differs")
+            if slot in accepted:
+                proof = accepted[slot]
+                need(all(proof.get(key) == value for key,value in stencil.items())
+                     and proof["hlsl_sha256"] == rs.sha(row["hlsl"].encode())
+                     and proof["windows_dxil_sha256"] == rs.sha(shader.blob),
+                     "reused stencil proof differs from independently lowered role or actual slot")
+                continue
+            kwargs["stencil_count"] = resources[stencil["position"]].size_bytes // 12
         receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=shader.blob,
-            entry_point=row["entry"],target=row["target"],thread_group=row["group"],family=row["family"])
+            entry_point=row["entry"],target=row["target"],thread_group=row["group"],family=row["family"],**kwargs)
         print("Raster film role replay",slug,"slot",slot,row["entry"],json.dumps(receipt,sort_keys=True),flush=True)
     fixture_raster_shader_negatives(model,candidates,replay)
     print("Independently matched raster film roles",slug,len(candidates),flush=True)
