@@ -247,6 +247,10 @@ def parse_production(raw):
         settings = film_projected_surface.authored_production(raw, settings, key=film_quad_fracture.KEY)
     elif film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
+        # Reject the neutral-only format before an exporter stages output or writes a report.
+        recipe = settings[film_quad_fracture.KEY]
+        if isinstance(recipe, dict) and recipe.get("version") == 4:
+            film_quad_fracture.fail("version 4 is unsupported in ordinary films")
     settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_unlit_uv.KEY)
