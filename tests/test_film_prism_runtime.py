@@ -290,11 +290,32 @@ class FilteredSphereGeometryNegativeTests(unittest.TestCase):
         import film_filtered_sphere_source as sphere
 
         result = sphere.prepare_neutral_graph(_neutral_sphere_graph(), 4)
-        for rank_index in (0, 10):  # on each arity, every cap and every side triangle
+        # Explicit expected indices independent of prism_triangles. Use the
+        # six/eight cap vertices as an interior orientation witness, not the
+        # candidate triangle's own normal to decide what counts as outward.
+        layouts = (
+            ((0,1,2),(0,2,3),(6,5,4),(7,6,4),(8,9,10),(8,10,11),
+             (12,13,14),(12,14,15),(16,17,18),(16,18,19),(20,21,22),(20,22,23)),
+            ((0,1,2),(5,4,3),(6,7,8),(6,8,9),(10,11,12),(10,12,13),(14,15,16),(14,16,17)),
+        )
+
+        def cross(x,y):
+            return tuple(x[j]*y[k]-x[k]*y[j] for j,k in ((1,2),(2,0),(0,1)))
+
+        from fractions import Fraction
+        for rank_index, expected, boundary in zip((0,10), layouts, (8,6), strict=True):
             prepared = result.prepared[rank_index]
-            for ordinal, indices in enumerate(rt.prism_triangles(prepared)):
+            self.assertEqual(rt.prism_triangles(prepared), expected)
+            positions = [tuple(map(Fraction,v.position)) for v in prepared.vertices]
+            interior = tuple(sum(axis)/boundary for axis in zip(*positions[:boundary],strict=True))
+            for ordinal, indices in enumerate(expected):
                 a, b, c = (prepared.vertices[i] for i in indices)
-                normal = rt.face(a.position, b.position, c.position)
+                xa, xb, xc = (positions[i] for i in indices)
+                ref = cross(tuple(t-v for t,v in zip(xb,xa,strict=True)),
+                            tuple(t-v for t,v in zip(xc,xa,strict=True)))
+                outside = tuple((u+v+w)/3-i for u,v,w,i in zip(xa,xb,xc,interior,strict=True))
+                self.assertGreater(sum(u*v for u,v in zip(ref,outside,strict=True)),0,(rank_index,ordinal))
+                normal = rt.unit(tuple(map(float,ref)),(0,0,0))
                 point = rt.scale(rt.vadd(rt.vadd(a.position, b.position), c.position), 1/3)
                 for occlusion in (False, True):
                     with self.subTest(rank=rank_index, ordinal=ordinal, occlusion=occlusion):
@@ -330,3 +351,234 @@ class FilteredSphereGeometryNegativeTests(unittest.TestCase):
                 sphere.prepare_neutral_graph(_neutral_sphere_graph(caller), 0)
         with self.assertRaisesRegex(ValueError, "degenerate filtered sphere normal"):
             sphere._unit((1e-9, 0., 0.))
+
+
+
+# This oracle deliberately imports no filtered-sphere math or radial helpers.
+# Decode binary32 words to exact rationals, and locate nearest representable
+# words by integer search and exact midpoints rather than a host float cast.
+def _oracle_decode(word):
+    from fractions import Fraction
+
+    sign = -1 if word >> 31 else 1
+    exponent = word >> 23 & 255
+    mantissa = word & 0x7fffff
+    if not exponent:
+        return sign*Fraction(mantissa, 2**149)
+    return sign*Fraction(0x800000+mantissa)*Fraction(2)**(exponent-150)
+
+
+def _oracle_word(value):
+    if not value:
+        return 0
+    sign, mag = (0x80000000 if value < 0 else 0), abs(value)
+    lo, hi = 0, 0x7f7fffff
+    while hi-lo > 1:
+        probe = (lo+hi)//2
+        if _oracle_decode(probe) <= mag:
+            lo = probe
+        else:
+            hi = probe
+    midpoint = (_oracle_decode(lo)+_oracle_decode(hi))/2
+    return sign | (hi if mag > midpoint or mag == midpoint and lo & 1 else lo)
+
+
+def _oracle_round(value):
+    return _oracle_decode(_oracle_word(value))
+
+
+def _oracle_lcg(count):
+    from fractions import Fraction
+
+    initial = 1+17+121+121//17
+    state = initial
+
+    def draw():
+        nonlocal state
+        first = (0x343FD*state+0x269EC3) % 2**32
+        state = (0x343FD*first+0x269EC3) % 2**32
+        word = ((first & 0x00fffc00) << 6) | ((state >> 10) & 0xffff)
+        return _oracle_round(Fraction(word, 2**30))
+
+    for _ in range(3):
+        draw()
+        state ^= initial
+    draw()
+    return tuple(tuple(draw() for _ in range(7)) for _ in range(count))
+
+
+def _oracle_trig_cells():
+    from fractions import Fraction
+    from math import isqrt
+
+    scale = 2**160
+
+    def sqrt(bounds):
+        lo, hi = bounds
+        return isqrt(lo*scale), isqrt(hi*scale)+1
+
+    def exact(n):
+        return (n*scale, n*scale)
+
+    def combine(n, v, k):
+        a,b = (k*v[0], k*v[1]) if k > 0 else (k*v[1], k*v[0])
+        return n*scale+a, n*scale+b
+
+    root2, root5 = sqrt(exact(2)), sqrt(exact(5))
+    pairs = ((sqrt(combine(2, root2, -1)), 2),
+             (sqrt(combine(2, root2, 1)), 2),
+             (sqrt(combine(10, root5, -2)), 4),
+             (sqrt(combine(10, root5, 2)), 4),
+             (combine(1, root5, 1), 4), (combine(-1, root5, 1), 4))
+    words = (0x3ec3ef15, 0x3f6c835e, 0x3f167918, 0x3f737871, 0x3f4f1bbd, 0x3e9e377a)
+    for (limits, divisor), word in zip(pairs, words, strict=True):
+        low, high = (Fraction(v, scale*divisor) for v in limits)
+        w = _oracle_decode(word)
+        assert (_oracle_decode(word-1)+w)/2 < low <= high < (w+_oracle_decode(word+1))/2
+    return tuple(map(_oracle_decode, words))
+
+
+def _oracle_front(indices, rz):
+    from fractions import Fraction as Q
+
+    r = _oracle_round
+
+    def add(a,b):
+        return r(a+b)
+
+    def mul(a,b):
+        return r(a*b)
+
+    def dot(a,b):
+        u,v,w = (mul(x,y) for x,y in zip(a,b,strict=True))
+        return add(add(u,v),w)
+
+    s1,s3,s36,s72,c36,c72 = _oracle_trig_cells()
+    latitude = ((s1,-s3),(s3,-s1),(s3,s1),(s1,s3))
+    longitude = ((0,1),(-s72,c72),(-s36,-c36),(s36,-c36),(s72,c72))
+
+    def position(i):
+        if i >= 24:
+            return 0,latitude[(i-24)*3][1],0
+        y,x = divmod(i,6)
+        sp,cp = latitude[y]
+        sq,cq = longitude[x%5]
+        return -mul(sp,sq),cp,-mul(sp,cq)
+
+    front = tuple(map(position, indices))
+    pivot = tuple(mul(_left_sum(v, add), r(Q(1,len(indices)))) for v in zip(*front,strict=True))
+    release = mul(-Q(1,8), dot(pivot,pivot))
+    elapsed = max(0, add(1, release))
+    pi,tau = _oracle_decode(0x40490FDB),_oracle_decode(0x40C90FDB)
+    angle = mul(mul(mul(add(mul(2,rz),-1),Q(1,4)),tau),elapsed)
+
+    def sincos(theta):
+        turns = int(mul(theta,r(1/tau)))-(1 if theta<0 else 0)
+        axis = add(pi,-add(theta,-mul(turns,tau)))
+        reduced = min(abs(axis),add(pi,-abs(axis)))
+
+        def poly(x, flip):
+            sq = mul(x,x)
+            p = add(mul(r(Q("-1.854219680e-4")),sq),r(Q("8.314273770e-3")))
+            p = add(mul(p,sq),r(Q("-1.666585317e-1")))
+            return mul(add(mul(p,sq),1),-x if flip else x)
+
+        return poly(reduced,axis<0),poly(add(pi/2,-reduced),abs(axis)<pi/2)
+
+    (sa,ca),(sb,cb),(sc,cc) = map(sincos,(0,0,angle))
+    basis = ((mul(cb,cc),mul(cb,sc),-sb),
+             (add(-mul(ca,sc),mul(mul(sa,sb),cc)),add(mul(ca,cc),mul(mul(sa,sb),sc)),mul(sa,cb)),
+             (add(mul(sa,sc),mul(mul(ca,sb),cc)),add(-mul(sa,cc),mul(mul(ca,sb),sc)),mul(ca,cb)))
+    columns = tuple(zip(*basis,strict=True))
+    bias = tuple(add(dot(col,tuple(-v for v in pivot)),c) for col,c in zip(columns,pivot,strict=True))
+    positions = tuple(tuple(add(dot(col,(p[0],add(p[1],Q(1,2)),p[2])), t)
+                            for col,t in zip(columns,bias,strict=True)) for p in front)
+    return pivot, release, positions
+
+
+def _left_sum(items, add):
+    result = 0
+    for value in items:
+        result = add(result,value)
+    return result
+
+
+class FilteredSphereIndependentControls(unittest.TestCase):
+    def test_exact_oracle_and_each_draw(self):
+        from unittest.mock import patch
+        import film_filtered_sphere_source as sphere
+
+        trig = _oracle_trig_cells()
+        self.assertEqual(trig, (sphere._S1, sphere._S3, sphere._S36, sphere._S72, sphere._C36, sphere._C72))
+        draws = _oracle_lcg(15)
+        stock = rt.draws
+        observed = []
+
+        def observe(state, ordinal):
+            values = []
+            observed.append((ordinal, values))
+            for value in stock(state, ordinal):
+                values.append(value)
+                yield value
+
+        with patch.object(rt, "draws", observe):
+            result = sphere.prepare_neutral_graph(_neutral_sphere_graph(), 4)
+        self.assertEqual(observed, [(ordinal, list(values)) for ordinal, values in enumerate(draws)])
+        for rank, expected_ids in ((0,(6,12,13,7)), (10,(25,19,18))):
+            row = result.rank_rows[rank]
+            self.assertEqual(row.corners, expected_ids)
+            pivot, release, positions = _oracle_front(expected_ids,draws[rank][4])
+            expected_words = [tuple(map(_oracle_word, p)) for p in positions]
+            actual_words = [FilteredSpherePreparationTests._bits(v.position)
+                            for v in result.prepared[rank].vertices[:len(expected_ids)]]
+            self.assertEqual(actual_words, expected_words)
+            self.assertEqual(tuple(map(_oracle_word,pivot)), FilteredSpherePreparationTests._bits(row.pivot))
+            self.assertEqual(_oracle_word(release), FilteredSpherePreparationTests._bits((row.release,))[0])
+
+        with patch.object(rt, "draws", side_effect=AssertionError("drew a deleted rank")), \
+                patch.object(sphere, "_prepared", side_effect=AssertionError("prepared a deleted rank")):
+            deleted = _neutral_sphere_graph(lambda r: r["groups"][0]["placements"][0].update(
+                center=[0,0,0], width=[2,2,2]))
+            self.assertEqual(sphere.prepare_neutral_graph(deleted,4).prepared,())
+
+    def test_rank_seal_rejects_foreign_or_reordered_before_draws(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+        import film_filtered_sphere_source as sphere
+
+        controls = sphere._parse_neutral_graph(_neutral_sphere_graph())
+        rows, ranks, prepare = sphere._topology(controls)
+        other_rows, other_ranks, _ = sphere._topology(controls)
+        self.assertEqual((rows,ranks),(other_rows,other_ranks))
+        self.assertIsNot(ranks[0],other_ranks[0])
+        with patch.object(rt, "draws", side_effect=AssertionError("accepted forged rank before RNG")):
+            for forged in (other_ranks[0],replace(ranks[0],source_header=6),
+                           replace(ranks[0],ordinal=1),replace(ranks[0],corners=ranks[0].corners[::-1])):
+                with self.assertRaisesRegex(ValueError,"foreign or changed filtered sphere rank"):
+                    prepare(forged,4)
+            # The sealed consumer does not take caller-selected corner rows.
+            with self.assertRaises(TypeError):
+                prepare(ranks[0],4,other_rows)
+            used = rows[ranks[0].corners[0]]
+            object.__setattr__(used,"position_alias",used.position_alias+1)
+            with self.assertRaisesRegex(ValueError,"foreign or changed filtered sphere corner row"):
+                prepare(ranks[0],4)
+
+    def test_reflection_and_invalid_ray_reach_are_rejected(self):
+        from unittest.mock import patch
+        import film_filtered_sphere_source as sphere
+
+        with patch.object(sphere,"_topology",side_effect=AssertionError("allocated invalid ray reach")):
+            for value in ("0","-1","1e-500","1e500","true",'"20"',"257"):
+                source = _neutral_sphere_graph(raw=lambda s: s.replace('"max_distance":20','"max_distance":'+value))
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError,"finite positive numeric ray reach"):
+                    sphere.prepare_neutral_graph(source,4)
+
+        stock = rt.radial_pose
+        def reflection(*args):
+            elapsed,axes,bone = stock(*args)
+            basis,bias = bone
+            return elapsed,axes,((tuple(-x for x in basis[0]),*basis[1:]),bias)
+        with patch.object(rt,"radial_pose",reflection):
+            with self.assertRaisesRegex(ValueError,"nonpositive filtered sphere pose determinant"):
+                sphere.prepare_neutral_graph(_neutral_sphere_graph(),4)

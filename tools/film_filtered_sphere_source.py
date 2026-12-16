@@ -227,11 +227,27 @@ def _unit(values):
     return tuple(result)
 
 
+def _cross(a, b):
+    return tuple(_sub(_mul(a[j], b[k]), _mul(a[k], b[j])) for j, k in ((1, 2), (2, 0), (0, 1)))
+
+
 def _face(points, indices):
     a, b, c = (points[i] for i in indices[:3])
-    p, q = _minus(b, a), _minus(c, a)
-    return _unit(tuple(_sub(_mul(p[j], q[k]), _mul(p[k], q[j]))
-                       for j, k in ((1, 2), (2, 0), (0, 1))))
+    return _unit(_cross(_minus(b, a), _minus(c, a)))
+
+
+def _positive_determinant(matrix):
+    if any(not math.isfinite(x) or abs(x) > 2.0625 for row in matrix for x in row):
+        quad.fail("uncertified filtered sphere pose coefficients")
+    # Check the ordered binary32 reduction and independently the exact
+    # determinant of those *already rounded*, signed matrix entries. Neither
+    # can be inferred from the interval bound on coefficient magnitudes.
+    a, b, c = matrix
+    rows = tuple(tuple(map(Fraction, row)) for row in matrix)
+    x, y, z = rows
+    exact = sum(x[i]*(y[j]*z[k]-y[k]*z[j]) for i, j, k in ((0, 1, 2), (1, 2, 0), (2, 0, 1)))
+    if exact <= 0 or _dot(a, _cross(b, c)) <= 0:
+        quad.fail("nonpositive filtered sphere pose determinant")
 
 
 def _topology(controls):
@@ -279,7 +295,31 @@ def _topology(controls):
         if q <= 0.:
             quad.fail("uncertified filtered sphere release")
         ranks.append(_Rank(controls.group, header, ordinal, corners, center, _mul(-.125, q)))
-    return rows, tuple(ranks), scaled
+    # Preparation only accepts rank objects issued by this topology. The
+    # caller has no row/table parameter: same-label independent topologies
+    # cannot exchange either rank handles or the compact rows they own.
+    issued = tuple(ranks)
+    corner_seals = tuple(_corner_fields(row) for row in rows)
+    rank_seals = tuple(_rank_fields(rank) for rank in issued)
+
+    def prepare_rank(rank, tick):
+        if (type(rank) is not _Rank or type(rank.ordinal) is not int
+                or not 0 <= rank.ordinal < len(issued) or rank is not issued[rank.ordinal]
+                or _rank_fields(rank) != rank_seals[rank.ordinal]):
+            quad.fail("foreign or changed filtered sphere rank")
+        if any(_corner_fields(rows[i]) != corner_seals[i] for i in rank.corners):
+            quad.fail("foreign or changed filtered sphere corner row")
+        return _prepared(controls, rows, rank, scaled, tick)
+
+    return rows, issued, prepare_rank
+
+
+def _corner_fields(row):
+    return row.raw_id, row.position_alias, row.position, row.uv, row.fan
+
+
+def _rank_fields(rank):
+    return rank.owner, rank.source_header, rank.ordinal, rank.corners, rank.pivot, rank.release
 
 
 def _normals(points, n, sides):
@@ -314,6 +354,8 @@ def _prepared(controls, rows, rank, scaled, tick):
     normals = _normals(points, n, sides)
     phase = _scalar32(min(tick, 4)/4)
     elapsed, axes, bone = runtime.radial_pose(rank.pivot, _MOTION, phase, rank.release, _SEED, rank.ordinal)
+    _positive_determinant(bone[0])
+    _positive_determinant(axes)
     posed = tuple(tuple(_scalar32(x) for x in numeric.transform(bone, p)) for p in points)
     ids = (*range(2*n), *(i for row in sides for i in row))
     vertices = tuple(runtime.Vertex(posed[i], tuple(_scalar32(x) for x in numeric.vector(axes, normal)),
@@ -353,8 +395,7 @@ def _precharge(scene, prepared, settings):
             or prepared.stats["generated_primitives"]+tris > prepared.budget.max_generated_primitives):
         quad.fail("filtered sphere exceeds the isolated current scene budget")
     if (any(a > -16. for a in scene["bounds"]["minimum"])
-            or any(b < 16. for b in scene["bounds"]["maximum"])
-            or settings["rendering"]["max_distance"] > quad.MAX_REACH):
+            or any(b < 16. for b in scene["bounds"]["maximum"])):
         quad.fail("filtered sphere exceeds its declared scene or ray domain")
 
 
@@ -363,6 +404,10 @@ def prepare_neutral_graph(graph_text, tick):
     if type(tick) is not int or tick < 0:
         quad.fail("filtered sphere requires nonnegative integer ticks")
     controls, document, root, source_scene, settings = _parse_neutral_graph(graph_text, _inputs=True)
+    reach = settings["rendering"].get("max_distance")
+    if (type(reach) not in (int, float) or not 0 < reach <= quad.MAX_REACH
+            or not math.isfinite(reach) or not _scalar32(reach) > 0.):
+        quad.fail("filtered sphere requires finite positive numeric ray reach")
     tree, recipes = film.graph_geometry(document, root)
     from geometry_dag import prepare
     stock = prepare(tree, recipes.values(), settings.get("geometry_budget", {}))
@@ -372,6 +417,6 @@ def prepare_neutral_graph(graph_text, tick):
         key: (value.minimum, value.maximum) for key, value in bounds.items()})
     _precharge(source_scene, stock, settings)
     numeric.certify_angles()
-    corners, ranks, scaled = _topology(controls)
-    out = tuple(_prepared(controls, corners, rank, scaled, tick) for rank in ranks)
+    corners, ranks, prepare = _topology(controls)
+    out = tuple(prepare(rank, tick) for rank in ranks)
     return FilteredSphereNeutralF2(controls, corners, ranks, tuple(x[0] for x in out), tuple(x[1] for x in out))
