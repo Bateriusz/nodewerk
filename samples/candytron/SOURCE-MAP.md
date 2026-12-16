@@ -457,6 +457,17 @@ geometry, controls, ordered source-color equations and stock consumers.
 Original raster-driver precision, full-frame native image comparison and
 physical playback remain open. [Final design and normal-state binding](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7715285790)
 
+Clip 17 uses the intro's light channel order, not the material channel order.
+The [two LightScene calls](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2004-L2012)
+match the 30-word rows at byte offsets 45,492 and 45,612 in the pinned PAC.
+[GenLight::Set](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmaterial.cpp#L204-L232)
+passes the light lanes in Z,Y,X order. For `light1`, ambient `#ff000028`
+therefore contributes (40,0,0)/256 and specular `#ffe0ffc0` contributes
+(192,255,224)/256 before the lamp gain of 11826/65536. The room's first
+pass takes the ambient term; the actor and pillow first passes use the
+specular term. Both diffuse triples and all three triples of `light0` are
+red/blue symmetric. Neither material colors nor engine RGB semantics change.
+
 ## Paired blue-room source schedule
 
 The paired adoption is bound to the accepted [High R2](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7722525406),
@@ -508,8 +519,8 @@ authored pair follows that wrapper, while MatLight keeps source R,G,B
 divided by 256. Untouched material defaults remain exactly white and mask
 65535; explicitly written masks are 1, and all three lights use mask 1.
 The earlier assumption that source RGB text could be passed unchanged to
-every light is superseded. Earlier Rotate graph bytes and observations are
-preserved; their asymmetric-channel authoring correction is separate work.
+every light is superseded. The Rotate correction above came after the
+paired adoption. Earlier observations cover the original Rotate bytes only.
 
 There are five explicit 256-square image owners, each with nine mip levels.
 Actor and pillow pass zero share their common flat/GlowRect producer. Their
