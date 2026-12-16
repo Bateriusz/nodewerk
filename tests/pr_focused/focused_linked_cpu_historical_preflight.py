@@ -1,7 +1,8 @@
 """Portable controls. No private artifact, helper or native receiver is used."""
 
 from contextlib import contextmanager
-from hashlib import sha256
+from hashlib import sha1, sha256
+from importlib.util import module_from_spec
 from io import BytesIO
 import json
 import stat
@@ -51,8 +52,16 @@ def trial(tmp_path, monkeypatch):
     root = tmp_path / "historical"
     rules = _raw({"dxc": {"1.8.2407": {"reported_banner": "dxcompiler.dll: 1.8 - 1.8.2407.7"}}}) + b"\n" * 15
     win = rules.replace(b"\n", b"\r\n")
-    (root / check._RULES).parent.mkdir(parents=True)
-    (root / check._RULES).write_bytes(rules)
+    blobs = {check._RULES: rules, check._GOLDEN: b"{}",
+             "tools/dependency.py": b"VALUE = 1\n",
+             **{f"tools/ci/{name}.py": b"VALUE = 2\n" for name in check._VALIDATORS}}
+    tree = bytearray()
+    for path, data in blobs.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        oid = sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+        tree.extend(f"100644 blob {oid} {len(data):7}\t{path}\0".encode())
     monkeypatch.setattr(identity, "_GIT_RULES", _pin(rules))
     monkeypatch.setattr(identity, "_WINDOWS_RULES", _pin(win))
     context = dict(check._PINS)
@@ -69,7 +78,7 @@ def trial(tmp_path, monkeypatch):
     })
     state = SimpleNamespace(root=root, receipt=receipt, context=context, items=items, calls=[],
                             revisions=[str(root), check._SOURCE, check._PINS["tree"], check._BLOB],
-                            status=b"", rules=rules)
+                            status=b"", rules=rules, config=b"")
 
     def packet():
         files = {f"{check._OUT}/{name}": raw for name, raw in items.items()}
@@ -91,8 +100,11 @@ def trial(tmp_path, monkeypatch):
 
     def git(directory, command, *args):
         assert directory == root
+        if command == "ls-tree":
+            assert args == ("-r", "-z", "-l", check._PINS["tree"], "--", "tools", check._GOLDEN)
+            return bytes(tree)
         return {"rev-parse": "\n".join(state.revisions).encode(), "status": state.status,
-                "cat-file": state.rules}[command]
+                "config": state.config, "cat-file": state.rules}[command]
 
     monkeypatch.setattr(check, "_git", git)
 
@@ -148,13 +160,55 @@ def trial(tmp_path, monkeypatch):
     state.linked, state.focused = linked, focused
 
     @contextmanager
-    def validators(directory):
+    def validators(directory, sources):
+        assert sources[root / "tools/ci/linked_cpu.py"] == b"VALUE = 2\n"
         check._origins(directory, linked, focused)
         yield linked, focused
 
     monkeypatch.setattr(check, "_validators", validators)
     state.run = lambda: check.preflight(root, identity._ARTIFACT_ID, state.raw)
     return state
+
+
+@pytest.mark.parametrize("name", ["tools/ci/linked_cpu.py", "tools/ci/focused_native_setup.py",
+                                  "tools/dependency.py", check._GOLDEN])
+def test_clean_status_cannot_hide_modified_validator_or_dependency(trial, monkeypatch, name):
+    def unexpected_import(*args):
+        pytest.fail("modified checkout entered import path")
+
+    monkeypatch.setattr(check, "_validators", unexpected_import)
+    assert trial.status == b""
+    source = trial.root / name
+    source.write_bytes(b"x" * source.stat().st_size)
+    with pytest.raises(ValueError, match="foreign historical source"):
+        trial.run()
+    assert not trial.calls
+
+
+def test_import_uses_checked_bytes_and_rejects_foreign_source(trial):
+    root = trial.root
+    _, sources = check._checkout(root)
+    finder = check._PinnedImports(root, sources)
+    (root / "tools/dependency.py").write_bytes(b"raise AssertionError()\n")
+    spec = finder.find_spec("dependency", [str(root / "tools")])
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.VALUE == 1
+    assert not list(root.rglob("*.pyc"))
+    (root / "tools/foreign.py").write_bytes(b"raise AssertionError()\n")
+    with pytest.raises(ValueError, match="unpinned historical import"):
+        finder.find_spec("foreign", [str(root / "tools")])
+
+
+@pytest.mark.parametrize("key", [b"filter.local.clean", b"diff.external", b"diff.local.textconv"])
+def test_refuse_local_drivers_before_worktree_inspection(trial, monkeypatch, key):
+    def config_only(root, command, *args):
+        assert command == "config"
+        return key + b"\0"
+
+    monkeypatch.setattr(check, "_git", config_only)
+    with pytest.raises(ValueError, match="Git driver"):
+        trial.run()
 
 
 def test_singleton_retains_validator_context_and_sealed_inputs(trial, monkeypatch):

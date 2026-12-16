@@ -6,7 +6,9 @@ This module has no receiver entry point, helper, compiler or replay path.
 """
 
 from contextlib import contextmanager
+from hashlib import sha1
 from importlib import import_module
+from importlib.machinery import PathFinder, SourceFileLoader
 from io import BytesIO
 import os
 from pathlib import Path
@@ -35,6 +37,8 @@ _MEMBERS = {
 }
 _NAMES = {_RECEIPT, *(f"{_OUT}/{name}" for name in _MEMBERS)}
 _DIRS = {"evidence", _OUT, f"{_OUT}/A", f"{_OUT}/B"}
+_VALIDATORS = {"linked_cpu", "focused_native_setup", "development", "payload"}
+_GOLDEN = "fixtures/graphs/golden-field-digests.json"
 
 
 def _require(ok, reason):
@@ -99,14 +103,74 @@ def _git(root, *args):
     env = dict(PATH=os.defpath, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
                GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="",
                GIT_OPTIONAL_LOCKS="0")
-    return subprocess.run(["git", "-c", "core.fsmonitor=false", *args], cwd=root,
+    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", *args], cwd=root,
                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           timeout=20, check=True).stdout
+
+
+def _sources(root):
+    # Read the pinned tree directly. Git's status, diff and index may all
+    # overlook changes to worktree paths marked assume-unchanged.
+    listing = _git(root, "ls-tree", "-r", "-z", "-l", _PINS["tree"], "--", "tools", _GOLDEN)
+    sources = {}
+    seen = set()
+    for row in listing.rstrip(b"\0").split(b"\0"):
+        header, name = row.split(b"\t", 1)
+        name = name.decode()
+        mode, kind, oid, size = header.split()
+        path = root / name
+        info = path.lstat()
+        _require(mode in (b"100644", b"100755") and kind == b"blob"
+                 and stat.S_ISREG(info.st_mode) and info.st_size == int(size)
+                 and path.resolve() == path, "foreign historical source " + name)
+        raw = path.read_bytes()
+        # Git SHA-1 object identity includes the original length and NUL.
+        _require(sha1(b"blob " + size + b"\0" + raw).hexdigest().encode() == oid,
+                 "foreign historical source " + name)
+        seen.add(name)
+        if path.suffix == ".py":
+            sources[path] = raw
+    _require({_GOLDEN, _RULES, *(f"tools/ci/{name}.py" for name in _VALIDATORS)} <= seen,
+             "missing historical source")
+    return sources
+
+
+class _PinnedLoader(SourceFileLoader):
+    """Compile the checked bytes directly. Never reopen a source or bytecode cache."""
+
+    def __init__(self, name, path, raw):
+        super().__init__(name, path)
+        self.raw = raw
+
+    def get_code(self, fullname):
+        return self.source_to_code(self.raw, self.path)
+
+
+class _PinnedImports:
+    def __init__(self, root, sources):
+        self.root, self.sources = root, sources
+
+    def find_spec(self, fullname, path=None, target=None):
+        spec = PathFinder.find_spec(fullname, path, target)
+        if spec is not None and spec.origin is not None:
+            origin = Path(spec.origin)
+            if origin.is_relative_to(self.root):
+                _require(origin in self.sources and type(spec.loader) is SourceFileLoader,
+                         "unpinned historical import " + fullname)
+                spec.loader = _PinnedLoader(fullname, spec.origin, self.sources[origin])
+            else:
+                _require(origin.resolve().is_relative_to(Path(os.__file__).parent),
+                         "foreign import " + fullname)
+        return spec
 
 
 def _checkout(root):
     _require(root.is_absolute() and root.resolve(strict=True) == root
              and not Path(__file__).resolve().is_relative_to(root), "separate historical root required")
+    # Refuse local clean/smudge and external diff drivers before status or diff.
+    keys = _git(root, "config", "--includes", "--null", "--name-only", "--list")
+    _require(not any(k.startswith((b"filter.", b"diff.")) for k in keys.lower().split(b"\0")),
+             "repository-defined Git driver")
     revisions = _git(root, "rev-parse", "--show-toplevel", "HEAD", "HEAD^{tree}", "HEAD:" + _RULES)
     _require(revisions.decode().splitlines() == [str(root), _SOURCE, _PINS["tree"], _BLOB]
              and not _git(root, "status", "--porcelain", "--untracked-files=all", "--ignored"),
@@ -114,7 +178,7 @@ def _checkout(root):
     raw = _git(root, "cat-file", "blob", _BLOB)
     _require(historical._raw_matches(raw, historical._GIT_RULES)
              and (root / _RULES).read_bytes() == raw, "foreign historical rules")
-    return raw
+    return raw, _sources(root)
 
 
 def _origins(root, linked, focused):
@@ -129,7 +193,7 @@ def _origins(root, linked, focused):
 
 
 @contextmanager
-def _validators(root):
+def _validators(root, sources):
     # The historical development.git has no timeout. Restrict its two calls
     # and linked_cpu.snapshot's three calls to the bound local Git reader.
     _require(sys.platform == "linux" and sys.flags.isolated and sys.flags.no_site
@@ -140,7 +204,7 @@ def _validators(root):
                      for p in directory.glob("*.py") if p.stem != "__init__")
              and not any(k == "ci" or k.startswith("ci.") for k in sys.modules),
              "validator modules already loaded")
-    old_path, old_check = sys.path[:], subprocess.check_output
+    old_path, old_meta, old_check = sys.path[:], sys.meta_path[:], subprocess.check_output
     snapshot_reads = ()
 
     def bounded(command, **kwargs):
@@ -155,6 +219,7 @@ def _validators(root):
         # No cwd, current project or site-packages fallback for historical code.
         sys.path[:] = [str(ci), str(tools), *(p for p in old_path
                        if p and Path(p).resolve().is_relative_to(Path(os.__file__).parent.parent))]
+        sys.meta_path[sys.meta_path.index(PathFinder)] = _PinnedImports(root, sources)
         subprocess.check_output = bounded
         linked = import_module("linked_cpu")
         focused = import_module("focused_native_setup")
@@ -166,6 +231,7 @@ def _validators(root):
         _origins(root, linked, focused)
     finally:
         subprocess.check_output = old_check
+        sys.meta_path[:] = old_meta
         sys.path[:] = old_path
 
 
@@ -200,8 +266,8 @@ def _validate(folder, linked, focused):
 def preflight(root, artifact_id, artifact_zip):
     """Raise on refusal. The only success is historical identity agreement."""
     data = _members(artifact_id, artifact_zip)
-    rules = _checkout(root)
-    with _snapshot(root, data) as folder, _validators(root) as (linked, focused):
+    rules, sources = _checkout(root)
+    with _snapshot(root, data) as folder, _validators(root, sources) as (linked, focused):
         context, tools = _validate(folder, linked, focused)
         _unchanged(folder, data)
         banner = focused.object_json(rules)["dxc"]["1.8.2407"]["reported_banner"]
@@ -212,4 +278,4 @@ def preflight(root, artifact_id, artifact_zip):
             focused_receipt=data[_RECEIPT], git_rules=rules,
             windows_rules_sha256=tools["identity_rules_sha256"], dxc_banner=tools["dxc_banner"]),
             "historical rules mismatch")
-        _require(_checkout(root) == rules, "historical checkout changed")
+        _require(_checkout(root) == (rules, sources), "historical checkout changed")
