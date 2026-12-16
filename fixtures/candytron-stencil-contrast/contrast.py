@@ -145,12 +145,17 @@ def _pack_words(words: tuple[int, ...]) -> bytes:
     return struct.pack(f"<{len(words)}I", *words)
 
 
+def candidate_store(write: Callable[[int, int], None], index: int, word: int) -> None:
+    write(index, word)
+
+
 def verify_transport(
     stock: StockReference,
     level2: bytes,
     raw: bytes,
     *,
     address: Callable[[str, int], int] = candidate_address,
+    store: Callable[[Callable[[int, int], None], int, int], None] = candidate_store,
 ) -> tuple[int, ...]:
     """Check all executed candidate loads and writes against the independent replay."""
     if type(level2) is not bytes or level2 != _pack_words(stock.level2):
@@ -159,7 +164,17 @@ def verify_transport(
         raise InvalidWitness("raw payload length or immutability")
     offsets, pairs = stock.stencils.offsets, stock.stencils.terms
     previous = tuple(map(_float_from_bits, struct.unpack("<774I", level2)))
-    output: list[int | None] = [None] * 3078
+    output = [0] * 3078
+    written = bytearray(len(output))
+
+    def write(index: int, word: int) -> None:
+        if type(index) is not int or not 0 <= index < len(output):
+            raise InvalidWitness("level 3 write index out of bounds")
+        if type(word) is not int or not 0 <= word <= 0xffffffff:
+            raise InvalidWitness("invalid level 3 output word")
+        if written[index]:
+            raise InvalidWitness("duplicate level 3 write")
+        output[index], written[index] = word, 1
 
     def load(role: str, idx: int) -> int:
         # Independent expected address formulas avoid trusting candidate_address.
@@ -194,15 +209,11 @@ def verify_transport(
             for xyz in range(3):
                 result[xyz] = _f32(result[xyz] + _f32(previous[index * 3 + xyz] * weight))
         for xyz, component in enumerate(result):
-            output[lane * 3 + xyz] = _bits(component)
-    return _checked_output(output, stock.level3)
-
-
-def _checked_output(output: list[int | None], expected: tuple[int, ...]) -> tuple[int, ...]:
-    if len(output) != len(expected) or any(word is None for word in output):
+            store(write, lane * 3 + xyz, _bits(component))
+    if not all(written):
         raise InvalidWitness("incomplete level 3 writes")
-    actual = tuple(word for word in output if word is not None)
-    if actual != expected:
+    actual = tuple(output)
+    if actual != stock.level3:
         raise InvalidWitness("different level 3 output")
     return actual
 

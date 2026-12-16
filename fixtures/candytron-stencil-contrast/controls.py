@@ -112,9 +112,21 @@ def run(graph, mesh, shader):
         return len(payload) if role == "weight" else contrast.candidate_address(role, i)
 
     def untouched_expected_zero():
-        output = list(result)
-        output[next(i for i, word in enumerate(result) if word == 0)] = None
-        contrast._checked_output(output, stock.level3)
+        zero_index = stock.level3.index(0)
+        omitted = False
+
+        def omit(write, index, word):
+            nonlocal omitted
+            if index == zero_index and word == 0:
+                omitted = True
+                return
+            contrast.candidate_store(write, index, word)
+
+        try:
+            contrast.verify_transport(stock, previous, payload, store=omit)
+        finally:
+            if not omitted:
+                raise RuntimeError("expected +0 store was not reached")
 
     cases = (
         ("untouched expected-zero output", "incomplete level 3 writes", untouched_expected_zero),
