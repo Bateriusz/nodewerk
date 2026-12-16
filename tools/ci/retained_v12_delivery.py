@@ -219,8 +219,8 @@ def lower_current(document,film,atlas,extent):
     def leaf(child, size):
         if any(n.operator_id=="nw.render.retained_passes" and n.version=="16.0.0" for n in child.nodes.values()):
             import nw06_retained as retained
-            from nw06_retained_v12_program import _lower_typed_for_neutral
-            return _lower_typed_for_neutral(child,retained.read(child),size)
+            from nw06_retained_v12_program import _lower_typed_transport
+            return _lower_typed_transport(child,retained.read(child),size)
         return raster_backend(child).lower_program(child,extent=size)
     raster=whole.raster_inputs(film)
     if raster:

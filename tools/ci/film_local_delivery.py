@@ -53,6 +53,8 @@ CANDIDATE_WORK_SECONDS = (
 )
 CANDIDATE_HARD_SECONDS = CANDIDATE_WORK_SECONDS + NATIVE_RETIRE_SECONDS
 PREPARED_ROLE = "film-local-prepared.v1"
+RGT1_PR = "299"
+RGT1_REF = "refs/heads/dot/nw295-rdl12-typed-geometry-tables"
 # Generic whole-film linkage emits exactly these five members. These are
 # transfer/admission ceilings, not new authored-film or compiler budgets.
 PREPARED_LIMITS = {"film.nwp": 64 << 20, "film_assets.h": 4 << 20,
@@ -315,6 +317,18 @@ def require_candidate_worker(ctx, candidate):
          and shared.HEX40.fullmatch(candidate["base"]), "foreign film-local worker candidate")
     with candidate_metadata_stage("ancestry"):
         production.git(ROOT, "merge-base", "--is-ancestor", candidate["base"], ctx["source"])
+
+
+def qualification_rgt1(ctx, candidate):
+    """Controller campaign gate; no role or payload can select it."""
+    if type(candidate) is not dict or candidate.get("pr")!=RGT1_PR or candidate.get("source_ref")!=RGT1_REF:
+        return False
+    need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_EVENT_NAME")=="workflow_dispatch"
+         and os.environ.get("GITHUB_WORKFLOW_REF")==f"{REPOSITORY}/{WORKFLOW}@{RGT1_REF}"
+         and os.environ.get("GITHUB_REF")==RGT1_REF and os.environ.get("GITHUB_SHA")==ctx["source"],
+         "RGT1 requires exact hosted Film-local PR campaign")
+    require_candidate_worker(ctx,candidate)
+    return True
 
 
 def worker_record_bytes(folder, name):
@@ -780,6 +794,29 @@ def candidate_export_options():
                 dxc_executable=str(dxc), optimization="O2", composition_render_profile="1080p")
 
 
+def admit_rgt1_export(request,document,output_directory):
+    """Reopen authoritative Windows candidate input; no public export switch."""
+    need(sys.platform=="win32", "RGT1 candidate publisher requires hosted Windows")
+    original=worker_record(request.parent,request.name)
+    end=original["prepare_deadline"]-PREPARE_RECEIVE_SECONDS
+    row,target,folder,out,roster=candidate_request(request,deadline=end)
+    need(qualification_rgt1(row["context"],row["candidate"]), "ordinary candidate cannot use RGT1 publisher")
+    candidate_worker_environment(folder,row)
+    graph=production.film_source(target,out)
+    need(Path(document.source_name)==graph and Path(output_directory)==folder/"prepared",
+         "foreign qualification graph or assets path")
+    top=next((v for v in target["inputs"].values() if v["name"]==graph.name),None)
+    need(top is not None, "qualification graph absent from exact source roster")
+    payload=local._bounded_packet_member(out/"source",graph.name,SOURCE_MEMBER_LIMIT,end)
+    from nw03_compiler import parse_graph_text
+    checked,diagnostics=parse_graph_text(payload.decode("utf-8"),source_name=str(graph))
+    need(production.blob(payload)==top["blob"] and checked==document
+         and not any(row.get("severity")=="error" for row in diagnostics),
+         "qualification graph differs from admitted source")
+    worker_deadline(end)
+    return candidate_export_options(),folder/"shader-cache"
+
+
 def candidate_preparation(request, *, deadline=None):
     """Recompute authority; neither a child result nor a caller flag admits assets."""
     from dataclasses import asdict
@@ -812,6 +849,10 @@ def candidate_preparation(request, *, deadline=None):
                         optimization=options["optimization"], render_profile=options["composition_render_profile"],
                         dxc={"path": options["dxc_executable"], "sha256": sha(Path(options["dxc_executable"]))}),
                     members=files)
+    if qualification_rgt1(row["context"],row["candidate"]):
+        identity["qualification"]=dict(role=local.CANDIDATE_CLOSURE,source=row["context"]["source"],
+            tree=row["context"]["tree"],plan=row["context"]["plan_id"],profile="FHD",target=target["id"],
+            graph_sha256=sources[graph.name]["sha256"],request_sha256=identity["request_sha256"])
     worker_deadline(row["deadline"])
     return identity, options
 
@@ -873,10 +914,15 @@ def prepare_candidate_worker(request):
         with compiler._verified_nw02_executable(folder / "nw_graph_cli.exe", folder,
                                                expected_hash=row["helper_sha256"]):
             document = compiler.load_graph(production.film_source(target, out))
-            nw05_export.export_film_composition(document, folder / "prepared", settings=options["settings"],
-                dxc_executable=options["dxc_executable"], optimization=options["optimization"],
-                render_profile=options["composition_render_profile"], generic_assets=True,
-                cache_dir=folder / "shader-cache", observe_source=observe, validate_read=validate)
+            if qualification_rgt1(row["context"],row["candidate"]):
+                from nw20_whole_film import _export_film_local_candidate
+                _export_film_local_candidate(request,document,folder/"prepared",
+                                             observe_source=observe,validate_read=validate)
+            else:
+                nw05_export.export_film_composition(document, folder / "prepared", settings=options["settings"],
+                    dxc_executable=options["dxc_executable"], optimization=options["optimization"],
+                    render_profile=options["composition_render_profile"], generic_assets=True,
+                    cache_dir=folder / "shader-cache", observe_source=observe, validate_read=validate)
     with candidate_metadata_stage("producer-seal"):
         record, _ = candidate_preparation(request, deadline=produce_end)
         worker_deadline(produce_end)
@@ -1172,12 +1218,34 @@ def _candidate_rgt1_authority(ctx,target,receipt_sha,artifact):
     return authority
 
 
-def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900, artifact=None):
+def check_rgt1_replay(request,target,root,profile,authority,expires):
+    """Reopen the trusted Linux worker's exact original-artifact request, never Windows scratch."""
+    row=worker_record(request.parent,request.name)
+    ctx,candidate=row["context"],row["candidate"]
+    need(sys.platform=="linux" and os.getpgrp()==os.getpid() and request.name=="request.json"
+         and qualification_rgt1(ctx,candidate) and row["role"]=="FHD" and row["deadline"]==expires
+         and exact(profile,production.PROFILES[0]) and target["id"]=="sample."+row["target"],
+         "not an owned authenticated Film-local candidate replay")
+    worker_deadline(expires)
+    packet=request.parent.parent.parent/row["artifact"]
+    need(root==packet/"production"/row["target"], "foreign candidate replay root")
+    idx=local._bounded_packet_member(packet,local.INDEX,16<<20,expires)
+    doc=shared.json_object(idx)
+    need(shared.digest(idx)==row["index"] and exact({key:doc[key] for key in ctx},ctx)
+         and exact(doc["production"],candidate) and worker_record_sha(root,production.RECEIPT)==row["input"]
+         and exact(authority,_candidate_rgt1_authority(ctx,target,row["input"],
+                 {"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]})),
+         "candidate original archive, index or receipt authority differs")
+
+
+def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_allowance=900, artifact=None,
+                          qualification_request=None):
     from release_sample_delivery import toolchain
 
     started = phase("independent FHD " + target["slug"])
     folder = production.ordinary_root(folder)
-    record = read(folder / production.RECEIPT)
+    record = (worker_record(folder,production.RECEIPT) if qualification_request is not None
+              else read(folder/production.RECEIPT))
     expected = candidate_receipt(ctx, candidate, target, toolchain(ROOT, ctx["source"]))
     need(set(record) == {*expected, "profiles", "build_facts", "files"}
          and exact({k: record[k] for k in expected}, expected), "wrong candidate film receipt")
@@ -1189,9 +1257,13 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     production.verify_build_facts(record["build_facts"], ctx, ROOT)
     need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
     options={}
-    if production._LINKED_RGT1_ENABLED:
-        options["replay_authority"]=_candidate_rgt1_authority(ctx,target,sha(folder/production.RECEIPT),artifact)
-    proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
+    verifier=production.verify_film
+    if qualification_request is not None:
+        verifier=production._verify_film
+        options["_film_local"]=qualification_request
+    if production._LINKED_RGT1_ENABLED or qualification_request is not None:
+        options["replay_authority"]=_candidate_rgt1_authority(ctx,target,worker_record_sha(folder,production.RECEIPT),artifact)
+    proof = verifier(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
                                    sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline,
                                    **options)
     demo = demo_row(folder, target["slug"], target)
@@ -1385,19 +1457,75 @@ def imports(packet,slugs=local.SLUGS):
     return {name:production.pe_imports(packet/name) for name in names}
 
 
-def tracked():
-    return {"run-local.ps1":"tools/run-local.ps1",**{"tools/"+p:"tools/"+p for p in local.HELPERS}}
+def tracked(*,qualification=False):
+    names=(*local.HELPERS,local.CANDIDATE_HELPER) if qualification else local.HELPERS
+    return {"run-local.ps1":"tools/run-local.ps1",**{"tools/"+p:"tools/"+p for p in names}}
 
 
-def stage_helpers(packet,scratch,revision,end):
+def qualification_helper_roster(packet,revision,end,*,stage=False):
+    """Bind bounded packet files to immutable Git blobs, in two bounded calls."""
+    mapping=tracked(qualification=True)
+    extra="tools/"+local.CANDIDATE_HELPER
+    need(shared.HEX40.fullmatch(revision) and len(mapping)==len(local.HELPERS)+2<=100,
+         "unexpected candidate helper roster")
+    query="".join(f"{revision}:{mapping[name]}\n" for name in sorted(mapping)).encode("ascii")
+    def batch(mode):
+        return subprocess.run(candidate_git_argv(["cat-file",mode]),input=query,stdout=subprocess.PIPE,
+                              check=True,timeout=remaining(end)).stdout
+    info=batch("--batch-check").splitlines()
+    need(len(info)==len(mapping), "candidate Git helper info incomplete")
+    rows=[]
+    for name,row in zip(sorted(mapping),info,strict=True):
+        m=re.fullmatch(rb"([a-f0-9]{40}) blob ([1-9][0-9]{0,6})",row)
+        need(m is not None, "invalid candidate Git helper metadata")
+        size=int(m[2])
+        need(size <= (local.CANDIDATE_HELPER_MAX if name==extra else 1<<20), "oversize candidate Git helper")
+        rows.append((name,m[1].decode("ascii"),size,row))
+    need(sum(size for _,_,size,_ in rows)<=8<<20, "oversize candidate Git helper roster")
+    data=batch("--batch")
+    offset=0
+    manifest=[]
+    for name,blob,size,header in rows:
+        worker_deadline(end)
+        start=offset+len(header)+1
+        finish=start+size
+        need(data[offset:start]==header+b"\n" and data[finish:finish+1]==b"\n",
+             "invalid candidate Git helper envelope")
+        member=data[start:finish]
+        need(len(member)==size and production.blob(member)==blob, "candidate source Git helper differs")
+        if stage:
+            shared.copy_member(packet,name,member)
+        else:
+            need(local._bounded_packet_member(packet,name,size,end)==member,
+                 "candidate installed helper differs from Git: "+name)
+        manifest.append(dict(path=name,blob=blob,bytes=size,sha256=shared.digest(member)))
+        offset=finish+1
+    need(offset==len(data), "trailing Git helper material")
+    return dict(helpers=dict(count=len(manifest),sha256=production.digest(manifest)),
+                decoder=next(row for row in manifest if row["path"]==extra))
+
+
+def stage_helpers(packet,scratch,revision,end,*,qualification=False):
     import nw11_pack_python_runtime as runtime
-    for target,source in tracked().items():
-        shared.copy_member(packet,target,shared.source_bytes(ROOT,revision,source))
+    closure=None
+    if qualification:
+        closure=qualification_helper_roster(packet,revision,end,stage=True)
+    else:
+        for target,source in tracked().items():
+            shared.copy_member(packet,target,shared.source_bytes(ROOT,revision,source))
     archive = scratch/"runtime.zip"
     packed = runtime.pack(Path(sys.base_prefix),archive)
     local.extract(archive,packet/"python",end)
     items = local.files(packet/"python",local.INDEX,end)
     need(len(items)==packed["file_count"],"runtime packing differs")
+    if qualification:
+        local.candidate_startup_manifest(packet,end,staged=True)
+        shared.copy_member(packet,local.CANDIDATE_PTH,local.CANDIDATE_PTH_BYTES)
+        closure["runtime"]=local.candidate_startup_manifest(packet,end)
+        items=local.files(packet/"python",local.INDEX,end)
+        need(len(items)==packed["file_count"]+1,"foreign generated startup policy")
+        packed["file_count"]=len(items)
+        return dict(packed,manifest=production.digest(items)),closure
     return dict(packed,manifest=production.digest(items))
 
 
@@ -1405,13 +1533,15 @@ def powershell():
     return Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
 
 
-def smoke(packet, scratch, deadline):
+def smoke(packet, scratch, deadline, *, qualification=False):
     owner = native_owner(deadline, 120)
     path = scratch/"sealed release with spaces"
     shutil.copytree(packet,path)
     anchors = {"index":sha(packet/local.INDEX),"launcher":sha(packet/"run-local.ps1")}
     command = [powershell(),"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",
                path/"run-local.ps1","-ExpectedIndex",anchors["index"],"-ExpectedArchive","0"*64,"-VerifyOnly"]
+    if qualification:
+        command.append("-RequireCandidateStartup")
     env = {k:v for k,v in os.environ.items() if k.upper() in
            ("SYSTEMROOT","WINDIR","TEMP","TMP","SYSTEMDRIVE","COMSPEC","USERPROFILE","LOCALAPPDATA","APPDATA")}
     env["PATH"] = str(powershell().parent)+os.pathsep+str(Path(os.environ["SystemRoot"])/"System32")
@@ -1438,28 +1568,36 @@ def build(ctx,scratch,deadline):
     shutil.copytree(INPUT/"production",packet/"production")
     need(exact(local.files(packet/"production",local.INDEX,end),info["files"]),"staged Production input changed")
     facts["imports"] = imports(packet)
-    facts["python"] = stage_helpers(packet,scratch,ctx["source"],end)
+    candidate=info["binding"]["production"]
+    qualification=qualification_rgt1(ctx,candidate)
+    if qualification:
+        facts["python"],facts["candidate_startup"]=stage_helpers(packet,scratch,ctx["source"],end,qualification=True)
+    else:
+        facts["python"] = stage_helpers(packet,scratch,ctx["source"],end)
     (packet/"provenance").mkdir()
     save(packet/"provenance/build.json",facts)
     doc = dict(ctx,**info["binding"],files=local.files(packet,local.INDEX,end),
                build=sha(packet/"provenance/build.json"))
     save(packet/local.INDEX,doc)
-    anchors = smoke(packet,scratch,end)
+    anchors = smoke(packet,scratch,end,qualification=True) if qualification else smoke(packet,scratch,end)
     need(not PACKET.exists(),"refusing reused handoff directory")
     shutil.copytree(packet,PACKET)
     need(exact(local.files(PACKET,local.INDEX,end),doc["files"]) and sha(PACKET/local.INDEX)==anchors["index"],
          "post-smoke packet changed")
+    if qualification:
+        check_qualification_packet(PACKET,ctx,anchors["index"],end)
     stop("stage, close and smoke packet",start,end)
     return anchors
 
 
-def verify_build(packet, facts, deadline):
+def verify_build(packet, facts, deadline, *, qualification=False):
     import focused_native_setup as focused
     import nw08_authoring_runtime_overlay as overlay
     import nw11_pack_python_runtime as runtime
     import release_inputs
     need(set(facts)=={"release","bootstrap","tools","helper","headers","overlay","slots","cpus","ram","available",
-                      "objects","calibration","setup_seconds","observer_seconds","transfer_seconds","imports","python"},
+                      "objects","calibration","setup_seconds","observer_seconds","transfer_seconds","imports","python"}
+         | ({"candidate_startup"} if qualification else set()),
          "wrong Release build facts")
     local.source.calibration_source()
     need(exact(facts["calibration"],local.source.calibration_identity()), "wrong historical calibration identity")
@@ -1506,12 +1644,27 @@ def verify_build(packet, facts, deadline):
          "wrong isolated Python runtime closure")
 
 
-def verify_packet_metadata(packet,ctx,binding,production_root,anchors,deadline):
-    doc = local.verify(packet,anchors["index"],deadline)
+def check_qualification_packet(packet,ctx,index,deadline):
+    index_raw=local._bounded_packet_member(packet,local.INDEX,16<<20,deadline)
+    doc=shared.json_object(index_raw)
+    facts_raw=local._bounded_packet_member(packet,"provenance/build.json",local.CANDIDATE_FACTS_MAX,deadline)
+    facts=shared.json_object(facts_raw)
+    need(shared.digest(index_raw)==index and shared.digest(facts_raw)==doc["build"]
+         and exact({k:doc[k] for k in ctx},ctx), "foreign qualification runtime packet index")
+    local.candidate_packet_facts(packet,doc,facts,deadline,expected=True)
+    closure=qualification_helper_roster(packet,ctx["source"],deadline)
+    need(exact({k:facts["candidate_startup"][k] for k in closure},closure),
+         "candidate helper roster differs from authoritative Git")
+
+
+def verify_packet_metadata(packet,ctx,binding,production_root,anchors,deadline,*,qualification=False):
+    if qualification:
+        check_qualification_packet(packet,ctx,anchors["index"],deadline)
+    doc = local.verify(packet,anchors["index"],deadline,expected_candidate=True) if qualification else local.verify(packet,anchors["index"],deadline)
     need(sha(packet/"run-local.ps1")==anchors["launcher"]
          and exact({k:doc[k] for k in ctx},ctx)
          and exact({k:doc[k] for k in binding},binding), "wrong authenticated inputs")
-    expected = {"bin/"+local.device.READER,"bin/"+local.PROBE,"provenance/build.json",*tracked(),
+    expected = {"bin/"+local.device.READER,"bin/"+local.PROBE,"provenance/build.json",*tracked(qualification=qualification),
                 "pair/end-gallery.nwgraph","pair/oracle.json","pair/prepared.json"}
     for arm in local.pixels.ARMS:
         expected.update(f"pair/{arm}/{name}" for name in (arm+".nwgraph","scene.nwp","programs.json"))
@@ -1521,11 +1674,16 @@ def verify_packet_metadata(packet,ctx,binding,production_root,anchors,deadline):
         expected.add(key)
     expected.update("python/"+r["path"] for r in local.files(packet/"python",local.INDEX,deadline))
     need({r["path"] for r in doc["files"]}==expected,"open packet membership")
-    for path,tracked_path in tracked().items():
-        remaining(deadline)
-        need((packet/path).read_bytes()==shared.source_bytes(ROOT,ctx["source"],tracked_path),
-             "collector or launcher bytes differ from Git: "+path)
-    verify_build(packet,read(packet/"provenance/build.json"),deadline)
+    if not qualification:
+        for path,tracked_path in tracked().items():
+            remaining(deadline)
+            need((packet/path).read_bytes()==shared.source_bytes(ROOT,ctx["source"],tracked_path),
+                 "collector or launcher bytes differ from Git: "+path)
+    facts=read(packet/"provenance/build.json")
+    if qualification:
+        verify_build(packet,facts,deadline,qualification=True)
+    else:
+        verify_build(packet,facts,deadline)
 
 
 def verify_packet(packet, ctx, binding, production_root, anchors, deadline):
@@ -1546,9 +1704,11 @@ def verify_candidate_worker(request, *, prepare_rgt1=False):
     need(sys.platform == "linux" and os.getpgrp() == os.getpid(), "unowned film-local verifier")
     folder = production.ordinary_root(request.parent.absolute())
     need(request.name == "request.json", "unexpected film-local worker request path")
-    request_raw=production.members.member(folder,request.name).read_bytes()
+    request_raw=worker_record_bytes(folder,request.name)
     row = production.object_json(request_raw)
-    extra={"archive"} if production._LINKED_RGT1_ENABLED else set()
+    qualification=qualification_rgt1(row["context"],row["candidate"])
+    active=qualification or production._LINKED_RGT1_ENABLED
+    extra={"archive"} if active else set()
     need(set(row) == {"context", "candidate", "target", "role", "artifact", "index", "input", "helper_sha256",
                       "deadline", "sampled_allowance"} | extra and folder.name == row["target"]
          and (row["role"], row["target"]) in {("gallery", "gallery"), *(("FHD", slug) for slug in local.SLUGS)}
@@ -1562,13 +1722,19 @@ def verify_candidate_worker(request, *, prepare_rgt1=False):
     require_candidate_worker(ctx, candidate)
     packet = production.ordinary_root(folder.parent.parent / row["artifact"])
     index = production.members.member(packet, local.INDEX)
-    doc = worker_record(packet, local.INDEX)
-    need(sha(index) == row["index"] and exact({key: doc[key] for key in ctx}, ctx)
+    def read_index():
+        return local._bounded_packet_member(packet,local.INDEX,16<<20,deadline)
+    raw=read_index() if qualification else None
+    doc=shared.json_object(raw) if qualification else worker_record(packet,local.INDEX)
+    def index_hash():
+        return shared.digest(read_index()) if qualification else sha(index)
+    need((shared.digest(raw) if qualification else index_hash()) == row["index"]
+         and exact({key: doc[key] for key in ctx}, ctx)
          and exact(doc["production"], candidate) and exact(doc["pair"], local.PAIR),
          "foreign verifier packet index")
     helper = production.members.member(folder, "nw_graph_cli")
     if prepare_rgt1:
-        need(production._LINKED_RGT1_ENABLED and row["role"]=="FHD","unexpected typed source preparation")
+        need(active and row["role"]=="FHD","unexpected typed source preparation")
         slug=row["target"]
         target,=candidate_targets(ctx,(slug,),deadline=deadline)
         out=production.ordinary_root(packet/"production"/slug)
@@ -1579,9 +1745,11 @@ def verify_candidate_worker(request, *, prepare_rgt1=False):
         authority=_candidate_rgt1_authority(ctx,target,row["input"],
             {"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]})
         with compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]):
+            policy={"_film_local":request} if qualification else {}
             prepared=production.prepare_profile_rgt1_demand(target,out,production.PROFILES[0],
-                read(receipt)["profiles"]["FHD"],authority,deadline)
-        need(sha(index)==row["index"] and sha(receipt)==row["input"],"changed typed demand custody")
+                worker_record(out,production.RECEIPT)["profiles"]["FHD"],authority,deadline,**policy)
+        need(index_hash()==row["index"] and worker_record_sha(out,production.RECEIPT)==row["input"],
+             "changed typed demand custody")
         worker_deadline(deadline)
         production.seal_profile_rgt1_demand(folder,request_raw,prepared)
         return
@@ -1603,15 +1771,17 @@ def verify_candidate_worker(request, *, prepare_rgt1=False):
             receipt = production.members.member(out, production.RECEIPT)
             need(sha(receipt) == row["input"], "changed candidate receipt")
             options={"artifact":{"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]}} if extra else {}
+            if qualification:
+                options["qualification_request"]=request
             demo, observed = verify_candidate_film(ctx, candidate, out, target, deadline,
                                                    sampled_allowance=row["sampled_allowance"],**options)
             need(sha(receipt) == row["input"], "candidate receipt changed during replay")
-    need(sha(index) == row["index"], "packet index changed during replay")
+    need(index_hash()==row["index"],"packet index changed during replay")
     worker_deadline(deadline)
     production.write_new(folder, "result.json", production.encode(dict(row, demo=demo, proof=observed)))
 
 
-def check_worker_result(folder, row, accounts, *, prepared=None):
+def check_worker_result(folder, row, accounts, *, prepared=None, qualification=False):
     from retained_sampling_shader_verify import sampled_usage
     from retained_v12_delivery import ROLE
     typed=None
@@ -1630,7 +1800,7 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
              and demo.get("receipt") == row["input"], "wrong FHD verifier result")
         roles=production.program_replay_roles(proof)
         typed=roles.get(ROLE)
-        if production._LINKED_RGT1_ENABLED:
+        if qualification or production._LINKED_RGT1_ENABLED:
             production.join_profile_rgt1_proof(prepared,proof,row["deadline"])
         else:
             need(typed is None,"typed candidate replay unexpectedly active")
@@ -1643,7 +1813,7 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
             spent, active = sampled_usage([account])
             need(account.is_file() and not active and spent == sampled["seconds"], "unbound candidate replay clock")
     demo=result["demo"]
-    return (demo,typed) if demo is not None and production._LINKED_RGT1_ENABLED else demo
+    return (demo,typed) if demo is not None and (qualification or production._LINKED_RGT1_ENABLED) else demo
 
 
 def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
@@ -1655,7 +1825,13 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
          "owned film-local verification requires hosted Linux")
     require_candidate_worker(ctx, candidate)
     packet_deadline, film_deadline = end - NATIVE_RETIRE_SECONDS, end - 260
-    doc = local.verify(packet, anchors["index"], packet_deadline)
+    qualification=qualification_rgt1(ctx,candidate)
+    active=qualification or production._LINKED_RGT1_ENABLED
+    if qualification:
+        check_qualification_packet(packet,ctx,anchors["index"],packet_deadline)
+        doc=local.verify(packet,anchors["index"],packet_deadline,expected_candidate=True)
+    else:
+        doc=local.verify(packet,anchors["index"],packet_deadline)
     need(exact({k: doc[k] for k in ctx}, ctx) and exact(doc["production"], candidate)
          and packet == scratch / anchors["id"], "wrong candidate packet identity")
     product_root = packet / "production"
@@ -1689,7 +1865,7 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         row = dict(context=ctx, candidate=candidate, target=slug, role="gallery" if gallery else "FHD",
                    artifact=anchors["id"], index=anchors["index"], input=input_hash, helper_sha256=helper_hash,
                    deadline=deadline, sampled_allowance=sampled_allowance)
-        if production._LINKED_RGT1_ENABLED:
+        if active:
             row["archive"]=anchors["archive"]
         folder = work / slug
         folder.mkdir()
@@ -1704,7 +1880,7 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         request = folder / "request.json"
         request_raw=production.encode(row)
         production.write_new(folder,request.name,request_raw)
-        if production._LINKED_RGT1_ENABLED and not gallery:
+        if active and not gallery:
             target={"id":"sample."+slug}
             authority=_candidate_rgt1_authority(ctx,target,input_hash,
                 {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]})
@@ -1715,8 +1891,8 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
                 capture,deadline))
 
         def finish(folder=folder, row=row):
-            if production._LINKED_RGT1_ENABLED and row["role"]!="gallery":
-                return check_worker_result(folder,row,accounts,prepared=demands[row["target"]])
+            if active and row["role"]!="gallery":
+                return check_worker_result(folder,row,accounts,prepared=demands[row["target"]],qualification=qualification)
             return check_worker_result(folder,row,accounts)
 
         tasks.append(Command("film-local/verify-" + slug, worker_command("verify-candidate", request),
@@ -1727,14 +1903,19 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
     results = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts, allowance=sampled_allowance))
     need(len(results) == len(tasks) and results[-1] is None and all(row is not None for row in results[:-1])
          and sha(helper) == helper_hash, "incomplete verifier join")
-    if production._LINKED_RGT1_ENABLED:
+    if active:
         from retained_v12_delivery import ROLE
         demos=[demo for demo,_ in results[:-1]]
         typed={demo["target"]:proof for demo,proof in results[:-1] if proof is not None}
     else:
         demos,typed=results[:-1],{}
     binding = {"production": candidate, "demos": demos}
-    verify_packet_metadata(packet, ctx, binding, product_root, anchors, packet_deadline)
+    if qualification:
+        need("sample.theta" in typed and bool(typed["sample.theta"].get("records")),
+             "missing independently verified Theta FHD typed qualification roles")
+        verify_packet_metadata(packet,ctx,binding,product_root,anchors,packet_deadline,qualification=True)
+    else:
+        verify_packet_metadata(packet,ctx,binding,product_root,anchors,packet_deadline)
     if typed:
         print(production.encode({ROLE:typed}).decode().strip(),flush=True)
 

@@ -31,9 +31,13 @@ def lower(document,scene,extent=None):
     return _lower(document,scene,extent,typed=False)
 
 
-def _lower_typed_for_neutral(document,scene,extent=None):
-    """Test-only lowering seam; the production exporter never selects it."""
+def _lower_typed_transport(document,scene,extent=None):
+    """Internal wire lowering; the caller owns authenticated source admission."""
     return _lower(document,scene,extent,typed=True)
+
+
+def _lower_typed_for_neutral(document,scene,extent=None):
+    return _lower_typed_transport(document,scene,extent)
 
 
 def _lower(document,scene,extent,*,typed):

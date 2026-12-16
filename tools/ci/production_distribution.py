@@ -1149,7 +1149,7 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
 
 
 def _reopen_film_structure(target, root, profile, row, *, replay_authority=None, expires=None,
-                           _original_history_input=None):
+                           _original_history_input=None,_film_local=None):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
@@ -1177,7 +1177,11 @@ def _reopen_film_structure(target, root, profile, row, *, replay_authority=None,
     document,film=read_film(target,root)
     # Choose the current policy from trusted source, not delivered metadata.
     binding=None
-    if _original_history_input is None and _LINKED_RGT1_ENABLED and any(
+    if _film_local is not None:
+        from ci.film_local_delivery import check_rgt1_replay
+        check_rgt1_replay(_film_local,target,root,profile,replay_authority,expires)
+        need(_original_history_input is None,"historical archive cannot use candidate transport")
+    if _original_history_input is None and (_LINKED_RGT1_ENABLED or _film_local is not None) and any(
             n.operator_id=="nw.render.retained_passes" and n.version=="16.0.0"
             for child in whole.raster_inputs(film).values() for n in child.nodes.values()):
         from retained_v12_delivery import bind_current
@@ -1255,8 +1259,14 @@ def _reopen_film_structure(target, root, profile, row, *, replay_authority=None,
 
 def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None,
                 replay_authority=None):
+    return _verify_film(target,root,profile,row,archive=archive,sampled_remaining=sampled_remaining,
+                        expires=expires,replay_authority=replay_authority)
+
+
+def _verify_film(target,root,profile,row,*,archive=None,sampled_remaining=900,expires=None,
+                 replay_authority=None,_film_local=None):
     document,film,model,lowered,extent,binding=_reopen_film_structure(target,root,profile,row,
-        replay_authority=replay_authority,expires=expires)
+        replay_authority=replay_authority,expires=expires,_film_local=_film_local)
     typed_options={} if binding is None else {"rgt1_binding":binding}
     return verify_linked_programs(document,film,model,lowered,extent,archive=archive,
         sampled_remaining=sampled_remaining,expires=expires,**typed_options)
@@ -1278,14 +1288,14 @@ RGT1_DEMAND_RECORD="rgt1-demand.json"
 RGT1_DEMAND_MAX=2 << 20
 
 
-def prepare_profile_rgt1_demand(target,root,profile,row,authority,expires):
+def prepare_profile_rgt1_demand(target,root,profile,row,authority,expires,*,_film_local=None):
     """Run in the existing absolute owner, not a result callback."""
     from retained_sampling_shader_verify import demands, _typed_rdl12_neutral_demands
     from retained_v12_delivery import prepare_join, project_common
-    need(_LINKED_RGT1_ENABLED and expires is not None and time.monotonic()<expires,
+    need((_LINKED_RGT1_ENABLED or _film_local is not None) and expires is not None and time.monotonic()<expires,
          "linked source demand not active or deadline expired")
     document,film,model,lowered,extent,binding=_reopen_film_structure(target,root,profile,row,
-        replay_authority=authority,expires=expires)
+        replay_authority=authority,expires=expires,_film_local=_film_local)
     if binding is None:
         selected,typed=demands(document,film,model,lowered,extent),()
     else:

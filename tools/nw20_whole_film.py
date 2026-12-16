@@ -728,12 +728,19 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
 
 def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
                   render_extent=(WIDTH,HEIGHT),stats=None,observer=False):
+    return _compile_whole_program(document,film,atlas,dxc=dxc,cache_dir=cache_dir,
+        optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,stage=stage,
+        render_extent=render_extent,stats=stats,observer=observer,lowering=lower_program)
+
+
+def _compile_whole_program(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
+                           render_extent,stats,observer,lowering):
     if observer:
         _require_observer(film,render_extent)
     else:
         require(render_extent in RENDER_PROFILES.values(),"unsupported whole-film output raster")
     width,height=render_extent
-    resources,parameters,init,frame,selected,generated,maximum=lower_program(
+    resources,parameters,init,frame,selected,generated,maximum=lowering(
         document,film,atlas,render_extent,observer=observer)
     for shader in generated:
         nw13_film.film_point_shadow_casters.require_common_shader(shader,optimization)
@@ -847,6 +854,39 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
            allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p",
            generic_assets=False,validate_read=None):
     """Emit one native NWP and its resource build files through ordinary export."""
+    return _export_program(document,output_directory,dxc=dxc,cache_dir=cache_dir,optimization=optimization,
+        allow_unpinned_dxc=allow_unpinned_dxc,byte_ceiling=byte_ceiling,observe_source=observe_source,
+        render_profile=render_profile,generic_assets=generic_assets,validate_read=validate_read,
+        lowering=lower_program)
+
+
+def _candidate_lowering(document,film,atlas,extent,*,observer=False):
+    """Windows producer policy only; never selected by ordinary export."""
+    require(not observer and extent == RENDER_PROFILES["1080p"], "typed candidate is FHD build only")
+    from nw06_export import raster_backend
+
+    def leaf(child, size):
+        if any(n.operator_id=="nw.render.retained_passes" and n.version=="16.0.0" for n in child.nodes.values()):
+            import nw06_retained as retained
+            from nw06_retained_v12_program import _lower_typed_transport
+            return _lower_typed_transport(child,retained.read(child),size)
+        return raster_backend(child).lower_program(child,extent=size)
+    raster=raster_inputs(film)
+    return (_lower_raster_program(document,film,atlas,extent,raster,_verified_leaf=leaf) if raster else
+            lower_program(document,film,atlas,extent))
+
+
+def _export_film_local_candidate(request,document,output_directory,*,observe_source,validate_read):
+    from ci.film_local_delivery import admit_rgt1_export
+    options, cache = admit_rgt1_export(request,document,output_directory)
+    return _export_program(document,output_directory,dxc=options["dxc_executable"],cache_dir=cache,
+        optimization=options["optimization"],allow_unpinned_dxc=False,byte_ceiling=None,
+        observe_source=observe_source,render_profile=options["composition_render_profile"],generic_assets=True,
+        validate_read=validate_read,lowering=_candidate_lowering)
+
+
+def _export_program(document,output_directory,*,dxc,cache_dir,optimization,allow_unpinned_dxc,byte_ceiling,
+                    observe_source,render_profile,generic_assets,validate_read,lowering):
     started=time.perf_counter()
     require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
             "select a supported whole-film render profile (1080p, 1440p, 2160p)")
@@ -872,9 +912,9 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
         scratch=Path(tmp)/"dxc"
         scratch.mkdir()
         stats={}
-        data,unique,shader_count,shared=compile_whole(document,film,atlas,dxc=dxc,cache_dir=cache_dir,
+        data,unique,shader_count,shared=_compile_whole_program(document,film,atlas,dxc=dxc,cache_dir=cache_dir,
                      optimization=optimization,allow_unpinned_dxc=allow_unpinned_dxc,stage=scratch,
-                     render_extent=render_extent,stats=stats)
+                     render_extent=render_extent,stats=stats,observer=False,lowering=lowering)
         require(byte_ceiling is None or len(data)<=byte_ceiling,
                 f"whole-film package requires {len(data)} bytes (explicit ceiling {byte_ceiling})")
         score_sha=sha256(film.score).hexdigest()
