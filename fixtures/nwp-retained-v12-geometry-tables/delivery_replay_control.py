@@ -202,7 +202,7 @@ def main():
     sealed=json.loads(receipt_raw)
     binding=delivery.bind_current(authority,**args)
     ctx=dict(authority,plan_id=authority["plan"])
-    assert local._candidate_rgt1_authority(ctx,sealed["target"],sha(receipt_raw),authority["artifact"])==authority
+    assert local._candidate_profile_authority(ctx,sealed["target"]["id"],sha(receipt_raw),authority["artifact"])==authority
     rejects("no authenticated original archive",lambda:delivery.bind_current(
         {k:v for k,v in authority.items() if k!="artifact"},**args))
     rejects("stale planned source in sealed receipt",lambda:delivery.bind_current(dict(authority,source="e"*40),**args))

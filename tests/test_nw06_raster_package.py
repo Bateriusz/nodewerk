@@ -73,6 +73,22 @@ int main(int argc,char** argv){
         source = tmp_path / (Path(name).stem + ".nwp")
         source.write_bytes(nwp.encode_package(raster_source_model(name)))
         sources.append(source)
+    from dataclasses import replace
+    import struct
+    import nw03_compiler as compiler
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    from nwp_raster_grouped import STENCIL_TYPE
+    stencil_model = structural_model(compiler.load_graph(SOURCE))
+    valid_stencil = tmp_path / "rpt5-stencils.nwp"
+    valid_stencil.write_bytes(nwp.encode_package(stencil_model))
+    stencil, = (parameter for parameter in stencil_model.parameters if parameter.type == STENCIL_TYPE)
+    mutated = bytearray(stencil.value)
+    struct.pack_into("<I", mutated, len(mutated) - 8, 113)  # substitute the destination for the prior position owner
+    invalid_stencil = tmp_path / "rpt5-foreign-stencil.nwp"
+    invalid_model = replace(stencil_model, parameters=[
+        replace(p, value=bytes(mutated)) if p == stencil else p for p in stencil_model.parameters])
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        invalid_stencil.write_bytes(encode_invalid(invalid_model, monkeypatch))
     for frozen,enabled in ((0,0),(0,1),(1,0),(1,1)):
         binary=tmp_path/f"reader-{frozen}-{enabled}"
         result=subprocess.run([cxx,"-std=c++20","-O1",f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}",
@@ -87,6 +103,10 @@ int main(int argc,char** argv){
             # The frozen feature-off decoder keeps its 16-byte scalar payload cap.
             expected = 3 if frozen and not enabled and source.stem == "wormhole" else 1 - enabled
             assert result.returncode == expected, (source.name, result.stderr)
+        for source in (valid_stencil, invalid_stencil):
+            result = subprocess.run([str(binary), str(source)], capture_output=True, text=True, timeout=20)
+            assert (result.returncode == 0) == bool(enabled and source == valid_stencil), (
+                source.name, frozen, enabled, result.returncode, result.stderr)
 
 
 def primitive_diagnostics(init, frame, resources, shaders, roots):
