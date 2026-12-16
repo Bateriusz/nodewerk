@@ -66,8 +66,11 @@ def _parse_neutral_graph(graph_text, *, _inputs=False):
     if set(options) - {quad.KEY, "rendering", "geometry_budget"} or quad.KEY not in options:
         quad.fail("filtered sphere requires the isolated stock film route")
     rendering = options["rendering"]
-    if (rendering.get("work_profile") != "production-v1" or rendering.get("samples") != 1
-            or rendering.get("shadows") is not False or rendering.get("reflection_bounces") != 0):
+    samples = rendering.get("samples")
+    bounces = rendering.get("reflection_bounces")
+    if (rendering.get("work_profile") != "production-v1" or rendering.get("shadows") is not False
+            or type(samples) is not int or samples != 1
+            or type(bounces) is not int or bounces != 0):
         quad.fail("filtered sphere requires one stateless Common primary")
     sphere = quad.record(options[quad.KEY], ("version", "groups"))
     if type(sphere["version"]) is not int or sphere["version"] != _VERSION:

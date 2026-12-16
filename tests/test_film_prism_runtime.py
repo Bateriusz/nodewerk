@@ -371,6 +371,12 @@ class FilteredSphereGeometryNegativeTests(unittest.TestCase):
             return line.replace('[16,16,16]', '[15,16,16]', 1)
 
         with patch.object(sphere, "_topology", side_effect=AssertionError("allocated rejected topology")):
+            for key, expected, alias in (("samples", 1, "true"), ("samples", 1, "1.0"),
+                                         ("reflection_bounces", 0, "false"), ("reflection_bounces", 0, "0.0")):
+                token = f'"{key}":'
+                source = _neutral_sphere_graph(raw=lambda s: s.replace(token + str(expected), token + alias))
+                with self.subTest(key=key, alias=alias), self.assertRaisesRegex(ValueError, "stateless Common primary"):
+                    sphere.prepare_neutral_graph(source, 0)
             with self.assertRaisesRegex(ValueError, "isolated current scene budget"):
                 sphere.prepare_neutral_graph(_neutral_sphere_graph(raw=budget), 0)
             with self.assertRaisesRegex(ValueError, "declared scene or ray domain"):
