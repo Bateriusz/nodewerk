@@ -115,6 +115,7 @@ def _neutral_sphere_graph(change=None, raw=None, *, omit=False):
 class FilteredSphereAdmissionTests(unittest.TestCase):
     def test_isolated_type_and_default_film_refusal(self):
         import film_filtered_sphere_source as sphere
+        import film_point_shadow_casters as casters
         import nw03_compiler as compiler
         import nw13_film as film
 
@@ -124,10 +125,11 @@ class FilteredSphereAdmissionTests(unittest.TestCase):
         document, issues = compiler.parse_graph_text(graph)
         self.assertFalse(issues)
         for portable in (False, True):
-            with self.subTest(portable=portable), self.assertRaisesRegex(ValueError, r"expected integer in \[1, 3\]"):
+            with self.subTest(portable=portable), self.assertRaisesRegex(ValueError, "quad_fracture: version 4"):
                 film.admit_film(document, document.nodes["film"], portable_scene=portable)
         stock, issues = compiler.parse_graph_text(_neutral_sphere_graph(omit=True))
         self.assertFalse(issues)
+        casters.export_options(stock, profile_id=stock.profile_id, requirements_digest=stock.requirements_digest)
         admitted, _, _ = film.admit_film(stock, stock.nodes["film"])
         self.assertIsNone(admitted[3].film_quad_fracture)
 
@@ -209,6 +211,36 @@ class FilteredSpherePreparationTests(unittest.TestCase):
 
 
 class FilteredSphereDefaultRouteTests(unittest.TestCase):
+    def test_unqualified_v4_export_preserves_source_artifact_and_reports(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import nw05_export as export
+        import nw13_film as film
+
+        graph = _neutral_sphere_graph().encode("utf-8")
+        for internal in (True, False):
+            with self.subTest(internal=internal), TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "neutral.nwgraph"
+                output = root / "published"
+                output.mkdir()
+                package = output / (export._profile_file_stem(export.COMMON_PROFILE_ID) + ".nwp")
+                report = (output if internal else root) / "report.json"
+                prior = {source: graph, package: b"prior package", report: b'{"prior":true}'}
+                for path, data in prior.items():
+                    path.write_bytes(data)
+
+                with (patch.object(export.tempfile, "mkdtemp", wraps=export.tempfile.mkdtemp) as staging,
+                      patch.object(film, "packed_scene", side_effect=AssertionError("packed unsupported input")),
+                      patch.object(export.nw03, "lower_to_fused_hlsl", side_effect=AssertionError("lowered unsupported input")),
+                      patch.object(export.nw03, "compile_package", side_effect=AssertionError("compiled unsupported input")),
+                      self.assertRaisesRegex(export.ExportError, "quad_fracture: version 4")):
+                    export.export_graph(source, output, report_path=report)
+                staging.assert_not_called()
+                self.assertEqual(set(root.rglob("*")), {output, *prior})
+                for path, data in prior.items():
+                    self.assertEqual(path.read_bytes(), data, path)
+
     def test_unqualified_v4_rejects_before_linked_shader_or_pack(self):
         from unittest.mock import patch
         import nw03_compiler as compiler
@@ -220,10 +252,10 @@ class FilteredSphereDefaultRouteTests(unittest.TestCase):
         clip = SimpleNamespace(graph=graph, label="neutral-v4", target="neutral-v4")
         with patch.object(film, "packed_scene", side_effect=AssertionError("packed unsupported input")), \
                 patch.object(compiler, "lower_to_fused_hlsl", side_effect=AssertionError("lowered unsupported input")):
-            with self.assertRaisesRegex(ValueError, r"expected integer in \[1, 3\]"):
+            with self.assertRaisesRegex(ValueError, "quad_fracture: version 4"):
                 composition._linked_graph(lambda *args: graph.encode(), "neutral.nwgraph", 64, 48)
             for portable in (False, True):
-                with self.subTest(portable=portable), self.assertRaisesRegex(ValueError, r"expected integer in \[1, 3\]"):
+                with self.subTest(portable=portable), self.assertRaisesRegex(ValueError, "quad_fracture: version 4"):
                     whole.scene_program(clip, 0, 100, 1, (64, 48), portable_scene=portable)
         stock = _neutral_sphere_graph(omit=True)
         self.assertEqual(composition._linked_graph(lambda *args: stock.encode(), "neutral.nwgraph", 64, 48)[2], 4)
@@ -260,7 +292,7 @@ class FilteredSphereDefaultRouteTests(unittest.TestCase):
             before = (session.source_text, session.semantic_digest, session.selection,
                       session.snapshot_generation, session.can_undo, session.can_redo,
                       session.source_text != base, pipeline.apply_edit.call_count)
-            with self.assertRaisesRegex(editor.EditorError, r"expected integer in \[1, 3\]"):
+            with self.assertRaisesRegex(editor.EditorError, "quad_fracture: version 4"):
                 app.set_parameter("film", "production", candidate.nodes["film"].params["production"])
             self.assertEqual(before, (session.source_text, session.semantic_digest, session.selection,
                                       session.snapshot_generation, session.can_undo, session.can_redo,
@@ -282,7 +314,7 @@ class FilteredSphereDefaultRouteTests(unittest.TestCase):
                              side_effect=AssertionError("specialized unsupported input")):
             generated, diagnostics = compiler.lower_to_fused_hlsl(doc)
         self.assertFalse(generated)
-        self.assertTrue(any("expected integer in [1, 3]" in row["message"] for row in diagnostics))
+        self.assertTrue(any("quad_fracture: version 4" in row["message"] for row in diagnostics))
 
 
 class FilteredSphereGeometryNegativeTests(unittest.TestCase):
