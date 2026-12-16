@@ -996,3 +996,210 @@ def test_radial_authority_limits_and_studio_rollback(tmp_path, monkeypatch):
     with pytest.raises(editor.EditorError, match="radial clock or motion"):
         application.set_parameter("film","production",[json.dumps(raw)])
     assert session.semantic_digest == digest and unpack(session.document)[1] == edited
+
+
+def zoom_document(modes=(35, 1), *, far=128):
+    import math
+
+    doc = compiler.load_graph(STOCK)
+    root = doc.nodes["film"]
+    scene = json.loads(root.params["scene"][0])
+    scene["cameras"][0]["shots"][0]["projection"].update(
+        aspect=2, far=far, fov_degrees=math.degrees(2*math.atan(.5)))
+    root.params["scene"] = [json.dumps(scene)]
+    def configure(settings):
+        settings["rendering"]["max_distance"] = 256
+        settings["camera_optics"] = {
+            "version": 3, "mode": "layered_zoom", "content_aspect": [2, 1], "phase": [0, 1, 2400],
+            "keys": [[p, [0, 0, 4], [0, .5, .0625], z] for p, z in ((0, 1), (.25, 1), (.75, 1), (1, 4))],
+            "layers": [
+                {"mode": modes[0], "amplitude": [.25, -.1875, .125], "frequency": [12, 24, 36]},
+                {"mode": modes[1], "amplitude": [.1875, -.125, .25], "frequency": [323, 7.25, .25]},
+            ],
+        }
+    edit(doc, configure)
+    return doc
+
+
+def test_layered_zoom_camera_certifies_interior_reach_and_order(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import math
+    from film_wire_numeric import fp32
+    from nw06_retained_geometry_wire import permutation, GRADIENTS
+    from nw13_scene import camera_state
+
+    # Independent row rotation, evaluated with host trigonometry.
+    def rotate(row, angles):
+        x, y, z = row
+        a, b, c = angles
+        y, z = y*math.cos(a)-z*math.sin(a), y*math.sin(a)+z*math.cos(a)
+        z, x = z*math.cos(b)-x*math.sin(b), z*math.sin(b)+x*math.cos(b)
+        return x*math.cos(c)-y*math.sin(c), x*math.sin(c)+y*math.cos(c), z
+
+    def unit(v):
+        return tuple(x/math.hypot(*v) for x in v)
+
+    # At t=1/4 the vector interpolation picks the exact lattice (3,6,9).
+    perm = permutation()
+    grad = GRADIENTS[perm[perm[perm[3]+6]+9] & 15]
+    for modes in ((32, 3), (35, 1)):
+        doc = zoom_document(modes)
+        (_, _, _, scene, _, _), _, report = admit(doc)
+        optics = scene.film_camera_optics
+        assert report["camera_optics_prepare_work"] == 1152+16*3
+        assert report["aperture_pixel_work"] == 16
+        phase = .25
+        ramp = .75 if modes[0] == 32 else 1.
+        parent = tuple(x*a*ramp for x, a in zip(grad, (.25, -.1875, .125), strict=True))
+        local, ramp = (.75, .25) if modes[1] == 1 else (.25, 1.)
+        outer = tuple(fp32(fp32(fp32(math.sin(fp32(local*f*fp32(math.tau)))*a*ramp)*a)*ramp)
+                      for a, f in zip((.1875, -.125, .25), (323, 7.25, .25), strict=True))
+        assert optics.layers[0].angles(phase) == parent
+        assert optics.layers[1].angles(phase) == outer
+        certificate = optics.certificate
+        slower = zoom_document(modes)
+        def reduce_rate(settings):
+            for layer in settings["camera_optics"]["layers"]:
+                layer["frequency"] = [0, 0, 0]
+        edit(slower, reduce_rate)
+        slow = admit(slower)[0][3].film_camera_optics.certificate
+        assert len(certificate.channel_spread) == 7
+        assert 0 < slow.row_spread < certificate.row_spread < 1
+        for index, layer in enumerate(optics.layers):
+            assert 0 < slow.layer_spread[index][0] < certificate.layer_spread[index][0]
+            for t in (1/323, .25, 1-2**-24):
+                other = min(1-2**-24, t+2**-22)
+                for x, y, error in zip(layer.angles(t), layer.angles(other),
+                                       certificate.layer_spread[index], strict=True):
+                    assert abs(x-y) <= error
+        orientation = optics.pose(600)[1]
+        for j, row in enumerate(((1, 0, 0), (0, 1, 0), (0, 0, 1))):
+            expected = rotate(rotate(rotate(row, outer), parent), (0, math.pi, math.pi/8))
+            assert orientation[j] == pytest.approx(expected, abs=3e-5)
+        assert optics.pose(0)[1] == optics.pose(2400)[1]
+        assert optics.pose(0)[2] == 1 and optics.pose(2400)[2] == 4
+
+        # No long graph or tick enumeration. A legal reciprocal at the odd
+        # duration rounds its penultimate quotient to one on the shader path.
+        odd = 2**24-1
+        assert fp32((odd-1)*(2**-24+2**-47)) == 1
+        for duration in (1, odd, 2**24):
+            long = replace(optics, duration=duration)
+            assert long.pose(0) == optics.pose(0) and long.pose(duration) == optics.pose(2400)
+            if duration > 1:
+                if modes[0] == 35:
+                    assert math.dist(long.pose(1)[1][1], long.pose(0)[1][1]) > .05
+                else:
+                    assert long.layers[1].angles(1-2**-24)[2] == pytest.approx(.0625)
+                    assert math.dist(long.pose(duration-1)[1][1], long.pose(duration)[1][1]) > .04
+
+    # Exercise the live host guard rather than accepting a library result
+    # merely because it has the correct range.
+    import film_camera_layered
+    with monkeypatch.context() as patch:
+        patch.setattr(film_camera_layered, "sin", lambda x: 0.)
+        with pytest.raises(ValueError, match="unresolved host sine"):
+            optics.pose(600)
+
+    def planes(near, far, turn=0):
+        camera = zoom_document(far=far)
+        camera.settings.update(nw05_output_width="60", nw05_output_height="15")
+        root = camera.nodes["film"]
+        table = json.loads(root.params["scene"][0])
+        table["cameras"][0]["shots"][0]["projection"].update(
+            near=near, aspect=4, fov_degrees=math.degrees(2*math.atan(.25)))
+        root.params["scene"] = [json.dumps(table)]
+
+        def controls(p):
+            p["rendering"].update(width=60, height=15)
+            p["camera_optics"].update(content_aspect=[4, 1])
+            for key in p["camera_optics"]["keys"]:
+                key[2], key[3] = [0, 0, turn], 1
+        edit(camera, controls)
+        return admit(camera)[0][3].film_camera_optics
+
+    # Pixel (52,7) has slope (.75,0). A legal shared reciprocal collapses
+    # the two distinct packed distances even with a perfect identity basis.
+    x, y = 2*52.5/60-1, 1-2*7.5/15
+    projection = fp32(1/math.hypot(1, x, y))
+    reciprocal = fp32(1/projection)
+    near, far = 1.75+2**-23, 1.75+2*2**-23
+    assert (x, y, projection, reciprocal) == (.75, 0, fp32(.8), 1.25)
+    assert fp32(near) < fp32(far)
+    assert fp32(near*reciprocal) == fp32(far*reciprocal) == 2.1875+2**-22
+    with pytest.raises(ValueError, match="separated normal clip distances"):
+        planes(near, far)
+    with pytest.raises(ValueError, match="normal ordered clip planes"):
+        planes(2**-149, far)
+    with pytest.raises(ValueError, match="separated normal clip distances"):
+        planes(2**-126, far)
+    separated = planes(near, near + 2**-19)
+    low, high = separated.certificate.projection
+    assert 0 < low < projection < 1 < high
+    identity = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+    assert separated.pose(0)[1] == identity
+    before = planes(near, 2, fp32(1e-6)-2**-43)
+    after = planes(near, 2, fp32(1e-6))
+    assert before.pose(0)[1] == identity != after.pose(0)[1]
+    assert math.dist(before.pose(0)[1][0], after.pose(0)[1][0]) < after.certificate.row_spread
+
+    for tick in (-.5, -math.inf, math.inf, math.nan, True):
+        with pytest.raises(ValueError, match="finite integer presentation tick"):
+            camera_state(scene, tick)
+    authored = doc.nodes["film"].params["production"][0]
+    with pytest.raises(ValueError, match="full phase"):
+        film.parse_production(authored.replace('"phase":[0,1,2400]', '"phase":[1e-500,1,2400]'))
+    # Middle polynomial 1 + 2u²(u−1) has a minimum at u=2/3.
+    state = camera_state(scene, 1400)
+    assert optics.enclosure[6][0] <= 19/27
+    assert state.vertical_tangent == pytest.approx(27/38)
+    assert state.fov_degrees == pytest.approx(math.degrees(2*math.atan(27/38)))
+    assert 160*math.hypot(1, .5, 1) < 256 < 160*math.hypot(1, 27/38, 27/19)
+    with pytest.raises(ValueError, match="continuous zoom far corners"):
+        admit(zoom_document(far=160))
+
+    oracle = film.FrameOracle(doc, doc.nodes["film"])
+    with pytest.raises(ValueError, match="finite integer presentation tick"):
+        oracle.sample(-.5)
+    directions = []
+    def observe(start, direction, *, max_distance):
+        directions.append(direction)
+    monkeypatch.setattr(oracle.renderer, "trace", observe)
+    # At the unshaken first tick the reflected camera points down -Z.
+    # Rotate the content slopes by the known roll before normalizing.
+    for x, y in ((32, 24), (0, 8), (63, 8), (0, 39), (63, 39)):
+        oracle.sample(0, (x, y, x+1, y+1))
+        expected = rotate(((x+.5-32)/32, (24-y-.5)/32, -1), (0, 0, -math.pi/8))
+        assert directions[-1] == pytest.approx(unit(expected), abs=3e-5)
+    image, depth, _ = oracle.sample(1400, (0, 0, 1, 1))
+    assert len(directions) == 5 and image == [0, 0, 0, 1] and depth == [math.inf]
+    oracle.sample(1400, (0, 8, 1, 9))
+    projection = sum(x*y for x,y in zip(state.forward, directions[-1], strict=True))
+    assert projection == pytest.approx(1/math.hypot(1, (31.5/16)*(27/38), (15.5/16)*(27/38)))
+
+    editable = tmp_path/"zoom.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(doc), encoding="utf-8")
+    session = editor.GraphEditorSession.open(editable)
+    app = studio.StudioApplication(session=session, pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior = session.semantic_digest
+    for mutate in (lambda o:o.update(phase=[2**-149, .5, 2400]),
+                   lambda o:o.update(phase=[0, 1-2**-26, 2400]),
+                   lambda o:o["keys"].append(o["keys"][-1]),
+                   lambda o:o["layers"].reverse(),
+                   lambda o:o["layers"][1].update(mode=3),
+                   lambda o:o["layers"][1].update(frequency=[324, 1, 1])):
+        raw = json.loads(session.parameter("film", "production")[0])
+        mutate(raw["camera_optics"])
+        with pytest.raises(editor.EditorError, match="camera_optics"):
+            app.set_parameter("film", "production", [json.dumps(raw)])
+        assert session.semantic_digest == prior and not session.undo_available
+    for key in ("ordered_ribbons", "ordered_planar_layers"):
+        candidate = zoom_document()
+        edit(candidate, lambda p:p.update({key: {}}))
+        with pytest.raises(ValueError, match="fixed-FOV"):
+            admit(candidate)
+    valid = json.loads(session.parameter("film", "production")[0])
+    valid["camera_optics"]["keys"][3][3] = 3
+    assert app.set_parameter("film", "production", [json.dumps(valid)]).valid
+    saved = editor.GraphEditorSession.open(session.save(tmp_path/"edited.nwgraph"))
+    assert saved.semantic_digest == session.semantic_digest != prior
