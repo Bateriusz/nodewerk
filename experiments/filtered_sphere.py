@@ -22,6 +22,33 @@ class FilteredSphere:
     shift: tuple = (0, .5, 0)
 
 
+@dataclass(frozen=True)
+class Corner:
+    position: tuple
+    uv: tuple
+    fan: tuple
+
+
+@dataclass(frozen=True)
+class Prism:
+    header: int
+    arity: int
+    ids: tuple
+    pivot: tuple
+    release: float
+
+
+@dataclass(frozen=True)
+class Recipe:
+    corners: tuple
+    ranks: tuple
+    shift: tuple
+
+
+# Neutral motion retains the previous -0.125 * distance² release.
+MOTION = (0, 0, .0625, 0, 0, 0, 0, 1, 0, .125, 1, .5, .5, .5, 0, 0, 0, 0, 0)
+
+
 def lower(source):
     """Lower an asymmetric neutral sphere with independent seam UVs."""
     lons, bands = source.longitude, source.bands
@@ -34,6 +61,10 @@ def lower(source):
             raise ValueError("neutral vector")
     if min(source.width) < 0:
         raise ValueError("negative box width")
+    headers = lons * bands + 2*lons + bands + 1
+    vertices = (lons + 1)*(bands + 1) + 2
+    if headers > 89 or vertices > 83 or 24*lons*bands + 36*lons > 1824:
+        raise ValueError("neutral recipe budget")
     w = lons + 1
     count = w * (bands + 1)
     points, uv, faces = [], [], []
@@ -61,41 +92,47 @@ def lower(source):
 
     sums = [radial.ZERO] * len(points)
     live = []
-    for face in faces:
+    for header, face in enumerate(faces):
         normal = radial._polygon_normal(points, face, False)
         for i in face:
             sums[i] = rt.vadd(sums[i], normal)
         if not all(map(inside, face)):
-            live.append(face)
+            live.append((header, face))
     for i in range(0, count, w):
         sums[i] = sums[i+lons] = rt.vadd(sums[i], sums[i+lons])
-    return points, uv, tuple(map(radial.unit, sums)), live
+    corners = tuple(Corner(p, tex, radial.unit(total))
+                    for p, tex, total in zip(points, uv, sums, strict=True))
+    ranks = []
+    for header, ids in live:
+        n = len(ids)
+        if n not in (3, 4) or len(set(ids)) != n:
+            raise ValueError("invalid prism")
+        pivot = radial.ZERO
+        for i in ids:
+            pivot = rt.vadd(pivot, corners[i].position)
+        pivot = rt.scale(pivot, rt.f32(1/n))
+        ranks.append(Prism(header, n, ids, pivot, radial.release(pivot, MOTION, author=True)))
+    return Recipe(corners, tuple(ranks), tuple(map(rt.f32, source.shift)))
 
 
-def prepare(source, phase):
-    """Use the portable radial clock, indexed random stream, extrusion and rigid transform."""
+def prepare(recipe, phase):
+    """Prepare only the internal neutral recipe. No mesh import or wire format."""
     if not 0 <= phase <= 1:
         raise ValueError("phase")
-    points, uv, fans, live = lower(source)
     seed = Random(1).seed
-    motion = (0, 0, .0625, 0, 0, 0, 0, 1, 0)
     output = []
-    for rank, face in enumerate(live):
-        n = len(face)
-        front = tuple(points[i] for i in face)
-        fan = tuple(fans[i] for i in face)
-        pivot = radial.ZERO
-        for p in front:
-            pivot = rt.vadd(pivot, p)
-        pivot = rt.scale(pivot, rt.f32(1/n))
-        bind = front + radial.back_points(front, fan, pivot, motion)
-        offset = rt.mul(-.125, rt.dot(pivot, pivot))
-        _, elapsed = rt.radial_clock(phase, motion, offset)
+    for rank, prism in enumerate(recipe.ranks):
+        n, pivot, offset = prism.arity, prism.pivot, prism.release
+        records = tuple(recipe.corners[i] for i in prism.ids)
+        front = tuple(r.position for r in records)
+        fan = tuple(r.fan for r in records)
+        bind = front + radial.back_points(front, fan, pivot, MOTION)
+        _, elapsed = rt.radial_clock(phase, MOTION, offset)
         *_, rz, ry, rx = rt.draws(seed, rank)
         angles = tuple(rt.mul(rt.mul(rt.sub(r, .5), rt.TAU), elapsed) for r in (rx, ry, rz))
         axes = radial.euler(angles)
         bone = radial.compose((radial.IDENTITY, tuple(-x for x in pivot)), (axes, pivot))
-        posed = [radial.transform(bone, rt.vadd(p, source.shift)) for p in bind]
+        posed = [radial.transform(bone, rt.vadd(p, recipe.shift)) for p in bind]
         sides = [(n+i, n+(i+1)%n, (i+1)%n, i) for i in range(n)]
         if n == 4:
             normals = radial.normals(bind)
@@ -104,7 +141,7 @@ def prepare(source, phase):
             for ids, copies in [((0, 1, 2), 3), ((5, 4, 3), 3), *((s, 4) for s in sides)]:
                 normals.extend([radial.unit(radial._polygon_normal(bind, ids, False))] * copies)
         indices = [*range(2*n), *(i for side in sides for i in side)]
-        vertices = tuple(rt.Vertex(posed[i], radial.vector(axes, normal), uv[face[i % n]])
+        vertices = tuple(rt.Vertex(posed[i], radial.vector(axes, normal), records[i % n].uv)
                          for i, normal in zip(indices, normals, strict=True))
         output.append(rt.PreparedRank(False, vertices, elapsed))
     return output
@@ -122,8 +159,24 @@ def triangle_runtime():
 
 def check():
     source = FilteredSphere()
-    ranks = prepare(source, .75)
-    assert not prepare(replace(source, width=(2, 2, 2)), .75)
+    recipe = lower(source)
+    assert [r.header for r in recipe.ranks] == [*range(5, 15), *range(20, 25)]
+    assert [r.arity for r in recipe.ranks] == [4]*10 + [3]*5
+    assert sum(4*r.arity - 4 for r in recipe.ranks) == 160
+    for row in recipe.ranks:
+        assert len(row.ids) == row.arity == len(set(row.ids))
+        assert row.release == rt.mul(-.125, rt.dot(row.pivot, row.pivot))
+    ranks = prepare(recipe, .75)
+    for row, rank in zip(recipe.ranks, ranks, strict=True):
+        n = row.arity
+        ids = [*range(n), *range(n)]
+        for i in range(n):
+            ids.extend((i, (i+1)%n, (i+1)%n, i))
+        assert [v.uv for v in rank.vertices] == [recipe.corners[row.ids[i]].uv for i in ids]
+        assert all(abs(rt.dot(v.normal, v.normal)-1) < 1e-5 for v in rank.vertices)
+    unshifted_recipe = lower(replace(source, shift=(0, 0, 0)))
+    assert recipe.ranks == unshifted_recipe.ranks
+    assert not prepare(lower(replace(source, width=(2, 2, 2))), .75)
     assert [len(r.vertices) for r in ranks] == [24]*10 + [18]*5
     assert ranks[0].vertices[0].uv[0] == 0 and ranks[4].vertices[3].uv[0] == 1
     cap = triangle_runtime()
@@ -141,8 +194,8 @@ def check():
             assert abs(hit.uv[j] - (a.uv[j]+b.uv[j]+c.uv[j])/3) < 1e-5
         assert kernel.intersect(rank, origin, ray, 0, .25, occlusion=True)
     for phase in (0, .75, 1):
-        ranks = prepare(source, phase)
-        baseline = prepare(replace(source, shift=(0, 0, 0)), phase)
+        ranks = prepare(recipe, phase)
+        baseline = prepare(unshifted_recipe, phase)
         hits = 0
         for index, (rank, unshifted) in enumerate(zip(ranks, baseline, strict=True)):
             *_, rz, ry, rx = rt.draws(Random(1).seed, index)
