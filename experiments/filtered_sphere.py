@@ -5,7 +5,6 @@ Reference: farbrausch/fr_public 8c8f82c2, werkkzeug3/genminmesh.cpp
 The source chart, numeric certificate, package and shader remain out of scope.
 """
 from dataclasses import dataclass, replace
-from importlib.util import module_from_spec, spec_from_file_location
 from math import cos, isfinite, pi, sin
 
 import film_quad_radial_math as radial
@@ -127,11 +126,7 @@ def prepare(recipe, phase):
         front = tuple(r.position for r in records)
         fan = tuple(r.fan for r in records)
         bind = front + radial.back_points(front, fan, pivot, MOTION)
-        _, elapsed = rt.radial_clock(phase, MOTION, offset)
-        *_, rz, ry, rx = rt.draws(seed, rank)
-        angles = tuple(rt.mul(rt.mul(rt.sub(r, .5), rt.TAU), elapsed) for r in (rx, ry, rz))
-        axes = radial.euler(angles)
-        bone = radial.compose((radial.IDENTITY, tuple(-x for x in pivot)), (axes, pivot))
+        elapsed, axes, bone = rt.radial_pose(pivot, MOTION, phase, offset, seed, rank)
         posed = [radial.transform(bone, rt.vadd(p, recipe.shift)) for p in bind]
         sides = [(n+i, n+(i+1)%n, (i+1)%n, i) for i in range(n)]
         if n == 4:
@@ -145,16 +140,6 @@ def prepare(recipe, phase):
                          for i, normal in zip(indices, normals, strict=True))
         output.append(rt.PreparedRank(False, vertices, elapsed))
     return output
-
-
-def triangle_runtime():
-    """Private instance of the unmodified hit kernel with an eight-triangle prism inventory."""
-    spec = spec_from_file_location("sphere_probe_runtime", rt.__file__)
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.TRIANGLES = ((0, 1, 2), (5, 4, 3),
-                        *((i, i+a, i+b) for i in (6, 10, 14) for a, b in ((1, 2), (2, 3))))
-    return module
 
 
 def check():
@@ -179,20 +164,22 @@ def check():
     assert not prepare(lower(replace(source, width=(2, 2, 2))), .75)
     assert [len(r.vertices) for r in ranks] == [24]*10 + [18]*5
     assert ranks[0].vertices[0].uv[0] == 0 and ranks[4].vertices[3].uv[0] == 1
-    cap = triangle_runtime()
+    assert all(len(rt.prism_triangles(r)) == 4*p.arity - 4
+               for r, p in zip(ranks, recipe.ranks, strict=True))
+    assert rt.prism_triangles(ranks[0]) is rt.TRIANGLES
+    assert rt.prism_triangles(ranks[-1]) is rt.TRIANGULAR_PRISM
     assert len(rt.TRIANGLES) == 12
     for rank in ranks:
-        kernel = cap if len(rank.vertices) == 18 else rt
         a, b, c = rank.vertices[:3]
         center = rt.scale(rt.vadd(rt.vadd(a.position, b.position), c.position), 1/3)
         normal = rt.face(a.position, b.position, c.position)
         origin = rt.vadd(center, rt.scale(normal, .125))
         ray = rt.scale(normal, -1)
-        hit = kernel.intersect(rank, origin, ray, 0, .25)
+        hit = rt.intersect(rank, origin, ray, 0, .25)
         assert hit and hit.ordinal == 0 and abs(hit.distance - .125) < 1e-5
         for j in (0, 1):
             assert abs(hit.uv[j] - (a.uv[j]+b.uv[j]+c.uv[j])/3) < 1e-5
-        assert kernel.intersect(rank, origin, ray, 0, .25, occlusion=True)
+        assert rt.intersect(rank, origin, ray, 0, .25, occlusion=True)
     for phase in (0, .75, 1):
         ranks = prepare(recipe, phase)
         baseline = prepare(unshifted_recipe, phase)
@@ -205,13 +192,12 @@ def check():
             for vertex, ref in zip(rank.vertices, unshifted.vertices, strict=True):
                 delta = rt.vsub(vertex.position, ref.position)
                 assert max(map(abs, rt.vsub(delta, expected))) < 1e-5, (phase, index, delta, expected)
-            kernel = cap if len(rank.vertices) == 18 else rt
-            for ordinal, ids in enumerate(kernel.TRIANGLES):
+            for ordinal, ids in enumerate(rt.prism_triangles(rank)):
                 a, b, c = (rank.vertices[i].position for i in ids)
                 center = rt.scale(rt.vadd(rt.vadd(a, b), c), 1/3)
                 normal = rt.face(a, b, c)
                 origin = rt.vadd(center, rt.scale(normal, .001))
-                hit = kernel.intersect(rank, origin, rt.scale(normal, -1), 0, .002)
+                hit = rt.intersect(rank, origin, rt.scale(normal, -1), 0, .002)
                 assert hit and hit.ordinal == ordinal and abs(hit.distance - .001) < 1e-5, (
                     phase, index, ordinal, hit)
                 hits += 1
