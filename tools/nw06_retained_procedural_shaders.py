@@ -235,9 +235,8 @@ def _part(part, part_data, ordinal, typed):
 }}
 """
     static=""
-    if factored:
-        step=suffix[0]
-        static=f"""if(i<{step.values[9]}u)StoreInstance(i,Accumulate({srt(step.values)},i),Q(float(i)*{f(step.values[10])}));"""
+    if factored and not typed:
+        static=_placement_store(suffix[0])
     base+=f"""void {key}Emit(uint i,uint first){{
     uint lane=i%{part_data.lanes}u,instance=i/{part_data.lanes}u,face={load('Face','lane')};
     uint4 row={load('Corner','lane')};
@@ -260,6 +259,22 @@ def _part(part, part_data, ordinal, typed):
     return base,part_data.lanes*product
 
 
+def _placement_store(step):
+    return f"if(i<{step.values[9]}u)StoreInstance(i,Accumulate({srt(step.values)},i),Q(float(i)*{f(step.values[10])}));"
+
+
+def _typed_placement(assembly):
+    # The static palette owns Attributes only when view and stored counts
+    # differ. A syntactic count-one offset does not own even row zero.
+    if assembly.view_triangles == assembly.triangles:
+        return "", ""
+    part, = assembly.parts
+    step, = (s for s in part.steps if s.op in procedural.REPEATS)
+    if not (step.op == "repeat_normal_offset" and 1 < step.values[9] <= 32):
+        raise ValueError("assembly6 typed Attributes owner")
+    return "void Part0Placement(uint i){" + _placement_store(step) + "}\n", "    Part0Placement(i);\n"
+
+
 def _geometry(assembly, parts, *, typed):
     sources, body=[],[]
     offset=0
@@ -273,11 +288,12 @@ def _geometry(assembly, parts, *, typed):
         raise ValueError("assembly6 shader topology/index extent")
     binding = "Buffer<uint> GeometryTables:register(t1);\n" if typed else ""
     entry = TABLE_ENTRY if typed else ENTRY
-    return AFFINE+BINDINGS+binding+_CYLINDRICAL_U+''.join(sources)+f"""
+    place_decl, place_call = _typed_placement(assembly) if typed else ("", "")
+    return AFFINE+BINDINGS+binding+_CYLINDRICAL_U+''.join(sources)+place_decl+f"""
 [numthreads(64,1,1)]
 void {entry}(uint3 thread:SV_DispatchThreadID){{
     uint row=DrawTable[18u]+12u*GeometryRecipe[3u],i=thread.x;
-    if(i>=DrawTable[row+4u])return;
+{place_call}    if(i>=DrawTable[row+4u])return;
     uint first=DrawTable[row+3u];
     {''.join(body)}
 }}
