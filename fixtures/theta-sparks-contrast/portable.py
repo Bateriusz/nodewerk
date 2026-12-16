@@ -142,14 +142,16 @@ def check_guard(reader, op, row, lane):
     raise Rejected("missing guard")
 
 
-def check_view_guards(reader):
-    # All local indices are valid. These are independent raw-view bounds
-    # negatives, not failures of the per-word address/identity oracle.
-    face = PROGRAM[-1]
-    for base in (-4, 1, BYTE_COUNT):
-        check_guard(reader, replace(face, base=base), 0, 0)
-    # A uint32 calculation would wrap this address to zero.
-    check_guard(reader, replace(face, base=0xFFFFFFFC), 1, 0)
+def check_view_guards(reader, op):
+    # Use the actual modeled site's binding, cast, stride and lane operands.
+    # Row 1 exists in every named family. Force specific bad addresses without
+    # making local coordinates invalid or relying on the normal fetch oracle.
+    row = 1
+    for lane, offset in enumerate(op.offsets):
+        displacement = row * op.stride + offset
+        # The last address would wrap to zero with uint32 arithmetic.
+        for address in (-4, 1, BYTE_COUNT, 1 << 32):
+            check_guard(reader, replace(op, base=address - displacement), row, lane)
 
 
 def check_read(reader, op, row, lane, offset, conversion, payload, target):
@@ -185,7 +187,6 @@ def check_model(program, payload, reader=load):
         raise Rejected("wrong canonical payload")
     if len(program) != len(FAMILIES):
         raise Rejected("incomplete or additional family")
-    check_view_guards(reader)
     alternate = sentinels(alternate_marker)
     expected = 0
     for i, (op, family) in enumerate(zip(program, FAMILIES, strict=True)):
@@ -196,6 +197,7 @@ def check_model(program, payload, reader=load):
                 or any(type(x) is not int or not 0 <= x <= 0xFFFFFFFF
                        for x in (op.count, op.base, op.stride, *op.offsets))):
             raise Rejected("bad operands")
+        check_view_guards(reader, op)
         # No physical bounds guard alone can catch a spill into the next table.
         for invalid in (-1, True, 0.0, count, 0xFFFFFFFF, 1 << 32):
             check_guard(reader, op, invalid, 0)
@@ -284,6 +286,11 @@ def controls():
             return fetch(op.source, locate(op, row, lane))
         return load(op, row, lane, fetch)
 
+    def omit_float_view_guard(op, row, lane, fetch):
+        if op.cast == "asfloat":
+            return unpack_from("<f", pack("<I", fetch(op.source, locate(op, row, lane))))[0]
+        return load(op, row, lane, fetch)
+
     def wrap_before_view_guard(op, row, lane, fetch):
         address = locate(op, row, lane) & 0xFFFFFFFF
         if address % 4 or address > BYTE_COUNT - 4:
@@ -293,9 +300,11 @@ def controls():
     must_reject("pre-guard fetch", check_model, PROGRAM, data, premature)
     must_reject("swallowed pre-guard fetch", check_model, PROGRAM, data, swallowed_pre_guard)
     must_reject("swallowed wrong address", check_model, PROGRAM, data, swallowed_wrong_address)
-    must_reject("omitted raw-view guard", check_view_guards, omit_view_guard)
-    must_reject("omitted raw-view guard in replay", check_model, PROGRAM, data, omit_view_guard)
-    must_reject("wrapped u32 address", check_view_guards, wrap_before_view_guard)
+    must_reject("omitted uint raw-view guard", check_view_guards, omit_view_guard, PROGRAM[-1])
+    must_reject("omitted float raw-view guard", check_view_guards, omit_float_view_guard, PROGRAM[0])
+    must_reject("omitted uint guard in replay", check_model, PROGRAM, data, omit_view_guard)
+    must_reject("omitted float guard in replay", check_model, PROGRAM, data, omit_float_view_guard)
+    must_reject("wrapped u32 address", check_view_guards, wrap_before_view_guard, PROGRAM[-1])
     def fixed_result(site, wanted_lane, literal):
         def decoy_fetch(op, row, lane, fetch):
             value = load(op, row, lane, fetch)

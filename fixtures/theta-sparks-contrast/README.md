@@ -44,8 +44,11 @@ wrong cap contents, aligned wrong strides and lanes, invalid local indices,
 view overrun, premature fetches, dead tables and a correct-value literal
 that bypasses the load. Both the local and the raw-view guard witnesses
 require zero callback attempts, including attempts the reader catches and
-hides. The raw-view challenge uses valid row/lane inputs and separately
-checks negative, misaligned, one-past-end and uint32 wraparound addresses.
+hides. For every lane of all nine modeled sites, the raw-view challenge
+uses valid row/lane inputs and separately requires a Guard and zero fetches
+at negative, misaligned, one-past-end and uint32 wraparound addresses.
+Its mutation controls remove the view guard from the float and unsigned
+paths separately.
 An in-range read must make exactly one callback attempt, not merely one
 successful read. There is no candidate seal to trust.
 
