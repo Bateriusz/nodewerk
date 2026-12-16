@@ -165,6 +165,7 @@ def _buffer_limit(resource, extended, native_uhd=False):
 import nwp_raster
 import nwp_raster_cage
 import nwp_raster_grouped
+import nwp_raster_mesh_topology
 import nwp_retained
 
 _CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
@@ -185,7 +186,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -1736,10 +1737,10 @@ def check_cage_parameter_budget(parameters, *, linked_film=False):
 
 
 def check_stencil_parameter_budget(parameters, *, linked_film=False):
-    if any(p.type == nwp_raster_grouped.STENCIL_TYPE for p in parameters):
+    if any(p.type in (nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE) for p in parameters):
         bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
         if len(parameters) > MAX_RECORD_COUNT or parameter_section_bytes(parameters) > bound:
-            raise ValueError("subdivision stencils exceed the ordinary package parameter budget")
+            raise ValueError("immutable raster tables exceed the ordinary package parameter budget")
 
 
 def _decode_parameters(
@@ -1787,6 +1788,8 @@ def _decode_parameters(
             value=reader.bytes(160*1024 if ptype=='retained_subdivided_shell_v1' else 64)
         elif ptype == nwp_raster_grouped.STENCIL_TYPE:
             value = reader.bytes(nwp_raster_grouped.STENCIL_MAX_BYTES)
+        elif ptype == nwp_raster_mesh_topology.TYPE:
+            value = reader.bytes(nwp_raster_mesh_topology.MAX_BYTES)
         elif limit is None:
             value = reader.bytes()
         else:
@@ -3265,7 +3268,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES}:
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -4084,7 +4087,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return

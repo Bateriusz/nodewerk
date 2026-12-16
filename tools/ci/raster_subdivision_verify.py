@@ -240,7 +240,7 @@ def _verify_standalone_pe(image, embedded_manifest, facts):
 
 
 def verify_standalone(source_path, package_raw, executable, manifest, *, binding, archive=None,
-                      expires=None, frozen_evidence=None):
+                      expires=None, frozen_evidence=None, include_roles=False):
     """Re-open the ordinary sealed NW-06 Common export from authenticated source."""
     import nw03_compiler as compiler
     import nw05_export as exporter
@@ -266,12 +266,17 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
          (leaf.resources,leaf.parameters,leaf.roots,leaf.initialization,frame),
          "standalone sealed source and package program differ")
     roles = {row.shader_id:row.generated for row in leaf.shaders}
+    import nwp_raster_mesh_topology as topology_wire
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY, verify_programs as verify_topology
     rows = wire.stencil_fingerprints(leaf.parameters, leaf.roots, leaf.initialization)
+    topology = topology_wire.fingerprints(leaf.parameters, leaf.roots, leaf.initialization)
     fingerprint = {"graph": optimized.ir_sha256(), "roles": [
         {"id": row.shader_id,"root":row.root_signature_id,"target":row.generated.target,
          "family":row.generated.family,"hlsl":row.generated.hlsl_sha256} for row in leaf.shaders]}
     if rows:
         fingerprint[wire.STENCIL_FINGERPRINT] = rows
+    if topology:
+        fingerprint[topology_wire.FINGERPRINT] = topology
     need(model.capability.compiler_fingerprint == "sha256:v1:" + digest(nwp.canonical_json_bytes(fingerprint)),
          "standalone independently lowered compiler fingerprint differs")
     need(len(model.shaders) == len(leaf.shaders) and all(
@@ -299,7 +304,7 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
         _check_frozen_static(receipt,context,package_raw,executable,manifest,checker,checker_log,extent=extent)
     else:
         _verify_standalone_pe(executable[:image_end], embedded_manifest, facts)
-    for row in rows:
+    for row in (*rows,*topology):
         code = roles[row["shader"]]
         actual_shader = next(record for record in model.shaders if record.shader_id == row["shader"])
         manifest_rows = [entry for entry in facts["shaders"] if entry["specialization_id"] == code.specialization_id]
@@ -307,12 +312,20 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
              (manifest_rows[0]["target"],manifest_rows[0]["hlsl_sha256"],manifest_rows[0]["blob_sha256"],
               manifest_rows[0]["blob_bytes"]) ==
              (code.target,code.hlsl_sha256,digest(actual_shader.blob),len(actual_shader.blob)),
-             "standalone manifest stencil shader binding differs")
-    return verify_programs(model, resources=leaf.resources, parameters=leaf.parameters, roots=leaf.roots,
+             "standalone manifest raster shader binding differs")
+    from solid_surface_shader_verify import SolidSurfaceReplay
+    typed_inputs = dict(resources=leaf.resources, parameters=leaf.parameters, roots=leaf.roots,
         initialization=leaf.initialization, shaders=roles, extent=extent, mode="standalone",
         binding={**binding, "package_sha256": digest(package_raw), "pe_sha256": digest(executable),
                  "manifest_sha256": digest(manifest), "source_sha256": digest(source_path.read_bytes())},
-        archive=archive, expires=expires)
+        expires=expires)
+    with SolidSurfaceReplay(archive=archive, expires=expires) as tools:
+        stencil_proof = verify_programs(model, tooling=tools, **typed_inputs)
+        topology_proof = verify_topology(model, tooling=tools, **typed_inputs)
+    if include_roles and topology_proof is not None:
+        return {"format":"nodewerk.standalone-raster-replays","version":1,"roles": {
+            role:proof for role,proof in ((ROLE,stencil_proof),(TOPOLOGY,topology_proof)) if proof is not None}}
+    return stencil_proof if stencil_proof is not None else topology_proof
 
 FOCUSED_ROLE = "rpt5-standalone-stencils.v1"
 SELECTOR = "tests/test_ci_production_distribution.py::test_real_windows_rpt5_standalone_subdivision_transport"
@@ -610,8 +623,9 @@ def receive_standalone(out, focused_receipt, expected, artifact, *, archive=None
     binding.update(frozen_static_receipt_sha256=digest(frozen_record.read_bytes()),
                    frozen_loader_receipt_sha256=digest(loader.read_bytes()),native_exe_loader="verified-cpu-only")
     proof = verify_standalone(src,package,executable,manifest,binding=binding,archive=archive,
-                              expires=expires,frozen_evidence=frozen_evidence)
-    need(proof is not None, "required standalone L3 role was not actually verified")
+                              expires=expires,frozen_evidence=frozen_evidence,include_roles=True)
+    need(proof is not None and (proof.get("format") != "nodewerk.standalone-raster-replays"
+         or ROLE in proof["roles"]), "required standalone L3 role was not actually verified")
     return proof
 
 
