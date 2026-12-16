@@ -123,16 +123,14 @@ def triangle_runtime():
 def check():
     source = FilteredSphere()
     ranks = prepare(source, .75)
-    baseline = prepare(replace(source, shift=(0, 0, 0)), .75)
     assert not prepare(replace(source, width=(2, 2, 2)), .75)
     assert [len(r.vertices) for r in ranks] == [24]*10 + [18]*5
     assert ranks[0].vertices[0].uv[0] == 0 and ranks[4].vertices[3].uv[0] == 1
     cap = triangle_runtime()
     assert len(rt.TRIANGLES) == 12
-    for rank, unshifted in zip(ranks, baseline, strict=True):
+    for rank in ranks:
         kernel = cap if len(rank.vertices) == 18 else rt
         a, b, c = rank.vertices[:3]
-        assert a.position != rt.vadd(unshifted.vertices[0].position, source.shift)
         center = rt.scale(rt.vadd(rt.vadd(a.position, b.position), c.position), 1/3)
         normal = rt.face(a.position, b.position, c.position)
         origin = rt.vadd(center, rt.scale(normal, .125))
@@ -142,6 +140,30 @@ def check():
         for j in (0, 1):
             assert abs(hit.uv[j] - (a.uv[j]+b.uv[j]+c.uv[j])/3) < 1e-5
         assert kernel.intersect(rank, origin, ray, 0, .25, occlusion=True)
+    for phase in (0, .75, 1):
+        ranks = prepare(source, phase)
+        baseline = prepare(replace(source, shift=(0, 0, 0)), phase)
+        hits = 0
+        for index, (rank, unshifted) in enumerate(zip(ranks, baseline, strict=True)):
+            *_, rz, ry, rx = rt.draws(Random(1).seed, index)
+            angles = tuple(rt.mul(rt.mul(rt.sub(r, .5), rt.TAU), unshifted.elapsed)
+                           for r in (rx, ry, rz))
+            expected = radial.vector(radial.euler(angles), source.shift)
+            for vertex, ref in zip(rank.vertices, unshifted.vertices, strict=True):
+                delta = rt.vsub(vertex.position, ref.position)
+                assert max(map(abs, rt.vsub(delta, expected))) < 1e-5, (phase, index, delta, expected)
+            kernel = cap if len(rank.vertices) == 18 else rt
+            for ordinal, ids in enumerate(kernel.TRIANGLES):
+                a, b, c = (rank.vertices[i].position for i in ids)
+                center = rt.scale(rt.vadd(rt.vadd(a, b), c), 1/3)
+                normal = rt.face(a, b, c)
+                origin = rt.vadd(center, rt.scale(normal, .001))
+                hit = kernel.intersect(rank, origin, rt.scale(normal, -1), 0, .002)
+                assert hit and hit.ordinal == ordinal and abs(hit.distance - .001) < 1e-5, (
+                    phase, index, ordinal, hit)
+                hits += 1
+        assert hits == 160
+        print(f"Phase {phase}: bind shifts and {hits} triangle hits passed")
     print("Neutral sphere: 10 quads and 5 caps passed primary and occlusion checks")
 
 
