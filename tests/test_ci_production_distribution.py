@@ -904,12 +904,12 @@ def test_recipe_release_rejects_resealed_source_bytes_and_wrong_fingerprint(tmp_
 
 def test_production_retirement_never_displaces_newer_active_or_queued_runs(tmp_path):
     workflow = (ROOT / ".github/workflows/production.yml").read_text(encoding="utf-8")
-    assert "github.event_name == 'push' && 'main' || format('candidate-{0}', github.run_id)" in workflow
-    assert "group: nodewerk-production-" in workflow and "${{ matrix.artifact_key }}" in workflow
+    assert "group: nodewerk-production-main-${{ github.sha }}" in workflow
+    assert "group: nodewerk-production-${{ github.sha }}-${{ matrix.artifact_key }}" in workflow
     assert "fail-fast: false" in workflow
     assert workflow.index("id: authorize") < workflow.index("name: Retire only older")
     script = workflow.split("name: Retire only older admitted production pushes", 1)[1].split(
-        "script: |\n", 1)[1].split("\n  plan:", 1)[0]
+        "script: |\n", 1)[1].split("\n    - uses: actions/checkout", 1)[0]
     import textwrap
     # Exercise the actual workflow code with mock API results; no network or publication.
     harness = """
@@ -991,7 +991,8 @@ def test_linux_sampled_budget_charges_concurrent_active_replay(tmp_path, monkeyp
     _record_sampling(b, 350, 900)
     assert check_sampled_usage([a, b]) == 0
     with pytest.raises(ValueError, match="three-profile verification budget exceeded"):
-        shipping._collect_profile_replay({}, {"name": "QHD"}, {"seconds": 551}, 550)
+        shipping._collect_profile_replay({}, {"name": "QHD"},
+            {"extent":[2560,1440],"source":"fixture","records":[],"metrics":{},"seconds":551}, 550)
 
 
 def test_linux_owned_production_shared_replay_exhaustion_cancels_active_groups(tmp_path):
@@ -1019,6 +1020,568 @@ def test_linux_owned_production_shared_replay_exhaustion_cancels_active_groups(t
     assert time.monotonic() - started < 8
     assert all(path.exists() for path in accounts)
     assert not marker.exists() and not published.exists()
+
+@pytest.mark.skipif(sys.platform != "win32", reason="pinned ordinary Windows exporter and CPU checker required")
+def test_real_windows_rpt5_standalone_subdivision_transport():
+    from raster_subdivision_verify import SELECTOR, run_focused
+    if json.loads(os.environ.get("FOCUSED_TESTS_JSON","[]")) != [SELECTOR]:
+        pytest.skip("explicit exact standalone evidence selector only")
+    run_focused()
+
+def test_rpt5_sealed_subdivision_replay_is_complete_and_normalizes_combined_roles():
+    from raster_subdivision_verify import ROLE, verify_programs
+    from nwp_raster_grouped import STENCIL_ENTRY
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    import nw06_raster as raster
+    import nwp_raster_grouped as wire
+
+    document = compiler.load_graph(SOURCE)
+    document.nodes["carrier_surface"].params["iterations"] = ["3"]
+    document.nodes["carrier_box"].params["tessellation"] = ["1", "2", "2"]
+    leaf = raster.lower_program(document,(96,96))
+    model = structural_model(document)
+    current = [s for s in model.shaders if s.entry_point == STENCIL_ENTRY]
+    model = replace(model, capability=replace(model.capability, toolchain_dxc_version="1.8.2407.7",
+                                              toolchain_identity="dxc:1.8.2407.7"))
+    good, donor = b"fixture expected actual blob", b"fixture substituted valid role metadata"
+    assert len(current) == 2
+    for s in current:
+        model = replace(model, shaders=[replace(row,blob=good) if row.shader_id == s.shader_id else row for row in model.shaders])
+
+    class Replay:
+        def __init__(self):
+            self.calls = []
+        def verify(self, *, hlsl, slot, actual_dxil, stencil_count, **_):
+            assert hlsl and stencil_count == 1026
+            self.calls.append(slot)
+            if actual_dxil != good:
+                raise ValueError("actual substituted bytes")
+            return dict(windows_dxil_sha256=rs.sha(actual_dxil), linux_dxil_sha256=rs.sha(good),
+                        canonical_ir_sha256=rs.sha(hlsl.encode()))
+
+    params = dict(resources=leaf.resources,parameters=leaf.parameters,roots=leaf.roots,
+                  initialization=leaf.initialization,shaders={s.shader_id:s.generated for s in leaf.shaders},
+                  mode="linked",extent=(96,96),binding={"input": "fixture only"})
+    replay = Replay()
+    receipt = verify_programs(model,replay=replay,**params)
+    assert receipt["matched_slots"] == 2 and receipt["distinct_compiles"] == 1
+    assert replay.calls == [s.shader_id for s in current]
+    mixed = {ROLE:receipt,shipping.POINT_SHADOW_PROGRAMS:{"primary_comparisons":3},
+        shipping.QUAD_FRACTURE_PROGRAMS:{"verified":True},shipping.RETAINED_SAMPLING_PROGRAMS:{"seconds":1.0}}
+    with pytest.raises(ValueError,match="invalid typed peer replay"):
+        shipping.program_replay_roles({"format":"nodewerk.linked-program-replays","version":1,"roles":mixed})
+    mixed = {ROLE:receipt,shipping.POINT_SHADOW_PROGRAMS:{
+        "format":"nodewerk.point-shadow-program-replay","version":1,"source_digest":"sha256:v1:"+"f"*64,
+        "extent":[96,96],"programs":[dict(slot=1,entry="FilmCompose",binding=None,expected_program=0,
+               **{name:"a"*64 for name in ("hlsl_sha256","windows_dxil_sha256","linux_dxil_sha256","canonical_ir_sha256")})],
+        "metrics":dict(distinct_compiles=1,matched_slots=1,wall_seconds_since_first_replay=0.1,peak_single_tool_rss_kib=1),
+        "primary_comparisons":0,"primary_compiles":0}}
+    assert shipping.program_replay_roles({"format":"nodewerk.linked-program-replays","version":1,"roles":mixed}) == mixed
+    with pytest.raises(ValueError,match="unversioned"):
+        shipping.program_replay_roles(mixed)
+    roles = dict(mixed)
+    roles.pop(ROLE)
+    with pytest.raises(ValueError,match="unknown typed"):
+        shipping.program_replay_roles({"format":"nodewerk.linked-program-replays","version":1,"roles":roles})
+    replay.calls.clear()
+    substituted = replace(model, shaders=[replace(row,blob=donor) if row.shader_id == current[-1].shader_id
+                                          else row for row in model.shaders])
+    with pytest.raises(ValueError,match="actual substituted"):
+        verify_programs(substituted,replay=replay,**params)
+    assert replay.calls == [s.shader_id for s in current]
+
+    param = next(row for row in model.parameters if row.type == wire.STENCIL_TYPE)
+    raw = bytearray(param.value)
+    change_at = 4*(1026+1)+4
+    struct.pack_into("<I",raw,change_at,0x3e000000)
+    modified = replace(model,parameters=[replace(row,value=bytes(raw)) if row==param else row for row in model.parameters])
+    with pytest.raises(ValueError,match="source table bytes differ"):
+        verify_programs(modified,replay=Replay(),**params)
+
+def test_rpt5_typed_parent_join_rejects_missing_peer_role_or_valid_slot():
+    from types import SimpleNamespace
+    from raster_subdivision_verify import ROLE
+    digest = "sha256:v1:"+"f"*64
+    blob = b"sealed actual program"
+    hashes = dict(hlsl_sha256="b"*64,windows_dxil_sha256=rs.sha(blob),
+                  linux_dxil_sha256="c"*64,canonical_ir_sha256="d"*64)
+    role = shipping.QUAD_FRACTURE_PROGRAMS
+    binding = dict(cue=0,begin=0,end=10,local_start=0,scene_resource=16,
+                   child_digest="e"*64,root="shader",recipe_sha256="f"*64)
+    rows = [dict(slot=i,entry=entry,binding=binding,**hashes) for i,entry in
+            enumerate(("CSMain","FilmRefit"),1)]
+    metrics = dict(distinct_compiles=2,matched_slots=2,wall_seconds_since_first_replay=0.1,peak_single_tool_rss_kib=1)
+    peer = dict(format="nodewerk.quad-fracture-program-replay",version=1,extent=[96,96],source_digest=digest,
+                programs=rows,metrics=metrics)
+    model = SimpleNamespace(shaders=[SimpleNamespace(entry_point=row["entry"],blob=blob) for row in rows])
+    sources = [SimpleNamespace(hlsl_sha256="b"*64)] * len(rows)
+    def join(roles,demanded):
+        shipping._match_typed_peer_slots(roles,model,(96,96),demanded=demanded,source_digest=digest,
+                                         source_shaders=sources)
+    demand = {role:{(row["slot"],row["entry"]) for row in rows}}
+    join({ROLE:object(),role:peer},demand)
+    with pytest.raises(ValueError,match="roles differ"):
+        join({ROLE:object()},demand)
+    with pytest.raises(ValueError,match="slot roster"):
+        join({ROLE:object(),role:{**peer,"programs":rows[:1],"metrics":dict(metrics,distinct_compiles=1,matched_slots=1)}},demand)
+
+
+def test_parallel_production_demand_is_retired_before_replay_with_same_owner(tmp_path,monkeypatch):
+    import os
+    from ci import linux_owned
+    from ci import runner_budget
+
+    if sys.platform != "linux":
+        return
+    scratch = tmp_path / "owned"
+    scratch.mkdir()
+    shipping_root = tmp_path / "release"
+    shipping_root.mkdir()
+    helper_src = tmp_path / "helper.cpp"
+    helper_src.write_text("int main() { return 0; }")
+    monkeypatch.setattr(compiler,"_nw02_digest_sources",lambda:[helper_src])
+    monkeypatch.setattr(runner_budget,"build_slots",lambda:5)
+    monkeypatch.setattr(runner_budget,"linux_available_memory",lambda:14<<30)
+    monkeypatch.setenv("GITHUB_ACTIONS","true")
+    monkeypatch.setenv("PRODUCTION_INPUT_ARTIFACT_ID","12")
+    monkeypatch.setenv("PRODUCTION_INPUT_ARCHIVE_SHA256","3"*64)
+    monkeypatch.setenv("PYTHONPATH",str(ROOT / "tools/ci"))
+    def forbidden(*args,**kwargs):
+        pytest.fail("the parent finish callback tried to run a helper or lower the source")
+    monkeypatch.setattr(compiler,"_verified_nw02_executable",forbidden)
+    monkeypatch.setattr(shipping,"_profile_stencil_demand",forbidden)
+    constructors = []
+    actual_owner = linux_owned.LinuxOwner
+    def make_owner(*args,**kwargs):
+        assert args == (1050,20) and not kwargs
+        owner = actual_owner(8,.8)
+        constructors.append(owner)
+        return owner
+    monkeypatch.setattr(linux_owned,"LinuxOwner",make_owner)
+    actual_popen = subprocess.Popen
+    code = """
+import os, sys
+from pathlib import Path
+import production_distribution as p
+request=Path(sys.argv[1])
+folder=request.parent
+raw=request.read_bytes()
+row=p.object_json(raw)
+assert os.getpid()==os.getpgrp()
+assert p.producer_archive()==row["artifact"]
+profile=next(pf for pf in p.PROFILES if pf["name"]==row["profile"])
+if sys.argv[2]=="prepare-profile-demand":
+    authority=p._profile_authority(row["plan"],{"id":row["target"]},profile,row["receipt"])
+    p.seal_profile_stencil_demand(folder,raw,dict(authority=authority,extent=profile["extent"],demand=None))
+else:
+    assert all((folder.parent / a["name"] / p.DEMAND_RECORD).is_file() for a in p.PROFILES)
+    plan=row["plan"]
+    p.write_new(folder,"result.json",p.encode(dict(profile=row["profile"],plan=plan["id"],
+         source=plan["source"],run=plan["run"],attempt=plan["attempt"],receipt=row["receipt"],proof=None)))
+"""
+    def process(argv,**kwargs):
+        if len(argv)==6 and argv[3] in ("prepare-profile-demand","verify-profile"):
+            argv=[sys.executable,"-c",code,argv[5],argv[3]]
+        return actual_popen(argv,**kwargs)
+    monkeypatch.setattr(subprocess,"Popen",process)
+    plan = {"id":"a"*64,"source":"b"*40,"tree":"c"*40,"run":"29","attempt":"1","repository":"Bateriusz/nodewerk"}
+    assert shipping._parallel_profile_replays(ROOT,plan,{"id":"sample.candytron","kind":"sample"},
+             shipping_root,scratch,"d"*64) == [None,None,None]
+    assert len(constructors) == 1
+
+
+def test_owned_zero_stencil_demand_never_invokes_helper_or_lowers_source(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import nwp_raster_grouped as wire
+    (tmp_path / "FHD").mkdir()
+    (tmp_path / "FHD/film.nwp").write_bytes(b"fixture")
+    model = SimpleNamespace(parameters=[],root_signatures=[],initialization=[])
+    monkeypatch.setattr(nwp,"decode_package",lambda raw,*,allow_dev:model)
+    assert wire.stencil_fingerprints(model.parameters,model.root_signatures,model.initialization) == []
+    def must_not_call(*_):
+        pytest.fail("untyped package ran expensive source replay or golden helper")
+    monkeypatch.setattr(shipping,"read_film",must_not_call)
+    profile = shipping.PROFILES[0]
+    prepared = shipping._profile_stencil_demand({},tmp_path,profile,{"plan":"a"*64},helper_scope=must_not_call)
+    assert prepared["demand"] is None
+    shipping.seal_profile_stencil_demand(tmp_path,b"request",prepared)
+    assert shipping.receive_profile_stencil_demand(tmp_path,b"request",prepared["authority"],profile) == prepared
+    with pytest.raises(ValueError,match="foreign sealed source demand request"):
+        shipping.receive_profile_stencil_demand(tmp_path,b"stale request",prepared["authority"],profile)
+
+
+def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, codec_dxc, plan, monkeypatch):
+    from raster_subdivision_verify import ROLE
+    from nwp_raster_grouped import STENCIL_ENTRY
+    from raster_shader_verify import RasterShaderReplay
+
+    target = shipping.selected(plan,"sample.candytron")
+    out = tmp_path / "delivery"
+    out.mkdir()
+    shipping.stage_sources(ROOT,target,out)
+    document,film = shipping.read_film(target,out)
+    profile = shipping.PROFILES[0]
+    exported = tmp_path / "FHD-export"
+    report = whole.export(document,exported,dxc="synthetic-codec-test",generic_assets=True,render_profile="1080p")
+    raw = (exported / "film.nwp").read_bytes()
+    model = nwp.decode_package(raw,allow_dev=False)
+    slot, = (row for row in model.shaders if row.entry_point == STENCIL_ENTRY)
+
+    def install(raw):
+        image = pe(raw)
+        form = dict(report, delivery_state="whole-film-executable", native_assets_verified=True,
+                    package_bytes=len(raw), package_sha256=rs.sha(raw), executable_bytes=len(image),
+                    executable_sha256=rs.sha(image))
+        dest = out / "FHD"
+        dest.mkdir(exist_ok=True)
+        for name,value in (("film.nwp",raw),("nodewerk-player.exe",image),("composition.json",shipping.encode(form))):
+            (dest/name).write_bytes(value)
+        # Re-seal all producer-controlled byte identities, not an independent proof.
+        (out/shipping.RECEIPT).write_bytes(shipping.encode({"package_sha256":rs.sha(raw),
+            "files":shipping.inventory(out,excluded=(shipping.RECEIPT,))}))
+        return {key:plan[key] for key in ("repository","source","tree","run","attempt")} | {
+            "target":target["id"],"profile":"FHD","receipt_sha256":shipping.members.sha(out/shipping.RECEIPT),
+            "artifact":{"id":"123","sha256":"e"*64}}
+
+    authority = install(raw)
+    row = {"role":shipping.FILM_ROLE,"extent":profile["extent"],"inbox_imports":[],"shared_build":"shared-film-build"}
+    with pytest.raises(ValueError,match="artifact authority"):
+        shipping.verify_film(target,out,profile,row)
+    observed = []
+
+    def fixture_verify(self, *, hlsl, slot: int, actual_dxil, stencil_count, **kwargs):
+        assert stencil_count == 1026 and kwargs["entry_point"] == STENCIL_ENTRY and hlsl
+        observed.append(slot)
+        if actual_dxil != expected.blob:
+            raise ValueError("valid fixture storage cannot substitute actual program bytes")
+        self.tooling.checked_slots += 1
+        self.tooling.compile_count += 1
+        return dict(windows_dxil_sha256=rs.sha(actual_dxil), linux_dxil_sha256=rs.sha(actual_dxil),
+                    canonical_ir_sha256=rs.sha(hlsl.encode()))
+
+    expected = slot
+    monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
+    envelope = shipping.verify_film(target,out,profile,row,replay_authority=authority)
+    prepared = shipping._profile_stencil_demand(target,out,profile,authority)
+    shipping.join_profile_stencil_proof(prepared,envelope)
+    with pytest.raises(ValueError,match="missing or unexpected sealed stencil proof"):
+        shipping.join_profile_stencil_proof(prepared,None)
+    altered = deepcopy(envelope)
+    altered["roles"][ROLE]["binding"]["artifact"] = {"id":"124","sha256":"e"*64}
+    with pytest.raises(ValueError,match="artifact binding"):
+        shipping.join_profile_stencil_proof(prepared,altered)
+    altered = deepcopy(envelope)
+    altered["roles"][ROLE]["binding"]["graph_sha256"] = "0"*64
+    with pytest.raises(ValueError,match="artifact binding"):
+        shipping.join_profile_stencil_proof(prepared,altered)
+    altered = deepcopy(envelope)
+    altered["roles"][ROLE]["mode"] = "standalone"
+    with pytest.raises(ValueError,match="receipt mode"):
+        shipping.join_profile_stencil_proof(prepared,altered)
+    proof = shipping.program_replay_roles(envelope)[ROLE]
+    assert proof["binding"]["package_sha256"] == rs.sha(raw)
+    assert proof["matched_slots"] == 1 and observed == [slot.shader_id]
+    from test_nw06_retained_sampled_recipe_controls import source_blob
+    donor = source_blob("valid different codec fixture", "cs_6_0")
+    assert donor != slot.blob
+    changed = replace(model,shaders=[replace(s,blob=donor) if s == slot else s for s in model.shaders])
+    authority = install(nwp.encode_package(changed))
+    with pytest.raises(ValueError,match="fixture storage cannot substitute actual program bytes"):
+        shipping.verify_film(target,out,profile,row,replay_authority=authority)
+    assert observed == [slot.shader_id, slot.shader_id]
+
+def _rpt5_static_pe(manifest):
+    """Structure-only PE control, with no executable behavior."""
+    data = bytearray(1536)
+    data[:2] = b"MZ"
+    struct.pack_into("<I",data,0x3c,0x80)
+    struct.pack_into("<4sHHIIIHH",data,0x80,b"PE\0\0",0x8664,2,0,0,0,240,2)
+    optional = 0x98
+    for fmt,offset,value in (("<H",0,0x20b),("<I",16,0x1000),("<I",32,4096),("<I",36,512),
+                             ("<I",56,12288),("<I",60,512),("<I",108,16)):
+        struct.pack_into(fmt,data,optional+offset,value)
+    struct.pack_into("<II",data,optional+120,0x2000,40)
+    struct.pack_into("<II",data,optional+112+12*8,0x2028,16)
+    for i,(name,va,raw,flags) in enumerate(((b".text",0x1000,512,0x60000020),(b".rdata",0x2000,1024,0x40000040))):
+        struct.pack_into("<8sIIIIIIHHI",data,optional+240+40*i,name,512,va,512,raw,0,0,0,0,flags)
+    struct.pack_into("<IIIII",data,1024,0x2028,0,0,0x2040,0x2028)
+    struct.pack_into("<QQ",data,1064,0x2050,0)
+    data[1088:1101] = b"kernel32.dll\0"
+    data[1106:1118] = b"ExitProcess\0"
+    record_offset = 1152
+    record = (exporter.MANIFEST_BINDING_HEAD,exporter._manifest_fnv64(manifest),exporter.MANIFEST_BINDING_TAIL)
+    struct.pack_into("<QQQ",data,record_offset,*record)
+    return data, optional, record_offset, record
+
+
+def test_rpt5_standalone_requires_bound_loaded_pe_and_imports():
+    from raster_subdivision_verify import _verify_standalone_pe
+    manifest = b"canonical companion"
+    data,optional,record_offset,record = _rpt5_static_pe(manifest)
+    facts = {"retained":{"dependencies":["kernel32"]},"dependencies_source":"specialized-pe-imports"}
+    _verify_standalone_pe(bytes(data),manifest,facts)
+    with pytest.raises(ValueError,match="binding differs"):
+        _verify_standalone_pe(bytes(data),manifest+b" ",facts)
+    with pytest.raises(ValueError,match="closure differs"):
+        _verify_standalone_pe(bytes(data),manifest,{**facts,"retained":{"dependencies":["user32"]}})
+    for offset,value,reason in (
+        (optional+32,0,"image or section alignment"),(optional+36,0,"image or section alignment"),
+        (optional+56,0,"image or section alignment"),(optional+56,8192,"virtual image mapping"),
+        (optional+16,0x2000,"executable section or entry"),(1040,0,"FirstThunk/IAT"),
+        (1040,0x2048,"FirstThunk/IAT"),(optional+112+12*8,0,"address table")):
+        changed = bytearray(data)
+        struct.pack_into("<I",changed,offset,value)
+        with pytest.raises(ValueError,match=reason):
+            _verify_standalone_pe(bytes(changed),manifest,facts)
+    duplicate = bytearray(data)
+    struct.pack_into("<QQQ",duplicate,record_offset+24,*record)
+    with pytest.raises(ValueError,match="binding differs"):
+        _verify_standalone_pe(bytes(duplicate),manifest,facts)
+
+
+def test_rpt5_frozen_generated_launcher_cpu_path_uses_actual_embedded_reader(tmp_path):
+    """ELF CPU control: real embedded/frozen reader, renderer fails if touched."""
+    if not sys.platform.startswith("linux") or shutil.which("c++") is None:
+        pytest.skip("portable CPU control needs a Linux C++ compiler")
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    model = structural_model(compiler.load_graph(SOURCE))
+    package = nwp.encode_package(model)
+    raw_sha = rs.sha(package)
+    flags = dict(package_sha256=raw_sha,manifest_sha256="sha256:v1:"+"2"*64)
+    marker = {"rpt5_frozen_asset_verification":exporter.FROZEN_RPT5_ASSET_VERIFICATION,
+              "retained":{"runtime_implementations":["player.nw06.absolute-tick-camera"]},
+              "timeline":{"ticks_per_second":48000,"frame_step_denominator":1,
+                          "frame_step_numerator":800,"duration_ticks":4800}}
+    mask = exporter._specialized_implementation_mask(marker)
+    manifest = bytes.fromhex(rs.sha(exporter.optimizer.manifest_bytes(marker)))
+    cpp = tmp_path / "launch.cpp"
+    cpp.write_text(exporter.generate_player_source(**flags,manifest=marker))
+    ordinary = exporter.generate_player_source(package_sha256="1"*64,
+        manifest_sha256="sha256:v1:"+"2"*64,deferred_manifest_binding=True)
+    assert rs.sha(ordinary.encode()) == "d0cabad736c498e937215df35ccea33167445f0fdf732947daa71dec4408cef3"
+    assert "--verify-assets" not in ordinary
+    stub = tmp_path / "include/player/package_player.h"
+    stub.parent.mkdir(parents=True)
+    stub.write_text("""#pragma once
+#include "player/exit_codes.h"
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+namespace nw::player {
+struct PlayerConfig {
+    const char* window_title{};
+    unsigned width{}, height{}, present_sync_interval{};
+    bool query_optional_wave_ops{}, query_optional_fp16_shader_ops{}, query_optional_int64_shader_ops{};
+    bool borderless_window{}, maximized_window{};
+    std::uint64_t memory_budget_bytes{};
+};
+struct PackagePlayer {
+    explicit PackagePlayer(const PlayerConfig&) { std::exit(105); }  // tripwire, no renderer linked
+    static unsigned specialized_implementation_mask() { return @MASK@u; }
+    ExitCode initialize(const std::uint8_t*, std::size_t) { return ExitCode::Success; }
+    ExitCode renderAtTick(std::uint64_t) { return ExitCode::Success; }
+    bool window_closed() const { return true; }
+    ExitCode shutdown() { return ExitCode::Success; }
+};
+}
+""".replace("@MASK@",str(mask)))
+    common = ["c++","-std=c++20","-I",str(tmp_path/"include"),"-I",str(ROOT/"src"),
+              "-DNW07_CAPTURE_CONTROLS=0","-DNW10_COMPACT_PACKAGE=0"]
+    wrong = subprocess.run([*common,"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=0","-fsyntax-only",str(cpp)],
+                           capture_output=True,text=True,timeout=30)
+    assert wrong.returncode and "RPT5 CPU verification requires the frozen package/player ABI" in wrong.stderr
+    elf = tmp_path / "launcher"
+    compile_result = subprocess.run([*common,"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION=1","-O1",str(cpp),
+        str(ROOT/"src/player/embedded_package.cpp"),str(ROOT/"src/package/nwp_format.cpp"),"-o",str(elf)],
+        capture_output=True,text=True,timeout=120)
+    assert not compile_result.returncode, compile_result.stderr
+    binary = elf.read_bytes()
+    def arm(name,nwp_bytes,companion):
+        path = tmp_path / name
+        path.write_bytes(exporter.embed_package(binary,nwp_bytes,companion))
+        path.chmod(0o500)
+        return path
+    def run(path,*args):
+        return subprocess.run([str(path),*args],capture_output=True,timeout=5)
+    positive = arm("exact",package,manifest)
+    proof = run(positive,"--verify-assets")
+    assert proof.returncode == 0 and not proof.stderr
+    argv0_sha = rs.sha(str(positive).encode("ascii"))
+    argv0_line = b"NW05_FROZEN_ASSETS_ARGV0_SHA256="
+    assert proof.stdout.splitlines() == [b"NW05_LINK_MANIFEST_VERIFIED=1",f"NW05_RUNTIME_IMPLEMENTATION_MASK={mask}".encode(),
+        argv0_line+argv0_sha.encode(),b"NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+raw_sha.encode()]
+    for args in (("--verify-assets","--verify-assets"),("--verify-assets", "alternate.nwp"),("--verify-assets=alternate.nwp",)):
+        result = run(elf,*args)  # bare image: command rejection must predate footer load
+        assert result.returncode == 10 and not result.stdout
+        assert result.stderr.splitlines() == [argv0_line+rs.sha(str(elf).encode()).encode(),b"NW05_FROZEN_ASSETS_INVALID_ARGS"]
+    # Use the exact PE-receiver byte gate on the genuine linked portable control,
+    # rather than creating a synthetic marker which the C++ linker may not emit.
+    from raster_subdivision_verify import _frozen_loader_contract, _frozen_stream, _verify_frozen_loader
+    manifest_raw = exporter.optimizer.manifest_bytes(marker)
+    context = {"run_id":"100","run_attempt":"1"}
+    executable = positive.read_bytes()
+    contract = _frozen_loader_contract(context,package,executable,manifest_raw,argv0_sha256=argv0_sha)
+    invalid = run(positive,"--verify-assets","--verify-assets")
+    assert proof.args[0] == invalid.args[0] == str(positive)
+    observed = dict(contract,observations=[
+        dict(args=result.args[1:],exit=result.returncode,stdout=_frozen_stream(result.stdout),
+             stderr=_frozen_stream(result.stderr)) for result in (proof,invalid)])
+    _verify_frozen_loader(observed,context,package,executable,manifest_raw)
+    assert str(positive) not in json.dumps(observed)
+    record = (b"NW05_RPT5_FROZEN_CPU_V1\0NW05_FROZEN_ASSETS_INVALID_ARGS\0"
+              b"NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+raw_sha.encode()+b"\0")
+    assert binary.count(record) == 1
+    assert run(positive).returncode == 105  # only ordinary path reaches renderer tripwire
+    for name,payload,link,diagnostic in (
+        ("wrong-nwp",package[:-1],manifest,"NW05_FROZEN_PACKAGE_MISMATCH"),
+        ("wrong-manifest",package,bytes(32),"NW05_LINK_MANIFEST_MISMATCH")):
+        result = run(arm(name,payload,link),"--verify-assets")
+        assert result.returncode == 70 and not result.stdout and result.stderr.splitlines() == [diagnostic.encode()]
+
+
+def test_rpt5_frozen_static_requires_exact_manifest_build_and_linker_output(tmp_path, codec_dxc, monkeypatch):
+    from pathlib import PureWindowsPath
+    from test_nw06_raster_generated_groups import SOURCE
+    from raster_subdivision_verify import _check_frozen_static, _frozen_static_identity, FROZEN_CONFIGURATION
+    codec = compiler.compile_generated_shader
+    monkeypatch.setattr(compiler,"compile_generated_shader",
+                        lambda *args,**kwargs:dict(codec(*args,**kwargs),measured_dxc_version="1.8.2407.7"))
+    result = exporter.export_graph(SOURCE,tmp_path/"frozen",_package_host_preview=True,
+                                   dxc_executable="synthetic-codec-test")
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    package = artifact.package_bytes
+    facts = deepcopy(artifact.manifest)
+    facts["retained"]["dependencies"] = ["kernel32"]
+    facts["dependencies_source"] = "specialized-pe-imports"
+    exporter._refresh_manifest_sha256(facts)
+    extent = (96,96)
+    manifest = exporter.optimizer.manifest_bytes(facts)
+    attached = bytes.fromhex(rs.sha(manifest))
+    image, _, offset, _ = _rpt5_static_pe(attached)
+    lock = bytearray(image)
+    lock[offset+8:offset+16] = bytes(8)
+    executable = exporter.embed_package(bytes(image),package,attached)
+    cpp = exporter.generate_player_source(package_sha256=rs.sha(package),manifest_sha256=facts["manifest_sha256"],
+        manifest=facts,memory_budget_bytes=exporter.DEFAULT_MEMORY_BUDGET,
+        width=extent[0],height=extent[1],deferred_manifest_binding=True)
+    checker = {"path":str(PureWindowsPath("C:/private/nw06_capability_check.exe")),"sha256":"8"*64}
+    context = {"run_id":"100","run_attempt":"2","source_sha":"a"*40}
+    cap = artifact.package.capability
+    log = (json.dumps([checker["path"],str(PureWindowsPath("C:/owned/artifact/standalone.nwp"))])+"\r\n"+
+           f"NW06_NATIVE_CAPABILITY_OK descriptors={cap.max_cbv_srv_uav_descriptors_per_frame} "
+           f"root_dwords={cap.max_root_signature_dword_cost}\r\n").encode()
+    receipt = _frozen_static_identity(context,FROZEN_CONFIGURATION,rs.sha(cpp.encode()),rs.sha(bytes(lock)),
+                                      package,executable,manifest,checker,log)
+    assert _check_frozen_static(receipt,context,package,executable,manifest,checker,log,extent=extent)["native_exe_loader"] == "not-run"
+    generic, *_ = _rpt5_static_pe(manifest)
+    ordinary = exporter.embed_package(bytes(generic),package,manifest)
+    with pytest.raises(ValueError,match="digest-bound companion"):
+        _check_frozen_static({**receipt,"pe_sha256":rs.sha(ordinary)},context,package,ordinary,manifest,checker,log,extent=extent)
+    donor = bytearray(image)
+    donor[512] ^= 1
+    substituted = exporter.embed_package(bytes(donor),package,attached)
+    with pytest.raises(ValueError,match="original linker image"):
+        _check_frozen_static({**receipt,"pe_sha256":rs.sha(substituted)},context,package,substituted,manifest,checker,log,extent=extent)
+    with pytest.raises(ValueError,match="frozen singleton build configuration"):
+        _check_frozen_static({**receipt,"configuration":{**FROZEN_CONFIGURATION,"NW05_FROZEN_EMBEDDED_SPECIALIZATION":"OFF"}},
+                             context,package,executable,manifest,checker,log,extent=extent)
+    fake_log = log.replace(b".nwp",b".exe")
+    with pytest.raises(ValueError,match="external package checker"):
+        _check_frozen_static({**receipt,"checker_log_sha256":rs.sha(fake_log)},context,
+                             package,executable,manifest,checker,fake_log,extent=extent)
+
+
+def test_rpt5_frozen_loader_receipt_requires_same_typed_binary_and_both_outcomes():
+    from raster_subdivision_verify import _frozen_loader_contract, _frozen_stream, _verify_frozen_loader
+    package = b"frozen receipt control"
+    context = {"run_id":"112","run_attempt":"1"}
+    argv0_sha = "c"*64
+    manifest = exporter.optimizer.manifest_bytes({"rpt5_frozen_asset_verification":exporter.FROZEN_RPT5_ASSET_VERIFICATION})
+    companion = bytes.fromhex(rs.sha(manifest))
+    image,*_ = _rpt5_static_pe(companion)
+    record = bytes(1).join(text.encode("ascii") for text in exporter.frozen_rpt5_asset_record(rs.sha(package)))+bytes(1)
+    image[1200:1200+len(record)] = record
+    executable = exporter.embed_package(bytes(image),package,companion)
+    contract = _frozen_loader_contract(context,package,executable,manifest,argv0_sha256=argv0_sha)
+    def stream(lines, delim):
+        return _frozen_stream(b"".join(line.encode("ascii")+delim for line in lines))
+    def receipt(delim):
+        return dict(contract,observations=[dict(row,stdout=stream(row["stdout"],delim),
+                                                stderr=stream(row["stderr"],delim)) for row in contract["observations"]])
+    for ending in (b"\n",b"\r\n"):
+        _verify_frozen_loader(receipt(ending),context,package,executable,manifest)
+    for mutate in (
+        lambda row:row["observations"].pop(),
+        lambda row:row["observations"][0]["args"].append("alternate.nwp"),
+        lambda row:row["observations"][1].update(exit=0),
+        lambda row:row["observations"][0].update(stdout=_frozen_stream(b"")),
+        lambda row:row["argv0"].update(canonical_path_sha256="b"*64),
+        lambda row:row["identity"].update(run_attempt="2")):
+        bad = deepcopy(receipt(b"\r\n"))
+        mutate(bad)
+        with pytest.raises(ValueError,match="frozen launcher result"):
+            _verify_frozen_loader(bad,context,package,executable,manifest)
+
+    bad = receipt(b"\r\n")
+    bad["observations"][0]["stdout"]["sha256"] = "b"*64
+    with pytest.raises(ValueError,match="original stream bytes"):
+        _verify_frozen_loader(bad,context,package,executable,manifest)
+
+    expected_stdout = contract["observations"][0]["stdout"]
+    bad = receipt(b"\r\n")
+    bad["observations"][0]["stdout"] = _frozen_stream(expected_stdout[0].encode()+b"\n"+
+        b"".join(line.encode()+b"\r\n" for line in expected_stdout[1:]))
+    with pytest.raises(ValueError,match="stream line endings"):
+        _verify_frozen_loader(bad,context,package,executable,manifest)
+    for changed in (bytes(image)+record,
+                    bytes(image).replace(b"NW05_FROZEN_ASSETS_INVALID_ARGS\0",b"NW05_FROZEN_ASSETS_INVALID_ARGS\n\0"),
+                    bytes(image)+b"NW05_FROZEN_ASSETS_INVALID_ARGS\0"):
+        with pytest.raises(ValueError,match="unique exact typed frozen CPU record"):
+            _frozen_loader_contract(context,package,exporter.embed_package(changed,package,companion),manifest,
+                                    argv0_sha256=argv0_sha)
+    image[1200] = 0
+    with pytest.raises(ValueError,match="linked image lacks"):
+        _frozen_loader_contract(context,package,exporter.embed_package(bytes(image),package,companion),manifest,
+                                argv0_sha256=argv0_sha)
+
+
+def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):
+    from raster_subdivision_verify import verify_standalone
+    from nwp_raster_grouped import STENCIL_ENTRY
+    from raster_shader_verify import RasterShaderReplay
+    from test_nw06_raster_generated_groups import SOURCE
+
+    codec = compiler.compile_generated_shader
+    monkeypatch.setattr(compiler,"compile_generated_shader",
+                        lambda *args,**kwargs: dict(codec(*args,**kwargs),measured_dxc_version="1.8.2407.7"))
+    result = exporter.export_graph(SOURCE, tmp_path / "standalone", _package_host_preview=True,
+                                   dxc_executable="synthetic-codec-test")
+    artifact = result.artifacts[nwp.COMMON_PROFILE_ID]
+    raw = artifact.package_bytes
+    manifest = exporter.optimizer.manifest_bytes(artifact.manifest)
+    workload, = (s for s in artifact.package.shaders if s.entry_point == STENCIL_ENTRY)
+    seen = []
+
+    def fixture_verify(self, *, hlsl, slot, actual_dxil, stencil_count, **kwargs):
+        assert stencil_count == 1026 and kwargs["entry_point"] == STENCIL_ENTRY
+        seen.append((slot,actual_dxil))
+        self.tooling.checked_slots += 1
+        self.tooling.compile_count += 1
+        return dict(windows_dxil_sha256=rs.sha(actual_dxil),linux_dxil_sha256=rs.sha(actual_dxil),
+                    canonical_ir_sha256=rs.sha(hlsl.encode()))
+
+    monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
+    image = exporter.embed_package(b"MZ fixture only",raw,manifest)
+    with pytest.raises(ValueError,match="sealed PE closure"):
+        verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
+    assert not seen
+    import raster_subdivision_verify
+    monkeypatch.setattr(raster_subdivision_verify,"_verify_standalone_pe",lambda *args:None)
+    proof = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
+    assert proof["mode"] == "standalone" and proof["binding"]["pe_sha256"] == rs.sha(image)
+    assert seen == [(workload.shader_id,workload.blob)]
+    with pytest.raises(ValueError,match="does not bind"):
+        verify_standalone(SOURCE,raw,image,manifest+b" ",binding={"input":"fixture only"})
 
 
 def _candidate_event(event, tmp_path, monkeypatch, targets, profiles):
@@ -1096,3 +1659,60 @@ def test_candidate_film_build_does_not_link_unselected_extents(event, plan, tmp_
                                       tmp_path / "dxc.exe", run_export=run)
     assert calls == ["1080p"] and list(profiles) == ["FHD"]
     assert not (out / "QHD").exists() and not (out / "UHD").exists()
+
+def test_candidate_no_stencil_requires_exact_typed_sampled_quad_and_point_slots():
+    """Neutral sealed-join contract, not an actual GPU or Linux DXC fixture."""
+    point, quad, sampled = shipping.POINT_SHADOW_PROGRAMS, shipping.QUAD_FRACTURE_PROGRAMS, shipping.RETAINED_SAMPLING_PROGRAMS
+    source = "sha256:v1:" + "f" * 64
+    metrics = dict(distinct_compiles=1, matched_slots=1, wall_seconds_since_first_replay=0.1, peak_single_tool_rss_kib=1)
+
+    def inputs(profile):
+        name, extent = profile["name"], profile["extent"]
+        ownership = "a" if name == "FHD" else "b"
+        files = dict(hlsl_sha256="b" * 64, windows_dxil_sha256=ownership * 64,
+                     linux_dxil_sha256="c" * 64, canonical_ir_sha256="d" * 64)
+        binding = dict(cue=0, begin=0, end=10, local_start=0, scene_resource=16,
+                       child_digest="e" * 64, root="shader", recipe_sha256="f" * 64)
+        q = dict(slot=1, entry="CSMain", binding=binding, **files)
+        p = dict(slot=2, entry="FilmCompose", binding=None, expected_program=0, **files)
+        # Reusing a real Common slot across roles is not a within-role duplicate.
+        s = dict(slot=1, entry="CSMain", local_slot=1, root=1, family="retained", target="fixture",
+                 group=[0, 0, 0], table=1, occurrences=[[0, "e" * 64]], expected_program=0, **files)
+        proof = {quad: dict(format="nodewerk.quad-fracture-program-replay", version=1, extent=extent,
+                           source_digest=source, programs=[q], metrics=metrics),
+                 point: dict(format="nodewerk.point-shadow-program-replay", version=1, extent=extent,
+                             source_digest=source, programs=[p], metrics=metrics,
+                             primary_compiles=0, primary_comparisons=0),
+                 sampled: dict(extent=extent, source=source, records=[s], metrics=metrics, seconds=0.1)}
+        peers = {role: [{key: row[key] for key in ("slot", "entry", "hlsl_sha256", "windows_dxil_sha256")}]
+                 for role, row in ((quad, q), (point, p), (sampled, s))}
+        prepared = dict(authority={"profile": name}, extent=extent,
+                        demand=dict(binding={}, source_digest=source, stencils=[], peers=peers))
+        return prepared, proof
+
+    first, first_proof = inputs(shipping.PROFILES[0])
+    second, second_proof = inputs(shipping.PROFILES[2])
+    shipping.join_profile_stencil_proof(first, first_proof, candidate=True)
+    shipping.join_profile_stencil_proof(second, second_proof, candidate=True)
+    blank = {**first, "demand": {**first["demand"], "peers": {}}}
+    shipping.join_profile_stencil_proof(blank, None, candidate=True)
+    shipping.join_profile_stencil_proof({**first, "demand": None}, None)
+    with pytest.raises(ValueError, match="missing or unexpected sealed stencil proof"):
+        shipping.join_profile_stencil_proof(blank, None)
+    with pytest.raises(ValueError, match="missing candidate source demand"):
+        shipping.join_profile_stencil_proof({**first, "demand": None}, None, candidate=True)
+    for wrong, message in ((None, "roles differ"), ({}, "empty or invalid"),
+                           ({point: first_proof[point]}, "roles differ"),
+                           (second_proof, "slot roster differs")):
+        with pytest.raises(ValueError, match=message):
+            shipping.join_profile_stencil_proof(first, wrong, candidate=True)
+    with pytest.raises(ValueError, match="roles differ"):
+        shipping.join_profile_stencil_proof(blank, {point: first_proof[point]}, candidate=True)
+    donated = deepcopy(first_proof)
+    donated[quad]["programs"][0]["windows_dxil_sha256"] = second_proof[quad]["programs"][0]["windows_dxil_sha256"]
+    with pytest.raises(ValueError, match="slot roster differs"):
+        shipping.join_profile_stencil_proof(first, donated, candidate=True)
+    duplicate = deepcopy(first_proof)
+    duplicate[sampled]["records"] *= 2
+    with pytest.raises(ValueError, match="duplicate typed peer slot"):
+        shipping.join_profile_stencil_proof(first, duplicate, candidate=True)

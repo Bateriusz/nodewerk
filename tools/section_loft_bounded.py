@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import math
@@ -24,7 +25,7 @@ import time
 import section_loft_delivery as legacy
 import nw08_editor
 import nw03_compiler as compiler
-from ci import engine_film, rebind_package, runner_budget
+from ci import engine_film, independent_builds, rebind_package, runner_budget
 import production_distribution as shipping
 import product_plan
 
@@ -38,7 +39,14 @@ ROLE = product_plan.BOUNDED_LOFT_ROLE
 CASES = legacy.EDGE_TICKS
 COMMAND_SECONDS = 600
 FRAME_SECONDS = 30
-COMPILE_SECONDS = 120
+# Four cold positive compiles on the four-slot runner reached the prior
+# 120-second limit together. Allow for shared-runner variation in each
+# positive case within the existing aggregate deadline.
+COMPILE_SECONDS = 150
+NEGATIVE_COMPILE_SECONDS = 120
+HELPER_RETIRE_SECONDS = 20
+HELPER, HELPER_SHA, HELPER_SOURCE = (
+    "NW_CI_SHARED_DIGEST_HELPER", "NW_CI_SHARED_DIGEST_SHA256", "NW_CI_SHARED_DIGEST_SOURCE")
 sha = legacy.SHA
 require = legacy.require
 
@@ -113,7 +121,45 @@ def rebind(graph, raw, work):
     rebind_package.rebind(graph, raw, work/"independent.nwp")
 
 
-def compile_cases(work, out, dxc, remaining, slots):
+def current_hosted():
+    return (os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("NW_CI_CURRENT_BUILD_SCHEDULE") == "true")
+
+
+@contextmanager
+def shared_digest(ctx, owner, remaining):
+    source = ctx["source"]
+    require(os.environ.get("CI_REVISION") == source, "foreign closed-section hosted source")
+    runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    require(runner_temp.is_dir() and not runner_temp.is_relative_to(ROOT.resolve()),
+            "closed-section helper requires private runner scratch")
+    scratch = Path(tempfile.mkdtemp(prefix="loft-nw02-", dir=runner_temp)).resolve(strict=True)
+    binary = scratch / "nw02-predecessor" / "nw_graph_cli.exe"
+    try:
+        env = independent_builds.prepare_shared_digest_for_checkout(
+            scratch, (COMPILE_SECONDS, HELPER_RETIRE_SECONDS), source, parent=owner)
+        def verify_helper():
+            require(set(env) == {HELPER, HELPER_SHA, HELPER_SOURCE}
+                    and env[HELPER_SOURCE] == source and env[HELPER] == str(binary)
+                    and shipping.HEX64.fullmatch(env[HELPER_SHA])
+                    and binary.resolve(strict=True) == binary and not binary.is_symlink() and binary.is_file()
+                    and sha(binary.read_bytes()) == env[HELPER_SHA],
+                    "foreign or changed closed-section NW-02 helper")
+        verify_helper()
+        remaining(COMMAND_SECONDS)
+        yield env
+        verify_helper()
+        remaining(COMMAND_SECONDS)
+    except BaseException:
+        # A failed owned subprocess may not have confirmed complete retirement.
+        # Runner disposal, not this caller, is then responsible for scratch.
+        print(f"Closed-section NW-02 helper work failed; retaining scratch: {scratch}", flush=True)
+        raise
+    else:
+        shutil.rmtree(scratch)
+
+
+def compile_cases(work, out, dxc, remaining, slots, *, shared=None):
     """Compile the four distinct source cases concurrently in private roots.
 
     No native reader/rendering runs until every package has been built.
@@ -131,12 +177,15 @@ def compile_cases(work, out, dxc, remaining, slots):
         full, projected, graph = staged[case]
         package = out/f"{case}.nwp"
         log = work/case/"compile.log"
+        env = runner_budget.child_environment(budget)
+        if shared is not None:
+            env.update(shared)
         with log.open("w", encoding="utf-8") as stream:
             try:
                 subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"compile-package",str(graph),str(package),
                                 "--dxc",str(dxc),"--cache-dir",str(work/case/"cache")],
                                cwd=ROOT,check=True,timeout=remaining(COMPILE_SECONDS),
-                               env=runner_budget.child_environment(budget),stdout=stream,stderr=subprocess.STDOUT)
+                               env=env,stdout=stream,stderr=subprocess.STDOUT)
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 stream.flush()
                 print(log.read_text(encoding="utf-8",errors="replace"),flush=True)
@@ -165,18 +214,22 @@ def build(out,reader,dxc,plan):
     require(out.resolve()==out and not out.exists(),"bounded output must be new")
     out.mkdir(parents=True)
     start=time.monotonic()
+    deadline=start+COMMAND_SECONDS
+    owner=(runner_budget.OwnedBuilds(COMMAND_SECONDS, FRAME_SECONDS, COMPILE_SECONDS, HELPER_RETIRE_SECONDS,
+                                     clock=time.monotonic, hard_end=deadline) if current_hosted() else None)
     def remaining(limit):
-        budget=min(limit,COMMAND_SECONDS-(time.monotonic()-start))
+        budget=min(limit,(owner.work_end if owner is not None else deadline)-time.monotonic())
         require(budget>0,"bounded closed-section deadline")
         return budget
     receipt={**ctx,"reader_sha256":sha(reader.read_bytes()),"dxc_sha256":sha(dxc.read_bytes()),"cases":{}}
-    with tempfile.TemporaryDirectory(prefix="loft-crop-") as raw_work:
+    custody = shared_digest(ctx, owner, remaining) if owner is not None else nullcontext()
+    with tempfile.TemporaryDirectory(prefix="loft-crop-") as raw_work, custody as shared:
         work=Path(raw_work).resolve()
         slots=runner_budget.hosted_build_slots()
         receipt["compile_cpu_slots"]=slots
         receipt["compile_workers"]=len(runner_budget.partition_slots(slots,len(CASES)))
         started=time.monotonic()
-        compiled=compile_cases(work,out,dxc,remaining,slots)
+        compiled=compile_cases(work,out,dxc,remaining,slots,shared=shared)
         receipt["compile_seconds"]=round(time.monotonic()-started,6)
         started=time.monotonic()
         for case,ticks in CASES.items():
@@ -201,8 +254,13 @@ def build(out,reader,dxc,plan):
         parent,rejected=legacy.rejected_source(work,"long-slope")
         child=parent.parent/legacy.CONTROL.name
         denied=work/"denied.nwp"
+        options = {}
+        if shared is not None:
+            options["env"] = runner_budget.child_environment(1)
+            options["env"].update(shared)
         result=subprocess.run([sys.executable,str(ROOT/"tools/nodewerkc.py"),"compile-package",str(child),str(denied),
-                               "--dxc",str(dxc)],cwd=ROOT,capture_output=True,timeout=remaining(COMPILE_SECONDS))
+                               "--dxc",str(dxc)],cwd=ROOT,capture_output=True,timeout=remaining(NEGATIVE_COMPILE_SECONDS),
+                               **options)
         require(result.returncode!=0 and not denied.exists() and
                 b"section precision exceeds" in result.stdout+result.stderr,"invalid section precision admitted")
         receipt["negative"]=rejected

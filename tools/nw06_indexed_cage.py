@@ -134,11 +134,20 @@ class Topology:
 
 
 @dataclass(frozen=True)
+class SourceOrder:
+    halfedges: tuple
+    faces: tuple
+    anchors: tuple = ()
+
+
+@dataclass(frozen=True)
 class Cage:
     positions: tuple
     uv: tuple
     topology: Topology
     passes: int
+    source_order: SourceOrder | None = None
+    post_scale_q16: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -176,17 +185,29 @@ def _rows(value, maximum, width, bound):
     return tuple(rows)
 
 
-def read(text):
+def read(text, *, version=1):
     require(type(text) is str and len(text) <= MAX_RECIPE_BYTES and len(text.encode()) <= MAX_RECIPE_BYTES,
             "recipe exceeds its byte bound")
     try:
         raw = json.loads(text, parse_float=Decimal, parse_constant=_nonfinite, object_pairs_hook=_object)
     except (RecursionError, ArithmeticError, ValueError) as error:
         raise ValueError(f"indexed cage: invalid recipe: {error}") from error
-    require(type(raw) is dict and set(raw) == {"version", "subdivisions", "positions", "uv0", "faces", "twins", "creases"},
+    fields = {"version", "subdivisions", "positions", "uv0", "faces", "twins", "creases"}
+    if version >= 2:
+        fields.add("source_halfedges")
+    if version == 3:
+        fields.add("post_scale_q16")
+    require(type(raw) is dict and set(raw) == fields,
             "unexpected recipe fields")
-    integer(raw["version"], 1, 1)
-    passes = integer(raw["subdivisions"], 0, 2)
+    integer(version, 1, 3)
+    integer(raw["version"], version, version)
+    passes = integer(raw["subdivisions"], int(version >= 2), 2)
+    post_scale = None
+    if version == 3:
+        values = raw["post_scale_q16"]
+        require(type(values) is list and len(values) == 3, "post scale requires three signed Q16 integers")
+        post_scale = tuple(integer(value, -64 * 65536, 64 * 65536) for value in values)
+        require(all(post_scale), "post scale must not contain zero")
     positions = _rows(raw["positions"], MAX_POSITIONS, 3, 64)
     uv = _rows(raw["uv0"], MAX_CORNERS, 2, 32)
     require(type(raw["faces"]) is list and 1 <= len(raw["faces"]) <= MAX_CORNERS // 3, "invalid face table size")
@@ -219,7 +240,16 @@ def read(text):
         # A ring with a single fan has one run and no transitions.
         runs = max(1, sum(fan != fans[i - 1] for i, fan in enumerate(fans)))
         require(runs == len(set(fans)), f"face {face_id} repeats a topological fan in disjoint cyclic runs")
-    return Cage(positions, uv, topology, passes)
+    source_order = None
+    if version >= 2:
+        ranks = raw["source_halfedges"]
+        require(type(ranks) is list and len(ranks) == count, "source half-edge rank count differs from the cage")
+        halfedges = tuple(integer(value, 0, count - 1) for value in ranks)
+        require(len(set(halfedges)) == count, "source half-edge ranks must be a dense permutation")
+        require(all(halfedges[other] == (halfedges[h] ^ 1) for h, other in enumerate(twin)),
+                "source half-edge ranks disagree with the reciprocal cage twins")
+        source_order = SourceOrder(halfedges, tuple(range(len(faces))))
+    return Cage(positions, uv, topology, passes, source_order, post_scale)
 
 
 def _refine_channel(topology, records, lane, bit):
@@ -264,6 +294,34 @@ def _refine_channel(topology, records, lane, bit):
     return tuple(refined), quads
 
 
+def _refine_source_order(topology, source):
+    """Follow source edge splitting, then source face order and spoke insertion."""
+    corner_count = len(topology.corners)
+    face_count = len(topology.faces)
+    halfedges = [0] * (4 * corner_count)
+    faces = [0] * corner_count
+    anchors = [0] * corner_count
+    next_face = face_count
+    next_spoke = 2 * corner_count
+    for face in sorted(range(face_count), key=source.faces.__getitem__):
+        corners = topology.faces[face]
+        ranks = tuple(source.halfedges[h] for h in corners)
+        cut = max(range(len(corners)), key=lambda i: ranks[i] // 2)
+        for i, h in enumerate(corners):
+            slot = (i - cut - 1) % len(corners)
+            outgoing, incoming = ranks[i], ranks[i - 1]
+            first = outgoing + corner_count * (outgoing & 1)
+            last = incoming + corner_count * (1 - (incoming & 1))
+            next_edge = next_spoke + (2 * (slot + 1) if slot < len(corners) - 1 else 1)
+            previous_edge = next_spoke + (2 * slot + 1 if slot else 0)
+            halfedges[4 * h:4 * h + 4] = first, next_edge, previous_edge, last
+            faces[h] = next_face + slot - 1 if slot else source.faces[face]
+            anchors[h] = 3 if slot == len(corners) - 1 else 2
+        next_face += len(corners) - 1
+        next_spoke += 2 * len(corners)
+    return SourceOrder(tuple(halfedges), tuple(faces), tuple(anchors))
+
+
 def _subdivide(cage):
     old = cage.topology
     require(4 * len(old.corners) <= MAX_VERTICES, "subdivision exceeds the corner bound")
@@ -274,7 +332,9 @@ def _subdivide(cage):
     for h, before in enumerate(old.previous):
         twins.extend((4 * old.next[old.twin[h]] + 3, 4 * old.next[h] + 2, 4 * before + 1, 4 * old.twin[before]))
         creases.extend((old.crease[h], 0, 0, old.crease[before]))
-    return Cage(pos, uv, Topology.from_faces(faces, twins, creases), cage.passes - 1)
+    order = _refine_source_order(old, cage.source_order) if cage.source_order else None
+    return Cage(pos, uv, Topology.from_faces(faces, twins, creases), cage.passes - 1, order,
+                cage.post_scale_q16)
 
 
 def _turn(point, after, before):
@@ -298,9 +358,42 @@ def _normal(terms):
     return tuple(round_ratio(value * Q, length) for value in summed)
 
 
+def _scale_position_word(word, scale_q16):
+    """One exact binary32-position × signed-Q16 product, rounded once to binary32.
+
+    Multiplication is on the already emitted bits, not on a re-quantized Q40
+    position. Normals, UVs and index order never enter this operation.
+    """
+    integer(word, 0, 0xffffffff)
+    integer(scale_q16, -64 * 65536, 64 * 65536)
+    require(scale_q16 != 0, "post scale must not contain zero")
+    if word & 0x7fffffff == 0:
+        return 0
+    exponent = (word >> 23) & 255
+    require(0 < exponent < 255, "post scale input must be finite normal binary32")
+    product = ((word & 0x7fffff) | (1 << 23)) * abs(scale_q16)
+    width = product.bit_length()
+    shift = max(width - 24, 0)
+    significand = round_ratio(product, 1 << shift) << max(24 - width, 0)
+    result_exponent = exponent - 127 - 23 - 16 + width - 1
+    if significand == 1 << 24:
+        significand >>= 1
+        result_exponent += 1
+    require(-126 <= result_exponent <= 127, "post scale result must be finite normal binary32")
+    magnitude = ((result_exponent + 127) << 23) | (significand & 0x7fffff)
+    require(magnitude <= 0x42800000, "post scale position exceeds the signed 64-unit domain")
+    return (((word >> 31) ^ (scale_q16 < 0)) << 31) | magnitude
+
+
+def _position_upper_fixed(value):
+    """Outward Q40 component bound from the final stored binary32 value."""
+    numerator, denominator = value.as_integer_ratio()
+    return (abs(numerator) * Q + denominator - 1) // denominator
+
+
 @lru_cache(maxsize=4)
-def bake(text):
-    cage = read(text)
+def bake(text, *, version=1):
+    cage = read(text, version=version)
     for _ in range(cage.passes):
         cage = _subdivide(cage)
     topology = cage.topology
@@ -312,6 +405,7 @@ def bake(text):
     normals = tuple(_normal([turns[h] for h in fan]) for fan, _ in fans)
     ring_indices, vertices, indices = {}, bytearray(), bytearray()
     radius = uv_radius = 0
+    rings = []
     for face in topology.faces:
         ring = []
         for h in face:
@@ -320,12 +414,26 @@ def bake(text):
             if index * VERTEX_STRIDE == len(vertices):
                 uv = cage.uv[topology.corners[h][1]]
                 values = points[h] + normals[key[2]] + uv
-                packed = struct.pack("<8I", *(binary32(x) for x in values))
+                words = [binary32(x) for x in values]
+                if cage.post_scale_q16 is not None:
+                    words[:3] = (_scale_position_word(word, scale)
+                                 for word, scale in zip(words[:3], cage.post_scale_q16, strict=True))
+                packed = struct.pack("<8I", *words)
                 vertices.extend(packed)
-                encoded = tuple(float_fixed(x) for x in struct.unpack("<8f", packed))
-                radius = max(radius, length_upper(encoded[:3]))
+                stored = struct.unpack("<8f", packed)
+                encoded = tuple(float_fixed(x) for x in stored)
+                position_bound = (tuple(_position_upper_fixed(x) for x in stored[:3])
+                                  if cage.post_scale_q16 is not None else encoded[:3])
+                radius = max(radius, length_upper(position_bound))
                 uv_radius = max(uv_radius, length_upper(encoded[6:]))
             ring.append(index)
+        rings.append(ring)
+    order = cage.source_order
+    for face in sorted(range(len(rings)), key=order.faces.__getitem__) if order else range(len(rings)):
+        ring = rings[face]
+        if order:
+            start = order.anchors[face]
+            ring = ring[start:] + ring[:start]
         for i in range(1, len(ring) - 1):
             triangle = ring[0], ring[i], ring[i + 1]
             require(len(set(triangle)) == 3, "repeated topological corner in an emitted triangle")

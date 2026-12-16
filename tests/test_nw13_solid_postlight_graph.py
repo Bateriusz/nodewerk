@@ -533,7 +533,9 @@ def _check_layered_compositor_opt_in(monkeypatch):
     import solid_surface_shader_verify as strict
 
     replay=strict.SolidSurfaceReplay()
-    assert roles.ENTRIES==frozenset(("CSMain","FilmPrepare","FilmRefit"))
+    assert roles.ENTRIES==frozenset(("CSMain","FilmPrepare","FilmRefit",
+        "FilmGlareGrab","FilmGlareDownsample","FilmGlareThreshold",
+        "FilmGlareX0","FilmGlareY0","FilmGlareX1","FilmGlareY1","FilmGlareComposite"))
     with pytest.raises(ValueError,match="unsupported Common film entry"):
         replay.verify(hlsl="fixture HLSL",slot=16,actual_dxil=b"",entry_point="FilmCompose")
     assert not replay.tool_ready and replay.compile_count==0

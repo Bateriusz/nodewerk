@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
 import queue
 import shutil
@@ -510,6 +511,14 @@ def test_live_start004_actor_windows():
     run_actor()
 
 
+@pytest.mark.skipif(sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true",
+                    reason="requires the explicit exact-source Windows focused runner")
+def test_current_start004_cage_windows():
+    import start004_cage_native
+
+    start004_cage_native.produce()
+
+
 def test_actor_focused_selection_is_one_exact_windows_node(monkeypatch, tmp_path):
     import start004_focused as focused
 
@@ -612,3 +621,33 @@ def test_actor_focused_receiver_compares_actual_program_to_source(tmp_path, monk
     assert calls == [dict(hlsl=generated.hlsl, slot=31, actual_dxil=actual, entry_point=generated.entry_point,
                           target=generated.target, thread_group=generated.thread_group, family=generated.family)
                      for actual in (b"selected", b"same-entry donor")]
+
+
+def test_studio_custody_requires_matching_outer_archive_and_extracted_members(tmp_path):
+    from zipfile import ZipFile
+    from start004_focused import studio_archive_binding
+    import payload
+    from production_distribution import encode, members
+
+    out = tmp_path / "start004-studio"
+    out.mkdir()
+    member = out / "candidate-facts.json"
+    member.write_bytes(b"fixture producer facts")
+    envelope = out / payload.FILE
+    envelope.write_bytes(encode({"files":payload.inventory(out)}))
+    receipt = tmp_path / "focused-receipt.json"
+    receipt.write_bytes(b"fixture enclosing receipt")
+    archive = tmp_path / "original.zip"
+    with ZipFile(archive,"w") as package:
+        for path in (envelope,member):
+            package.write(path,"evidence/start004-studio/"+path.name)
+        package.write(receipt,receipt.name)
+    identity = {"id":"1234","sha256":members.sha(archive)}
+    assert studio_archive_binding(archive,receipt,out,identity) == envelope
+    with pytest.raises(ValueError,match="ZIP digest differs"):
+        studio_archive_binding(archive,receipt,out,{"id":"1234","sha256":"a"*64})
+    with pytest.raises(ValueError,match="archive identity"):
+        studio_archive_binding(archive,receipt,out,{"id":"00","sha256":identity["sha256"]})
+    member.write_bytes(b"fixture changed! facts")
+    with pytest.raises(ValueError,match="extracted member differs"):
+        studio_archive_binding(archive,receipt,out,identity)

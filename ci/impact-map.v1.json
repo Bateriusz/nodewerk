@@ -65,6 +65,7 @@
         "src/common/**",
         "shaders/fixture*",
         "fixtures/graphs/**",
+        "fixtures/nw06/indexed-cage/two-points.nwgraph",
         "fixtures/nw06/retained-sampled/*.nwgraph",
         "fixtures/nw06/retained-sampled-recipe/*.nwgraph",
         "fixtures/nw06/retained-sampled/sampled-controls.json",

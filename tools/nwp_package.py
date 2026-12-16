@@ -43,10 +43,12 @@ VERSION_MINOR = 0
 # Stateless exports continue to emit exactly version 1.0 bytes.
 VERSION_MINOR_STATEFUL = 1
 VERSION_MINOR_AUDIO = 2
+VERSION_MINOR_LINKED_FILM = 3
 AUDIO_EXTENSION_FLAG = 4
+LINKED_FILM_EXTENSION_FLAG = 8
 SECTION_AUDIO = "AUDI"
 STATEFUL_EXTENSION_FLAG = 2
-SUPPORTED_PACKAGE_FLAGS = 1 | STATEFUL_EXTENSION_FLAG | AUDIO_EXTENSION_FLAG
+SUPPORTED_PACKAGE_FLAGS = 1 | STATEFUL_EXTENSION_FLAG | AUDIO_EXTENSION_FLAG | LINKED_FILM_EXTENSION_FLAG
 HEADER_SIZE = 64
 SECTION_ENTRY_SIZE = 32
 CHECKSUM_SIZE = 32
@@ -162,6 +164,7 @@ def _buffer_limit(resource, extended, native_uhd=False):
 
 import nwp_raster
 import nwp_raster_cage
+import nwp_raster_grouped
 import nwp_retained
 
 _CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
@@ -182,7 +185,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES, nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -269,6 +272,8 @@ PASS_FAMILY_BINDINGS.update({
 # larger than these values.
 MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 MAX_SECTION_BYTES = 16 * 1024 * 1024
+MAX_LINKED_FILM_PARAMETER_BYTES = 24 * 1024 * 1024
+MAX_SUPPORTED_SECTION_BYTES = MAX_LINKED_FILM_PARAMETER_BYTES
 MAX_DECODED_BYTES = 4 * MAX_PACKAGE_BYTES
 MAX_SECTION_COUNT = 64
 MAX_RECORD_COUNT = 4096
@@ -829,6 +834,8 @@ class NwpPackage:
 
     @property
     def version_minor(self) -> int:
+        if self.flags & LINKED_FILM_EXTENSION_FLAG:
+            return VERSION_MINOR_LINKED_FILM
         if self.audio_song is not None:
             return VERSION_MINOR_AUDIO
         return (
@@ -1686,21 +1693,53 @@ def _encode_parameters(parameters: Sequence[ParameterRecord]) -> bytes:
 
 
 
-def check_geometry_recipe_parameter_budget(parameters):
-    """Reject an opted-in recipe over the existing PARM bound before DXC."""
-    if not any(parameter.type == nwp_retained.RECIPE_TYPE for parameter in parameters):
+def parameter_section_bytes(parameters: Sequence[ParameterRecord]) -> int:
+    """Exact PARM v1 record cost, without making another bulk payload copy."""
+    return 6 + sum(40 + len(p.value) + sum(len(value.encode("utf-8")) for value in
+        (p.name, p.type, p.phase, p.timeline_interpolation)) for p in parameters)
+
+
+def section_byte_limit(name: str, minor: int) -> int:
+    """The 1.3 extension changes PARM only; caller limits remain separate."""
+    return (MAX_LINKED_FILM_PARAMETER_BYTES
+            if name == SECTION_PARAMETERS and minor == VERSION_MINOR_LINKED_FILM
+            else MAX_SECTION_BYTES)
+
+
+def linked_film_flags(parameters, *, mixed_glare=False) -> int:
+    """Select the normalized film's format candidate, before DXC.
+
+    This does not authorize a model: both package readers independently prove
+    its complete stateless Common/audio cue ownership and exact schedule.
+    """
+    needs_extension = mixed_glare or parameter_section_bytes(parameters) > MAX_SECTION_BYTES
+    return AUDIO_EXTENSION_FLAG | (LINKED_FILM_EXTENSION_FLAG if needs_extension else 0)
+
+
+def check_geometry_recipe_parameter_budget(parameters, *, linked_film=False):
+    """Reject an opted-in recipe over its selected PARM bound before DXC."""
+    if not any(parameter.type in (*nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE) for parameter in parameters):
         return
-    size = len(_encode_parameters(parameters))
-    if size > MAX_SECTION_BYTES:
-        raise ValueError(f"retained geometry recipes require {size} PARM bytes, above the NWP section bound {MAX_SECTION_BYTES}")
+    size = parameter_section_bytes(parameters)
+    bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
+    if size > bound:
+        raise ValueError(f"retained geometry recipes require {size} PARM bytes, above the NWP section bound {bound}")
 
 
-def check_cage_parameter_budget(parameters):
+def check_cage_parameter_budget(parameters, *, linked_film=False):
     """Apply the opted-in geometry budget before compiling the shader program."""
     raw_bytes = sum(len(p.value) for p in parameters if p.type in nwp_raster_cage.TYPES)
+    bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
     if raw_bytes and (raw_bytes > nwp_raster_cage.MAX_PAYLOAD_BYTES or len(parameters) > MAX_RECORD_COUNT
-                      or len(_encode_parameters(parameters)) > MAX_SECTION_BYTES):
+                      or parameter_section_bytes(parameters) > bound):
         raise ValueError("indexed cage payloads exceed the ordinary package parameter budget")
+
+
+def check_stencil_parameter_budget(parameters, *, linked_film=False):
+    if any(p.type == nwp_raster_grouped.STENCIL_TYPE for p in parameters):
+        bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
+        if len(parameters) > MAX_RECORD_COUNT or parameter_section_bytes(parameters) > bound:
+            raise ValueError("subdivision stencils exceed the ordinary package parameter budget")
 
 
 def _decode_parameters(
@@ -1740,7 +1779,15 @@ def _decode_parameters(
         phase = reader.string()
         component_count = reader.u32()
         limit = nwp_raster_cage.VALUE_LIMITS.get(ptype)
-        if limit is None:
+        if ptype in nwp_retained.V12_RECIPE_LIMITS:
+            value=reader.bytes(nwp_retained.V12_RECIPE_LIMITS[ptype])
+        elif ptype == nwp_retained.spatial.TYPE:
+            value = reader.bytes(nwp_retained.spatial.MAX_BYTES)
+        elif ptype in nwp_retained.SHELL_IMAGE_TYPES:
+            value=reader.bytes(160*1024 if ptype=='retained_subdivided_shell_v1' else 64)
+        elif ptype == nwp_raster_grouped.STENCIL_TYPE:
+            value = reader.bytes(nwp_raster_grouped.STENCIL_MAX_BYTES)
+        elif limit is None:
             value = reader.bytes()
         else:
             value = reader.bytes(min(limit, nwp_raster_cage.MAX_PAYLOAD_BYTES - cage_bytes))
@@ -3218,7 +3265,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES}:
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -3226,7 +3273,7 @@ def _validate_parameters(
             expected_components = len(parameter.value) // 4
             if retained_ownership is None:
                 error("package_retained_schedule", "draw table requires a proved retained initialization and frame schedule")
-        if parameter.type == nwp_retained.RECIPE_TYPE:
+        if parameter.type in (*nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE):
             expected_components = len(parameter.value) // 4
             if retained_ownership is None or parameter.parameter_id not in retained_ownership.resource_ids:
                 error("package_retained_schedule", "geometry recipe requires a proved retained INIT owner")
@@ -3235,6 +3282,12 @@ def _validate_parameters(
             if (not cue_film or parameter.name != "nw.buffer.init.8" or parameter.phase != "initialization"
                     or _film_overlay_clock(parameter.value) is None):
                 error("package_film_overlay", "invalid initialization overlay atlas")
+        if parameter.type == "film_glare_v1":
+            import film_glare_wire as glare_wire
+            expected_components=len(parameter.value)//4
+            if (not cue_film or parameter.parameter_id!=glare_wire.RESOURCE or parameter.name!=glare_wire.PARAMETER
+                    or parameter.phase!="initialization" or glare_wire.read(parameter.value) is None):
+                error("package_film_glare","invalid initialization Glare controls")
         if parameter.component_count != expected_components:
             error(
                 "package_parameter_dimensions",
@@ -3274,6 +3327,7 @@ def _decode_root_signature_blob(
     blob: bytes | bytearray | memoryview,
     diagnostics: list[dict[str, Any]],
     flags_out: list[int] | None = None,
+    version_out: list[int] | None = None,
 ) -> tuple[tuple[tuple[int, int, int, int, int], ...], tuple[tuple[int, int, int, int, int], ...]] | None:
     """Parse a serialized ``DXBC``/``RTS0`` D3D12 root signature payload.
 
@@ -3344,6 +3398,8 @@ def _decode_root_signature_blob(
             return None
         if flags_out is not None:
             flags_out.append(flags)
+        if version_out is not None:
+            version_out.append(version)
         if parameter_count > MAX_RECORD_COUNT:
             malformed("serialized root signature count exceeds the v1 limit")
             return None
@@ -3423,7 +3479,8 @@ def _validate_root_signatures(
     resource_names = {(item.pass_family, item.name) for item in resources}
     for record in root_signatures:
         proved_raster = raster_ownership is not None and record.root_signature_id in raster_ownership.root_ids
-        proved_versioned = proved_raster and record.convention in (f"{record.family}.v2", f"{record.family}.v3")
+        proved_versioned = proved_raster and record.convention in (
+            f"{record.family}.v2", f"{record.family}.v3", f"{record.family}.v4", f"{record.family}.v5")
         proved_retained = proved_raster and record.family in nwp_retained.FAMILIES
         def error(code: str, message: str) -> None:
             diagnostics.append(
@@ -3996,6 +4053,9 @@ def _film_overlay_clock(blob):
 
 
 def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=None):
+    import film_glare_wire as glare_wire
+    from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
+    from film_ribbon_wire import SCENE_VERSION as RIBBON_VERSION
     from film_scene_table import SHOT, prepared_layout_from_blob, refit_groups_from_blob, particle_groups_from_blob
     from film_surface_screen import entry_groups, known_sequence, scratch_bytes
 
@@ -4024,7 +4084,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", *nwp_raster_cage.TYPES, nwp_retained.RECIPE_TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return
@@ -4051,6 +4111,24 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     width, height = clock[2:]
     observer = (width, height) == _CUE_OBSERVER_EXTENT
     extended = width > 1920
+    glare_param=params.get(glare_wire.PARAMETER)
+    glare=None
+    glare_roles={}
+    for shader in shaders.values():
+        if shader.entry_point.startswith("FilmGlare"):
+            if shader.entry_point in glare_roles:
+                fail(); return
+            glare_roles[shader.entry_point]=shader.shader_id
+    if glare_param is not None:
+        glare=glare_wire.read(glare_param.value)
+        if (glare is None or observer or not glare.active_in(0,clock[0])
+                or (glare_param.parameter_id,glare_param.type,glare_param.phase,glare_param.component_count)
+                != (glare_wire.RESOURCE,glare_wire.TYPE,"initialization",glare_wire.HEADER.size//4)
+                or not resource(glare_wire.RESOURCE,"input","srv",0,"DXGI_FORMAT_R32_UINT",glare_wire.HEADER.size)
+                or set(glare_roles)!=set(glare_wire.STAGES)):
+            fail(); return
+    elif glare_roles:
+        fail(); return
     if ((extended and (clock[1] != clock[0] or not _advertises_cue_buffers(package.capability))) or len(starts) < 1 + (clock[1] > clock[0])
             or (observer and len(starts) != 1)
             or starts[0] != 0 or (not scene_tables and raster_ownership is None) or package.history or package.release_checkpoints
@@ -4058,7 +4136,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
                 or any((bank.width, bank.height) != (width, height) for bank in raster_ownership.banks)))
             or package.capability.profile_id != COMMON_PROFILE_ID
             or len(cue_roots) != 1 or cue_roots[0].root_signature_id != 1
-            or len(params) != 5 + len(scene_tables)
+            or len(params) != 5 + len(scene_tables) + int(glare is not None)
             or time is None or (time.parameter_id,time.type,time.phase,time.component_count,time.value) != (1,"uint","frame",1,bytes(4))
             or not dimension("nw05.present.width",width) or not dimension("nw05.present.height",height)
             or not dimension("nw13.film.duration_ticks",clock[1])
@@ -4079,16 +4157,17 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
                 or rid in scene_by_resource or not resource(rid,"input","srv",0,"DXGI_FORMAT_R32_UINT",len(p.value))):
             fail(); return
         scene_by_resource[rid] = p.value
-    if set(resources) != {1,2,8,*scene_by_resource,*((7,) if scene_tables else ())}:
+    glare_ids={glare_wire.RESOURCE} if glare is not None else set()
+    if set(resources) != {1,2,8,*scene_by_resource,*((7,) if scene_tables else ()),*glare_ids}:
         fail(); return
 
     # All other GPU resources are one 64-byte CB plus distinct immutable
     # subspans of the bounded PARM section (one upload per resource).
-    if extended and len(atlas.value) + sum(map(len, scene_by_resource.values())) > MAX_SECTION_BYTES:
+    if parameter_section_bytes(package.parameters) > section_byte_limit(SECTION_PARAMETERS, package.version_minor):
         fail(); return
 
     created, uploaded, pipelines = set(), set(), set()
-    upload_ids = {1,8,*scene_by_resource}
+    upload_ids = {1,8,*scene_by_resource,*glare_ids}
     root = ref("frame.set_root_signature", "root_signature_ref", 1)
     end_op = ref("frame.present", "resource_ref", 2)
     root_ready = False
@@ -4131,7 +4210,10 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
 
     full = ((width+7)//8,(height+7)//8,1)
     has_coda = clock[1] > clock[0]
-    cursor = scratch = 0
+    cursor = 0
+    scratch = glare_wire.scratch_bytes(width,height) if glare is not None else 0
+    if scratch>MAX_BUFFER_BYTES:
+        fail(); return
     used_scenes = set()
     overlay_shader = None
     for i, (start, stop) in enumerate(zip(starts,(*starts[1:],len(seq)),strict=True)):
@@ -4145,18 +4227,37 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
                 or not 0 <= local <= _MAX_FILM_TICK - (end-begin)):
             fail(); return
         cursor = end
-        overlay = block[-8:]
+        glare_active=glare is not None and begin<clock[0] and glare.active_in(begin,end)
+        if glare_active and start + 1 in raster_spans:
+            fail(); return
+        title_count=4 if glare_active else 8
+        overlay = block[-title_count:]
         shader = shader_at(overlay[-2], full)
-        if (overlay[:6] != (instruction(_FILM_GLOBAL_CLOCK),root,constants(4),table(1,2),table(2,8),barrier(2))
+        title_start=(table(2,8),barrier(2))
+        if not glare_active:
+            title_start=(instruction(_FILM_GLOBAL_CLOCK),root,constants(4),table(1,2),*title_start)
+        if (overlay[:-2] != title_start
                 or overlay[-1] != end_op or shader is None or shader.entry_point != "FilmCompose"
                 or (overlay_shader is not None and overlay_shader != shader.shader_id)):
             fail(); return
         overlay_shader = shader.shader_id
-        body = block[:-8]
+        body = block[:-title_count]
         if last and has_coda:
             if body != (timeline,) or (begin,end,local) != (*clock[:2],0):
                 fail(); return
             continue
+        if glare_active:
+            count=glare_wire.FRAME_COMMANDS
+            if len(body)<count or body[-count:-count+glare_wire.PREFIX_COMMANDS]!=(instruction(_FILM_GLOBAL_CLOCK),root,constants(4),
+                    table(1,2),table(2,glare_wire.RESOURCE),table(3,7),barrier(2),barrier(7)):
+                fail(); return
+            stages=body[-count+glare_wire.PREFIX_COMMANDS:]
+            for index,name in enumerate(glare_wire.STAGES):
+                selected=shader_at(stages[2*index],glare_wire.groups(index,width,height))
+                if (selected is None or selected.shader_id!=glare_roles[name]
+                        or (index and stages[2*index-1]!=barrier(7))):
+                    fail(); return
+            body=body[:-count]
         if end > clock[0] or len(body) < 12:
             fail(); return
         if start + 1 in raster_spans:
@@ -4204,7 +4305,8 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
             mesh_at = 13
         mesh = shader_at(body[mesh_at],full)
         post = body[mesh_at+1:]
-        if mesh is None or mesh.entry_point != "CSMain" or len(post) % 3 or (particles and post):
+        ordered = struct.unpack_from("<I",blob,4)[0] in (FRACTURE_VERSION,RIBBON_VERSION)
+        if mesh is None or mesh.entry_point != "CSMain" or len(post) % 3 or ((particles or ordered) and post):
             fail(); return
         entries = []
         for j in range(0,len(post),3):
@@ -4343,6 +4445,18 @@ def _native_uhd_program(package: NwpPackage) -> bool:
     return tuple(package.frame) == tuple(frame)
 
 
+
+def _retained_v12_uhd_program(package, ownership):
+    if (ownership is None or not _advertises_native_uhd_buffers(package.capability)
+            or len(ownership.banks)!=1):
+        return False
+    bank=ownership.banks[0]
+    return (bank.version==12 and (bank.width,bank.height)==NATIVE_UHD_EXTENT
+            and package.frame[-2].opcode=="frame.dispatch"
+            and all(r.size_bytes<=MAX_BUFFER_BYTES or
+                    (r.resource_id==2 and r.name=="output" and r.size_bytes==NATIVE_UHD_SURFACE_BYTES)
+                    for r in package.resources))
+
 def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     """Validate a package model and return package-validation diagnostics."""
     diagnostics: list[dict[str, Any]] = []
@@ -4373,12 +4487,21 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
     before_cue = len(diagnostics)
     extended = bool(cue_film and _validate_cue_film(package, scene_tables, diagnostics, raster_ownership=raster_ownership))
+    cue_valid = cue_film and len(diagnostics) == before_cue
+    linked_film = bool(package.flags & LINKED_FILM_EXTENSION_FLAG)
+    needs_linked_film = (parameter_section_bytes(package.parameters) > MAX_SECTION_BYTES
+        or (raster_ownership is not None and any(p.type == "film_glare_v1" for p in package.parameters)))
+    if (linked_film and (package.flags not in (12, 13) or not cue_valid or package.stateful
+                        or package.audio_song is None or not needs_linked_film)
+            or cue_film and needs_linked_film and not linked_film):
+        diagnostics.append(package_diagnostic("package_linked_film_extension_mismatch",
+            "linked-film extension requires a complete stateless audio Common cue film and a qualifying PARM or mixed Glare feature"))
     dormant_film_prepared = (cue_film and raster_ownership is not None and not scene_tables
         and len(diagnostics) == before_cue and not any(r.resource_id == 7 for r in package.resources))
-    native_uhd = not cue_film and _native_uhd_program(package)
+    native_uhd = not cue_film and (_native_uhd_program(package) or _retained_v12_uhd_program(package, retained_ownership))
     if _advertises_native_uhd_buffers(package.capability) and not native_uhd:
         diagnostics.append(package_diagnostic("package_native_uhd_program",
-            "native UHD requires the exact completed NFS1 resources and initialization/frame program"))
+            "native UHD requires a complete bounded Common NFS1 or retained v12 program"))
     _validate_capability(
         package.capability,
         diagnostics,
@@ -4475,6 +4598,9 @@ def prepared_scene_commands(groups, shader_id, *, refit_groups=None, particle_gr
 
 
 def _validate_prepared_scene(package,scene_tables,diagnostics):
+    from film_quad_wire import SCENE_VERSION as FRACTURE_VERSION
+    from film_ribbon_wire import SCENE_VERSION as RIBBON_VERSION
+
     resources=[r for r in package.resources if r.name=="film_prepared"]
     shaders=[s for s in package.shaders if s.entry_point=="FilmPrepare"]
     refit_shaders=[s for s in package.shaders if s.entry_point=="FilmRefit"]
@@ -4482,14 +4608,17 @@ def _validate_prepared_scene(package,scene_tables,diagnostics):
     post=[s for s in package.shaders if s.entry_point.startswith("FilmSurface")]
     refit=bool(refit_shaders)
     particles=bool(particle_shaders)
-    if not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
+    ordered=any(len(p.value)>=8 and struct.unpack_from("<I",p.value,4)[0] in (FRACTURE_VERSION,RIBBON_VERSION)
+                for p in scene_tables)
+    if not ordered and not resources and not post and not (scene_tables and (shaders or refit_shaders or particle_shaders)):
         return # existing NWP packages and internal compile-only History stage
     def error():
         diagnostics.append(package_diagnostic("package_film_prepared_scene",
             "prepared GPU scene requires exact storage, dispatch shape and ordered UAV dependency",
             section=SECTION_FRAME))
     if (len(resources)!=1 or len(shaders)!=1 or len(scene_tables)!=1 or len(refit_shaders)>1 or
-            len(particle_shaders)>1 or (particles and not refit)):
+            len(particle_shaders)>1 or (particles and not refit)
+            or (ordered and (not refit or post or particles or package.history))):
         error();return
     from film_scene_table import prepared_layout_from_blob,refit_groups_from_blob,particle_groups_from_blob
     try:
@@ -5235,11 +5364,12 @@ def encode_package(package: NwpPackage) -> bytes:
     if package.audio_song is not None:
         record_counts[SECTION_AUDIO] = 1
     for name, payload in sections.items():
-        if len(payload) > MAX_SECTION_BYTES:
+        bound = section_byte_limit(name, package.version_minor)
+        if len(payload) > bound:
             raise PackageValidationError(
                 package_diagnostic(
                     "package_decode_limit",
-                    f"section {name} is {len(payload)} bytes, exceeding {MAX_SECTION_BYTES}",
+                    f"section {name} is {len(payload)} bytes, exceeding {bound}",
                     section=name,
                 )
             )
@@ -5326,7 +5456,7 @@ def decode_package(
     *,
     allow_dev: bool = False,
     max_total_bytes: int = MAX_PACKAGE_BYTES,
-    max_section_bytes: int = MAX_SECTION_BYTES,
+    max_section_bytes: int = MAX_SUPPORTED_SECTION_BYTES,
     verify_integrity: bool = True,
 ) -> NwpPackage:
     """Bounded `.nwp` v1 reader.  Raises PackageValidationError on any defect."""
@@ -5382,13 +5512,14 @@ def decode_package(
                 offset=8,
             )
         )
-    if minor not in (VERSION_MINOR, VERSION_MINOR_STATEFUL, VERSION_MINOR_AUDIO):
+    if minor not in (VERSION_MINOR, VERSION_MINOR_STATEFUL, VERSION_MINOR_AUDIO, VERSION_MINOR_LINKED_FILM):
         raise PackageValidationError(
             package_diagnostic(
                 "package_version_unknown",
                 f"unknown .nwp minor version {minor}; this reader implements "
                 f"{VERSION_MINOR} and the explicit stateful extension "
-                f"{VERSION_MINOR_STATEFUL} or audio extension {VERSION_MINOR_AUDIO}",
+                f"{VERSION_MINOR_STATEFUL}, audio extension {VERSION_MINOR_AUDIO}, "
+                f"or linked-film extension {VERSION_MINOR_LINKED_FILM}",
                 offset=10,
             )
         )
@@ -5396,6 +5527,10 @@ def decode_package(
         raise PackageValidationError(
             package_diagnostic("package_header_flags", "unsupported package header flags", offset=16)
         )
+    linked_film = bool(flags & LINKED_FILM_EXTENSION_FLAG)
+    if linked_film != (minor == VERSION_MINOR_LINKED_FILM) or linked_film and flags not in (12, 13):
+        raise PackageValidationError(package_diagnostic("package_linked_film_extension_mismatch",
+            "linked-film version/flags mismatch", offset=10))
     if header_size != HEADER_SIZE:
         raise PackageValidationError(
             package_diagnostic(
@@ -5527,11 +5662,12 @@ def decode_package(
                     offset=entry_offset,
                 )
             )
-        if size > max_section_bytes:
+        bound = min(max_section_bytes, section_byte_limit(name, minor))
+        if size > bound:
             raise PackageValidationError(
                 package_diagnostic(
                     "package_decode_limit",
-                    f"section '{name}' size {size} exceeds {max_section_bytes}",
+                    f"section '{name}' size {size} exceeds {bound}",
                     section=name,
                     offset=entry_offset,
                 )
@@ -5681,7 +5817,7 @@ def decode_package(
     # immutable bytes, as required by the NWAS decoder and canonical encoder.
     audio_payload = bytes(audio_view) if audio_view is not None else None
     audio_present = audio_payload is not None
-    if audio_present != bool(flags & AUDIO_EXTENSION_FLAG) or audio_present != (minor == VERSION_MINOR_AUDIO):
+    if audio_present != bool(flags & AUDIO_EXTENSION_FLAG) or audio_present != (minor in (VERSION_MINOR_AUDIO, VERSION_MINOR_LINKED_FILM)):
         raise PackageValidationError(package_diagnostic(
             "package_audio_extension_mismatch", "audio flag/version/section mismatch", section=SECTION_AUDIO))
     if not audio_present and (minor == VERSION_MINOR_STATEFUL) != stateful_present:
@@ -5745,7 +5881,7 @@ def validate_package_bytes(
     allow_dev: bool = False,
     require_integrity: bool = True,
     max_total_bytes: int = MAX_PACKAGE_BYTES,
-    max_section_bytes: int = MAX_SECTION_BYTES,
+    max_section_bytes: int = MAX_SUPPORTED_SECTION_BYTES,
 ) -> tuple[bool, list[dict[str, Any]]]:
     """Validate raw package bytes without raising.  Returns (valid, diagnostics)."""
     try:

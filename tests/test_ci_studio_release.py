@@ -100,14 +100,22 @@ class TransferAPI:
         self.raw = b"synthetic Actions transport ZIP"
         self.run = {"id": 123, "run_attempt": 2, "head_sha": SOURCE, "head_branch": "main",
                     "event": "push", "path": ".github/workflows/production.yml",
-                    "repository": {"full_name": r.SOURCE_REPO},
-                    "head_repository": {"full_name": r.SOURCE_REPO}}
+                    "run_started_at": "2026-01-02T03:04:00Z",
+                    "repository": {"full_name": r.SOURCE_REPO, "id": 993},
+                    "head_repository": {"full_name": r.SOURCE_REPO, "id": 993}}
         self.jobs = {"total_count": 1, "jobs": [
             {"id": 1, "name": "studio-build", "conclusion": "success", "status": "completed",
-             "run_id": 123, "head_sha": SOURCE, "run_attempt": 2}]}
+             "run_id": 123, "head_sha": SOURCE, "run_attempt": 2,
+             "started_at": "2026-01-02T03:04:10Z", "completed_at": "2026-01-02T03:05:00Z",
+             "steps": [{"name": "Transfer the main Studio package for independent verification",
+                        "number": 8, "status": "completed", "conclusion": "success",
+                        "started_at": "2026-01-01T22:04:44.000-05:00",
+                        "completed_at": "2026-01-02T03:04:48Z"}]}]}
         self.artifact = {"id": 42, "name": "studio-build-" + SOURCE + "-123-2", "expired": False,
                          "digest": "sha256:" + r.digest(self.raw), "size_in_bytes": len(self.raw),
-                         "workflow_run": {"id": 123, "head_sha": SOURCE}}
+                         "created_at": "2026-01-02T03:04:46Z",
+                         "workflow_run": {"id": 123, "head_sha": SOURCE, "head_branch": "main",
+                                          "repository_id": 993, "head_repository_id": 993}}
         self.downloaded = False
 
     def json(self, path, **kwargs):
@@ -121,6 +129,7 @@ class TransferAPI:
 
     def request(self, url, **kwargs):
         assert url.endswith("/artifacts/42/zip")
+        assert kwargs["limit"] == self.artifact["size_in_bytes"]
         self.downloaded = True
         return self.raw
 
@@ -140,6 +149,37 @@ def test_artifact_transfer_rejects_foreign_run_attempt_role_or_digest(target, ke
     with pytest.raises(ValueError):
         r.run_artifact(api, identity(), 42, r.digest(api.raw), stage="build")
     assert not api.downloaded
+
+
+def test_artifact_transfer_requires_real_upload_and_exact_attempt_chronology():
+    for mutation in ("wrong-step", "missing-step", "duplicate-step", "failed-step", "before-step",
+                     "after-step", "before-attempt", "wrong-repository-id", "changed-size", "missing-job"):
+        api = TransferAPI()
+        job = api.jobs["jobs"][0]
+        step = job["steps"][0]
+        if mutation == "wrong-step":
+            step["name"] = "Pretend upload"
+        elif mutation == "missing-step":
+            job["steps"] = []
+        elif mutation == "duplicate-step":
+            job["steps"].append({**step, "number": 10})
+        elif mutation == "failed-step":
+            step["conclusion"] = "failure"
+        elif mutation == "before-step":
+            api.artifact["created_at"] = "2026-01-02T03:04:43Z"
+        elif mutation == "after-step":
+            api.artifact["created_at"] = "2026-01-02T03:04:49Z"
+        elif mutation == "before-attempt":
+            api.run["run_started_at"] = "2026-01-02T03:04:20Z"
+        elif mutation == "wrong-repository-id":
+            api.artifact["workflow_run"]["head_repository_id"] += 1
+        elif mutation == "changed-size":
+            api.artifact["size_in_bytes"] = (512 << 20) + 1
+        elif mutation == "missing-job":
+            api.jobs["total_count"] += 1
+        with pytest.raises(ValueError):
+            r.run_artifact(api, identity(), 42, r.digest(api.raw), stage="build")
+        assert not api.downloaded
 
 
 def test_artifact_transfer_checks_actual_downloaded_bytes():
@@ -215,3 +255,22 @@ def test_studio_verifier_api_has_no_mutation_or_foreign_repository_route():
         api.json("/repos/other/repo/actions/runs/123")
     with pytest.raises(TypeError):
         api.request("https://api.github.com/repos/" + r.SOURCE_REPO, method="POST")
+
+
+def test_candidate_stream_verifies_service_sized_original_before_any_use(tmp_path):
+    import io
+    import time
+    from production_transfer import stream_zip
+
+    payload = b"bounded original ZIP bytes"
+    checksum = r.digest(payload)
+    def receive(name, data, size, wanted):
+        return stream_zip(lambda path: io.BytesIO(data) if path == "/actions/artifacts/42/zip" else pytest.fail(path),
+                          42, size, wanted, tmp_path / name, time.monotonic() + 10)
+    receive("good.zip", payload, len(payload), checksum)
+    assert (tmp_path / "good.zip").read_bytes() == payload
+    for name, data, size in (("too-long.zip", payload + b"x", len(payload)),
+                             ("short.zip", payload[:-1], len(payload)),
+                             ("changed.zip", b"x" * len(payload), len(payload))):
+        with pytest.raises(ValueError, match="ZIP"):
+            receive(name, data, size, checksum)

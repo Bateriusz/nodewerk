@@ -36,13 +36,19 @@ def seed(scene):
 """
 
 
-def subdivide(scene,level):
-    stencils=scene.levels[level].stencils
-    offsets=[0];terms=[]
+def subdivision_tables(stencils):
+    offsets, terms = [0], []
     for row in stencils:
-        terms.extend(row);offsets.append(len(terms))
-    return _HEADER+f"""RWBuffer<uint> Previous : register(u{level-1});
-RWBuffer<uint> Position : register(u{level});
+        terms.extend(row)
+        offsets.append(len(terms))
+    return offsets, terms
+
+
+def subdivide(scene,level, *, slots=(0, 1, 2)):
+    stencils=scene.levels[level].stencils
+    offsets,terms=subdivision_tables(stencils)
+    return _HEADER+f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
+RWBuffer<uint> Position : register(u{slots[level]});
 """+array("uint","Offsets",(f"{n}u" for n in offsets))+array("uint2","Terms",(f"uint2({i}u,0x{bits(weight):08x}u)" for i,weight in terms))+_THREAD+f"""void RasterSubdivideCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={len(stencils)}u)return;
     precise float3 p=0;
@@ -56,22 +62,48 @@ RWBuffer<uint> Position : register(u{level});
 """
 
 
-def final_mesh(scene):
+def subdivide_stencils(scene, level, *, slots):
+    """Same ordered binary32 calculation, with an immutable byte-address table."""
+    count = len(scene.levels[level].stencils)
+    terms = 4 * (count + 1)
+    return _HEADER + f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
+RWBuffer<uint> Position : register(u{slots[level]});
+ByteAddressBuffer Stencils : register(t0);
+""" + _THREAD + f"""void RasterSubdivideStencilsCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;if(i>={count}u)return;
+    uint begin=Stencils.Load(4u*i),end=Stencils.Load(4u*(i+1u));
+    precise float3 p=0;
+    for(uint q=begin;q<end;++q){{
+        uint at={terms}u+8u*q;
+        uint j=Stencils.Load(at)*3u;
+        uint weight=Stencils.Load(at+4u);
+        precise float3 old=asfloat(uint3(Previous[j],Previous[j+1u],Previous[j+2u]));
+        p+=old*asfloat(weight);
+    }}
+    Position[i*3u]=asuint(p.x);Position[i*3u+1u]=asuint(p.y);Position[i*3u+2u]=asuint(p.z);
+}}
+"""
+
+
+def final_mesh(scene, *, position_slot=None, mapped_vertices=(), mapped_indices=(), zero_normals=False):
     level=scene.levels[-1];offsets=[0];pairs=[];indices=[]
     for row in level.normal_pairs():pairs.extend(row);offsets.append(len(pairs))
     for a,b,c,d in level.faces:indices.extend((a,b,c,a,c,d))
-    return _HEADER+f"""RWBuffer<uint> Position : register(u{scene.iterations});
-RWByteAddressBuffer Vertices : register(u3);
-RWBuffer<uint> Indices : register(u4);
-"""+array("uint","Offsets",(f"{x}u" for x in offsets))+array("uint2","Pairs",(u(p) for p in pairs))+array("uint","Fan",(f"{x}u" for x in indices))+f"""
-float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
-"""+_THREAD+f"""void RasterMeshCS(uint3 id:SV_DispatchThreadID){{
-    uint i=id.x;
-    if(i<{len(indices)}u)Indices[i]=Fan[i];
-    if(i>={len(level.positions)}u)return;
-    precise float3 p=LoadPosition(i),accum=0;
+    slot = scene.iterations if position_slot is None else position_slot
+    attributes = ""
+    corner = "i"
+    uv = "uint2(0,0)"
+    vertex_count = len(level.positions)
+    if mapped_vertices:
+        indices = mapped_indices
+        attributes = array("uint3", "Corner", (f"uint3({i}u,0x{bits(x):08x}u,0x{bits(y):08x}u)"
+                                             for i, x, y in mapped_vertices))
+        corner, uv = "Corner[i].x", "Corner[i].yz"
+        vertex_count = len(mapped_vertices)
+    normal_tables = array("uint","Offsets",(f"{x}u" for x in offsets))+array("uint2","Pairs",(u(p) for p in pairs))
+    normal_source = f"""    precise float3 p=LoadPosition({corner}),accum=0;
     bool valid=all(isfinite(p));
-    for(uint q=Offsets[i];q<Offsets[i+1u];++q){{
+    for(uint q=Offsets[{corner}];q<Offsets[{corner}+1u];++q){{
         uint2 pair=Pairs[q];precise float3 a=LoadPosition(pair.x)-p,b=LoadPosition(pair.y)-p;
         precise float aa=dot(a,a),bb=dot(b,b);
         if(all(isfinite(a))&&all(isfinite(b))&&isfinite(aa)&&isfinite(bb)&&aa>={f(2**-28)}&&bb>={f(2**-28)}){{
@@ -81,8 +113,21 @@ float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1
     }}
     precise float nn=dot(accum,accum);float3 normal=0;
     if(valid&&all(isfinite(accum))&&isfinite(nn)&&nn>={f(2**-16)})normal=accum*rsqrt(nn);
-    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
-    Vertices.Store2(i*32u+24u,uint2(0,0));
+"""
+    if zero_normals:
+        normal_tables = ""
+        normal_source = f"    precise float3 p=LoadPosition({corner});\n    float3 normal=0;\n"
+    return _HEADER+f"""RWBuffer<uint> Position : register(u{slot});
+RWByteAddressBuffer Vertices : register(u3);
+RWBuffer<uint> Indices : register(u4);
+"""+normal_tables+array("uint","Fan",(f"{x}u" for x in indices))+attributes+f"""
+float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
+"""+_THREAD+f"""void RasterMeshCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;
+    if(i<{len(indices)}u)Indices[i]=Fan[i];
+    if(i>={vertex_count}u)return;
+{normal_source}    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
+    Vertices.Store2(i*32u+24u,{uv});
 }}
 """
 
@@ -248,19 +293,26 @@ def vertex(scene, *, tracked_pass=False):
     near,far=camera["near"],camera["far"]
     materials=[]
     clock_shader = ""
-    point_source = ""
-    if scene.light is not None:
-        point_source = f"""    precise float3 toLight={v(scene.light['position'])}-world;
-    precise float distance2=dot(toLight,toLight);float lambert=0;
-    bool validLight=all(isfinite(toLight))&&isfinite(distance2)&&distance2>={f(2**-8)};
-    if(validLight)lambert=max(0.0,dot(normal,toLight*rsqrt(distance2)));
-    float inRange=validLight&&distance2<={f(scene.light['range']**2)}?1.0:0.0;
-"""
+    point_source = []
+    points = (("", scene.light), ("Aux", scene.light_aux))
+    for suffix, light in points:
+        if light is None:
+            continue
+        point_source.append(f"""    precise float3 toLight{suffix}={v(light['position'])}-world;
+    precise float distance2{suffix}=dot(toLight{suffix},toLight{suffix});float lambert{suffix}=0;
+    bool validLight{suffix}=all(isfinite(toLight{suffix}))&&isfinite(distance2{suffix})&&distance2{suffix}>={f(2**-8)};
+    if(validLight{suffix})lambert{suffix}=max(0.0,dot(normal,toLight{suffix}*rsqrt(distance2{suffix})));
+    float inRange{suffix}=validLight{suffix}&&distance2{suffix}<={f(light['range']**2)}?1.0:0.0;
+""")
     directional_source = ""
     if scene.directional is not None:
         toward = tuple(-x for x in scene.directional['direction'])
         directional_source = (f"    precise float3 directionalToward={v(toward)};\n"
                               "    float directionalLambert=max(0.0,dot(normal,directionalToward));\n")
+    for i, light in enumerate(scene.directional_pair):
+        toward = tuple(-x for x in light["direction"])
+        directional_source += (f"    precise float3 directionalToward{i}={v(toward)};\n"
+                               f"    precise float directionalLambert{i}=max(0.0,dot(normal,directionalToward{i}));\n")
     for i,pas in enumerate(scene.passes):
         coord="cameraNormal" if pas["coordinates"]=="camera_normal" else "view"
         shift = v(pas["uv_translation"])
@@ -270,11 +322,15 @@ def vertex(scene, *, tracked_pass=False):
             shift = f"float3(ProjectionTranslationX(Tick),{f(y)},{f(z)})"
         materials.append(f"outv.uv{i}=(mul({coord}*{v(pas['uv_scale'])},{_matrix(rotation(pas['uv_rotation']))})+{shift}).xy;")
         terms = [v(pas['emissive'])]
-        if scene.light is not None:
-            terms.append(f"inRange*{f(scene.light['amplitude'])}*({v(pas['ambient'])}*{v(scene.light['ambient'])}+lambert*{v(pas['diffuse'])}*{v(scene.light['diffuse'])})")
+        for suffix, light in points:
+            if light is not None:
+                terms.append(f"inRange{suffix}*{f(light['amplitude'])}*({v(pas['ambient'])}*{v(light['ambient'])}+lambert{suffix}*{v(pas['diffuse'])}*{v(light['diffuse'])})")
         if scene.directional is not None:
             sun = scene.directional
             terms.append(f"{f(sun['amplitude'])}*({v(pas['ambient'])}*{v(sun['ambient'])}+directionalLambert*{v(pas['diffuse'])}*{v(sun['color'])})")
+        for slot, sun in enumerate(scene.directional_pair):
+            terms.append(f"{f(sun['amplitude'])}*({v(pas['ambient'])}*{v(sun['ambient'])}"
+                         f"+directionalLambert{slot}*{v(pas['diffuse'])}*{v(sun['color'])})")
         materials.append(f"outv.color{i}=saturate({'+'.join(terms)});")
     return _HEADER+"cbuffer RasterTime:register(b0){uint Tick;};\nBuffer<uint> Instance:register(t2);\n"+_INTERPOLANTS+clock_shader+"""struct RasterVertex{float3 position:POSITION;float3 normal:NORMAL;float2 uv:TEXCOORD0;uint instance_id:SV_InstanceID;};
 float4 InstanceRow(uint row){uint i=row*4u;return asfloat(uint4(Instance[i],Instance[i+1u],Instance[i+2u],Instance[i+3u]));}
@@ -292,7 +348,7 @@ RasterVarying RasterVS(RasterVertex input){
     if(all(isfinite(normal))&&isfinite(nn)&&nn>={f(2**-36)}&&nn<={f(2**20)})normal*=rsqrt(nn);else normal=0;
     precise float3 view=mul(world-{v(camera['position'])},transpose({camrot}));
     precise float3 cameraNormal=mul(normal,transpose({camrot}));
-"""+point_source+directional_source+f"""    outv.position=float4(view.xy*{v(camera['projection_scale'])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
+"""+"".join(point_source)+directional_source+f"""    outv.position=float4(view.xy*{v(camera['projection_scale'])},view.z*{f(far/(far-near))}-{f(near*far/(far-near))},view.z);
     """+"\n    ".join(materials)+"\n    return outv;\n}\n"
 
 

@@ -32,7 +32,7 @@ jobs:
     steps:
     - name: Authenticate PR branch before candidate code or cache access
       id: authorize
-      uses: actions/github-script@v9
+      uses: actions/github-script@v7
       env:
         EXPECTED_SOURCE: ${{ inputs.source }}
         EXPECTED_PR: ${{ inputs.pr }}
@@ -57,12 +57,12 @@ jobs:
             source_sha: source, source_ref: context.ref, pr_number: pr.number,
             head_sha: pr.head.sha, base_sha: pr.base.sha,
             run_id: String(context.runId), run_attempt: process.env.GITHUB_RUN_ATTEMPT}));
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-python@v7
+    - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
     - name: Reject invalid or missing test selectors before build setup
@@ -115,7 +115,7 @@ jobs:
     - name: Retain selected Windows collection and outcomes
       if: always() && inputs.runner == 'windows' && steps.focused_evidence.outcome == 'success'
       timeout-minutes: 3
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v4
       with:
         name: focused-tests-${{ inputs.pr }}-${{ github.sha }}-${{ github.run_attempt }}
         path: |
@@ -130,7 +130,7 @@ jobs:
         retention-days: 7
     - name: Retain selected Linux collection and outcomes
       if: always() && inputs.runner == 'ubuntu'
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v4
       with:
         name: focused-tests-${{ inputs.pr }}-${{ github.sha }}-${{ github.run_attempt }}
         path: |

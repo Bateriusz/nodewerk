@@ -57,6 +57,50 @@ def texture_recipe(raw, label):
     return result
 
 
+def source_texture_recipe(raw, label):
+    from fractions import Fraction
+    from nw06_raster import f32, fail, integer, object_exact
+
+    object_exact(raw, ("version", "width", "height", "base", "layers"), label)
+    integer(raw["version"], 3, 3, label + ".version")
+    base = raw["base"]
+    object_exact(base, ("type", "algorithm", "frequency", "octaves", "fadeoff", "seed", "low_rgba8",
+                        "high_rgba8", "amplitude", "gamma"), label + ".base")
+    if base["algorithm"] != "genthree_sine_v1":
+        fail(label, "expected the source sine transfer")
+    amplitude = f32(base["amplitude"], 0, 1.25, label + ".amplitude")
+    gamma = f32(base["gamma"], .5, 4, label + ".gamma")
+    fadeoff = f32(base["fadeoff"], 0, .5, label + ".fadeoff")
+    octaves = integer(base["octaves"], 1, 3, label + ".octaves")
+    if Fraction(amplitude) * sum(Fraction(fadeoff)**i for i in range(octaves)) / 2 > 1 - Fraction(1, 1024):
+        fail(label, "packed sine noise can leave the admitted power domain")
+    gradient = {k: v for k, v in base.items() if k not in ("amplitude", "gamma", "algorithm")}
+    result = texture_recipe({**raw, "version": 2, "base": {**gradient, "algorithm": "genthree_cubic_v1"}}, label)
+    result["gradient_noise2d"].update(amplitude=amplitude, gamma=gamma)
+    return result
+
+
+def absolute_texture_recipe(raw, label):
+    """Version 4: absolute per octave, signed Fade64, gamma exactly one."""
+    from nw06_raster import fail, integer, object_exact
+
+    object_exact(raw, ("version", "width", "height", "base", "layers"), label)
+    integer(raw["version"], 4, 4, label + ".version")
+    base = raw["base"]
+    object_exact(base, ("type", "algorithm", "frequency", "octaves", "fadeoff_q16", "seed",
+                        "amplitude_q16", "low_rgba8", "high_rgba8"), label + ".base")
+    if base["type"] != "gradient_noise2d" or base["algorithm"] != "genthree_absolute_gamma1_v1":
+        fail(label, "expected the absolute-per-octave gamma-one transfer")
+    amplitude = integer(base["amplitude_q16"], 0, 64 * 65536, label + ".amplitude_q16") / 65536
+    fadeoff = integer(base["fadeoff_q16"], 0, 65536, label + ".fadeoff_q16") / 65536
+    gradient = {key: value for key, value in base.items()
+                if key not in ("amplitude_q16", "fadeoff_q16", "algorithm")}
+    result = texture_recipe({**raw, "version": 2, "base": {
+        **gradient, "algorithm": "genthree_cubic_v1", "fadeoff": fadeoff}}, label)
+    result["gradient_noise2d"].update(absolute_per_octave=True, amplitude=amplitude)
+    return result
+
+
 def hlsl(texture):
     from nw06_raster_shaders import array, f, u, v
 
@@ -68,6 +112,14 @@ def hlsl(texture):
     shift = 17 - texture["width"].bit_length()
     low = u(tuple(code << 7 for code in texture["base_rgba8"]))
     high = u(tuple(code << 7 for code in recipe["high_rgba8"]))
+    sample = f"Noise2D(pixel<<({shift}u+i),(1u<<i)-1u)"
+    factor = "(sum*0.5+0.5)*32768.0"
+    if recipe.get("absolute_per_octave"):
+        sample = f"abs({sample})"
+        factor = f"(sum*{f(recipe['amplitude'])})*32768.0"
+    elif "amplitude" in recipe:
+        sample = f"(sin({sample}*6.283185307179586)*.5)"
+        factor = f"pow(sum*{f(recipe['amplitude'])}*.5+.5,{f(recipe['gamma'])})*32768.0"
     return (array("uint", "NoisePermutation", (f"{index}u" for index in permutation))
             + array("float2", "NoiseGradients", (v(row) for row in gradients)) + f"""
 float Noise2D(uint2 positionQ16,uint mask){{
@@ -93,10 +145,10 @@ float Noise2D(uint2 positionQ16,uint mask){{
 int4 GradientNoiseBase(uint2 pixel){{
     precise float sum=0.0,weight=1.0;
     for(uint i={begin}u;i<{end}u;++i){{
-        sum+=Noise2D(pixel<<({shift}u+i),(1u<<i)-1u)*weight;
+        sum+={sample}*weight;
         weight*={f(recipe['fadeoff'])};
     }}
-    precise float factor=(sum*0.5+0.5)*32768.0;
+    precise float factor={factor};
     uint fade=uint(clamp(int(factor),0,32767))*2u;
     return Fade64(int4({low}),int4({high}),fade);
 }}

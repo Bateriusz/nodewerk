@@ -29,6 +29,11 @@ from functools import lru_cache
 import struct
 
 TYPE = "retained_geometry_recipe_v1"
+DEFORMED_TYPE = "retained_geometry_recipe_v2"
+TYPES = frozenset((TYPE, DEFORMED_TYPE))
+DEFORMED_MAGIC = 0x32524752
+DEFORMED_VERSION = 2
+DEFORMED_ENTRY = "RetainedStaticGroupDeformedCS"
 RESOURCE_NAME = "geometry_recipe"
 SLOT = 14
 PRODUCER_IDS = (150, 151)

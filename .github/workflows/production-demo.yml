@@ -19,10 +19,10 @@ name: Build and verify one production demo
         required: true
       pr:
         type: string
-        required: true
+        default: '0'
       extents:
         type: string
-        required: true
+        default: FHD-QHD-UHD
 permissions:
   contents: read
   actions: read
@@ -37,7 +37,7 @@ jobs:
       receipt_digest: ${{ steps.receipt.outputs.digest }}
     steps:
     - name: Reject stale production before checkout and Windows setup
-      uses: actions/github-script@v9
+      uses: actions/github-script@v7
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -45,12 +45,14 @@ jobs:
         script: |
           const source = process.env.PRODUCTION_SOURCE;
           const number = process.env.PRODUCTION_PR || '0';
-          if (!/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
+          if (`${context.repo.owner}/${context.repo.repo}` !== 'Bateriusz/nodewerk' ||
+              !/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
             throw Error('Foreign production source');
           }
           if (context.eventName === 'push') {
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
-            if (number !== '0' || context.ref !== 'refs/heads/main' || main.sha !== source) {
+            if (number !== '0' || context.ref !== 'refs/heads/main' || context.payload.deleted ||
+                context.payload.after !== source || main.sha !== source) {
               throw Error('Main moved; superseded production is not publishable');
             }
           } else if (context.eventName === 'workflow_dispatch') {
@@ -66,19 +68,25 @@ jobs:
                 pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
               throw Error('Closed, foreign, stale or mismatched PR source');
             }
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            const {data: relation} = await github.rest.repos.compareCommitsWithBasehead({...context.repo,
+              basehead: `${main.sha}...${context.sha}`, per_page: 1});
+            if (relation.merge_base_commit?.sha !== main.sha || !['ahead','identical'].includes(relation.status)) {
+              throw Error('Candidate no longer includes current main');
+            }
           } else {
             throw Error('Unsupported production event');
           }
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@v4
       with:
         ref: ${{ inputs.source }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-python@v7
+    - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
     - name: Download the immutable production plan
-      uses: actions/download-artifact@v7
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ inputs.plan_artifact_id }}
         path: build/production-plan
@@ -90,6 +98,7 @@ jobs:
         PRODUCTION_TARGET: ${{ inputs.target }}
         PRODUCTION_PR: ${{ inputs.pr }}
         PRODUCTION_EXTENTS: ${{ inputs.extents }}
+        PRODUCTION_ARTIFACT_KEY: ${{ inputs.artifact_key }}
       run: |
         python - <<'PY'
         import hashlib, json, os, re
@@ -103,7 +112,9 @@ jobs:
             raise SystemExit('Caller PR or extents differ from admitted plan')
         Path('production-plan.json').write_bytes(raw)
         PY
-        python tools/ci/production_distribution.py validate-plan --plan production-plan.json --target "$PRODUCTION_TARGET"
+        if [ "$PRODUCTION_PR" != 0 ]; then
+            python tools/ci/production_distribution.py validate-plan --plan production-plan.json --target "$PRODUCTION_TARGET" --artifact-key "$PRODUCTION_ARTIFACT_KEY"
+        fi
     - uses: ./.github/actions/windows-build
     - name: Build the selected demo extents with bounded independent native arms
       shell: pwsh
@@ -113,7 +124,7 @@ jobs:
         python tools/ci/production_distribution.py build --plan production-plan.json --target $env:PRODUCTION_TARGET --out build/production-distribution --dxc (Get-Command dxc).Source --owned
         exit $LASTEXITCODE
     - name: Reject a superseded main before transferring inputs
-      uses: actions/github-script@v9
+      uses: actions/github-script@v7
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -121,12 +132,14 @@ jobs:
         script: |
           const source = process.env.PRODUCTION_SOURCE;
           const number = process.env.PRODUCTION_PR || '0';
-          if (!/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
+          if (`${context.repo.owner}/${context.repo.repo}` !== 'Bateriusz/nodewerk' ||
+              !/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
             throw Error('Foreign production source');
           }
           if (context.eventName === 'push') {
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
-            if (number !== '0' || context.ref !== 'refs/heads/main' || main.sha !== source) {
+            if (number !== '0' || context.ref !== 'refs/heads/main' || context.payload.deleted ||
+                context.payload.after !== source || main.sha !== source) {
               throw Error('Main moved; superseded production is not publishable');
             }
           } else if (context.eventName === 'workflow_dispatch') {
@@ -141,6 +154,12 @@ jobs:
                 pr.base.ref !== 'main' || pr.base.repo?.full_name !== repository ||
                 pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
               throw Error('Closed, foreign, stale or mismatched PR source');
+            }
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            const {data: relation} = await github.rest.repos.compareCommitsWithBasehead({...context.repo,
+              basehead: `${main.sha}...${context.sha}`, per_page: 1});
+            if (relation.merge_base_commit?.sha !== main.sha || !['ahead','identical'].includes(relation.status)) {
+              throw Error('Candidate no longer includes current main');
             }
           } else {
             throw Error('Unsupported production event');
@@ -158,7 +177,7 @@ jobs:
         PY
     - name: Upload unqualified inputs for the independent verifier
       id: upload
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v4
       with:
         name: production-input-${{ inputs.artifact_key }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: build/production-distribution/
@@ -171,7 +190,7 @@ jobs:
     timeout-minutes: 20
     steps:
     - name: Reject a superseded main before independent verification
-      uses: actions/github-script@v9
+      uses: actions/github-script@v7
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -179,12 +198,14 @@ jobs:
         script: |
           const source = process.env.PRODUCTION_SOURCE;
           const number = process.env.PRODUCTION_PR || '0';
-          if (!/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
+          if (`${context.repo.owner}/${context.repo.repo}` !== 'Bateriusz/nodewerk' ||
+              !/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
             throw Error('Foreign production source');
           }
           if (context.eventName === 'push') {
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
-            if (number !== '0' || context.ref !== 'refs/heads/main' || main.sha !== source) {
+            if (number !== '0' || context.ref !== 'refs/heads/main' || context.payload.deleted ||
+                context.payload.after !== source || main.sha !== source) {
               throw Error('Main moved; superseded production is not publishable');
             }
           } else if (context.eventName === 'workflow_dispatch') {
@@ -200,19 +221,25 @@ jobs:
                 pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
               throw Error('Closed, foreign, stale or mismatched PR source');
             }
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            const {data: relation} = await github.rest.repos.compareCommitsWithBasehead({...context.repo,
+              basehead: `${main.sha}...${context.sha}`, per_page: 1});
+            if (relation.merge_base_commit?.sha !== main.sha || !['ahead','identical'].includes(relation.status)) {
+              throw Error('Candidate no longer includes current main');
+            }
           } else {
             throw Error('Unsupported production event');
           }
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@v4
       with:
         ref: ${{ inputs.source }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-python@v7
+    - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
     - name: Download the immutable production plan
-      uses: actions/download-artifact@v7
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ inputs.plan_artifact_id }}
         path: build/production-plan
@@ -220,9 +247,11 @@ jobs:
     - name: Authenticate the independent verifier plan
       shell: bash
       env:
+        PRODUCTION_TARGET: ${{ inputs.target }}
         EXPECTED_PLAN: ${{ inputs.plan_digest }}
         PRODUCTION_PR: ${{ inputs.pr }}
         PRODUCTION_EXTENTS: ${{ inputs.extents }}
+        PRODUCTION_ARTIFACT_KEY: ${{ inputs.artifact_key }}
       run: |
         python - <<'PY'
         import hashlib, json, os, re
@@ -237,7 +266,8 @@ jobs:
         Path('production-plan.json').write_bytes(raw)
         PY
     - name: Authenticate immutable artifact, source and current attempt
-      uses: actions/github-script@v9
+      if: inputs.pr == '0'
+      uses: actions/github-script@v7
       env:
         ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
         ARCHIVE_DIGEST: ${{ needs.build.outputs.archive_digest }}
@@ -259,16 +289,30 @@ jobs:
             throw new Error('Artifact API identity differs from this producer and attempt');
           }
     - name: Download only the authenticated immutable artifact
-      uses: actions/download-artifact@v7
+      if: inputs.pr == '0'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         artifact-ids: ${{ needs.build.outputs.artifact_id }}
         path: build/production-distribution
         merge-multiple: true
+    - name: Authenticate and open only the original candidate producer ZIP
+      if: inputs.pr != '0'
+      shell: bash
+      env:
+        PRODUCTION_TRANSFER_TOKEN: ${{ github.token }}
+        PRODUCTION_PR: ${{ inputs.pr }}
+        PRODUCTION_ARTIFACT_KEY: ${{ inputs.artifact_key }}
+        PRODUCTION_TARGET: ${{ inputs.target }}
+        PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_digest }}
+      run: python tools/ci/production_transfer.py --root build/production-distribution
     - name: Independently reopen sources, profiles, packages and PE closure
       shell: bash
       env:
         PRODUCTION_TARGET: ${{ inputs.target }}
         EXPECTED_RECEIPT: ${{ needs.build.outputs.receipt_digest }}
+        PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_digest }}
       run: |
         python - <<'PY'
         import hashlib, os, re
@@ -280,7 +324,7 @@ jobs:
         PY
         python tools/ci/production_distribution.py verify --parallel --plan production-plan.json --target "$PRODUCTION_TARGET" --root build/production-distribution
     - name: Reject a superseded main before publication
-      uses: actions/github-script@v9
+      uses: actions/github-script@v7
       env:
         PRODUCTION_SOURCE: ${{ inputs.source }}
         PRODUCTION_PR: ${{ inputs.pr }}
@@ -288,12 +332,14 @@ jobs:
         script: |
           const source = process.env.PRODUCTION_SOURCE;
           const number = process.env.PRODUCTION_PR || '0';
-          if (!/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
+          if (`${context.repo.owner}/${context.repo.repo}` !== 'Bateriusz/nodewerk' ||
+              !/^[0-9a-f]{40}$/.test(source || '') || source !== context.sha) {
             throw Error('Foreign production source');
           }
           if (context.eventName === 'push') {
             const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
-            if (number !== '0' || context.ref !== 'refs/heads/main' || main.sha !== source) {
+            if (number !== '0' || context.ref !== 'refs/heads/main' || context.payload.deleted ||
+                context.payload.after !== source || main.sha !== source) {
               throw Error('Main moved; superseded production is not publishable');
             }
           } else if (context.eventName === 'workflow_dispatch') {
@@ -309,13 +355,19 @@ jobs:
                 pr.head.sha !== source || context.ref !== `refs/heads/${pr.head.ref}`) {
               throw Error('Closed, foreign, stale or mismatched PR source');
             }
+            const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+            const {data: relation} = await github.rest.repos.compareCommitsWithBasehead({...context.repo,
+              basehead: `${main.sha}...${context.sha}`, per_page: 1});
+            if (relation.merge_base_commit?.sha !== main.sha || !['ahead','identical'].includes(relation.status)) {
+              throw Error('Candidate no longer includes current main');
+            }
           } else {
             throw Error('Unsupported production event');
           }
     - name: Publish one independently verified three-resolution demo
-      if: inputs.pr == '0'
+      if: inputs.pr == '0' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk'
       id: delivered
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v4
       with:
         name: demo-${{ inputs.artifact_key }}-FHD-QHD-UHD-${{ inputs.source }}-attempt-${{ github.run_attempt }}
         path: build/production-distribution/
@@ -323,9 +375,9 @@ jobs:
         retention-days: 14
         include-hidden-files: true
     - name: Publish independently verified premerge demo
-      if: inputs.pr != '0'
+      if: inputs.pr != '0' && github.event_name == 'workflow_dispatch' && github.repository == 'Bateriusz/nodewerk' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
       id: candidate-delivered
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v4
       with:
         name: candidate-pr-${{ inputs.pr }}-demo-${{ inputs.artifact_key }}-${{ inputs.extents }}-${{ inputs.source }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
         path: build/production-distribution/

@@ -11,13 +11,19 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
+import sys
+import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 
 import studio_distribution as delivery
+from production_transfer import (TRANSFER_SECONDS, authenticate as authenticate_transfer,
+                                 own_transfer, require_owned_cutoff)
 
 runtime = delivery.runtime
 require = runtime.require
@@ -28,6 +34,9 @@ VERIFIED_ROLE = "nw57.studio-verified-main.v1"
 MAX_TRANSFER = 512 * 1024**2
 PRODUCER_RECEIPT = "studio-main-receipt.json"
 VERIFIED_RECEIPT = "studio-verified-receipt.json"
+ORIGINAL_RECEIPT = "studio-original-zip.json"
+# Already bounded by the existing Studio verify job's 15-minute timeout.
+VERIFY_JOB_SECONDS = 15 * 60
 CHECKSUM = "SHA256SUMS.txt"
 
 
@@ -114,44 +123,17 @@ def run_artifact(api, identity, artifact_id, archive_digest, *, stage):
             "invalid Studio transfer request")
     runtime.validate_identity(identity, runtime.MAIN_ROLE)
     require(identity["repository"] == SOURCE_REPO, "foreign Studio transfer repository")
-    base = f"/repos/{SOURCE_REPO}/actions"
     run_id = int(identity["run_id"])
     attempt = int(identity["run_attempt"])
-    run = api.json(f"{base}/runs/{run_id}/attempts/{attempt}")
-    require(run["id"] == run_id and run["run_attempt"] == attempt
-            and run["head_sha"] == identity["source_sha"] and run["head_branch"] == "main"
-            and run["event"] == "push" and run["path"] == ".github/workflows/production.yml"
-            and run["repository"]["full_name"] == SOURCE_REPO
-            and run["head_repository"]["full_name"] == SOURCE_REPO,
-            "foreign Studio production run or attempt")
-    jobs = []
-    for page in range(1, 21):
-        current = api.json(f"{base}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}")
-        require(type(current["total_count"]) is int and 0 < current["total_count"] <= 2000,
-                "invalid exact Studio job inventory")
-        jobs.extend(current["jobs"])
-        if len(current["jobs"]) < 100:
-            break
-    require(len(jobs) == current["total_count"] and len({j["id"] for j in jobs}) == len(jobs),
-            "incomplete or aliased exact Studio job inventory")
-    matches = [j for j in jobs if j["name"] == "studio-" + stage]
-    require(len(matches) == 1 and matches[0]["conclusion"] == "success"
-            and matches[0]["status"] == "completed" and matches[0]["run_id"] == run_id
-            and matches[0]["head_sha"] == identity["source_sha"]
-            and matches[0]["run_attempt"] == attempt, "Studio producing job did not succeed in this attempt")
-    artifact = api.json(f"{base}/artifacts/{artifact_id}")
     name = f"studio-{stage}-{identity['source_sha']}-{run_id}-{attempt}"
-    require(artifact["id"] == artifact_id and artifact["name"] == name
-            and artifact.get("expired") is False
-            and artifact["digest"] == "sha256:" + archive_digest
-            and artifact["workflow_run"]["id"] == run_id
-            and artifact["workflow_run"]["head_sha"] == identity["source_sha"]
-            and type(artifact["size_in_bytes"]) is int and 0 < artifact["size_in_bytes"] <= MAX_TRANSFER,
-            "foreign, expired or changed Studio Actions artifact")
-    raw = api.request(f"https://api.github.com{base}/artifacts/{artifact_id}/zip",
-                      accept="application/octet-stream", limit=MAX_TRANSFER)
-    require(len(raw) == artifact["size_in_bytes"] and digest(raw) == archive_digest,
-            "Studio transfer byte count/digest differs")
+    base = f"/repos/{SOURCE_REPO}"
+    size = authenticate_transfer(lambda path: api.json(base + path), run_id=run_id, attempt=attempt,
+                                 source=identity["source_sha"], branch="main", event="push",
+                                 job_name="studio-build", upload_name="Transfer the main Studio package for independent verification",
+                                 artifact_id=artifact_id, name=name, sha256=archive_digest)
+    raw = api.request(f"https://api.github.com{base}/actions/artifacts/{artifact_id}/zip",
+                      accept="application/octet-stream", limit=size)
+    require(len(raw) == size and digest(raw) == archive_digest, "Studio transfer byte count/digest differs")
     return raw
 
 
@@ -259,7 +241,8 @@ def verify_external(install, manifest, sources, upstream, acquisition):
             "foreign native Studio producer contract")
 
 
-def verify_main(api, identity, artifact_id, archive_digest, work, output):
+def receive_main(api, identity, artifact_id, archive_digest, work):
+    """Owned producer stage: freshness, exact original ZIP and safe extraction."""
     main_fresh(api, identity)
     work.mkdir(parents=True, exist_ok=False)
     with delivery.phase("independent-producer-transfer"):
@@ -268,11 +251,37 @@ def verify_main(api, identity, artifact_id, archive_digest, work, output):
         names = extract_transfer(raw, outer)
         root = outer / "delivery"
         producer_raw = (root / PRODUCER_RECEIPT).read_bytes()
-        producer = runtime.read_json(producer_raw)
-        archive = verify_producer(producer, identity, root)
+        archive = verify_producer(runtime.read_json(producer_raw), identity, root)
         require(names == {"studio-dependency-audit.json", "delivery/" + PRODUCER_RECEIPT,
                           "delivery/" + CHECKSUM, "delivery/" + archive.name},
                 "unexpected Studio producer transfer members")
+        delivery.write_new(work / ORIGINAL_RECEIPT, canonical({
+            "identity": identity, "id": artifact_id, "archive_sha256": archive_digest,
+            "archive_bytes": len(raw), "producer_receipt_sha256": digest(producer_raw)}))
+
+
+def numeric_archive_size(value):
+    return type(value) is int and 0 < value <= MAX_TRANSFER
+
+
+def verify_received(api, identity, artifact_id, archive_digest, work, output):
+    """Only reopen an original ZIP receipt from the positively retired producer phase."""
+    outer = work / "producer"
+    root = outer / "delivery"
+    producer_raw = (root / PRODUCER_RECEIPT).read_bytes()
+    transfer_raw = (work / ORIGINAL_RECEIPT).read_bytes()
+    transfer = runtime.read_json(transfer_raw)
+    require(transfer_raw == canonical(transfer)
+            and numeric_archive_size(transfer.get("archive_bytes"))
+            and transfer == {"identity": identity, "id": artifact_id, "archive_sha256": archive_digest,
+                             "archive_bytes": transfer.get("archive_bytes"),
+                             "producer_receipt_sha256": digest(producer_raw)},
+            "Studio retired producer transfer identity differs")
+    producer = runtime.read_json(producer_raw)
+    archive = verify_producer(producer, identity, root)
+    require(set(runtime.ordinary_tree(outer)) == {"studio-dependency-audit.json", "delivery/" + PRODUCER_RECEIPT,
+                          "delivery/" + CHECKSUM, "delivery/" + archive.name},
+            "unexpected Studio producer transfer members after retirement")
     with delivery.phase("independent-source-and-pe-readback"):
         sources = delivery.source_selection(delivery.ROOT, delivery.tracked_sources())
         install = work / "verified-install"
@@ -349,19 +358,63 @@ def verify_receipt(receipt, identity, directory):
     return receipt
 
 def cli():
+    started = time.monotonic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--artifact-id", type=int, required=True)
     parser.add_argument("--artifact-digest", required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--owned-stage", choices=("receive", "verify"), help=argparse.SUPPRESS)
+    parser.add_argument("--owned-cutoff", type=float, help=argparse.SUPPRESS)
     args = parser.parse_args()
     require(os.environ.get("GITHUB_ACTIONS") == "true", "Studio delivery requires hosted Actions")
-    identity = delivery.main_identity()
-    token = os.environ.get("GITHUB_TOKEN")
+    token = os.environ.pop("GITHUB_TOKEN", "")
     require(token, "missing read-only Actions token")
-    result = verify_main(GitHub(token), identity, args.artifact_id, args.artifact_digest,
-                         args.work.resolve(), args.output.resolve())
-    print(canonical(result).decode("utf-8"), flush=True)
+    work, output = args.work.absolute(), args.output.absolute()
+    if args.owned_stage is not None:
+        require_owned_cutoff(args.owned_cutoff)
+        identity = delivery.main_identity()
+        if args.owned_stage == "receive":
+            receive_main(GitHub(token), identity, args.artifact_id, args.artifact_digest, work)
+        else:
+            result = verify_received(GitHub(token), identity, args.artifact_id,
+                                     args.artifact_digest, work, output)
+            print(canonical(result).decode("utf-8"), flush=True)
+        return
+    workspace = Path(os.environ["GITHUB_WORKSPACE"])
+    require(args.owned_cutoff is None and workspace.is_absolute()
+            and workspace.resolve(strict=True) == workspace and workspace == Path.cwd()
+            and output == workspace / "build" / "studio-verified"
+            and not output.exists() and not output.is_symlink()
+            and not work.exists() and not work.is_symlink()
+            and work.parent.is_dir() and work.parent.resolve() == work.parent,
+            "Studio requires the exact fresh workspace output and an ordinary work parent")
+    # Checkout does not create build/. Admit only this immediate child of the
+    # trusted workspace, rejecting symlinks, non-directories and output reuse.
+    try:
+        output.parent.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    require(output.parent.is_dir() and not output.parent.is_symlink()
+            and output.parent.resolve(strict=True) == output.parent
+            and not output.exists() and not output.is_symlink(),
+            "Studio build parent is not an ordinary workspace directory or output changed")
+    scratch = Path(tempfile.mkdtemp(prefix=".studio-verified-", dir=output.parent)).resolve()
+    work_root = Path(tempfile.mkdtemp(prefix=".studio-work-", dir=work.parent)).resolve()
+    staged, received = scratch / "final", work_root / "receipt"
+    worker = [sys.executable, "-u", str(Path(__file__).resolve()), "--artifact-id", str(args.artifact_id),
+              "--artifact-digest", args.artifact_digest, "--work", str(received), "--output", str(staged)]
+    # Sequential phases under the same wall clock, never nested owners.
+    # An unconfirmed worker on failure leaves only private quarantined roots.
+    own_transfer("studio/original-upload", worker + ["--owned-stage", "receive"], Path.cwd(),
+                 "GITHUB_TOKEN", token, hard_end=started + TRANSFER_SECONDS)
+    own_transfer("studio/independent-readback", worker + ["--owned-stage", "verify"], Path.cwd(),
+                 "GITHUB_TOKEN", token, hard_end=started + VERIFY_JOB_SECONDS)
+    require(not output.exists() and not output.is_symlink() and staged.is_dir()
+            and staged.resolve() == staged, "Studio verified output changed before promotion")
+    staged.rename(output)
+    shutil.rmtree(scratch)
+    shutil.rmtree(work_root)
 
 
 if __name__ == "__main__":

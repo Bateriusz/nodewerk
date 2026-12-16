@@ -38,10 +38,10 @@ int main(int argc, char** argv) {
     // Exercise both the integrity-gated and structural parser paths.
     (void)nw::package::DecodePackage(data.data(), data.size(), package,
                                      diagnostics, false, nw::package::kMaxPackageBytes,
-                                     nw::package::kMaxSectionBytes, true);
+                                     nw::package::kMaxSupportedSectionBytes, true);
     diagnostics.clear();
     (void)nw::package::DecodePackage(data.data(), data.size(), package,
                                      diagnostics, false, nw::package::kMaxPackageBytes,
-                                     nw::package::kMaxSectionBytes, false);
+                                     nw::package::kMaxSupportedSectionBytes, false);
     return 0;
 }

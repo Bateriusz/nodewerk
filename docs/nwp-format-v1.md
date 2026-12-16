@@ -226,9 +226,11 @@ file and in `PASS_FAMILY_BINDINGS` sources before emission.
 The additive `init.create_graphics_pipeline_state` instruction takes a vertex
 shader, pixel shader, root signature, color resource, depth resource and uint32
 state. Its attachment pair is matching single-mip, single-slice RGBA8 UNORM and
-D32 textures. Bits 0–1 select replace (0) or ONE+ONE add (1); bits 2 and 3
-enable depth read and write, with write requiring read. Bits 4–5 select back
-(0), front (1) or no culling (2). All other states reject. Winding remains
+D32 textures. Bits 0–1 select replace (0) or ONE+ONE add (1). Surface root
+conventions `graphics.nw06.raster_surface.v3` and `.v4` also admit smooth
+blend (2), with RGB `ONE + INV_SRC_COLOR`. Bits 2 and 3 enable depth read
+and write, with write requiring read. Bits 4–5 select back (0), front (1)
+or no culling (2). All other states reject. Winding remains
 clockwise and the depth comparison is less/equal. The older graphics-pipeline
 instruction keeps its existing formats, state and buffer selection.
 
@@ -348,6 +350,33 @@ re-author.
 
 Minor 2 and header flag 0x4 require exactly one `AUDI` directory record containing the canonical NWAS v1 synthesis/song payload. `HIST` and `CKPT` may coexist with audio when the stateful flag 0x2 is also set. Without audio, 1.0 and 1.1 retain their existing layout. The section encodes mono PCM16 procedural synthesis with an authoritative 48 kHz tick timeline; it declares a CPU/audio playback capability, not a GPU feature. The whole NWP checksum covers the section, and the export manifest binds its SHA-256 without duplicating song bytes. The reader rejects unsupported versions, incorrect counts, bounds and flag/section mismatches. Silent generated player builds disable the audio reader and synthesis/output linkage. Audio currently requires the full package reader, not the historical frozen specialization.
 
+## Optional linked-film extension (1.3)
+
+Minor 3 and header flag 0x8 select a complete stateless Common cue film with
+audio flag 0x4. Its header flags are exactly 12 or 13, depending on the release
+bit; `HIST`/`CKPT` and the stateful flag are excluded. The extension is required
+when the complete encoded `PARM` exceeds 16 MiB or an owned retained/raster film
+uses the SDF-only global Glare schedule below. A claimed extension without one
+of those features is invalid. All other valid models retain their previous
+1.0/1.1/1.2 encoding. Earlier readers reject this explicit minor/flag.
+
+Only `PARM` in 1.3 has a 24 MiB ceiling. Every other section and every legacy
+`PARM` retains 16 MiB, each individual blob retains 8 MiB, the package retains
+64 MiB, and combined decoded payloads retain 256 MiB. The public reader's
+`max_section_bytes` defaults to the largest supported section (24 MiB), but
+each directory entry is bounded by the smaller of the caller's allowance and
+the format's version/section ceiling. An explicit 8 or 16 MiB caller allowance
+therefore remains effective. The header grants only a bounded preparse
+candidate; full retained/raster ownership, ordinary Common cue scheduling,
+audio duration and parameter validation must still succeed before use.
+
+The source linker applies the selected limit to every encoded parameter
+record before DXC, including record envelopes, retained geometry and cage
+payloads. Both package writers/readers, inspection and the ordinary player
+loader use the same policy. Compact delivery reconstructs the canonical NWP
+and invokes this reader; it introduces no second extended parser or runtime
+path. The historical frozen specialization remains a legacy-only reader.
+
 ### Closed stateless raster ownership
 
 The literal families `compute.nw06.raster_init`,
@@ -394,16 +423,108 @@ the legacy transient-binding scan.
 Mixed cue films retain the existing SDF bodies and global compositor/Present
 suffix. Their resource/root/shader sets are the exact union of shared records,
 validated old SDF records and the reached raster banks. Linked raster films
-accept exactly 1920×1080, 2560×1440 and 3840×2160. Every reached raster bank's
-dimensions must match the CFA1 atlas, master output and Present dimensions;
-its attachments, viewport bounds and exact dispatch remain fully validated.
-The exporter projects the canvas and authored-aspect viewport together without
-changing scene, camera, geometry, material or clock inputs. Independent delivery
-verification re-lowers the editable source and compares the complete frame,
-including the viewport. A smaller standalone package does not become a reduced
-linked-film contract. A raster-only cue film has no unused SDF prepared
-workspace. Legacy all-SDF and old NW-06 rules are unchanged when no new raster
-record or instruction is supplied.
+accept exactly 1920×1080, 2560×1440 and 3840×2160. Each reached bank's output
+extent must match the CFA1 atlas, master output and Present. Earlier raster
+banks use that extent for their scene attachments and validate the viewport
+against those attachments. An RPT6 bank uses the fixed scene and filter
+attachments below and projects its authored aspect in the output shader.
+The exporter projects the canvas without changing scene, camera, geometry,
+material or clock inputs. Independent delivery verification re-lowers the
+editable source and compares the complete frame, including the viewport.
+A smaller standalone package does not become a reduced linked-film contract.
+A raster-only cue film has no unused SDF prepared workspace. Legacy all-SDF
+and old NW-06 rules are unchanged when no new raster record or instruction is
+supplied.
+
+`raster_parts_v5` carries the `RPT5` generated indexed draw table. The
+16-byte header identifies table version 1, record count and table resource
+ID. Three to six 64-byte records follow in draw order. Each record contains
+its draw ordinal, argument/vertex/index resource IDs, first index and count,
+first vertex and count, instance resource ID, first instance and count,
+vertex/pixel shader and graphics root IDs, material resource ID, and owner
+ordinal. Both carrier owners must use the same complete prototype, instance
+range and ordered material resources. Their argument buffers and graphics
+roots are private. The third owner binds a separate prototype, one-instance
+bank, private arguments and its own material passes. Each owner has one or
+two rows. All first offsets are zero.
+
+Each prototype produces its own position chain and final mesh in INIT. A
+third subdivision uses position slot 7 while slots 3 and 4 retain the
+indexed mesh ABI. Instance banks use slots 9 and 10. Arguments use slots
+17 through 19, with each writer reading the same table at slot 8. The
+readers verify all sizes and dispatches, distinct argument and transform
+roles, shared read-only bindings, ordered initialization, mesh switches,
+and the complete reached graph. Linked export relocates every typed resource,
+root and shader reference in the table along with the ordinary program.
+
+#### Ordered source raster ownership (RPT6)
+
+`raster_parts_v6` uses the existing 16-byte grouped header and 64-byte rows.
+The little-endian header is magic `0x36545052` (`RPT6`), version 1, count 16,
+and the owning table resource ID. Its initialization parameter is
+`nw.buffer.init.<table-resource-id>` with one component per uint32 and no
+timeline range or interpolation. The record is uploaded once before its
+argument generators run. Rows use the RPT5 fields. Each row covers its
+complete indexed mesh, with first vertex and first index both zero.
+
+Five ordered owners use four distinct mesh pairs. Owners 0 and 1 each use an
+uploaded indexed-cage pair. Owners 2 and 3 share a generated mesh, instance
+bank, and material image. Owner 4 uses a separate generated mesh and bank.
+Every row has a private graphics root and vertex/pixel shader roles. The
+fixed order and instance slices are:
+
+| Rows | Owner and material pass order | Argument slices | First instance / count |
+| --- | --- | --- | --- |
+| `4r` through `4r+3`, for ranks `r=0,1,2` | Owner 0 passes 0 and 1, then owner 1 passes 0 and 1 | `2r` for owner 0, `2r+1` for owner 1 | `r / 1` for each draw |
+| 12 and 13 | Owner 2 pass 0, then owner 3 pass 0 | 6 and 7 | `0 / 72` for each draw |
+| 14 and 15 | Owner 4 passes 0 and 1 | 8 | `0 / 1` for each draw |
+
+Each argument slice has its own 20-byte buffer. The nine initializer roles
+take the first row for their slice at ordinals `0, 2, 4, 6, 8, 10, 12, 13,
+14`. The bank-local owners use immutable instance banks in the order
+`0, 0, 1, 1, 2`, with `3, 72, 1` entries of 80 bytes respectively. Their
+ordered image bindings select indices `[0,1]`, `[2,3]`, `[4]`, `[4]`, and
+`[5,6]`. All seven packed images have separate storage and a complete INIT
+mip chain. Declared aliases are checked within the bank. Resource and root
+references relocate with the frame when linked.
+
+The literal pass families stay `compute.nw06.raster_init`,
+`graphics.nw06.raster_surface`, `compute.nw06.raster_spatial`, and
+`compute.nw06.raster_output`. The complete RPT6 bank uses these exact
+root conventions and bindings in register space zero:
+
+| Role | Root convention | Bindings in parameter order |
+| --- | --- | --- |
+| Generated mesh, instance, argument and image INIT | `compute.nw06.raster_init.v4` | Position UAVs at `u0`, `u1`, `u2`, and `u7` for the reached levels. Final mesh uses the last position UAV followed by vertices `u3` and indices `u4`. Instance banks use `u9`–`u11`, one table each. An argument writer binds table `t8` followed by its one `u17`–`u25` slice. Image and mip writers each bind their own `u32`–`u38` storage. |
+| Draw | `graphics.nw06.raster_surface.v4` | One clock DWORD at `b0`, material image `t0`, instance bank `t2`. |
+| Fixed filter | `compute.nw06.raster_spatial.v1` | Source `t0`, destination `u0`. |
+| Output | `compute.nw06.raster_output.v3` | One clock DWORD at `b0`, scene color `t0`, filtered color `t1`, shared output `u0`. |
+
+The table is an R32_UINT SRV at INIT slot 8. The two uploaded cage pairs
+use the typed cage payloads at slots 29 and 30 and are bound by
+`frame.set_indexed_mesh`. The reader verifies exact storage sizes, complete
+INIT roles and dependency order, and all 16 graphics bindings and indirect
+draws. Generated positions use 12-byte entries. Final meshes use 32-byte
+vertices and uint32 indices. Only the exact RPT6 ownership proof admits
+these conventions together.
+
+RPT6 scene attachments are a matching 1024×1024 single-mip RGBA8 UNORM
+`rtv_srv` color and D32 depth pair. The frame binds and clears that pair
+once and uses viewport/scissor `(0, 0, 1024, 1024)`. It then runs five
+`32×32×1` filter dispatches: one seed, three taps and one tint. Two
+256×256 RGBA8 UNORM `uav_srv` textures at spatial slots 0 and 1 alternate
+writes, beginning with scene color as input and finishing in slot 0. Each
+stage binds its exact source and distinct destination and issues its
+destination UAV barrier before dispatch.
+
+The output extent comes from the unique static uint32 `nw05.present.width`
+and `nw05.present.height` records. The shared R32_UINT output reserves
+16 bytes per pixel and the final dispatch is
+`(ceil(width/8), ceil(height/8), 1)`. It samples the complete fixed scene and
+filtered color through the authored-aspect rectangle, recombines them before
+any late color layers, and writes opaque black outside that rectangle. The
+linked CFA1 and Present equality check uses this output extent. The fixed
+scene and pool extents are checked separately in both readers.
 
 Retained RDL1, RDL2, RDL3 and RDL4 camera color and depth attachments obey the same exact master
 extent rule. Their producer-image and shadow attachments retain their separate
@@ -928,3 +1049,96 @@ rebuilds retain their original encoder and reader.
 The private 160×90 observer retains its exact empty 28-byte CFA1 header,
 single untitled SDF cue, zero local start and no coda. It cannot contain mask
 aliases or owned retained/raster banks and is not a shipping render profile.
+
+### Retained spatial post ownership (RDLB and RSP1)
+
+Retained source 15 selects draw-table version 11 (`retained_draws_v11`,
+`RDLB`) with the inherited version-10 draw, geometry, image and aperture ABI.
+Draw-table header word 30 references the required `retained_spatial_post_v1`
+initialization parameter and its immutable typed R32_UINT buffer at t9. Header
+word 31 is zero. Earlier table markers keep their exact reserved-word rules.
+Table ownership and relocated resource IDs are checked independently of local
+canonical IDs. The post buffer uses retained init slot 9 in space 0.
+
+The little-endian `RSP1` header contains sixteen u32 words in order. These
+carry magic, version 1, total bytes, self resource, owner table, physical
+width/height, active width/height, source radius/amplification words, stage
+limit, derived stage count, and three packed RGB24 controls with a zero high
+byte. The controls are Color tint, Color MUL4 gain, and Merge MUL4 gain. For
+each stage, a four-word record carries the derived radius, weight, minimal
+common dyadic exponent and first axis word offset from the buffer start.
+Consecutive top, left, right and bottom streams each contain one row per axis
+pixel. Each row has independently clamped lower/upper tap indices and little-
+endian low/high words of its exact fractional remainder. There is no padding.
+Both readers recompute the rows from the bound original words and extents.
+They reject even in-range differences. Relocation changes only the table's
+post reference and the bank's self/owner resource words.
+
+The source domain admits positive zero or bounded normal binary32 words.
+The radius is at most 100, amplification at most 4, and the declared stage
+limit is 1–16. At most eight stages are reached. Source power-of-two scalings
+and independent nearest-even UV endpoints must yield normal words or exact
+zero. For endpoint words `a` and `b`, the modern interpolation at pixel `i`
+is exactly `E*a+(2*i+1)*(b−a)/2−1/2` for axis extent `E`. The closed precision
+limit is `k≤46` for the shared stage denominator `2^k`. Radius zero still
+executes an ordered stage. The first pair's normalized code is quantized
+before the second pair's code is added and saturated. Color applies tint and
+four-times gain before one RGB8 store. Merge uses the unrounded filtered
+sample in smooth `A(1−B)+B` before gain and one RGB8 store. Color and Merge
+write opaque alpha. A valid partial window clamps to the active source rect.
+
+The Color root reads Scene at t0 and writes working plane A at u1. The Blur
+root reads the previous texture at t1 and the bank at t9, and writes the
+opposite plane at u1. Merge reads preserved Scene at t0 and final blur at t1,
+then writes the expired opposite plane at u1. Presentation reads that merged
+active region at t1 with its existing time and output bindings. The two
+nonaliasing RGBA8 planes use the ordinary typed SRV/UAV transitions and exact
+per-frame write dominance. Independent frame validation binds the ordered
+roles, resources, destination barriers, stage count, extents and dispatches.
+The selected four-stage 1024×512 bank is 196,736 bytes including its header
+and stage records. The cap for any admitted bank is 393,408 bytes. Compatible
+earlier programs preserve underlying source and wire bytes.
+
+## Whole-film GLA1 global display post
+
+The optional `film_glare_v1` initialization parameter is exactly resource/ID 9,
+named `nw.buffer.init.9`, with 15 components and 60 bytes. The immutable input
+is a `DXGI_FORMAT_R32_UINT` SRV at slot 0. Its first ten little-endian uint32
+words are magic `GLA1`, version 1, nonzero source owner, pass 31, flags 0,
+global begin/end ticks, gray threshold byte (0..254), packed RGB tint with a
+zero high byte, and reserved zero. Five binary32 words follow: two positive
+normalized radii in 2^-16..0.125, two gains in 0..4 and smoothness in 0..1.
+The half-open interval is nonempty, ends no later than `0xfffffffe` and
+intersects the primary score. Nonfinite/subnormal controls and surplus bytes
+are invalid. Ordinary all-SDF cue films retain their 1.2 encoding. A mixed
+retained/raster film requires extension 1.3 and rejects every raster cue whose
+half-open interval overlaps Glare. At least one SDF cue must overlap; retained
+ownership is proved before admitting the ordinary Common remainder. Historical
+reference kernels and private observers cannot use this effect.
+
+INIT creates/uploads this one immutable input once. All intersecting primary
+cue blocks reuse eight distinct shader records named `FilmGlareGrab`,
+`FilmGlareDownsample`, `FilmGlareThreshold`, `FilmGlareX0`, `FilmGlareY0`,
+`FilmGlareX1`, `FilmGlareY1`, `FilmGlareComposite` in that order. The same normal
+Common root binds global time, output u0, recipe t0 and prepared workspace u1.
+The suffix orders both output and prepared UAVs before the grab and the
+prepared UAV between each dependent dispatch. The first/last stage uses the
+full 8×8 output grid; all other stages use 64×32 groups. The existing title
+atlas binding, output barrier, compositor and Present follow immediately.
+Nonintersecting cues and coda keep their original eight-command title suffix.
+Every raster body retains its original span ending eight commands before the
+next cue, including its local/projection clock and source duration. The Glare
+chain contains exactly 23 commands: eight bindings/clock/barrier commands,
+eight stage dispatches and seven intervening prepared barriers. Its following
+title suffix has four commands. Both readers strip and validate that global
+suffix before checking the ordinary SDF body and its ordered-scene post rules.
+
+Prepared storage is the exact maximum of the existing child requirement and
+`4*width*height+1,048,576`: packed display bytes followed by two disjoint
+512×256 RGBA8 ranges. Both readers derive this allocation, require the closed
+root/resource/parameter/shader/upload union and validate every barrier,
+binding, stage, extent and global-clock transition. Missing/extra roles,
+aliased stages, a one-byte-short workspace or a changed timing block are
+invalid even when the file checksum is valid. The ordinary source verifier
+separately compares authored controls and each actual shader to independent
+lowering; structural admission alone does not establish a rendered image.

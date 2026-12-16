@@ -7,7 +7,7 @@ linked films relocate those references. This module has no graph dependencies.
 from dataclasses import dataclass, replace
 import struct
 
-from nw06_retained_geometry_wire import PRODUCER_IDS, RECEIVER_ID, RESOURCE_NAME
+from nw06_retained_geometry_wire import DEFORMED_ENTRY, PRODUCER_IDS, RECEIVER_ID, RESOURCE_NAME
 
 INIT = "compute.nw06.retained_init"
 SURFACE = "graphics.nw06.retained_surface"
@@ -25,14 +25,37 @@ V6_INIT, V6_SURFACE, V6_OUTPUT = (name + ".v6" for name in (INIT, SURFACE, OUTPU
 V6_FAMILIES = frozenset((V6_INIT, V6_SURFACE, V6_OUTPUT))
 V6_TABLE_TYPE = "retained_draws_v6"
 V6_DRAW_MAGIC = 0x364c4452
-ALL_FAMILIES = FAMILIES | V2_FAMILIES | V3_FAMILIES | V4_FAMILIES | V5_FAMILIES | V6_FAMILIES
+V7_INIT, V7_SURFACE, V7_OUTPUT = (name + ".v7" for name in (INIT, SURFACE, OUTPUT))
+V7_FAMILIES = frozenset((V7_INIT, V7_SURFACE, V7_OUTPUT))
+V7_TABLE_TYPE = "retained_draws_v7"
+V7_DRAW_MAGIC = 0x374c4452
+V8_INIT, V8_SURFACE, V8_OUTPUT = (name + ".v8" for name in (INIT, SURFACE, OUTPUT))
+V8_FAMILIES = frozenset((V8_INIT, V8_SURFACE, V8_OUTPUT))
+V8_TABLE_TYPE = "retained_draws_v8"
+V8_DRAW_MAGIC = 0x384c4452
+V9_INIT, V9_SURFACE, V9_OUTPUT = (name + ".v9" for name in (INIT, SURFACE, OUTPUT))
+V9_FAMILIES = frozenset((V9_INIT, V9_SURFACE, V9_OUTPUT))
+V9_TABLE_TYPE = "retained_draws_v9"
+V9_DRAW_MAGIC = 0x394c4452
+V10_INIT, V10_SURFACE, V10_OUTPUT = (name + ".v10" for name in (INIT, SURFACE, OUTPUT))
+V10_FAMILIES = frozenset((V10_INIT, V10_SURFACE, V10_OUTPUT))
+V10_TABLE_TYPE = "retained_draws_v10"
+V10_DRAW_MAGIC = 0x414c4452
+V11_TABLE_TYPE = "retained_draws_v11"
+V11_DRAW_MAGIC = 0x424c4452
+V12_INIT, V12_SURFACE, V12_OUTPUT = (name + ".v12" for name in (INIT, SURFACE, OUTPUT))
+V12_FAMILIES = frozenset((V12_INIT, V12_SURFACE, V12_OUTPUT))
+V12_TABLE_TYPE = "retained_draws_v12"
+V12_DRAW_MAGIC = 0x434c4452
+ALL_FAMILIES = FAMILIES | V2_FAMILIES | V3_FAMILIES | V4_FAMILIES | V5_FAMILIES | V6_FAMILIES | V7_FAMILIES | V8_FAMILIES | V9_FAMILIES | V10_FAMILIES | V12_FAMILIES
 TABLE_TYPE = "retained_draws_v1"
 V2_TABLE_TYPE = "retained_draws_v2"
 V3_TABLE_TYPE = "retained_draws_v3"
 V4_TABLE_TYPE = "retained_draws_v4"
 V5_TABLE_TYPE = "retained_draws_v5"
 V5_DRAW_MAGIC = 0x354c4452
-TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE, V3_TABLE_TYPE, V4_TABLE_TYPE, V5_TABLE_TYPE, V6_TABLE_TYPE))
+TABLE_TYPES = frozenset((TABLE_TYPE, V2_TABLE_TYPE, V3_TABLE_TYPE, V4_TABLE_TYPE, V5_TABLE_TYPE, V6_TABLE_TYPE,
+                         V7_TABLE_TYPE, V8_TABLE_TYPE, V9_TABLE_TYPE, V10_TABLE_TYPE, V11_TABLE_TYPE, V12_TABLE_TYPE))
 DRAW_MAGIC = 0x314C4452
 DRAW_VERSION = 1
 DRAW_WORDS = 32
@@ -599,12 +622,13 @@ def group_roots(mask):
     return tuple(roots)
 
 
-def group_computes(rows, ranges, chains, extent):
+def group_computes(rows, ranges, chains, extent, *, deformed=False):
     # All argument kernels, attenuation and output match the static shapes.
     common = static_computes(rows, ranges[0][0], (), extent)
     roles = list(common[:-2])
     for i, ident in enumerate((601, 604)):
-        roles.append(ComputeRole(ident, RECEIVER_ROOT, "RetainedStaticGroupCS", "init", (64, 1, 1),
+        entry = DEFORMED_ENTRY if deformed else "RetainedStaticGroupCS"
+        roles.append(ComputeRole(ident, RECEIVER_ROOT, entry, "init", (64, 1, 1),
                                  ((ranges[i][0]+63)//64, 1, 1), (VERTICES, INDICES, TABLE, PRODUCER_IDS[i]),
                                  "group", i))
     for i, stages in enumerate(chains):

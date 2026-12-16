@@ -82,28 +82,30 @@ def isolated(root, script, *args, timeout=30):
 def test_source_free_group_reader_requires_wire_and_draw_helpers(tmp_path, owner):
     from nw11_build_bundle import TOOL_FILES
     from nw13_physical_film import HELPERS
-    package = wire.encode_package(standalone(document=document()))
+    packages = {"ordinary": document(), "deformed": compiler.load_graph(GRAPHS / "neutral-group-deformation.nwgraph")}
     with zipfile.ZipFile(tmp_path / "reader.zip", "w") as archive:
         for name in (TOOL_FILES if owner == "nw11" else HELPERS):
             archive.write(ROOT / "tools" / name, "tools/"+name)
-        archive.writestr("proof.nwp", package)
+        for label, source in packages.items():
+            archive.writestr(label + ".nwp", wire.encode_package(standalone(document=source)))
     extracted = tmp_path / "separate"
     with zipfile.ZipFile(tmp_path / "reader.zip") as archive:
         archive.extractall(extracted)
     script = """import importlib.util, pathlib, sys
 root = pathlib.Path.cwd()
 sys.path.insert(0, str(root / "tools"))
-for name in ("nw03_compiler", "nw06_static_group", "nw06_retained_groups"):
+for name in ("nw03_compiler", "nw06_static_group", "nw06_retained_groups", "nw06_static_deform"):
     assert importlib.util.find_spec(name) is None
 import nwp_package, nwp_retained
-data = (root / "proof.nwp").read_bytes()
-model = nwp_package.decode_package(data, allow_dev=True)
-assert nwp_package.encode_package(model) == data
-assert [b.version for b in nwp_retained.parse_ownership(model).banks] == [6]
+for label in ("ordinary", "deformed"):
+    data = (root / (label + ".nwp")).read_bytes()
+    model = nwp_package.decode_package(data, allow_dev=True)
+    assert nwp_package.encode_package(model) == data
+    assert [b.version for b in nwp_retained.parse_ownership(model).banks] == [6]
 """
     ok = isolated(extracted, script)
     assert ok.returncode == 0, ok.stderr
-    for name in ("nw06_retained_geometry_wire", "nwp_retained_v3"):
+    for name in ("nw06_retained_geometry_wire", "nwp_retained_v3", "nwp_retained_geometry_recipe"):
         path = extracted / "tools" / (name+".py")
         saved = path.read_bytes()
         path.unlink()

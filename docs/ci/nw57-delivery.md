@@ -57,35 +57,35 @@ Automatic main production retains the complete catalog, the established
 three-resolution plan/receipt role and original final artifact names. There
 is no change to ordinary PR Build, integration, or historical film-local
 qualification authority. A candidate run cannot qualify integration.
-Retirement uses separate source-scoped main and run-scoped candidate
-concurrency keys. Main admission, retirement and the planner are distinct;
-read-only planning can overlap with retirement. Main delivery waits for
-successful retirement and planning. Candidate delivery requires successful
-planning and the expected skipped main-only retirement job. Existing
-bounded native scheduling, single film link/cache writers and independent
-Linux replay remain in use. No added WARP, full-resolution render or
-reference-crop work.
+Main workflow and reusable-caller concurrency use the existing source-scoped
+shipping groups only for a main push. Candidate runs use separate run/attempt
+groups that never cancel another run, including when a dispatch requests the
+same SHA. Only the original main planner may retire older admitted main runs,
+and it rechecks current main before any cancellation. Candidate jobs never
+depend on retirement. Existing bounded native scheduling, single film link/cache
+writers and independent Linux replay remain in use. No added WARP,
+full-resolution renders or reference-crop work.
 
 ## Deployment and authority prerequisites
 
-The ordinary workflow token has contents/actions/pull-requests read scope;
-candidate jobs must receive no secrets or write-capable credential. The
-existing portable cache remains protected by exact hashes, ref isolation and
-the main save guard. The separate `retire-main` job has no checkout and
-receives a short-lived source-repository-only retirement App token from
-environment `production-main-retirement`, restricted to branch main only,
-not tags. Configure `NW_PRODUCTION_RETIREMENT_APP_CLIENT_ID` as an environment
-variable and `NW_PRODUCTION_RETIREMENT_APP_PRIVATE_KEY` as an environment
-secret; grant that App Actions write and Contents read only. Verify effective
-permissions and denial on non-main refs with disposable runs before adopting.
-Missing credentials cause main retirement to fail closed, not silently use a
-writable ordinary token. Existing main shipping must not be disrupted by
-activating this draft before those prerequisites.
+This branch alignment does not activate candidate dispatch. The coordinator
+must release an exact reviewed workflow revision before any attempt. The
+workflow and candidate verifier have no release repository, App integration,
+environment, secret or write-enabled candidate credential. The existing main
+job uses only its scoped workflow token for freshness-checked retirement. The
+reviewed candidate jobs are read-only and use no persisted checkout
+credentials; this is not a sandbox against an arbitrary rewrite of executable
+workflow YAML on another same-repository branch. Stronger arbitrary-branch
+isolation requires a separate trusted-main design.
 
-The owner/coordinator must dispatch reviewed workflow definitions. Candidate
-jobs have read-only permissions, no secrets and no persisted checkout
-credentials; these settings are not a sandbox against malicious writers
-with authority to edit and dispatch arbitrary workflow YAML.
+The candidate verifies the original upload ZIP by exact service ID, bounded size
+and SHA-256, with a successful upload step in its own producer/job/attempt
+window, before opening any member. The separate Studio producer transfer uses
+the same job/step/time contract. No successful receipt or normalized download
+substitutes for the original ZIP. Candidate linked-film replay checks every
+source-demanded typed program against its actual sealed slot, including films
+without an RPT5 stencil role. Candidate profiles are exactly the canonical
+requested subset; ordinary main still qualifies FHD, QHD and UHD.
 
 ## Main Studio delivery
 

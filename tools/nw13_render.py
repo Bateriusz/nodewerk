@@ -20,6 +20,8 @@ from film_wire_numeric import TRANSFORM_PIVOT_EPSILON
 import nw13_geometry as geometry
 import film_surfaces
 import film_solid_surface
+import film_convex_fields
+import film_convex_runtime
 import nw13_particles as particles
 import nw13_scene as scene_module
 
@@ -90,6 +92,9 @@ class Hit:
     material: str
     local_point: tuple[float, float, float]
     local_normal: tuple[float, float, float] | None = None
+    quad_ordinal: int | None = None
+    uv: tuple[float,float] | None = None
+    patch_ordinal: int | None = None
 
 
 @dataclass
@@ -180,6 +185,8 @@ class Renderer:
         self.action_tick = 0
         self.surface_camera_position = None
         self.objects_by_tick: dict[int, list[RenderObject]] = {}
+        self.fracture_tick = None
+        self.fracture_ranks = ()
         self.light_gain: Mapping[str, float] = {}
 
     def _objects_at(self, tick: int) -> list[RenderObject]:
@@ -187,19 +194,36 @@ class Renderer:
             return self.objects_by_tick[tick]
         objects: list[RenderObject] = []
         for obj in self.scene.objects.values():
+            if self.scene.film_quad_fracture and obj.id in self.scene.film_quad_fracture.boxes:
+                continue
             node = self.geometry_index.get(obj.geometry)
             if node is None:
                 raise RenderError(f"scene object '{obj.id}' references unknown geometry '{obj.geometry}'")
             world = scene_module.world_matrix(self.scene, obj.id, tick)
             inverse = invert_matrix(world)
+            if obj.geometry in self.scene.film_convex_fields:
+                # The CPU retains host source-pose arithmetic. Check its
+                # actual binary64 inverse once per pose against the admitted
+                # Frobenius envelope, without a host-libm accuracy premise.
+                from fractions import Fraction
+                values = [value for row in inverse[:3] for value in row[:3]]
+                upper = self.scene.film_convex_inverse_norms[obj.geometry]
+                if (not all(map(math.isfinite,values)) or
+                        sum(Fraction(value)**2 for value in values) > Fraction(upper)**2):
+                    raise RenderError("convex_fields CPU pose exceeds the certified inverse-norm domain")
             local_bounds = self.geometry_bounds[obj.geometry]
             local_center = local_bounds.center
             center = scene_module.transform_point(world, local_center)
+            sphere_bounds = (self.field_domains[obj.geometry] if obj.geometry in self.scene.film_convex_fields
+                             else local_bounds)
             # Use the world-space distance from the transformed bound corners.
+            # Selected canonical geometry is admitted within the unchanged
+            # stored padded local domain. Include that same domain in the CPU
+            # sphere so an earlier unpadded source bound cannot exclude it.
             radius = 0.0
-            for x in (local_bounds.minimum[0], local_bounds.maximum[0]):
-                for y in (local_bounds.minimum[1], local_bounds.maximum[1]):
-                    for z in (local_bounds.minimum[2], local_bounds.maximum[2]):
+            for x in (sphere_bounds.minimum[0], sphere_bounds.maximum[0]):
+                for y in (sphere_bounds.minimum[1], sphere_bounds.maximum[1]):
+                    for z in (sphere_bounds.minimum[2], sphere_bounds.maximum[2]):
                         radius = max(radius, _length(_sub(scene_module.transform_point(world, (x, y, z)), center)))
             objects.append(RenderObject(obj.id, node, world, inverse, center, radius, obj.material, local_bounds))
         self.objects_by_tick = {tick: objects}
@@ -242,6 +266,33 @@ class Renderer:
             distance = following
         return None
 
+    def _convex_node(self, selected, origin, direction, scale, limit):
+        """Selected policy at the existing source-pose local-ray boundary.
+
+        The source world-matrix/inverse path is unchanged. The selected scalar
+        query uses binary32 operands, the ordinary stored padded local bounds,
+        and one world division after returning local t.
+        """
+        fp = film_convex_runtime
+        origin, direction = tuple(map(fp.f32, origin)), tuple(map(fp.f32, direction))
+        begin, end = 0.0, fp.f32(3.4028234663852886e38)
+        domain = self.field_domains[selected.root]
+        for axis in range(3):
+            low, high = map(fp.f32, (domain.minimum[axis], domain.maximum[axis]))
+            if direction[axis] == 0:
+                if origin[axis] < low or origin[axis] > high:
+                    return None
+            else:
+                a = fp._div(fp._sub(low, origin[axis]), direction[axis])
+                b = fp._div(fp._sub(high, origin[axis]), direction[axis])
+                begin, end = max(begin, min(a,b)), min(end, max(a,b))
+        distance = fp.intersect(selected.planes, origin, direction, begin, end, scale, limit,
+            scale_min=selected.scale_min, scale_max=selected.scale_max, empty=selected.empty)
+        if distance is None:
+            return None
+        point = tuple(fp._add(x, fp._mul(v,distance)) for x,v in zip(origin,direction))
+        return fp.world_distance(distance, scale), point
+
     def trace(self, origin: Sequence[float], direction: Sequence[float], *, ignore: str | None = None,
               max_distance: float | None = None, point_occlusion: bool = False) -> Hit | None:
         ray = _normalize(direction)
@@ -250,29 +301,58 @@ class Renderer:
         limit = self.max_distance if max_distance is None else min(self.max_distance, max_distance)
         best: Hit | None = None
         best_key = (limit, -1)  # Exclusive ray end; all authored IDs are nonnegative.
+        policy = self.scene.film_point_shadow_casters
         for obj in self._objects_at(self.action_tick):
             if ignore is not None and obj.object_id == ignore:
                 continue
-            policy = self.scene.film_point_shadow_casters
             if point_occlusion and policy is not None and self.object_indices[obj.object_id] in policy.ordinals:
                 continue
             sphere = self._ray_sphere(origin, ray, obj.center, obj.radius + self.epsilon)
             if sphere is None or sphere[1] <= 0.0:
                 continue
-            local_origin, local_direction = self._local_ray(obj, origin, ray)
-            if local_direction == (0.0, 0.0, 0.0):
-                continue
-            # Normalizing the transformed ray makes its parameter local distance.
-            raw_local = transform_direction(obj.inverse, ray)
-            scale = _length(raw_local)
-            local_limit = min(limit * scale, sphere[1] * scale + 1.0)
+            patches = self.scene.film_finite_patches
+            patch = patches.prototypes.get(obj.node["id"]) if patches else None
+            if patch:
+                import film_patch_runtime as patch_fp
+                local_origin = patch_fp.point(obj.inverse, origin, True)
+                raw_local = patch_fp.point(obj.inverse, ray, False)
+            else:
+                local_origin, local_direction = self._local_ray(obj, origin, ray)
+                if local_direction == (0.0, 0.0, 0.0):
+                    continue
+                # Normalizing an ordinary transformed ray makes its parameter local distance.
+                raw_local = transform_direction(obj.inverse, ray)
+                scale = _length(raw_local)
+                local_limit = min(limit * scale, sphere[1] * scale + 1.0)
             surface = self.scene.film_surfaces
-            if surface is not None:
+            selected = self.scene.film_convex_fields.get(obj.node["id"])
+            receiver = self.scene.film_finite_receivers.get(obj.object_id)
+            uv = None
+            patch_ordinal = None
+            if patch is not None:
+                intersection = patch_fp.intersect(patch,local_origin,raw_local,0.,limit,
+                    patches.parity[self.object_indices[obj.object_id]],occlusion=point_occlusion,inverse=obj.inverse)
+                if intersection is None:
+                    continue
+                world_distance,local_point,normal,patch_ordinal = (intersection.distance,intersection.point,
+                    intersection.normal,intersection.face)
+            elif receiver is not None:
+                from film_finite_receivers import intersect as intersect_receiver
+                intersection = intersect_receiver(receiver,local_origin,raw_local,0.,limit)
+                if intersection is None:
+                    continue
+                world_distance,local_point,normal,uv = intersection
+            elif surface is not None:
                 intersection = film_surfaces.intersect(surface, surface["objects"][obj.object_id],
                     self.action_tick, local_origin, raw_local, origin, ray, 0., limit)
                 if intersection is None:
                     continue
                 world_distance, local_point, normal = intersection
+            elif selected is not None:
+                intersection = self._convex_node(selected, local_origin, local_direction, scale, limit)
+                if intersection is None:
+                    continue
+                world_distance, local_point = intersection
             else:
                 march = self._march_node(obj.node, local_origin, local_direction, local_limit)
                 if march is None:
@@ -280,19 +360,55 @@ class Renderer:
                 local_distance, local_point = march
                 world_distance = local_distance / scale
             key = (world_distance, self.object_indices[obj.object_id])
-            if not world_distance < limit or key >= best_key:
+            ray_end = film_convex_runtime.f32(limit) if selected is not None or patch is not None else limit
+            if not world_distance < ray_end or key >= best_key:
                 continue
-            if surface is None:
+            if selected is not None:
+                normal = film_convex_fields.gradient(selected, local_point, self.epsilon)
+            elif surface is None and receiver is None and patch is None:
                 normal = self._local_normal(obj.node, local_point)
             inverse_transpose = tuple(tuple(row) for row in zip(*obj.inverse[:3]))
-            world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
+            if patch is not None:
+                world_normal = intersection.world_normal
+            elif selected is not None:
+                # Preserve raw differences through inverse transpose. Local
+                # metadata reuses the same six samples and cannot add work.
+                world_normal = film_convex_runtime.normal(transform_direction(inverse_transpose, normal))
+                normal = film_convex_runtime.normal(normal)
+            else:
+                world_normal = _normalize(transform_direction(inverse_transpose, normal))  # type: ignore[arg-type]
             position = (
                 origin[0] + ray[0] * world_distance,
                 origin[1] + ray[1] * world_distance,
                 origin[2] + ray[2] * world_distance,
             )
-            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal)
+            if patch is not None:
+                position = tuple(patch_fp.add(x,patch_fp.mul(r,world_distance)) for x,r in zip(origin,ray,strict=True))
+            best = Hit(world_distance, position, world_normal, obj.object_id, obj.material, local_point,normal,
+                       uv=uv,patch_ordinal=patch_ordinal)
             best_key = key
+            if point_occlusion and self.scene.film_quad_fracture:
+                return best
+        if self.scene.film_quad_fracture:
+            from film_quad_runtime import intersect, prepare
+            recipe = self.scene.film_quad_fracture
+            if self.fracture_tick != self.action_tick:
+                self.fracture_ranks = prepare(recipe,self.action_tick)
+                self.fracture_tick = self.action_tick
+            for index, (identifier,rank) in enumerate(zip(recipe.boxes,self.fracture_ranks,strict=True),recipe.first_object):
+                if identifier==ignore:
+                    continue
+                if point_occlusion and policy is not None and index in policy.ordinals:
+                    continue
+                candidate = intersect(rank,origin,ray,0.,limit,occlusion=point_occlusion)
+                if candidate is None or (candidate.distance,index)>=best_key:
+                    continue
+                material = self.scene.objects[identifier].material
+                best = Hit(candidate.distance,candidate.position,candidate.normal,identifier,material,
+                           candidate.position,candidate.normal,candidate.ordinal,candidate.uv)
+                best_key = candidate.distance,index
+                if point_occlusion:
+                    return best
         return best
 
     def _local_normal(self, node: Mapping[str, Any], point: Sequence[float]) -> tuple[float, float, float]:
@@ -336,6 +452,9 @@ class Renderer:
     def _direct(self,hit,view_direction,*,projection=None):
         material = self.scene.materials[hit.material]
         normal = hit.normal
+        unlit = self.scene.film_unlit_uv
+        if unlit and hit.material in unlit.materials:
+            return unlit.materials[hit.material].at(hit.object_id,hit.local_point,self.presentation_tick)
         if self.scene.film_surfaces is not None:
             config = self.scene.film_surfaces
             if config.get("layer_blend"):
@@ -365,12 +484,25 @@ class Renderer:
             from film_projected_surface import color_at
             eye,basis,tick=projection
             base=color_at(layers,base,eye,basis,hit.position,hit.normal,tick)
-        color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
+        profile = self.scene.film_source_point_lights
+        source_receivers = profile.receivers.get(hit.material,()) if profile is not None else ()
+        if source_receivers:
+            color = [channel*ambient for channel,ambient in zip(base,profile.ambient,strict=True)]
+            from film_source_point_lights import response
+        else:
+            color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
+        source_time = profile.scene_time(self.presentation_tick) if profile is not None else 0.
+        policy = self.scene.film_point_shadow_casters
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
                 continue
             at = light.position_track.value_at(self.presentation_tick) if light.position_track else light.position
+            if profile is not None and (move:=profile.movement.get(light.id)) is not None:
+                at = move.position(at,source_time)
+                intensity = move.intensity(intensity,source_time)
+                if intensity == 0.0:
+                    continue
             to_light = _sub(at, hit.position)
             distance = _length(to_light)
             if not self.epsilon <= distance < light.range:
@@ -388,7 +520,16 @@ class Renderer:
                     continue
             falloff = (1.0 - distance / light.range) ** 2
             attenuation = falloff * intensity / (1.0 + distance * distance)
-            shadow = 0.0 if self._shadowed(hit.position, at, hit.object_id) else 1.0
+            casts = policy is None or policy.lights is None or light.id in policy.lights
+            shadow = 0.0 if casts and self._shadowed(hit.position, at, hit.object_id) else 1.0
+            if light.id in source_receivers:
+                half_vector = _normalize(_sub(direction,view_direction))
+                specular = max(0.0, _dot(shading_normal,half_vector)) ** max(2.0,64.0*(1.0-material.roughness))
+                shine = specular*material.specular*(0.25+material.metallic)
+                for channel in range(3):
+                    color[channel] += shadow*response(base[channel]*ndotl,shine,light.color[channel],
+                                                      distance,light.range,intensity)
+                continue
             for channel in range(3):
                 color[channel] += base[channel] * light.color[channel] * ndotl * attenuation * shadow
             half_vector = _normalize((direction[0] - view_direction[0], direction[1] - view_direction[1], direction[2] - view_direction[2]))
@@ -445,6 +586,7 @@ class Renderer:
         camera_tick: float | None = None,
         light_gain: Mapping[str, float] | None = None,
         media_work=None,
+        primary_tags=None,
     ) -> tuple[list[float], list[float]]:
         """Render a compact crop at this renderer's full-raster pixel centers."""
         x0, y0, x1, y1 = region
@@ -469,18 +611,27 @@ class Renderer:
                 raise RenderError("projected_surface requires an in-range integer presentation tick")
             projection=(camera.position,(right,up,forward),tick)
         tangent = math.tan(math.radians(camera.fov_degrees) * 0.5)
+        optics = self.scene.film_camera_optics
+        left,top,content_width,content_height = optics.rectangle(width,height) if optics else (0,0,width,height)
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
+        if primary_tags is not None:
+            if self.scene.film_ordered_planar is None or self.samples != 1:
+                raise RenderError("primary tags require an admitted one-sample planar layer profile")
+            primary_tags[:] = [0] * (region_width * region_height)
         for row, y in enumerate(range(y0, y1)):
             for column, x in enumerate(range(x0, x1)):
                 local_pixel=row*region_width+column
                 pixel=local_pixel*4
+                image[pixel + 3] = 1.0
+                if optics and not (left <= x < left+content_width and top <= y < top+content_height):
+                    continue
                 if medium:
                     total=film_media.RADIANCE_ZERO
                 for sample in range(self.samples):
                     sx,sy=(.5,.5) if self.samples==1 else ((sample+.5)/self.samples,(.5+sample*.61803398875)%1)
-                    ny=(1.0-2.0*(y+sy)/height)*tangent
-                    nx = (2.0 * (x + sx) / width - 1.0) * tangent * camera.aspect
+                    ny=(1.0-2.0*(y-top+sy)/content_height)*tangent
+                    nx = (2.0 * (x-left+sx) / content_width - 1.0) * tangent * camera.aspect
                     direction = _normalize((
                         forward[0] + right[0] * nx + up[0] * ny,
                         forward[1] + right[1] * nx + up[1] * ny,
@@ -494,6 +645,8 @@ class Renderer:
                     if hit is None:
                         color = self._miss(direction)
                     else:
+                        if primary_tags is not None:
+                            primary_tags[local_pixel] = 2 if hit.material == self.scene.film_ordered_planar.sky else 1
                         color = (self.shade(hit,direction) if projection is None else
                                  self.shade(hit,direction,projection=projection))
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
@@ -506,7 +659,6 @@ class Renderer:
                         for c in range(3): image[pixel+c]+=color[c]/self.samples
                 if medium:
                     image[pixel:pixel+3]=film_media.mean_radiance(total,self.samples)
-                image[pixel + 3] = 1.0
         return image, depth
 
     def depth_camera(self, tick: int, *, action_tick: int | None = None) -> particles.CameraDepth:

@@ -223,8 +223,11 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
                     reload_expected_init_counts=None,
                     offline_frame_wait_ms=None, observe_native_failure=False, observation_role=None,
                     on_frame=None, warp_only=False, linear_rgb=False, record_stdout=False,
-                    physical_snapshot=None):
+                    physical_snapshot=None, memory_budget_bytes=None):
     """Do not enqueue another frame until the current result/capture is valid."""
+    need(memory_budget_bytes is None or
+         (type(memory_budget_bytes) is int and 0 < memory_budget_bytes < 2**64 and warp_only),
+         "expected a positive WARP memory budget in bytes")
     need(type(record_stdout) is bool, "invalid stdout transcript selection")
     need(type(warp_only) is bool and (not warp_only or validation), "WARP-only sessions require validation")
     need(type(linear_rgb) is bool and (not linear_rgb or not source),
@@ -273,6 +276,8 @@ def capture_session(reader, package, ticks, folder, receipt, deadline, *, source
         argv.append("--validation")
     if warp_only:
         argv.append("--software-adapter-only")
+    if memory_budget_bytes is not None:
+        argv.extend(("--memory-budget", str(memory_budget_bytes)))
     if observe_native_failure:
         argv.append("--observe-native-failure")
     if offline_frame_wait_ms is not None:

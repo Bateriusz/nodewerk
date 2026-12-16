@@ -81,11 +81,14 @@ def prepare(document, mode: str):
     # supported/optimal dimensions. The package never silently scales it.
     extent = (1280, 720) if mode == "dlss-quality" else FULL_HD
     product = nw13_film.film_solid_surface.strict_production(root.params["production"][0],
-        extra_keys=(nw13_film.film_point_shadow_casters.KEY,))
-    if nw13_film.film_point_shadow_casters.KEY in product:
-        raise ValueError("point_shadow_casters requires the ordinary Common renderer without reconstruction")
+        extra_keys=(*nw13_film.COMMON_SOURCE_KEYS,nw13_film.film_convex_fields.KEY))
+    for feature in nw13_film.common_keys(product):
+        if feature in product:
+            raise ValueError(f"{feature} requires the ordinary Common renderer without reconstruction")
     if nw13_film.film_solid_surface.KEY in product:
         raise ValueError("solid-surface fields require Common, not DLSS/DLAA reconstruction")
+    if nw13_film.film_convex_fields.KEY in product:
+        raise ValueError("convex_fields requires the ordinary Common or inline-ray renderer without reconstruction")
     effects = product.get("effects", {})
     tone = effects.pop("tonemap", None)
     if tone is not None and (not isinstance(tone, dict) or tone.get("operator", "reinhard") != "reinhard"):

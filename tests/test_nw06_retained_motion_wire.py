@@ -25,7 +25,7 @@ import nwp_package as wire
 import nwp_retained
 import release_sample_delivery as delivery
 from test_nw06_raster_package import encode_invalid, op
-from test_nw06_retained_film import FOLDER, structural_program
+from test_nw06_retained_film import FOLDER, mixed_parent, mixed_score, structural_program
 from test_nw06_retained_wire import standalone, static_document
 from test_nw06_retained_sampled_wire import sampled_document
 
@@ -129,7 +129,7 @@ def test_rdl5_python_reader_keeps_static_bank_shape_and_rejects_malformed_owners
 
 
 def motion_mixed_program(tmp_path):
-    source = compiler.load_graph(FOLDER / "debris-village-study.nwgraph")
+    source = mixed_parent()
     children = {"motion.nwgraph": motion_document(), "static.nwgraph": static_document(),
                 "sampled.nwgraph": sampled_document()}
     for name, child in children.items():
@@ -147,7 +147,7 @@ def motion_mixed_program(tmp_path):
         clip.params = {"duration": ["1000"], "local_start": [str(local)], "label": [name], "production": [target]}
         clip.inputs = {"previous": (previous, "out")}; source.nodes[name] = clip; previous = name
     source.nodes["sequence"].inputs["clips"] = (previous, "out")
-    song = json.loads((FOLDER / "silent-clock.song.json").read_bytes()); song["duration_ticks"] = 4000
+    song = mixed_score(4000)
     (tmp_path / "silent-clock.song.json").write_text(json.dumps(song), encoding="utf-8")
     source.nodes["score"].params["sha256"] = [sha256(nw13_audio.compile_to_nwas(song)).hexdigest()]
     path = tmp_path / "mixed.nwgraph"; path.write_text(compiler.emit_semantic_graph_text(source), encoding="utf-8")

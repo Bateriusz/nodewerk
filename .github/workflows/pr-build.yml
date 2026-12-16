@@ -13,12 +13,12 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 15
     steps:
-    - uses: actions/checkout@v7
+    - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
         fetch-depth: 0
         persist-credentials: false
-    - uses: actions/setup-python@v7
+    - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
     - name: Verify the exact synthetic merge before build setup
@@ -31,7 +31,7 @@ jobs:
         exit $LASTEXITCODE
     - name: Retain the bounded build result
       if: always()
-      uses: actions/upload-artifact@v7
+      uses: actions/upload-artifact@v4
       with:
         name: pr-build-${{ github.event.pull_request.number }}-${{ github.sha }}-${{ github.run_attempt }}
         path: build/pr-build/build-receipt.json

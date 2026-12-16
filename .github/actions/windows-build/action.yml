@@ -19,7 +19,7 @@ runs:
     shell: pwsh
     run: python tools/ci/portable_cache_key.py --runner-os "${{ runner.os }}" --runner-arch "${{ runner.arch }}" --github-output "$env:GITHUB_OUTPUT"
   - name: Restore pinned portable-tool payload cache
-    uses: actions/cache/restore@v6
+    uses: actions/cache/restore@v4
     with:
       path: ${{ runner.temp }}\nw01-download-cache
       key: ${{ steps.nw01-portable-cache-key.outputs.key }}
@@ -57,7 +57,7 @@ runs:
         }
       }
   - name: Save verified portable downloads
-    uses: actions/cache/save@v6
+    uses: actions/cache/save@v4
     # PR caches are scoped by GitHub to their synthetic merge ref, never main.
     if: >-
       (env.NW18_FILM_SETUP_REQUEST == '' || env.NW18_FILM_SETUP_REQUEST == 'default') &&

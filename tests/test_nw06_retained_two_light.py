@@ -186,6 +186,14 @@ def test_source6_catalog_retains_v5_ports_and_no_unrelated_version_admission():
     before = deepcopy(rows["nw.render.retained_passes", "5.0.0"])
     before["operator_version"] = "6.0.0"
     assert rows["nw.render.retained_passes", "6.0.0"] == before
-    assert contract.V6_OPERATORS == contract.V5_OPERATORS
-    for operator in ("nw.mesh.assembly", "nw.mesh.fragments", "nw.texture.render_once"):
+    # Assembly@6 is now admitted for source16. Its schema and the original
+    # renderer@6 ports remain exact; admission is not a blanket version bump.
+    assert contract.V6_OPERATORS == {
+        "nw.render.retained_passes": contract.V5_OPERATORS["nw.render.retained_passes"],
+        "nw.mesh.assembly": contract.OPERATORS["nw.mesh.assembly"],
+    }
+    assembly = deepcopy(rows["nw.mesh.assembly", "5.0.0"])
+    assembly["operator_version"] = "6.0.0"
+    assert rows["nw.mesh.assembly", "6.0.0"] == assembly
+    for operator in ("nw.mesh.fragments", "nw.texture.render_once"):
         assert (operator, "6.0.0") not in rows

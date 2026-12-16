@@ -19,8 +19,8 @@ comparisons, full-film or production-resolution captures or authored-demo
 verification jobs. Reproduction and requalification use existing explicit
 test and qualification routes; physical RTX acceptance stays separate.
 Main Production builds the complete shipping catalog and independently
-verifies each unmodified FHD/QHD/UHD artifact. Manual premerge Production
-Demos uses the same verified export mechanism for an exact open PR and
+verifies each unmodified FHD/QHD/UHD artifact. The reviewed premerge Production
+Demos route requires separate coordinator release for an exact open PR and
 explicit subset; its artifacts do not imply integration or shipping approval.
 Follow [NW-57 delivery and rollout](docs/ci/nw57-delivery.md). Main Studio
 delivery is a separate read-only build/verify job chain within Production Demos.

@@ -333,7 +333,10 @@ def require_trusted_helper(root, revision):
     """The actual loaded helper is checkout code identical to the shipping tree."""
     path=root/rs.JOINT_NATIVE_HELPER
     need(Path(__file__).resolve()==path.resolve(),"unexpected loaded joint fixture helper")
-    for name in (rs.JOINT_NATIVE_HELPER,"tools/ci/release_sample_delivery.py","tools/ci/release_samples.py"):
+    catalog_helper="tools/ci/catalog_blobs.py"
+    need(Path(rs.catalog_blobs.__file__).resolve()==(root/catalog_helper).resolve(),
+         "unexpected loaded catalog blob helper")
+    for name in (rs.JOINT_NATIVE_HELPER,"tools/ci/release_sample_delivery.py","tools/ci/release_samples.py",catalog_helper):
         owned=root/name
         need(owned.is_file() and not owned.is_symlink() and owned.read_bytes()==rs.git(root,"show",revision+":"+name),
              "joint orchestrator differs from exact shipping source: "+name)

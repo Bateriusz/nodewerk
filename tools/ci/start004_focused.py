@@ -2,7 +2,7 @@
 from argparse import ArgumentParser
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 import os
 import re
 import shutil
@@ -13,6 +13,7 @@ import time
 import bunt_film_native as capture
 import focused_native_setup as setup
 import native_wait_observation as waits
+from screen_layer_subtract_native import owned_environment
 import start004_actor_native as actor
 import start004_projection_native as historical
 
@@ -20,7 +21,7 @@ ROOT = historical.ROOT
 ACTOR_SELECTOR = "tests/test_ci_start004_actor_journal.py::test_live_start004_actor_windows"
 STUDIO_SELECTOR = "tests/test_nw06_raster_spatial_source.py::test_real_windows_spatial_studio_export_and_native_reader"
 ACTOR_ROLE = "focused-start004-actor.v1"
-STUDIO_ROLE = "focused-start004-fhd-pe.v1"
+STUDIO_ROLE = "focused-start004-cage-fhd-pe.v2"
 SOURCE_INPUTS = ("samples/candytron", "fixtures/nw06/section-surface",
                  "fixtures/nw06/raster-lighting/source-room-linked.nwgraph",
                  "fixtures/nw06/raster-spatial/source-filter.nwgraph",
@@ -341,12 +342,12 @@ def receive_actor(root, focused_receipt, expected, archive):
             "receive_seconds": time.monotonic() - started}
 
 
-def release_setup(out, scratch, context):
+def release_setup(out, scratch, context, cutoff):
     from ci import release_inputs
     from production_distribution import verify_build_facts
 
     started = time.monotonic()
-    terminal = setup.guard.Deadline(started + RELEASE_SETUP_SECONDS, "private Studio release setup")
+    terminal = setup.guard.Deadline(cutoff + 20, "private Studio release setup")
     work = setup.guard.Deadline(terminal.expires - 20, "private Studio release tools")
     run = partial(setup.setup_command, work, terminal, cwd=ROOT)
     requested = shutil.which("dxc.exe")
@@ -373,40 +374,55 @@ def release_setup(out, scratch, context):
     verify_build_facts(facts, {"source": context["source_sha"]}, ROOT, native=True)
     setup.guard.seal(out / "release-setup.json", {"identity": context, "build": facts, "tools": identities,
                      "slots": slots, "seconds": time.monotonic()-started}, terminal)
-    return template, checker, dxc, helper, identities, slots
 
 
 def run_studio():
     context = selected_context(STUDIO_SELECTOR)
     out = evidence_root("start004-studio")
     record = {"identity": context, "status": "stopped", "phase": "preflight"}
-    scratch = TemporaryDirectory(prefix="start004-studio-focused-", ignore_cleanup_errors=True)
+    scratch = Path(mkdtemp(prefix="start004-studio-focused-", dir=os.environ["RUNNER_TEMP"])).resolve()
+    need(not scratch.is_relative_to(ROOT), "private Studio scratch lies in the checkout")
     try:
         record["preflight_seconds"] = preflight(out)
-        record["phase"] = "private release inputs"
-        private = Path(scratch.name).resolve()
-        template, checker, dxc, helper, identities, slots = release_setup(out, private, context)
-        env = digest_environment(context, helper, identities["nw02"]["sha256"])
-        env.update(NW08A_PLAYER_TEMPLATE=str(template), NW08A_DXC_EXE=str(dxc),
-                   CMAKE_BUILD_PARALLEL_LEVEL=str(slots))
-        started = time.monotonic()
-        terminal = setup.guard.Deadline(started + STUDIO_SECONDS, "focused Studio retirement and seal")
-        work = setup.guard.Deadline(terminal.expires - 20, "focused Studio export")
-        record["phase"] = "Studio and finished artifact"
-        args = [sys.executable, __file__, "studio-child", private / "edit-and-export", out / "candidate"]
-        run_focused_command(work, terminal, args, log=out / "studio.log", env=env)
-        setup.guard.verify_tools(identities, work)
-        terminal.call("retire private release inputs", scratch.cleanup)
-        need(not Path(scratch.name).exists(), "private Studio release root did not retire")
+        for phase, total in (("release", RELEASE_SETUP_SECONDS), ("export", STUDIO_SECONDS)):
+            record["phase"] = phase
+            started = time.monotonic()
+            work = total - 20
+            owner = setup.runner_budget.OwnedBuilds(work, work, work, 20)
+            private = scratch / (phase + "-phase")
+            private.mkdir()
+            args = [sys.executable, "-B", __file__, "studio-phase", phase, out, scratch, str(owner.work_end)]
+            owner.call("start004-studio/" + phase, owner.family(), args, cwd=private,
+                       env=owned_environment(private, setup.runner_budget.hosted_build_slots()), phase="build")
+        terminal = setup.guard.Deadline(owner.hard_end, "focused Studio retirement and seal")
+        terminal.call("retire private release inputs", shutil.rmtree, scratch)
         record.update(status="passed", phase="complete", studio_seconds=time.monotonic()-started)
         setup.guard.seal(out / "receipt.json", record, terminal)
         setup.seal(out, STUDIO_ROLE, context, terminal)
     except BaseException as exc:
-        record.update(status="stopped", reason=str(exc))
-        setup.guard.save_failure(out / "receipt.json", record)
+        record.update(status="stopped", reason=str(exc), scratch=str(scratch))
+        try:
+            setup.guard.save_failure(out / "receipt.json", record)
+        except Exception as lost:
+            exc.add_note("could not retain Studio first failure: " + str(lost))
         raise
-    finally:
-        scratch.cleanup()
+
+
+def studio_phase(phase, out, scratch, cutoff):
+    context = selected_context(STUDIO_SELECTOR)
+    if phase == "release":
+        release_setup(out, scratch, context, cutoff)
+        return
+    prepared = setup.read(out / "release-setup.json")
+    need(prepared["identity"] == context, "foreign Studio release predecessor")
+    tools = prepared["tools"]
+    work = setup.guard.Deadline(cutoff, "focused Studio export")
+    setup.guard.verify_tools(tools, work)
+    os.environ.update(digest_environment(context, tools["nw02"]["path"], tools["nw02"]["sha256"]))
+    os.environ.update(NW08A_PLAYER_TEMPLATE=tools["template"]["path"], NW08A_DXC_EXE=tools["dxc.exe"]["path"],
+                      CMAKE_BUILD_PARALLEL_LEVEL=str(setup.runner_budget.build_slots()))
+    work.call("edit, reopen and export the current Studio source", studio_child, scratch / "edit-and-export", out / "candidate")
+    setup.guard.verify_tools(tools, work)
 
 
 def studio_child(work, candidate):
@@ -420,7 +436,43 @@ def studio_child(work, candidate):
         windows_actor_studio_export(work, patches, candidate=candidate)
 
 
-def receive_studio(root, focused_receipt, expected, archive):
+def studio_archive_binding(archive_zip, focused_receipt, root, artifact):
+    """Match the original authenticated archive to the separately sealed evidence."""
+    from hashlib import file_digest
+    from stat import S_IFMT, S_IFREG
+    from zipfile import ZipFile
+    from raster_subdivision_verify import artifact_identity
+    from production_distribution import members
+    from payload import FILE
+
+    artifact_identity(artifact)
+    need(archive_zip is not None and archive_zip.is_file() and not archive_zip.is_symlink(),
+         "missing original authenticated Studio Focused ZIP")
+    evidence = {f"evidence/start004-studio/{name}":members.member(root, name)
+                for name in setup.read(root / FILE)["files"]}
+    evidence[f"evidence/start004-studio/{FILE}"] = members.member(root, FILE)
+    evidence["focused-receipt.json"] = members.member(focused_receipt.parent, focused_receipt.name)
+    with archive_zip.open("rb") as stream:
+        need(file_digest(stream,"sha256").hexdigest() == artifact["sha256"],
+             "Studio Focused ZIP digest differs from authenticated archive")
+        stream.seek(0)
+        with ZipFile(stream) as compressed:
+            entries = compressed.infolist()
+            by_name = {row.filename:row for row in entries}
+            need(len(by_name) == len(entries) and evidence.keys() <= by_name.keys()
+                 and all(row.orig_filename == row.filename for row in entries),
+                 "missing, duplicate or noncanonical Studio archive member")
+            for name,path in evidence.items():
+                row = by_name[name]
+                need(not row.is_dir() and not row.flag_bits & 1 and S_IFMT(row.external_attr >> 16) in (0,S_IFREG)
+                     and row.file_size == path.stat().st_size, "invalid sealed Studio archive member")
+                with compressed.open(row) as source:
+                    need(file_digest(source,"sha256").hexdigest() == members.sha(path),
+                         "Studio extracted member differs from authenticated archive")
+    return root / FILE
+
+
+def receive_studio(root, focused_receipt, expected, archive, *, focused_zip=None, artifact=None):
     from film_pe import embedded_package
     from production_distribution import PROFILES, film_source, pe_imports, verify_build_facts, verify_film
     from release_sample_delivery import replay_patterns
@@ -446,16 +498,28 @@ def receive_studio(root, focused_receipt, expected, archive):
     facts = setup.read(candidate / "candidate-facts.json")
     verify_build_facts(facts["build"], identity, ROOT, native=False)
     need(facts["build"]["tools"] == release["build"]["tools"], "finished PE uses foreign tooling")
-    verify_film(target, candidate, profile, facts["row"])
     player = candidate / "FHD/nodewerk-player.exe"
     package = candidate / "FHD/film.nwp"
+    model = historical.nwp.decode_package(package.read_bytes(), allow_dev=False)
+    from nwp_raster_grouped import stencil_fingerprints
+    from raster_subdivision_verify import ROLE
+    from production_distribution import program_replay_roles
+    kwargs = {}
+    if stencil_fingerprints(model.parameters,model.root_signatures,model.initialization):
+        sealed = studio_archive_binding(focused_zip,focused_receipt,root,artifact)
+        kwargs = dict(archive=archive, sealed_receipt=sealed, replay_authority={
+            "repository":context["repository"],"source":context["source_sha"],"tree":context["tree"],
+            "run":context["run_id"],"attempt":context["run_attempt"],"target":target["id"],
+            "profile":profile["name"],"receipt_sha256":capture.filehash(sealed),"artifact":artifact})
+    proof = verify_film(target, candidate, profile, facts["row"], **kwargs)
+    accepted = program_replay_roles(proof).get(ROLE)
     need(facts["row"]["inbox_imports"] == pe_imports(player) and embedded_package(player.read_bytes()) == package.read_bytes(),
          "finished stored PE and package differ")
-    model = historical.nwp.decode_package(package.read_bytes(), allow_dev=False)
     with TemporaryDirectory(prefix="start004-fhd-replay-") as temporary, SolidSurfaceReplay(archive=archive) as replay:
         rows = replay_patterns(ROOT, identity, film_source(target, candidate), player, Path(temporary),
-                               replay, "candytron", film)
-        need(rows and replay.checked_slots == len(rows) == len(model.shaders), "finished PE shader replay is incomplete")
+                               replay, "candytron", film, accepted_stencils=accepted)
+        reused = len(accepted["records"]) if accepted is not None else 0
+        need(rows and replay.checked_slots + reused == len(rows) == len(model.shaders), "finished PE shader replay is incomplete")
         actor.current_linked_roles(model, rows, film)
     return {"identity": context, "status": "passed", "pe_sha256": capture.filehash(player),
             "package_sha256": capture.filehash(package), "actual_slots": len(rows)}
@@ -469,6 +533,11 @@ def main():
     child = modes.add_parser("studio-child")
     child.add_argument("work", type=Path)
     child.add_argument("candidate", type=Path)
+    phase = modes.add_parser("studio-phase")
+    phase.add_argument("phase", choices=("release", "export"))
+    phase.add_argument("out", type=Path)
+    phase.add_argument("scratch", type=Path)
+    phase.add_argument("cutoff", type=float)
     for name in ("verify-actor", "verify-studio"):
         verify = modes.add_parser(name)
         verify.add_argument("evidence", type=Path)
@@ -481,9 +550,16 @@ def main():
         verify.add_argument("--pr", required=True, type=int)
         verify.add_argument("--ref", required=True)
         verify.add_argument("--dxc-archive", required=True, type=Path)
+        if name == "verify-studio":
+            verify.add_argument("--focused-zip", type=Path)
+            verify.add_argument("--artifact-id")
+            verify.add_argument("--artifact-sha256")
     args = parser.parse_args()
     if args.mode == "studio-child":
         studio_child(args.work, args.candidate)
+        return
+    if args.mode == "studio-phase":
+        studio_phase(args.phase, args.out, args.scratch, args.cutoff)
         return
     identity = {"repository": args.repository, "run_id": args.run, "run_attempt": args.attempt,
                 "source_sha": args.source, "head_sha": args.source, "base_sha": args.base,
@@ -491,7 +567,9 @@ def main():
     if args.mode == "verify-actor":
         receipt = receive_actor(args.evidence, args.focused_receipt, identity, args.dxc_archive)
     else:
-        receipt = receive_studio(args.evidence, args.focused_receipt, identity, args.dxc_archive)
+        receipt = receive_studio(args.evidence, args.focused_receipt, identity, args.dxc_archive,
+            focused_zip=args.focused_zip,
+            artifact={"id":args.artifact_id,"sha256":args.artifact_sha256})
     print(json.dumps(receipt, indent=2, sort_keys=True))
 
 

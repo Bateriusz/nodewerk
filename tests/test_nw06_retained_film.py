@@ -29,6 +29,26 @@ import debris_material_source as source
 from test_nw03_package_contract import make_dxil_container
 
 FOLDER=ROOT/"samples/debris-village-study"
+NEUTRAL_FOLDER=ROOT/"fixtures/nw08/linked-film"
+
+
+def mixed_parent():
+    # Generic bank tests own their complete composition. Production additions
+    # such as timed post effects must not leak into their shorter clip lane.
+    document=compiler.load_graph(NEUTRAL_FOLDER/"sequence.nwgraph")
+    document.nodes["score"].params["source"]=["silent-clock.song.json"]
+    return document
+
+
+def mixed_score(duration):
+    # Preserve the existing silent 24-tick fixture note without depending on
+    # the growing production's score, duration or future soundtrack.
+    song=json.loads((NEUTRAL_FOLDER/"tone.song.json").read_bytes())
+    song["duration_ticks"]=duration
+    song["instruments"][0]["gain"]=0
+    song["tracks"][0]["id"]="clock_only"
+    song["tracks"][0]["notes"][0].update(duration=24,velocity=0)
+    return song
 
 
 def structural_program(document,render_extent=(1920,1080)):
@@ -157,7 +177,7 @@ def mixed_program(tmp_path,render_extent=(1920,1080)):
     # This separate source-selected test composition contains a predecessor,
     # unrelated Bunt bank, successor and retained re-entry. It is not appended
     # to the actual Debris product chronology above.
-    source=compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
+    source=mixed_parent()
     clips={"stock":("fixtures/release-samples/joint-material-layers/stock.nwgraph",1000,0),
            "bunt":("samples/candytron-opening/bunt.nwgraph",1000,0),
            "red":("fixtures/nw06/retained-clothing/full-red-v1.nwgraph",1000,40000),
@@ -173,7 +193,7 @@ def mixed_program(tmp_path,render_extent=(1920,1080)):
         node.params={"duration":[str(duration)],"local_start":[str(local)],"label":[name],"production":[child]}
         node.inputs={"previous":(previous,"out")};source.nodes[name]=node;previous=name
     source.nodes["sequence"].inputs["clips"]=(previous,"out")
-    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=sum(duration for _,duration,_ in clips.values())
+    song=mixed_score(sum(duration for _,duration,_ in clips.values()))
     score=nw13_audio.compile_to_nwas(song)
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song))
     source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]
@@ -183,6 +203,7 @@ def mixed_program(tmp_path,render_extent=(1920,1080)):
 
 def test_diagnostic_stock_bunt_retained_reentry_has_disjoint_banks_and_no_product_successor(tmp_path):
     document,film,lowered,model=mixed_program(tmp_path)
+    assert film.glare is None
     retained=nwp_retained.parse_ownership(model);raster=nwp_raster.parse_ownership(model,retained)
     rb,=retained.banks
     bb,=tuple(bank for bank in raster.banks if not bank.parts)
