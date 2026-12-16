@@ -631,6 +631,63 @@ def receive_standalone(out, focused_receipt, expected, artifact, *, archive=None
     return proof
 
 
+ORDINARY_CAP = 32 * 1024**2
+
+
+def stage_ordinary_zip(source, exported, ordinary_zip, *, source_sha256, expires):
+    """Seal a completed NW-05 Common export before upload, under its owner's deadline.
+
+    The source digest comes from Git. The receiver separately requires the
+    provider's identity for the original ZIP and re-lowers the enclosed source.
+    """
+    from math import isfinite
+    from zipfile import ZipFile, ZipInfo
+    import nw05_export as exporter
+    import nwp_package as nwp
+    from production_distribution import object_json
+
+    def before_expiry():
+        need(isfinite(expires) and time.monotonic() < expires, "ordinary standalone staging deadline expired")
+
+    before_expiry()
+    need(exported.is_dir() and not exported.is_symlink(), "invalid ordinary Common export directory")
+    stem = exporter._profile_file_stem(nwp.COMMON_PROFILE_ID)
+    remaining = ORDINARY_CAP
+    members = {}
+    for name, path in (("source.nwgraph", source), ("standalone.nwp", exported / (stem + ".nwp")),
+                       ("standalone.exe", exported / (stem + ".exe")),
+                       ("link-manifest.json", exported / "link-manifest.json")):
+        before_expiry()
+        need(path.is_file() and not path.is_symlink(), "missing or linked ordinary export member " + name)
+        size = path.stat().st_size
+        need(0 < size < remaining, "empty or oversized ordinary export member " + name)
+        with path.open("rb") as stream:
+            data = stream.read(size + 1)
+        need(len(data) == size, "ordinary export member extent changed")
+        members[name] = data
+        remaining -= size
+    need(digest(members["source.nwgraph"]) == source_sha256, "ordinary export source differs from authenticated Git")
+    manifest = members["link-manifest.json"]
+    facts = object_json(manifest)
+    need(facts.get("artifact_profile_id") == nwp.COMMON_PROFILE_ID and facts.get("optional_artifact") is False
+         and facts.get("dependencies_source") == "specialized-pe-imports", "expected a linked Common export")
+    need(exporter.extract_embedded_package(members["standalone.exe"]) == (members["standalone.nwp"], manifest),
+         "ordinary export executable does not bind package and manifest bytes")
+    before_expiry()
+    stream = ordinary_zip.open("xb")
+    try:
+        with stream:
+            with ZipFile(stream, "w") as archive:
+                for name, data in members.items():
+                    before_expiry()
+                    archive.writestr(ZipInfo(name), data)
+            need(stream.tell() < ORDINARY_CAP, "oversized ordinary standalone archive")
+        before_expiry()
+    except BaseException:
+        ordinary_zip.unlink(missing_ok=True)
+        raise
+
+
 def receive_ordinary_zip(ordinary_zip, identity, *, archive=None, expires=None):
     """Verify an ordinary standalone exporter archive, not a Focused receipt.
 
@@ -644,7 +701,7 @@ def receive_ordinary_zip(ordinary_zip, identity, *, archive=None, expires=None):
     from tempfile import TemporaryDirectory
     from zipfile import ZipFile
 
-    cap = 32 * 1024**2
+    cap = ORDINARY_CAP
     def before_expiry():
         need(expires is None or time.monotonic() < expires,"ordinary standalone custody deadline expired")
     before_expiry()
@@ -758,6 +815,12 @@ if __name__ == "__main__":
     receive.add_argument("focused_zip",type=Path)
     receive.add_argument("identity",type=Path)
     receive.add_argument("--archive",type=Path)
+    stage = modes.add_parser("stage-ordinary", help="seal the linked Common export for receive-ordinary")
+    stage.add_argument("source",type=Path)
+    stage.add_argument("exported",type=Path,help="completed NW-05 export directory")
+    stage.add_argument("ordinary_zip",type=Path)
+    stage.add_argument("source_sha256",help="SHA-256 of the original Git source bytes")
+    stage.add_argument("expires",type=float,help="export owner's absolute monotonic deadline")
     ordinary = modes.add_parser("receive-ordinary")
     ordinary.add_argument("ordinary_zip",type=Path)
     ordinary.add_argument("identity",type=Path)
@@ -765,6 +828,9 @@ if __name__ == "__main__":
     args = parse.parse_args()
     if args.mode == "build":
         _export_focused(args.out,args.private,args.tools,args.expires)
+    elif args.mode == "stage-ordinary":
+        stage_ordinary_zip(args.source,args.exported,args.ordinary_zip,
+                           source_sha256=args.source_sha256,expires=args.expires)
     elif args.mode == "receive-ordinary":
         limit = 16 * 1024
         need(args.identity.is_file() and not args.identity.is_symlink() and

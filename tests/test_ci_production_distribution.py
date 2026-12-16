@@ -1678,7 +1678,8 @@ def test_rpt5_frozen_loader_receipt_requires_same_typed_binary_and_both_outcomes
 
 
 def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):
-    from raster_subdivision_verify import ROLE, receive_ordinary_zip, verify_standalone
+    import time
+    from raster_subdivision_verify import ROLE, receive_ordinary_zip, stage_ordinary_zip, verify_standalone
     from nwp_raster_grouped import STENCIL_ENTRY, STENCIL_TYPE
     from nwp_raster_mesh_topology import ENTRY as TOPOLOGY_ENTRY, TYPE as TOPOLOGY
     from raster_shader_verify import RasterShaderReplay
@@ -1714,8 +1715,9 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
         verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
     assert not seen
     import raster_subdivision_verify
-    monkeypatch.setattr(raster_subdivision_verify,"_verify_standalone_pe",lambda *args:None)
-    envelope = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
+    with monkeypatch.context() as mixed:
+        mixed.setattr(raster_subdivision_verify,"_verify_standalone_pe",lambda *args:None)
+        envelope = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
     assert envelope["format"] == "nodewerk.standalone-raster-replays" and envelope["roles"].keys() == {ROLE,TOPOLOGY}
     for proof in envelope["roles"].values():
         assert proof["mode"] == "standalone" and proof["binding"]["pe_sha256"] == rs.sha(image)
@@ -1723,30 +1725,37 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
     with pytest.raises(ValueError,match="does not bind"):
         verify_standalone(SOURCE,raw,image,manifest+b" ",binding={"input":"fixture only"})
 
-    # An authentic topology-only ordinary export goes through the real
-    # bounded archive/source/package/manifest entry; only native PE and DXIL
-    # linkage/execution are mocked by these codec fixtures.
+    # Mock the native build with an unbound structural PE. The ordinary
+    # exporter still discovers imports, seals the manifest and emits its
+    # own profile-named files. The receiver checks the sealed PE itself.
     from zipfile import ZipFile
+    template = tmp_path / "template.exe"
+    unbound, _, offset, _ = _rpt5_static_pe(b"")
+    unbound[offset+8:offset+16] = bytes(8)
+    template.write_bytes(unbound)
+    monkeypatch.setattr(exporter,"_build_specialized_player",lambda path,*args,**kwargs: path.read_bytes())
     source = _rpt5_topology_only_source(tmp_path / "standalone-zero.nwgraph")
     authored = source.read_bytes()
-    result = exporter.export_graph(source,tmp_path / "standalone-zero-export",_package_host_preview=True,
+    exported = tmp_path / "standalone-zero-export"
+    result = exporter.export_graph(source,exported,settings=exporter.ExportSettings(player_template=str(template)),
                                    dxc_executable="synthetic-codec-test")
     zero = result.artifacts[nwp.COMMON_PROFILE_ID]
     assert not any(p.type == STENCIL_TYPE for p in zero.package.parameters)
     slot, = (s for s in zero.package.shaders if s.entry_point == TOPOLOGY_ENTRY)
     manifest = exporter.optimizer.manifest_bytes(zero.manifest)
-    image = exporter.embed_package(b"MZ topology-only fixture",zero.package_bytes,manifest)
     zipped = tmp_path / "ordinary-standalone.zip"
-    with ZipFile(zipped,"w") as archive:
-        for name,value in (("source.nwgraph",authored),("standalone.nwp",zero.package_bytes),
-                           ("standalone.exe",image),("link-manifest.json",manifest)):
-            archive.writestr(name,value)
+    end = time.monotonic() + 30
+    stage_ordinary_zip(source,exported,zipped,source_sha256=rs.sha(authored),expires=end)
+    expected = {"source.nwgraph":authored,"standalone.nwp":zero.package_bytes,
+                "standalone.exe":zero.executable_bytes,"link-manifest.json":manifest}
+    with ZipFile(zipped) as archive:
+        assert len(archive.infolist()) == 4 and {k:archive.read(k) for k in archive.namelist()} == expected
     raw_archive = zipped.read_bytes()
     identity = {"repository":"Bateriusz/nodewerk","source":"a"*40,"tree":"b"*40,"run":"155","attempt":"1",
                 "source_sha256":rs.sha(authored),
                 "artifact":{"id":"321","size":len(raw_archive),"sha256":rs.sha(raw_archive)}}
     seen.clear()
-    verified = receive_ordinary_zip(zipped,identity)
+    verified = receive_ordinary_zip(zipped,identity,expires=end)
     assert list(verified["roles"]) == [TOPOLOGY] and seen == [(slot.shader_id,slot.blob)]
     proof = verified["roles"][TOPOLOGY]
     assert proof["mode"] == "standalone" and proof["binding"]["artifact"] == identity["artifact"]
@@ -1756,4 +1765,35 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
         receive_ordinary_zip(zipped,dict(identity,source_sha256="0"*64))
     with pytest.raises(ValueError,match="archive differs from authenticated original"):
         receive_ordinary_zip(zipped,dict(identity,artifact={**identity["artifact"],"sha256":"0"*64}))
+    # A missing player or an intact package from the mixed export cannot be
+    # staged. Neither failure may publish a partial ZIP or overwrite evidence.
+    rejected = tmp_path / "rejected.zip"
+    with pytest.raises(FileExistsError):
+        stage_ordinary_zip(source,exported,zipped,source_sha256=rs.sha(authored),expires=end)
+    with pytest.raises(ValueError,match="deadline expired"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256=rs.sha(authored),expires=0)
+    with pytest.raises(ValueError,match="source differs from authenticated Git"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256="0"*64,expires=end)
+    player = exported / zero.executable_name
+    player.unlink()
+    with pytest.raises(ValueError,match="missing or linked ordinary export member standalone.exe"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256=rs.sha(authored),expires=end)
+    player.write_bytes(zero.executable_bytes)
+    player.with_suffix(".nwp").write_bytes(raw)
+    with pytest.raises(ValueError,match="does not bind package and manifest"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256=rs.sha(authored),expires=end)
+    assert not rejected.exists() and zipped.read_bytes() == raw_archive
+
+    # Authenticate each altered archive independently so the receiver must
+    # reject the actual roster and binding, even with a matching ZIP digest.
+    missing = dict(expected)
+    del missing["standalone.exe"]
+    for members,reason in ((missing,"member roster"),({**expected,"standalone.exe":image},"does not bind")):
+        with ZipFile(rejected,"w") as archive:
+            for name,data in members.items():
+                archive.writestr(name,data)
+        damaged = rejected.read_bytes()
+        authority = dict(identity,artifact={"id":"322","size":len(damaged),"sha256":rs.sha(damaged)})
+        with pytest.raises(ValueError,match=reason):
+            receive_ordinary_zip(rejected,authority,expires=end)
     assert seen == [(slot.shader_id,slot.blob)]
