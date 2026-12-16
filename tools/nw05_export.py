@@ -1029,6 +1029,15 @@ def _manifest_fnv64(payload: bytes) -> int:
 FROZEN_RPT5_ASSET_VERIFICATION = "embedded-cpu-v1"
 
 
+
+def frozen_rpt5_asset_record(package_sha256: str) -> tuple[str, str, str]:
+    """The typed linked image contains this one NUL-separated literal record."""
+    if len(package_sha256) != 64 or any(c not in "0123456789abcdef" for c in package_sha256):
+        raise ExportError("frozen RPT5 asset record requires an exact SHA-256")
+    return ("NW05_RPT5_FROZEN_CPU_V1", "NW05_FROZEN_ASSETS_INVALID_ARGS",
+            "NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:" + package_sha256)
+
+
 def generate_player_source(
     *,
     package_sha256: str,
@@ -1061,12 +1070,39 @@ def generate_player_source(
         "#endif\n"
         '#include "package/nwp_format.h"\n'
     ) if frozen_rpt5 else ""
+    frozen_rpt5_markers = ""
+    if frozen_rpt5:
+        magic, failure, success = frozen_rpt5_asset_record(package_sha256)
+        frozen_rpt5_markers = (
+            "#if defined(_MSC_VER)\n"
+            '#pragma section(".rdata$NWR5", read)\n'
+            '__declspec(allocate(".rdata$NWR5"))\n'
+            "#endif\n"
+            "static const volatile char nw_rpt5_cpu_record[] =\n"
+            f'    "{magic}\\0" "{failure}\\0" "{success}";\n'
+            f'static constexpr std::size_t nw_rpt5_bad_args = sizeof("{magic}");\n'
+            f'static constexpr std::size_t nw_rpt5_verified = nw_rpt5_bad_args + sizeof("{failure}");\n'
+            "static void nw_rpt5_cpu_line(std::size_t offset, std::FILE* out) {\n"
+            "    while (offset < sizeof(nw_rpt5_cpu_record)) {\n"
+            "        const char byte = nw_rpt5_cpu_record[offset++];\n"
+            "        if (byte == '\\0') break;\n"
+            "        std::fputc(byte, out);\n"
+            "    }\n"
+            "    std::fputc('\\n', out);\n"
+            "}\n"
+            "static void nw_rpt5_cpu_argv0(const char* invoked, std::FILE* out) {\n"
+            "    const auto sha = nw::package::Sha256Hex(\n"
+            "        reinterpret_cast<const std::uint8_t*>(invoked), std::strlen(invoked));\n"
+            '    std::fprintf(out, "NW05_FROZEN_ASSETS_ARGV0_SHA256=%s\\n", sha.c_str());\n'
+            "}\n\n"
+        )
     frozen_rpt5_args = (
         "    bool verify_assets = false;\n"
         "    for (int index = 1; index < argc; ++index) {\n"
         '        if (std::strncmp(argv[index], "--verify-assets", sizeof("--verify-assets") - 1u) != 0) continue;\n'
         '        if (argc != 2 || index != 1 || std::strcmp(argv[index], "--verify-assets") != 0) {\n'
-        '            std::fputs("NW05_FROZEN_ASSETS_INVALID_ARGS\\n", stderr);\n'
+        "            nw_rpt5_cpu_argv0(argv[0], stderr);\n"
+        "            nw_rpt5_cpu_line(nw_rpt5_bad_args, stderr);\n"
         "            return static_cast<int>(nw::player::ExitCode::InvalidArguments);\n"
         "        }\n"
         "        verify_assets = true;\n"
@@ -1082,7 +1118,8 @@ def generate_player_source(
         '            std::fputs("NW05_FROZEN_ASSETS_DECODE_FAILED\\n", stderr);\n'
         "            return 70;\n"
         "        }\n"
-        f'        std::puts("NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:{package_sha256}");\n'
+        "        nw_rpt5_cpu_argv0(argv[0], stdout);\n"
+        "        nw_rpt5_cpu_line(nw_rpt5_verified, stdout);\n"
         "        return 0;\n"
         "    }\n"
     ) if frozen_rpt5 else ""
@@ -1292,6 +1329,7 @@ def generate_player_source(
         "#endif\n"
         f"    {MANIFEST_BINDING_TAIL}ULL\n"
         "};\n\n"
+        + frozen_rpt5_markers +
         "int main(int argc, char** argv) {\n"
         + frozen_rpt5_args +
         "    nw::player::EmbeddedPackage embedded;\n"

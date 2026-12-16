@@ -322,7 +322,6 @@ SOURCE = "fixtures/nw06/raster-generated/repeated-box.nwgraph"
 FROZEN_BUILD = "frozen-build.json"
 FROZEN_LOADER = "frozen-loader.json"
 ASSET_FLAG = "--verify-assets"
-ASSET_BAD_ARGS = "NW05_FROZEN_ASSETS_INVALID_ARGS"
 FROZEN_CONFIGURATION = {
     "NW05_FROZEN_EMBEDDED_SPECIALIZATION":"ON",
     "NW_BUILD_PROFILE":"release",
@@ -378,7 +377,10 @@ def _check_frozen_static(receipt, context, package, executable, manifest, checke
     return expected
 
 
-def _frozen_loader_contract(context, package, executable, manifest):
+FROZEN_STREAM_CAP = 4096
+
+
+def _frozen_loader_contract(context, package, executable, manifest, *, argv0_sha256):
     import nw05_export as exporter
     from production_distribution import object_json
 
@@ -389,22 +391,62 @@ def _frozen_loader_contract(context, package, executable, manifest):
     need(raw == package and companion == bytes.fromhex(digest(manifest)),
          "frozen loader artifact does not bind package and companion")
     image = executable[:len(executable)-len(package)-len(companion)-exporter.EMBED_FOOTER_SIZE]
-    marker = "NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:" + digest(package)
-    need(image.count(marker.encode("ascii")+bytes(1)) == 1
-         and image.count(ASSET_BAD_ARGS.encode("ascii")+bytes(1)) == 1,
-         "finished linked image lacks the exact typed frozen CPU or strict-arguments marker")
+    magic, failure, success = exporter.frozen_rpt5_asset_record(digest(package))
+    parts = tuple(text.encode("ascii")+bytes(1) for text in (magic,failure,success))
+    need(image.count(b"".join(parts)) == 1 and all(image.count(part) == 1 for part in parts),
+         "finished linked image lacks the unique exact typed frozen CPU record")
+    need(type(argv0_sha256) is str and HEX64.fullmatch(argv0_sha256), "invalid observed frozen launcher argv0")
+    argv0_line = "NW05_FROZEN_ASSETS_ARGV0_SHA256=" + argv0_sha256
     mask = exporter._specialized_implementation_mask(facts)
-    return {"role":"rpt5-frozen-linked-cpu-assets.v1","identity":context,"pe_sha256":digest(executable),
-        "package_sha256":digest(package),"manifest_sha256":digest(manifest),"hardware":"not-run","observations":[
-            {"argv":["standalone.exe",ASSET_FLAG],"exit":0,
-             "stdout":["NW05_LINK_MANIFEST_VERIFIED=1",f"NW05_RUNTIME_IMPLEMENTATION_MASK={mask}",marker],"stderr":[]},
-            {"argv":["standalone.exe",ASSET_FLAG,ASSET_FLAG],"exit":10,"stdout":[],"stderr":[ASSET_BAD_ARGS]}]}
+    return {"role":"rpt5-frozen-linked-cpu-assets.v2","identity":context,"pe_sha256":digest(executable),
+        "package_sha256":digest(package),"manifest_sha256":digest(manifest),"hardware":"not-run",
+        "argv0":{"role":"owned-frozen-standalone","canonical_path_sha256":argv0_sha256},"observations":[
+            {"args":[ASSET_FLAG],"exit":0,
+             "stdout":["NW05_LINK_MANIFEST_VERIFIED=1",f"NW05_RUNTIME_IMPLEMENTATION_MASK={mask}",argv0_line,success],"stderr":[]},
+            {"args":[ASSET_FLAG,ASSET_FLAG],"exit":10,"stdout":[],"stderr":[argv0_line,failure]}]}
+
+
+def _frozen_stream(raw):
+    from base64 import b64encode
+    need(len(raw) <= FROZEN_STREAM_CAP,"oversize frozen launcher stream")
+    return {"base64":b64encode(raw).decode("ascii"),"sha256":digest(raw),"length":len(raw)}
+
+
+def _frozen_stream_lines(record):
+    from base64 import b64decode
+    need(type(record) is dict and set(record) == {"base64","sha256","length"}
+         and type(record["length"]) is int and 0 <= record["length"] <= FROZEN_STREAM_CAP
+         and type(record["base64"]) is str and len(record["base64"]) <= 4*((FROZEN_STREAM_CAP+2)//3),
+         "invalid frozen launcher stream envelope")
+    try:
+        raw = b64decode(record["base64"],validate=True)
+    except ValueError as exc:
+        raise ValueError("invalid frozen launcher stream encoding") from exc
+    need(_frozen_stream(raw) == record,"frozen launcher original stream bytes differ from receipt")
+    if not raw:
+        return []
+    normalized = raw.replace(b"\r\n",b"\n")
+    need(b"\r" not in normalized and (raw == normalized or raw == normalized.replace(b"\n",b"\r\n"))
+         and normalized.endswith(b"\n"),"noncanonical frozen launcher stream line endings")
+    lines = normalized[:-1].split(b"\n")
+    need(all(line and all(32 <= byte < 127 for byte in line) for line in lines),
+         "invalid original frozen launcher stream characters")
+    return [line.decode("ascii") for line in lines]
 
 
 def _verify_frozen_loader(receipt, context, package, executable, manifest):
     from production_distribution import same
-    need(same(receipt,_frozen_loader_contract(context,package,executable,manifest)),
-         "foreign, omitted or non-CPU frozen launcher result")
+    need(type(receipt) is dict and type(receipt.get("argv0")) is dict
+         and type(receipt.get("observations")) is list, "invalid frozen launcher original stream receipt")
+    expected = _frozen_loader_contract(context,package,executable,manifest,
+                                      argv0_sha256=receipt["argv0"].get("canonical_path_sha256"))
+    projected = dict(receipt,observations=[])
+    for row in receipt["observations"]:
+        need(type(row) is dict and set(row) == {"args","exit","stdout","stderr"},
+             "invalid frozen launcher original observation")
+        projected["observations"].append({**row,"stdout":_frozen_stream_lines(row["stdout"]),
+                                          "stderr":_frozen_stream_lines(row["stderr"])})
+    need(same(projected,expected),"foreign, omitted or non-CPU frozen launcher result")
 
 
 def _run_frozen_loader(path, context, package, executable, manifest, build_receipt, cutoff):
@@ -416,7 +458,12 @@ def _run_frozen_loader(path, context, package, executable, manifest, build_recei
     from tempfile import TemporaryFile
     need(os.name == "nt" and path.name == "standalone.exe" and not path.is_symlink()
          and path.read_bytes() == executable, "foreign or unavailable frozen launcher")
-    expected = _frozen_loader_contract(context,package,executable,manifest)
+    canonical_path = str(path.resolve(strict=True))
+    try:
+        argv0_sha256 = digest(canonical_path.encode("ascii"))
+    except UnicodeEncodeError as exc:
+        raise ValueError("frozen launcher requires an ASCII owned execution path") from exc
+    expected = _frozen_loader_contract(context,package,executable,manifest,argv0_sha256=argv0_sha256)
     _,companion = exporter.extract_embedded_package(executable)
     image = executable[:len(executable)-len(package)-len(companion)-exporter.EMBED_FOOTER_SIZE]
     need(build_receipt["configuration"] == FROZEN_CONFIGURATION
@@ -424,20 +471,22 @@ def _run_frozen_loader(path, context, package, executable, manifest, build_recei
          "refusing to run a launcher other than the exact original frozen linked build")
     observed = dict(expected,observations=[])
     for request in expected["observations"]:
+        argv = [canonical_path,*request["args"]]
         with TemporaryFile() as stdout, TemporaryFile() as stderr:
             action = "run exact frozen CPU-only asset check"
-            result = subprocess.run([str(path),*request["argv"][1:]],cwd=path.parent,stdin=subprocess.DEVNULL,
+            result = subprocess.run(argv,cwd=path.parent,stdin=subprocess.DEVNULL,
                 stdout=stdout,stderr=stderr,check=False,timeout=cutoff.remaining(action))
-            def lines(stream):
+            need(result.args == argv,"frozen launcher arguments changed before execution")
+            def capture(stream):
                 stream.seek(0)
-                data = stream.read(4097)
-                need(len(data) <= 4096, "oversize frozen launcher log")
-                return data.decode("utf-8").splitlines()
-            observation = dict(argv=request["argv"],exit=result.returncode,stdout=lines(stdout),stderr=lines(stderr))
-        need(observation == request and path.read_bytes() == executable,
-             "frozen launcher result or original executable differs")
+                return _frozen_stream(stream.read(FROZEN_STREAM_CAP+1))
+            observation = dict(args=result.args[1:],exit=result.returncode,stdout=capture(stdout),stderr=capture(stderr))
+        need({**observation,"stdout":_frozen_stream_lines(observation["stdout"]),
+              "stderr":_frozen_stream_lines(observation["stderr"])} == request and path.read_bytes() == executable,
+             "native frozen launcher argv0, result or original executable differs")
         cutoff.remaining("seal frozen CPU-only launcher observation")
         observed["observations"].append(observation)
+    _verify_frozen_loader(observed,context,package,executable,manifest)
     return observed
 
 

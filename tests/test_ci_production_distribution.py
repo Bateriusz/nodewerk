@@ -1402,22 +1402,41 @@ struct PackagePlayer {
         path.chmod(0o500)
         return path
     def run(path,*args):
-        return subprocess.run([str(path),*args],capture_output=True,text=True,timeout=5)
+        return subprocess.run([str(path),*args],capture_output=True,timeout=5)
     positive = arm("exact",package,manifest)
     proof = run(positive,"--verify-assets")
     assert proof.returncode == 0 and not proof.stderr
-    assert proof.stdout.splitlines() == ["NW05_LINK_MANIFEST_VERIFIED=1",f"NW05_RUNTIME_IMPLEMENTATION_MASK={mask}",
-                                        "NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+raw_sha]
+    argv0_sha = rs.sha(str(positive).encode("ascii"))
+    argv0_line = b"NW05_FROZEN_ASSETS_ARGV0_SHA256="
+    assert proof.stdout.splitlines() == [b"NW05_LINK_MANIFEST_VERIFIED=1",f"NW05_RUNTIME_IMPLEMENTATION_MASK={mask}".encode(),
+        argv0_line+argv0_sha.encode(),b"NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+raw_sha.encode()]
     for args in (("--verify-assets","--verify-assets"),("--verify-assets", "alternate.nwp"),("--verify-assets=alternate.nwp",)):
         result = run(elf,*args)  # bare image: command rejection must predate footer load
         assert result.returncode == 10 and not result.stdout
-        assert result.stderr.splitlines() == ["NW05_FROZEN_ASSETS_INVALID_ARGS"]
+        assert result.stderr.splitlines() == [argv0_line+rs.sha(str(elf).encode()).encode(),b"NW05_FROZEN_ASSETS_INVALID_ARGS"]
+    # Use the exact PE-receiver byte gate on the genuine linked portable control,
+    # rather than creating a synthetic marker which the C++ linker may not emit.
+    from raster_subdivision_verify import _frozen_loader_contract, _frozen_stream, _verify_frozen_loader
+    manifest_raw = exporter.optimizer.manifest_bytes(marker)
+    context = {"run_id":"100","run_attempt":"1"}
+    executable = positive.read_bytes()
+    contract = _frozen_loader_contract(context,package,executable,manifest_raw,argv0_sha256=argv0_sha)
+    invalid = run(positive,"--verify-assets","--verify-assets")
+    assert proof.args[0] == invalid.args[0] == str(positive)
+    observed = dict(contract,observations=[
+        dict(args=result.args[1:],exit=result.returncode,stdout=_frozen_stream(result.stdout),
+             stderr=_frozen_stream(result.stderr)) for result in (proof,invalid)])
+    _verify_frozen_loader(observed,context,package,executable,manifest_raw)
+    assert str(positive) not in json.dumps(observed)
+    record = (b"NW05_RPT5_FROZEN_CPU_V1\0NW05_FROZEN_ASSETS_INVALID_ARGS\0"
+              b"NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+raw_sha.encode()+b"\0")
+    assert binary.count(record) == 1
     assert run(positive).returncode == 105  # only ordinary path reaches renderer tripwire
     for name,payload,link,diagnostic in (
         ("wrong-nwp",package[:-1],manifest,"NW05_FROZEN_PACKAGE_MISMATCH"),
         ("wrong-manifest",package,bytes(32),"NW05_LINK_MANIFEST_MISMATCH")):
         result = run(arm(name,payload,link),"--verify-assets")
-        assert result.returncode == 70 and not result.stdout and result.stderr.splitlines() == [diagnostic]
+        assert result.returncode == 70 and not result.stdout and result.stderr.splitlines() == [diagnostic.encode()]
 
 
 def test_rpt5_frozen_static_requires_exact_manifest_build_and_linker_output(tmp_path, codec_dxc, monkeypatch):
@@ -1473,31 +1492,57 @@ def test_rpt5_frozen_static_requires_exact_manifest_build_and_linker_output(tmp_
 
 
 def test_rpt5_frozen_loader_receipt_requires_same_typed_binary_and_both_outcomes():
-    from raster_subdivision_verify import _frozen_loader_contract, _verify_frozen_loader
+    from raster_subdivision_verify import _frozen_loader_contract, _frozen_stream, _verify_frozen_loader
     package = b"frozen receipt control"
     context = {"run_id":"112","run_attempt":"1"}
+    argv0_sha = "c"*64
     manifest = exporter.optimizer.manifest_bytes({"rpt5_frozen_asset_verification":exporter.FROZEN_RPT5_ASSET_VERIFICATION})
     companion = bytes.fromhex(rs.sha(manifest))
     image,*_ = _rpt5_static_pe(companion)
-    first = ("NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:"+rs.sha(package)).encode()+bytes(1)
-    second = b"NW05_FROZEN_ASSETS_INVALID_ARGS"+bytes(1)
-    image[1200:1200+len(first)] = first
-    image[1392:1392+len(second)] = second
+    record = bytes(1).join(text.encode("ascii") for text in exporter.frozen_rpt5_asset_record(rs.sha(package)))+bytes(1)
+    image[1200:1200+len(record)] = record
     executable = exporter.embed_package(bytes(image),package,companion)
-    proof = _frozen_loader_contract(context,package,executable,manifest)
-    _verify_frozen_loader(proof,context,package,executable,manifest)
+    contract = _frozen_loader_contract(context,package,executable,manifest,argv0_sha256=argv0_sha)
+    def stream(lines, delim):
+        return _frozen_stream(b"".join(line.encode("ascii")+delim for line in lines))
+    def receipt(delim):
+        return dict(contract,observations=[dict(row,stdout=stream(row["stdout"],delim),
+                                                stderr=stream(row["stderr"],delim)) for row in contract["observations"]])
+    for ending in (b"\n",b"\r\n"):
+        _verify_frozen_loader(receipt(ending),context,package,executable,manifest)
     for mutate in (
         lambda row:row["observations"].pop(),
-        lambda row:row["observations"][0]["argv"].append("alternate.nwp"),
+        lambda row:row["observations"][0]["args"].append("alternate.nwp"),
         lambda row:row["observations"][1].update(exit=0),
-        lambda row:row["observations"][0]["stdout"].pop(),lambda row:row["identity"].update(run_attempt="2")):
-        bad = deepcopy(proof)
+        lambda row:row["observations"][0].update(stdout=_frozen_stream(b"")),
+        lambda row:row["argv0"].update(canonical_path_sha256="b"*64),
+        lambda row:row["identity"].update(run_attempt="2")):
+        bad = deepcopy(receipt(b"\r\n"))
         mutate(bad)
         with pytest.raises(ValueError,match="frozen launcher result"):
             _verify_frozen_loader(bad,context,package,executable,manifest)
+
+    bad = receipt(b"\r\n")
+    bad["observations"][0]["stdout"]["sha256"] = "b"*64
+    with pytest.raises(ValueError,match="original stream bytes"):
+        _verify_frozen_loader(bad,context,package,executable,manifest)
+
+    expected_stdout = contract["observations"][0]["stdout"]
+    bad = receipt(b"\r\n")
+    bad["observations"][0]["stdout"] = _frozen_stream(expected_stdout[0].encode()+b"\n"+
+        b"".join(line.encode()+b"\r\n" for line in expected_stdout[1:]))
+    with pytest.raises(ValueError,match="stream line endings"):
+        _verify_frozen_loader(bad,context,package,executable,manifest)
+    for changed in (bytes(image)+record,
+                    bytes(image).replace(b"NW05_FROZEN_ASSETS_INVALID_ARGS\0",b"NW05_FROZEN_ASSETS_INVALID_ARGS\n\0"),
+                    bytes(image)+b"NW05_FROZEN_ASSETS_INVALID_ARGS\0"):
+        with pytest.raises(ValueError,match="unique exact typed frozen CPU record"):
+            _frozen_loader_contract(context,package,exporter.embed_package(changed,package,companion),manifest,
+                                    argv0_sha256=argv0_sha)
     image[1200] = 0
     with pytest.raises(ValueError,match="linked image lacks"):
-        _frozen_loader_contract(context,package,exporter.embed_package(bytes(image),package,companion),manifest)
+        _frozen_loader_contract(context,package,exporter.embed_package(bytes(image),package,companion),manifest,
+                                argv0_sha256=argv0_sha)
 
 
 def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):
