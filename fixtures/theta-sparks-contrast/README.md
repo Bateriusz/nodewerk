@@ -47,8 +47,12 @@ require zero callback attempts, including attempts the reader catches and
 hides. For every lane of all nine modeled sites, the raw-view challenge
 uses valid row/lane inputs and separately requires a Guard and zero fetches
 at negative, misaligned, one-past-end and uint32 wraparound addresses.
-Its mutation controls remove the view guard from the float and unsigned
-paths separately.
+The misaligned addresses remain inside the view with nonnegative operands;
+the base, stride and selected lane displacement are challenged separately.
+Likewise, the one-step out-of-range logical rows use otherwise valid raw
+addresses so the view bounds cannot mask a missing row guard.
+Mutation controls include omission of alignment while retaining extent
+checks, and omission of the float and unsigned view guards separately.
 An in-range read must make exactly one callback attempt, not merely one
 successful read. There is no candidate seal to trust.
 

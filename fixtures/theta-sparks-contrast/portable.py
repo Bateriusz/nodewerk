@@ -150,8 +150,16 @@ def check_view_guards(reader, op):
     for lane, offset in enumerate(op.offsets):
         displacement = row * op.stride + offset
         # The last address would wrap to zero with uint32 arithmetic.
-        for address in (-4, 1, BYTE_COUNT, 1 << 32):
+        for address in (-4, BYTE_COUNT, 1 << 32):
             check_guard(reader, replace(op, base=address - displacement), row, lane)
+
+        # Keep each effective address strictly in-view and every operand
+        # nonnegative so neither range nor a negative-base guard can mask a
+        # missing alignment check. Challenge each address term separately.
+        odd_lane = op.offsets[:lane] + (offset + 1,) + op.offsets[lane + 1:]
+        check_guard(reader, replace(op, base=1), row, lane)
+        check_guard(reader, replace(op, base=0, stride=op.stride + 1), row, lane)
+        check_guard(reader, replace(op, base=0, offsets=odd_lane), row, lane)
 
 
 def check_read(reader, op, row, lane, offset, conversion, payload, target):
@@ -199,7 +207,11 @@ def check_model(program, payload, reader=load):
             raise Rejected("bad operands")
         check_view_guards(reader, op)
         # No physical bounds guard alone can catch a spill into the next table.
-        for invalid in (-1, True, 0.0, count, 0xFFFFFFFF, 1 << 32):
+        # At either one-step row boundary, keep the effective byte address
+        # otherwise valid; a raw-view limit must not mask a missing row guard.
+        check_guard(reader, replace(op, base=op.stride), -1, 0)
+        check_guard(reader, replace(op, base=0), count, 0)
+        for invalid in (True, 0.0, 0xFFFFFFFF, 1 << 32):
             check_guard(reader, op, invalid, 0)
         for invalid in (-1, False, 0.0, width, 0xFFFFFFFF, 1 << 32):
             check_guard(reader, op, 0, invalid)
@@ -291,6 +303,22 @@ def controls():
             return unpack_from("<f", pack("<I", fetch(op.source, locate(op, row, lane))))[0]
         return load(op, row, lane, fetch)
 
+    def omit_alignment(op, row, lane, fetch):
+        address = locate(op, row, lane)
+        if op.base < 0 or not 0 <= address <= BYTE_COUNT - 4:
+            raise Guard("raw view extent")
+        word = fetch(op.source, address)
+        return unpack_from("<f", pack("<I", word))[0] if op.cast == "asfloat" else word
+
+    def omit_row_boundary(op, row, lane, fetch):
+        # The previous coordinates caused these two cases to fail in the
+        # raw-view guard, even though the mutated reader ignored row bounds.
+        if op.site == "sphere.row" and row == -1:
+            return load(replace(op, base=op.base - op.stride), 0, lane, fetch)
+        if op.site == "emit.face" and row == op.count:
+            return load(replace(op, count=op.count + 1), row, lane, fetch)
+        return load(op, row, lane, fetch)
+
     def wrap_before_view_guard(op, row, lane, fetch):
         address = locate(op, row, lane) & 0xFFFFFFFF
         if address % 4 or address > BYTE_COUNT - 4:
@@ -305,6 +333,9 @@ def controls():
     must_reject("omitted uint guard in replay", check_model, PROGRAM, data, omit_view_guard)
     must_reject("omitted float guard in replay", check_model, PROGRAM, data, omit_float_view_guard)
     must_reject("wrapped u32 address", check_view_guards, wrap_before_view_guard, PROGRAM[-1])
+    must_reject("omitted alignment despite extent check", check_model, PROGRAM, data, omit_alignment)
+    must_reject("raw view masking missing row guard", check_model, PROGRAM, data, omit_row_boundary)
+
     def fixed_result(site, wanted_lane, literal):
         def decoy_fetch(op, row, lane, fetch):
             value = load(op, row, lane, fetch)
