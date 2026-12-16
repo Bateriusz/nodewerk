@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile, ZipInfo
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "ci"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "ci"))
 from candytron_stage_a_originals import decode_table, original, pair, tables, unique_object, zip_inventory
 
 

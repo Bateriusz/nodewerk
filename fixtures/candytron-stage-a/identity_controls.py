@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 
-TOOLS = Path(__file__).resolve().parents[1] / "tools"
+TOOLS = Path(__file__).resolve().parents[2] / "tools"
 sys.path[:0] = [str(TOOLS / "ci"), str(TOOLS)]
 from candytron_stage_a_identity import Dxgi, Nvidia, Stamp, TIER, Windows, reconcile
 from hardware_evidence_devices import PHYSICAL_DEVICE_TIERS

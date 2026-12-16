@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "ci"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "ci"))
 from candytron_stage_a import CASES, E_OUTOFMEMORY, Session
 from candytron_stage_a_trace import Capture, receive
 

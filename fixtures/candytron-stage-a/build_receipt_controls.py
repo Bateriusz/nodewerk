@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile, ZipInfo
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "ci"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "ci"))
 from candytron_stage_a_build_receipt import BuildPin, digest, manifest_for, receive_build
 
 MEMBERS = (("probe", "probe.exe"), ("launcher", "launch.py"), ("plan", "plan.json"),

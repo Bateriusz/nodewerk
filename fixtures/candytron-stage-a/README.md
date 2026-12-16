@@ -45,3 +45,24 @@ a fresh reply. The case budget and retirement inputs are simulated. No raw
 adapter or device identifiers, private digests, paths, or exception text belong
 in the receipt; even a successful simulated receipt leaves historical runtime
 identity unknown.
+
+### Explicit Stage A receiver and classification checks
+
+These case-specific controls are opt-in fixtures, not engine pytest
+selectors. They do not launch tools, use retained originals, query the host
+or depend on Windows. The archive tests fabricate local ZIP bytes. Select
+the fixture files explicitly with the standard-library test runner; new
+generic engine regressions still need an established owner and ordinary
+collection. The acquisition doubles above remain separate.
+
+| Former Draft module under tests/ | Explicit path under fixtures/candytron-stage-a/ | Cases |
+| --- | --- | ---: |
+| test_candytron_stage_a_build_receipt.py | build_receipt_controls.py | 7 |
+| test_candytron_stage_a_contract.py | contract_controls.py | 8 |
+| test_candytron_stage_a_identity.py | identity_controls.py | 6 |
+| test_candytron_stage_a_originals.py | originals_controls.py | 6 |
+| test_candytron_stage_a_trace.py | trace_controls.py | 11 |
+
+For each row, map the old node ID's file prefix to the new path; the exact
+`::TestClass::test_method` suffix is unchanged. The only Python source
+change within each test module is its repository-relative import root.
