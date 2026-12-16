@@ -3,7 +3,6 @@ from dataclasses import replace
 import struct
 
 import nw06_retained_layout as abi
-import nw06_retained_procedural_tables as tables
 import nw06_retained_composition_v12_layout as layout
 from nw06_retained_aperture import Aperture
 from nw06_retained_composition_layout import TablePlan
@@ -102,8 +101,20 @@ def _recipe_modules():
     return procedural,outward,shell,images,dots,pose,spatial
 
 
+def _table_module():
+    # Pre-transport curated tools intentionally cannot decode the new role.
+    # Never require its semantic decoder on old/no-typed input.
+    try:
+        import nw06_retained_procedural_tables
+    except ModuleNotFoundError as error:
+        if error.name != "nw06_retained_procedural_tables":
+            raise
+        raise ValueError("RDL12 typed geometry table decoder is not installed") from error
+    return nw06_retained_procedural_tables
+
+
 def recipe_types():
-    return frozenset(module.TYPE for module in (*_recipe_modules(),tables))
+    return frozenset(module.TYPE for module in _recipe_modules()) | {layout.PROCEDURAL_TABLES_TYPE}
 
 
 def recipe_limits():
@@ -111,7 +122,7 @@ def recipe_limits():
             "retained_outward_shell_v1": 160*1024+36,
             "retained_image_program_v1": 48+16*44+36+24,
             "retained_frame_pose_v1": 16384,
-            tables.TYPE: tables.MAX_BYTES}
+            layout.PROCEDURAL_TABLES_TYPE: layout.PROCEDURAL_TABLES_MAX_BYTES}
 
 
 def owner(parameter):
@@ -122,7 +133,7 @@ def owner(parameter):
 
 
 def relocate_recipe(parameter,resource_ids,*,parameters=None):
-    if parameter.type==tables.TYPE:
+    if parameter.type==layout.PROCEDURAL_TABLES_TYPE:
         require(parameters is not None, "RDL12 missing table relocation authority")
         draw_id=owner(parameter)
         require(draw_id in parameters,"RDL12 missing table relocation owner")
@@ -132,7 +143,7 @@ def relocate_recipe(parameter,resource_ids,*,parameters=None):
         require(len(matches)==1,"RDL12 missing or shared table relocation role")
         row=matches[0]
         require(row[1] in parameters,"RDL12 missing table relocation recipe")
-        return tables.relocate(parameter.value,parameters[row[1]].value,resource_ids,
+        return _table_module().relocate(parameter.value,parameters[row[1]].value,resource_ids,
                                owner=draw_id,ordinal=row[0],recipe_id=row[1])
     for module in _recipe_modules():
         if parameter.type==module.TYPE and hasattr(module,"relocate"):
@@ -165,7 +176,7 @@ def _recipe_records(actual,parameters):
         records.append((150+i,parameters[row[1]],kinds[row[2]],i))
         if row[2]==layout.PROCEDURAL_TABLES:
             require(row[11] in parameters,"RDL12 missing geometry tables")
-            records.append((layout.PROCEDURAL_TABLES_BASE+i,parameters[row[11]],tables,i))
+            records.append((layout.PROCEDURAL_TABLES_BASE+i,parameters[row[11]],_table_module(),i))
     image_records=tuple(p for p in parameters.values() if p.type in (images.TYPE,dots.TYPE))
     for i,row in enumerate(actual.images):
         mod=dots if row[6]==layout.DOTS else images
@@ -188,9 +199,9 @@ def fingerprint_recipes(actual,parameters):
     for _,p,mod,ordinal in records:
         record=dict(local_ordinal=ordinal,resource_id=p.parameter_id,type=mod.TYPE,
                     recipe_sha256=hashlib.sha256(p.value).hexdigest())
-        if mod==tables:
+        if mod.TYPE==layout.PROCEDURAL_TABLES_TYPE:
             record.update(recipe_resource_id=actual.geometries[ordinal][1],table_bytes=len(p.value),
-                          descriptor_slot=tables.SLOT,shader_register=1,root_parameter=5)
+                          descriptor_slot=layout.PROCEDURAL_TABLES_SLOT,shader_register=1,root_parameter=5)
         result.append(record)
     return result
 
@@ -209,9 +220,9 @@ def _input_sidecars(actual,plan,parameters):
                 and not (param.timeline_start_frame or param.timeline_end_frame or param.timeline_step)
                 and param.timeline_interpolation=="none" and owner(param)==actual.header[3],
                 "RDL12 typed sidecar parameter/owner association")
-        if mod==tables:
+        if mod.TYPE==layout.PROCEDURAL_TABLES_TYPE:
             row=actual.geometries[i]
-            tables.decode(param.value,parameters[row[1]].value,owner=actual.header[3],
+            mod.decode(param.value,parameters[row[1]].value,owner=actual.header[3],
                           ordinal=i,recipe_id=row[1])
         elif mod==shell:
             h=shell.decode_payload(param.value)
@@ -293,9 +304,10 @@ def descriptor_shape(r):
                   shell.WORK_B_SLOT:(("shell_work_b","uav",abi.FLOAT4),),
                   layout.ATTRIBUTES_SLOT:(("attributes","uav_srv",abi.UINT),),
                   layout.POSES_SLOT:(("poses","uav_srv",abi.UINT),)})
-    if r.binding_slot==tables.SLOT and r.size_bytes>tables.MAX_BYTES:
-        return False
-    for mod in (procedural,outward,shell,images,dots,pose,spatial,tables):
+    if r.binding_slot==layout.PROCEDURAL_TABLES_SLOT:
+        return (r.size_bytes<=layout.PROCEDURAL_TABLES_MAX_BYTES and
+                (r.name,r.usage,r.format)==(layout.PROCEDURAL_TABLES_NAME,"srv",abi.UINT))
+    for mod in (procedural,outward,shell,images,dots,pose,spatial):
         roles[mod.SLOT]=(*roles.get(mod.SLOT,()),(mod.RESOURCE_NAME,"srv",abi.UINT))
     return (r.name,r.usage,r.format) in roles.get(r.binding_slot,())
 

@@ -5,6 +5,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -41,12 +42,13 @@ def model(leaf):
  return with_capability(wire.NwpPackage(capability=wire.CapabilityRecord(compiler_fingerprint="sha256:v1:"+"8"*64),
          resources=leaf.resources,parameters=leaf.parameters,initialization=leaf.initialization,
          frame=[*leaf.frame_body,present],shaders=shaders,root_signatures=leaf.roots,flags=0))
-if len(sys.argv)!=5:
-    raise SystemExit("usage: package_control.py SCRATCH FULL FROZEN_INDEXED FROZEN_DISABLED")
+if len(sys.argv)!=8:
+    raise SystemExit("usage: package_control.py SCRATCH FULL FROZEN_INDEXED FROZEN_DISABLED "
+                     "FULL_INDEXED_NO_INIT FROZEN_INDEXED_NO_INIT DIAGNOSTIC_TYPED_DISABLED")
 parent=Path(sys.argv[1]).resolve(strict=True)
 assert parent.is_dir()
 readers=tuple(Path(p).resolve(strict=True) for p in sys.argv[2:])
-assert len(set(readers))==3 and all(p.is_file() for p in readers)
+assert len(set(readers))==6 and all(p.is_file() for p in readers)
 names=("typed", "legacy", "ordinary-common")
 typed_model=model(typed);legacy_model=model(legacy)
 table=next(p for p in typed_model.parameters if p.type=="retained_procedural_tables_v1")
@@ -164,10 +166,53 @@ for label,m in cases.items():
     with path.open("xb") as f:
         f.write(data)
     # Frozen readers intentionally do not admit the linked audio format minor.
+    legacy_supported=0 if label in ("legacy","ordinary-common") else 42
     statuses=(expected,42 if label=="linked-typed" else expected,
-              0 if label=="ordinary-common" else 42)
-    for reader,status in zip(readers,statuses,strict=True):
+              0 if label=="ordinary-common" else 42,legacy_supported,legacy_supported,legacy_supported)
+    for i,(reader,status) in enumerate(zip(readers,statuses,strict=True)):
         result=subprocess.run([reader,path],text=True,capture_output=True,timeout=10)
         assert result.returncode==status,(label,reader,result.returncode,result.stderr[:360])
+        if i in (3,5) and label=="typed":
+            # Full diagnostic text verifies the explicit unsupported branch,
+            # before reading the typed parameter blob, not an unrelated gate.
+            assert result.stderr=="package_retained_table_unsupported\n",result.stderr
     print(label,len(data),hashlib.sha256(data).hexdigest(),
-          "full/frozen/disabled",*statuses,flush=True)
+          "full/frozen/disabled/full-no-init/frozen-no-init/diag-typed-off",*statuses,flush=True)
+
+# Materialize each unchanged curated module roster with no default tools path.
+# This catches import-time leaks AND typed dispatch on legacy RDL12 decode.
+roster_probe = """
+from importlib.util import find_spec
+from pathlib import Path
+import sys
+sys.path.insert(0,sys.argv[1])
+assert find_spec("nw06_retained_procedural_tables") is None
+import nwp_package
+assert Path(nwp_package.__file__).parent == Path(sys.argv[1])
+for path in sys.argv[2:4]:
+    raw=Path(path).read_bytes()
+    assert nwp_package.encode_package(nwp_package.decode_package(raw,allow_dev=True))==raw
+try:
+    nwp_package.decode_package(Path(sys.argv[4]).read_bytes(),allow_dev=True)
+except nwp_package.PackageValidationError as error:
+    assert "RDL12 typed geometry table decoder is not installed" in str(error),str(error)
+else:
+    raise AssertionError("typed package accepted in legacy-only roster")
+assert "nw06_retained_procedural_tables" not in sys.modules
+print("legacy-only roster accepted unchanged, typed role rejected")
+"""
+for tool,constant in (("nw11_build_bundle","TOOL_FILES"),("nw13_physical_film","HELPERS")):
+    source=ast.parse((ROOT/"tools"/(tool+".py")).read_text(encoding="utf-8"))
+    assignment=next(node for node in source.body if isinstance(node,ast.Assign) and
+                    any(isinstance(target,ast.Name) and target.id==constant for target in node.targets))
+    roster=ast.literal_eval(assignment.value)
+    sandbox=parent/tool
+    sandbox.mkdir()
+    for name in set(roster):
+        assert Path(name).name==name
+        shutil.copyfile(ROOT/"tools"/name,sandbox/name)
+    result=subprocess.run([sys.executable,"-I","-S","-B","-c",roster_probe,str(sandbox),
+        str(parent/"legacy.nwp"),str(parent/"ordinary-common.nwp"),str(parent/"typed.nwp")],
+        text=True,capture_output=True,timeout=15,env={"LC_ALL":"C"})
+    assert result.returncode==0,(tool,result.returncode,result.stderr)
+    print(tool,len(set(roster)),result.stdout.strip(),flush=True)

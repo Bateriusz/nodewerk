@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from hashlib import sha256
 import struct
 
+import nw06_retained_composition_v12_layout as layout
 import nw06_retained_procedural as procedural
 from nw06_retained_geometry_wire import cylinder_ring
 import nwp_retained_procedural as recipe
 
-TYPE = "retained_procedural_tables_v1"
-RESOURCE_NAME = "procedural_geometry_tables"
-SLOT = 23
+TYPE = layout.PROCEDURAL_TABLES_TYPE
+RESOURCE_NAME = layout.PROCEDURAL_TABLES_NAME
+SLOT = layout.PROCEDURAL_TABLES_SLOT
 MAGIC = 0x31544752  # RGT1
 VERSION = 1
 SECTIONS = (
@@ -25,7 +26,8 @@ HEADER_WORDS = 16
 DIRECTORY_WORDS = 32
 OWNER_WORD = 2
 RECIPE_WORD = 4
-MAX_BYTES = 4 * (112 * procedural.MAX_TRIANGLES + HEADER_WORDS + DIRECTORY_WORDS * procedural.MAX_PARTS)
+MAX_BYTES = layout.PROCEDURAL_TABLES_MAX_BYTES
+assert MAX_BYTES == 4 * (112 * procedural.MAX_TRIANGLES + HEADER_WORDS + DIRECTORY_WORDS * procedural.MAX_PARTS)
 UINT_MAX = 0xffffffff
 
 

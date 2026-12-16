@@ -40,9 +40,14 @@
 #ifndef NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #define NW05_FROZEN_EMBEDDED_SPECIALIZATION 0
 #endif
-#ifndef NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-#define NW06_COMPILE_INDEXED_INSTANCED_INDIRECT 1
+#ifndef NW06_COMPILE_GPU_INITIALIZATION
+#define NW06_COMPILE_GPU_INITIALIZATION 1
 #endif
+#ifndef NW06_COMPILE_RDL12_TYPED_GEOMETRY_TABLES
+#define NW06_COMPILE_RDL12_TYPED_GEOMETRY_TABLES 1
+#endif
+#define NW_NWP_CAN_READ_RGT1 (NW06_COMPILE_INDEXED_INSTANCED_INDIRECT && \
+                             NW06_COMPILE_GPU_INITIALIZATION && NW06_COMPILE_RDL12_TYPED_GEOMETRY_TABLES)
 
 namespace nw::package {
 
@@ -5221,9 +5226,9 @@ bool ValidateNativeUhd(const Package& package) {
 bool ValidatePackage(const Package& package,
                      std::vector<Diagnostic>& diagnostics,
                      bool allow_dev) {
-#if !NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#if !NW_NWP_CAN_READ_RGT1
     if(DeclaresRetainedProceduralTables(package)) {
-        AddDiagnostic(diagnostics,"package_retained_table_unsupported","RDL12 typed geometry requires indexed INIT");
+        AddDiagnostic(diagnostics,"package_retained_table_unsupported","RDL12 typed geometry requires indexed raster and GPU INIT");
         return false;
     }
 #endif
@@ -6713,6 +6718,14 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                 !reader.String(parameter.type) ||
                 !reader.String(parameter.phase) ||
                 !reader.U32(parameter.component_count)) return false;
+#if !NW_NWP_CAN_READ_RGT1
+            // Reject the explicit typed role before Reader allocates its payload.
+            if(parameter.type==kRetainedProceduralTablesTypeV12) {
+                NW_NWP_DECODE_DIAGNOSTIC(diagnostics,"package_retained_table_unsupported",
+                    "RDL12 typed geometry requires indexed raster and GPU INIT",std::string(kSectionParameters));
+                return false;
+            }
+#endif
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
             // Frozen scalar/vector parameters are at most four words.
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -7152,7 +7165,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     // path. CAP lists are compacted here; use the decoded instruction and
     // descriptor proof, not a reconstruction that trusts missing CAP text.
     if(DeclaresRetainedProceduralTables(package)) {
-#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#if NW_NWP_CAN_READ_RGT1
         RasterOwnership typed_proof;
         if(!ParseRetainedOwnership(package,typed_proof,true))return false;
         for(const auto& r:package.resources)
