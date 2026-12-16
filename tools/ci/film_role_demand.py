@@ -174,8 +174,9 @@ def authored_cues(film):
             if optics.KEY in options:
                 binding=options[optics.KEY]
                 version=binding.get("version")
-                require(type(version) is int and version in (1,2),"unsupported authored optics version")
-                features.append(Feature(optics.KEY,version,_digest(binding),optics.MARKER,
+                require(type(version) is int and version in (1,2,3),"unsupported authored optics version")
+                marker = optics.ZOOM_MARKER if version == 3 else optics.MARKER
+                features.append(Feature(optics.KEY,version,_digest(binding),marker,
                                         ("CSMain","FilmPrepare","FilmRefit"),("CSMain","FilmPrepare")))
             if source_lights.KEY in options:
                 binding=options[source_lights.KEY]
@@ -229,14 +230,14 @@ def known_material_markers():
     from film_convex_fields import MARKER as CONVEX
     from film_quad_fracture import MARKER as FRACTURE
     from film_finite_receivers import MARKER as RECEIVER
-    from film_camera_optics import MARKER as OPTICS
+    from film_camera_optics import MARKER as OPTICS, ZOOM_MARKER
     from film_source_point_lights import MARKER as SOURCE_LIGHTS
     from film_ordered_ribbons import MARKER as RIBBONS
     from film_unlit_uv import MARKER as UNLIT
     from film_ordered_planar import MARKER as PLANAR
     from film_finite_patches import MARKER as PATCHES
     return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,
-                      RECEIVER,OPTICS,SOURCE_LIGHTS,RIBBONS,UNLIT,PLANAR,PATCHES))
+                      RECEIVER,OPTICS,ZOOM_MARKER,SOURCE_LIGHTS,RIBBONS,UNLIT,PLANAR,PATCHES))
 
 
 def require(condition,reason):
@@ -251,6 +252,8 @@ def _values(instruction,types):
 
 
 def resolve_scene_block(i, cue, block, shaders, *, known_markers):
+    import film_camera_optics as optics
+
     """Resolve one ordinary scene occurrence from its source and actual schedule."""
     require(_values(block[0],("u32","u32","u32"))==(cue.begin,cue.end,cue.local_start),
             f"cue {i} has wrong source time range")
@@ -303,6 +306,23 @@ def resolve_scene_block(i, cue, block, shaders, *, known_markers):
     require(source_bound==1 and roles[:3]==["FilmPrepare","FilmRefit","CSMain"] and
             roles[-1]=="FilmCompose" and len(set(roles))==len(roles) and wanted<=set(roles),
             f"cue {i} has a missing, repeated or reordered scheduled role")
+    if optics.ZOOM_MARKER in active:
+        # Only the paired prepare and primary understand the private slope
+        # lane. Reconstruct the common UAV binding and barriers for this cue.
+        from nwp_package import prepared_scene_commands
+
+        require(len(roles)==4, f"cue {i} has an extra zoom camera consumer")
+        prepare, refit, primary, _ = [j for j, op in enumerate(block) if op.opcode=="frame.dispatch"]
+        shape = ("u32","u32","u32","shader_ref")
+        *groups, writer = _values(block[prepare], shape)
+        *refit_groups, _ = _values(block[refit], shape)
+        reader = _values(block[primary], shape)[3]
+        expected = prepared_scene_commands(groups, writer, refit_groups=refit_groups)
+        require(reader+1==writer and prepare>=2 and tuple(block[prepare-2:primary])==expected,
+                f"cue {i} has a broken prepared zoom binding")
+        for slot in (writer, reader):
+            shader = shaders[slot-1]
+            optics.require_zoom_role(shader.hlsl, shader.entry_point)
     return demands,used,overlay
 
 
