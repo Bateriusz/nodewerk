@@ -2054,7 +2054,7 @@ def test_candidate_linux_pool_joins_exact_four_films_and_gallery_with_one_pinned
     helper_source = tmp_path / "helper.cpp"
     helper_source.write_text("int main() { return 0; }\n")
     monkeypatch.setattr(compiler, "_nw02_digest_sources", lambda: [helper_source])
-    anchors = {"id": "42", "index": "5" * 64}
+    anchors = {"id": "42", "archive": "5" * 64}
     packet = tmp_path / anchors["id"]
     production = packet / "production"
     for slug in local.SLUGS:
@@ -2063,13 +2063,18 @@ def test_candidate_linux_pool_joins_exact_four_films_and_gallery_with_one_pinned
         delivery.save(folder / delivery.production.RECEIPT, {"target": slug})
     ctx = dict(CTX, plan_id="a" * 64)
     candidate = {"role": delivery.service.LOCAL_PR_ROLE, "pr": "228", "source_ref": "refs/heads/topic", "base": "b" * 40}
-    monkeypatch.setattr(local, "verify", lambda *args: dict(ctx, production=candidate, files=[]))
+    index = dict(ctx, production=candidate, files=[], pair=local.PAIR)
+    delivery.save(packet / local.INDEX, index)
+    anchors["index"] = delivery.sha(packet / local.INDEX)
+    (packet / "pair").mkdir()
+    monkeypatch.setattr(local, "verify", lambda *args: index)
     observed = []
     monkeypatch.setattr(delivery, "verify_packet_metadata", lambda p, c, binding, root, pins, end: observed.append(binding))
     script = """
 import json, os, sys, time
 from pathlib import Path
 import solid_surface_shader_verify as replay
+import film_local_delivery as delivery
 request = Path(sys.argv[1])
 row = json.loads(request.read_bytes())
 folder = request.parent
@@ -2088,22 +2093,59 @@ def acquire(path=None):
         stream.write(b'1')
     return data
 replay._official_archive_bytes = acquire
-with replay.shared_replay_archive(cache, owned_group=True):
+def authenticate(ctx, candidate):
+    assert ctx == row['context'] and ctx['repository'] == 'Bateriusz/nodewerk'
+    assert candidate == row['candidate']
+delivery.require_candidate_worker = authenticate
+import nw03_compiler as compiler
+from contextlib import nullcontext
+def helper(path, scratch, *, expected_hash):
+    assert path == folder / 'nw_graph_cli' and scratch == folder
+    assert delivery.sha(path) == expected_hash
+    return nullcontext()
+compiler._verified_nw02_executable = helper
+def gallery(pair, deadline):
     assert replay._shared_archive_bytes(cache) == data
-if row['target'] == sys.argv[2]:
-    while not (work / 'gallery-live').is_file():
-        assert time.monotonic() < row['deadline']
-        time.sleep(.01)
-if row['role'] == 'gallery':
+    assert pair.name == 'pair'
     (work / 'gallery-live').touch()
-    demo, proof = None, {'distinct_compiles': 5, 'matched_slots': 8}
-else:
-    demo, proof = {'target': 'sample.' + row['target'], 'receipt': row['input']}, None
-(folder / 'result.json').write_text(json.dumps(dict(row, demo=demo, proof=proof)))
+    return {'distinct_compiles': 5, 'matched_slots': 8}
+delivery.pair_replay = gallery
+delivery.candidate_targets = lambda ctx, slugs: [{'id':'sample.'+slugs[0]}]
+def verify_film(ctx, candidate, root, target, deadline, *, sampled_allowance, artifact):
+    assert replay._shared_archive_bytes(cache) == data
+    assert artifact == {'id':'42','sha256':'5'*64,'index_sha256':row['index']}
+    if row['target'] == sys.argv[2]:
+        while not (work / 'gallery-live').is_file():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+    return {'target':target['id'],'receipt':row['input']}, None
+delivery.verify_candidate_film = verify_film
+for value in (None, '', 'A'*64):
+    bad = dict(row)
+    if value is None:
+        del bad['archive']
+    else:
+        bad['archive'] = value
+    request.write_text(json.dumps(bad))
+    try:
+        delivery.verify_candidate_worker(request)
+    except ValueError as error:
+        assert 'invalid verifier worker request' in str(error), error
+    else:
+        raise AssertionError('missing or noncanonical archive digest accepted')
+request.write_text(json.dumps(row))
+delivery.verify_candidate_worker(request)
+assert json.loads((folder / 'result.json').read_bytes())['archive'] == '5'*64
 """
     monkeypatch.setenv("PYTHONPATH", str(ROOT / "tools/ci"))
     monkeypatch.setattr(delivery, "worker_command", lambda _, request:
                         [sys.executable, "-c", script, str(request), local.SLUGS[-1]])
+    def joins_sealed_fhd(root,profile,proof,binding):
+        assert root in [production / slug for slug in local.SLUGS]
+        assert profile["name"] == "FHD" and proof is None
+        assert binding["artifact"] == {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]}
+        assert binding["receipt_sha256"] == delivery.sha(root / delivery.production.RECEIPT)
+    monkeypatch.setattr(delivery.production,"verify_profile_stencil_join",joins_sealed_fhd)
     delivery.verify_candidate_packet(ctx, candidate, packet, anchors, tmp_path, time.monotonic() + 300)
     assert len(observed) == 1 and observed[0]["production"] == candidate
     assert [row["target"] for row in observed[0]["demos"]] == ["sample." + slug for slug in local.SLUGS]

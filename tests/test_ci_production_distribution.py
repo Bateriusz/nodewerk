@@ -1068,6 +1068,14 @@ def test_rpt5_sealed_subdivision_replay_is_complete_and_normalizes_combined_role
     assert replay.calls == [s.shader_id for s in current]
     mixed = {ROLE:receipt,shipping.POINT_SHADOW_PROGRAMS:{"primary_comparisons":3},
         shipping.QUAD_FRACTURE_PROGRAMS:{"verified":True},shipping.RETAINED_SAMPLING_PROGRAMS:{"seconds":1.0}}
+    with pytest.raises(ValueError,match="invalid typed peer replay"):
+        shipping.program_replay_roles({"format":"nodewerk.linked-program-replays","version":1,"roles":mixed})
+    mixed = {ROLE:receipt,shipping.POINT_SHADOW_PROGRAMS:{
+        "format":"nodewerk.point-shadow-program-replay","version":1,"source_digest":"sha256:v1:"+"f"*64,
+        "extent":[96,96],"programs":[dict(slot=1,entry="FilmCompose",binding=None,expected_program=0,
+               **{name:"a"*64 for name in ("hlsl_sha256","windows_dxil_sha256","linux_dxil_sha256","canonical_ir_sha256")})],
+        "metrics":dict(distinct_compiles=1,matched_slots=1,wall_seconds_since_first_replay=0.1,peak_single_tool_rss_kib=1),
+        "primary_comparisons":0,"primary_compiles":0}}
     assert shipping.program_replay_roles({"format":"nodewerk.linked-program-replays","version":1,"roles":mixed}) == mixed
     with pytest.raises(ValueError,match="unversioned"):
         shipping.program_replay_roles(mixed)
@@ -1120,7 +1128,8 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
         (out/shipping.RECEIPT).write_bytes(shipping.encode({"package_sha256":rs.sha(raw),
             "files":shipping.inventory(out,excluded=(shipping.RECEIPT,))}))
         return {key:plan[key] for key in ("repository","source","tree","run","attempt")} | {
-            "target":target["id"],"profile":"FHD","receipt_sha256":shipping.members.sha(out/shipping.RECEIPT)}
+            "target":target["id"],"profile":"FHD","receipt_sha256":shipping.members.sha(out/shipping.RECEIPT),
+            "artifact":{"id":"123","sha256":"e"*64}}
 
     authority = install(raw)
     row = {"role":shipping.FILM_ROLE,"extent":profile["extent"],"inbox_imports":[],"shared_build":"shared-film-build"}
@@ -1140,7 +1149,13 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
 
     expected = slot
     monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
-    proof = shipping.program_replay_roles(shipping.verify_film(target,out,profile,row,replay_authority=authority))[ROLE]
+    envelope = shipping.verify_film(target,out,profile,row,replay_authority=authority)
+    shipping.verify_profile_stencil_join(out,profile,envelope,authority)
+    with pytest.raises(ValueError,match="missing or unexpected sealed stencil proof"):
+        shipping.verify_profile_stencil_join(out,profile,None,authority)
+    with pytest.raises(ValueError,match="artifact binding"):
+        shipping.verify_profile_stencil_join(out,profile,envelope,{**authority,"artifact":{"id":"124","sha256":"e"*64}})
+    proof = shipping.program_replay_roles(envelope)[ROLE]
     assert proof["binding"]["package_sha256"] == rs.sha(raw)
     assert proof["matched_slots"] == 1 and observed == [slot.shader_id]
     from test_nw06_retained_sampled_recipe_controls import source_blob
@@ -1151,6 +1166,37 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
     with pytest.raises(ValueError,match="fixture storage cannot substitute actual program bytes"):
         shipping.verify_film(target,out,profile,row,replay_authority=authority)
     assert observed == [slot.shader_id, slot.shader_id]
+
+def test_rpt5_standalone_requires_bound_loaded_pe_and_imports():
+    """Construct a structure-only PE control; no test machine executes it."""
+    from raster_subdivision_verify import _verify_standalone_pe
+    data = bytearray(1536)
+    data[:2] = b"MZ"
+    struct.pack_into("<I",data,0x3c,0x80)
+    struct.pack_into("<4sHHIIIHH",data,0x80,b"PE\0\0",0x8664,2,0,0,0,240,2)
+    optional = 0x98
+    for fmt,offset,value in (("<H",0,0x20b),("<I",16,0x1000),("<I",60,512),("<I",108,16)):
+        struct.pack_into(fmt,data,optional+offset,value)
+    struct.pack_into("<II",data,optional+120,0x2000,40)
+    for i,(name,va,raw,flags) in enumerate(((b".text",0x1000,512,0x60000020),(b".rdata",0x2000,1024,0x40000040))):
+        struct.pack_into("<8sIIIIIIHHI",data,optional+240+40*i,name,512,va,512,raw,0,0,0,0,flags)
+    struct.pack_into("<IIIII",data,1024,0,0,0,0x2040,0)
+    data[1088:1101] = b"kernel32.dll\0"
+    manifest = b"canonical companion"
+    offset = 1152
+    record = (exporter.MANIFEST_BINDING_HEAD,exporter._manifest_fnv64(manifest),exporter.MANIFEST_BINDING_TAIL)
+    struct.pack_into("<QQQ",data,offset,*record)
+    facts = {"retained":{"dependencies":["kernel32"]},"dependencies_source":"specialized-pe-imports"}
+    _verify_standalone_pe(bytes(data),manifest,facts)
+    with pytest.raises(ValueError,match="binding differs"):
+        _verify_standalone_pe(bytes(data),manifest+b" ",facts)
+    with pytest.raises(ValueError,match="closure differs"):
+        _verify_standalone_pe(bytes(data),manifest,{**facts,"retained":{"dependencies":["user32"]}})
+    duplicate = bytearray(data)
+    struct.pack_into("<QQQ",duplicate,offset+24,*record)
+    with pytest.raises(ValueError,match="binding differs"):
+        _verify_standalone_pe(bytes(duplicate),manifest,facts)
+
 
 def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):
     from raster_subdivision_verify import verify_standalone
@@ -1179,6 +1225,11 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
 
     monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
     image = exporter.embed_package(b"MZ fixture only",raw,manifest)
+    with pytest.raises(ValueError,match="sealed PE closure"):
+        verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
+    assert not seen
+    import raster_subdivision_verify
+    monkeypatch.setattr(raster_subdivision_verify,"_verify_standalone_pe",lambda *args:None)
     proof = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
     assert proof["mode"] == "standalone" and proof["binding"]["pe_sha256"] == rs.sha(image)
     assert seen == [(workload.shader_id,workload.blob)]

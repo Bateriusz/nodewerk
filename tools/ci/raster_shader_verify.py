@@ -272,6 +272,15 @@ class RasterShaderReplay:
         return parts,program(dump,platform,digest,**role)
 
     def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family, stencil_count=None):
+        """Shipping entry point: actual bytes must have pinned Windows attribution."""
+        receipt = self._verify(hlsl=hlsl, slot=slot, actual_dxil=actual_dxil, entry_point=entry_point,
+                               target=target, thread_group=thread_group, family=family,
+                               stencil_count=stencil_count, actual_platform="windows")
+        receipt["windows_dxil_sha256"] = receipt.pop("actual_dxil_sha256")
+        return receipt
+
+    def _verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family, stencil_count,
+                actual_platform):
         need(type(slot) is int and slot>=0 and type(hlsl) is str and bool(hlsl)
              and type(actual_dxil) is bytes,"invalid source, slot or sealed bytes")
         group=tuple(thread_group)
@@ -292,8 +301,8 @@ class RasterShaderReplay:
             self.compiled[key]=(self.signature(expected,path,"linux",layout(expected,target),role),sha(expected))
             self.tooling.compile_count+=1
         signature,linux_sha=self.compiled[key]
-        actual=self.signature(actual_dxil,self.tooling.work/"raster-sealed.dxil","windows",checked,role)
+        actual=self.signature(actual_dxil,self.tooling.work/"raster-sealed.dxil",actual_platform,checked,role)
         need(signature==actual,"sealed "+entry_point+" differs from independently compiled program")
         self.tooling.checked_slots+=1
-        return {"windows_dxil_sha256":sha(actual_dxil),"linux_dxil_sha256":linux_sha,
+        return {"actual_dxil_sha256":sha(actual_dxil),"linux_dxil_sha256":linux_sha,
                 "canonical_ir_sha256":sha(signature[1])}

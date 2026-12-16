@@ -23,11 +23,22 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
+def artifact_identity(value):
+    need(type(value) is dict and {"id","sha256"} <= value.keys() <= {"id","sha256","size","index_sha256"}
+         and type(value["id"]) is str and re.fullmatch(r"[1-9][0-9]{0,19}",value["id"])
+         and all(type(value[k]) is str and HEX64.fullmatch(value[k])
+                 for k in ("sha256","index_sha256") if k in value)
+         and ("size" not in value or type(value["size"]) is int and 0 < value["size"] < 32*1024**2),
+         "missing or invalid authenticated archive identity")
+    return value
+
+
 def validate_receipt(proof, *, extent=None, binding=None):
+    from solid_surface_shader_verify import ARCHIVE_SHA256
     need(type(proof) is dict and set(proof) == {"format", "version", "mode", "extent", "binding",
          "compiler", "verifier_archive", "records", "distinct_compiles", "matched_slots"} and
          proof["format"] == FORMAT and proof["version"] == 1 and proof["mode"] in ("linked", "standalone")
-         and proof["compiler"] == "1.8.2407.7" and HEX64.fullmatch(proof["verifier_archive"]) is not None
+         and proof["compiler"] == "1.8.2407.7" and proof["verifier_archive"] == ARCHIVE_SHA256 and type(proof["binding"]) is dict
          and (extent is None or list(extent) == proof["extent"])
          and (binding is None or all(proof["binding"].get(k) == v for k,v in binding.items())),
          "receipt mode, artifact binding or schema differs")
@@ -99,6 +110,60 @@ def verify_programs(model, *, resources, parameters, roots, initialization, shad
         "records": records, "matched_slots": len(records), "distinct_compiles": distinct}, extent=extent, binding=binding)
 
 
+def _verify_standalone_pe(image, embedded_manifest, facts):
+    import struct
+    import dependency_check
+    import nw05_export as exporter
+    import nw11_pe_dependencies
+
+    try:
+        pe_offset, = struct.unpack_from("<I",image,0x3c)
+        opt_size, = struct.unpack_from("<H",image,pe_offset+20)
+        options = pe_offset + 24
+        need(pe_offset >= 64 and opt_size >= 112 and options+opt_size <= len(image),
+             "invalid PE optional-header bounds")
+        directories, = struct.unpack_from("<I",image,options+108)
+        need(directories <= 16 and 112+directories*8 <= opt_size, "invalid PE directory bounds")
+        topology = dependency_check.parse_pe64_sections_and_imports(image)
+        entry, = struct.unpack_from("<I",image,options+16)
+        headers, = struct.unpack_from("<I",image,options+60)
+        sects = topology["sections"]
+        ranges = sorted((sec["raw_ptr"], sec["raw_ptr"] + sec["raw_size_bytes"])
+                        for sec in sects if sec["raw_size_bytes"])
+        need(topology["machine"] == 0x8664 and topology["characteristics"] & 2
+             and not topology["characteristics"] & 0x2000 and opt_size >= 112
+             and pe_offset+24+opt_size+40*len(sects) <= headers <= len(image)
+             and all(headers <= start < end <= len(image) for start,end in ranges)
+             and all(left[1] <= right[0] for left,right in zip(ranges,ranges[1:]))
+             and all(not sec["characteristics_flags"] & 0x80000000
+                     for sec in sects if sec["characteristics_flags"] & 0x20000000)
+             and any(sec["name"] == ".text" and sec["characteristics_flags"] & 0x20000000
+                     and 0 <= entry-sec["virtual_address"] < min(sec["virtual_size_bytes"],sec["raw_size_bytes"])
+                     for sec in sects), "standalone AMD64 executable section or entry differs")
+        imports = exporter._pe_runtime_dependencies(image)
+        need(bool(imports) and not topology["delay_imports"]
+             and not nw11_pe_dependencies.forbidden(topology["imports"])
+             and facts["retained"]["dependencies"] == imports
+             and facts["dependencies_source"] == "specialized-pe-imports",
+             "standalone PE import closure differs")
+        candidates = [sec for sec in sects if sec["name"] == ".rdata"]
+        need(len(candidates) == 1, "standalone PE lacks unique manifest section")
+        section = candidates[0]
+        flags = section["characteristics_flags"]
+        need(flags & 0x40000000 and flags & 0x40 and not flags & 0xA0000000,
+             "manifest section is not initialized read-only data")
+        start = section["raw_ptr"]
+        end = start + min(section["raw_size_bytes"],section["virtual_size_bytes"])
+        head = struct.pack("<Q",exporter.MANIFEST_BINDING_HEAD)
+        tail = struct.pack("<Q",exporter.MANIFEST_BINDING_TAIL)
+        offsets = [i for i in range((start+7)//8*8,end-23,8) if image[i:i+8] == head and image[i+16:i+24] == tail]
+        need(len(offsets) == 1 and image[offsets[0]+8:offsets[0]+16] ==
+             struct.pack("<Q",exporter._manifest_fnv64(embedded_manifest)),
+             "standalone executable manifest binding differs")
+    except (ValueError, KeyError, TypeError, struct.error) as error:
+        raise ValueError(f"standalone sealed PE closure rejected: {error}") from error
+
+
 def verify_standalone(source_path, package_raw, executable, manifest, *, binding, archive=None, expires=None):
     """Re-open the ordinary sealed NW-06 Common export from authenticated source."""
     import nw03_compiler as compiler
@@ -152,6 +217,8 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
          and facts["optional_artifact"] is False
          and facts.get("package_sha256",digest(package_raw)) == digest(package_raw),
          "standalone companion manifest digest or profile differs")
+    image_end = len(executable)-len(package_raw)-len(embedded_manifest)-exporter.EMBED_FOOTER_SIZE
+    _verify_standalone_pe(executable[:image_end], embedded_manifest, facts)
     for row in rows:
         code = roles[row["shader"]]
         actual_shader = next(record for record in model.shaders if record.shader_id == row["shader"])
@@ -245,11 +312,13 @@ def receive_standalone(out, focused_receipt, expected, artifact, *, archive=None
     import focused_native_setup as setup
     import production_distribution as shipping
 
-    need(set(artifact) == {"id","sha256","size"} and type(artifact["id"]) is str and artifact["id"].isdigit()
-         and type(artifact["size"]) is int and 0 < artifact["size"] < 32*1024**2 and HEX64.fullmatch(artifact["sha256"]),
-         "missing authenticated Focused archive identity")
-    need(set(expected) >= {"repository","source_sha","tree","run_id","run_attempt","base_sha","pr_number"},
-         "missing focused run authority")
+    artifact_identity(artifact)
+    need(set(artifact) == {"id","sha256","size"}, "missing authenticated Focused archive size")
+    need(set(expected) >= {"repository","source_sha","head_sha","tree","run_id","run_attempt","base_sha",
+                           "pr_number","source_ref"}, "missing focused run authority")
+    receipt = setup.read(focused_receipt)
+    need(receipt["requested"] == receipt["collected"] == [SELECTOR]
+         and set(receipt["results"]) == {SELECTOR}, "standalone Focused proof must be an exact singleton")
     out = shipping.ordinary_root(out)
     context = setup.receive(out, focused_receipt, FOCUSED_ROLE, SELECTOR, expected)
     files = {"source.nwgraph","standalone.nwp","standalone.exe","link-manifest.json","checker.log"}
@@ -278,6 +347,7 @@ def receive_zip(focused_zip, expected, artifact, *, archive=None, expires=None):
     from stat import S_IFMT, S_IFREG, S_IFDIR
 
     cap = 32 * 1024**2
+    artifact_identity(artifact)
     need(focused_zip.is_file() and not focused_zip.is_symlink() and
          0 < focused_zip.stat().st_size == artifact["size"] < cap, "focused ZIP size or path differs")
     envelope = "evidence/rpt5-standalone-stencils/"
@@ -297,7 +367,8 @@ def receive_zip(focused_zip, expected, artifact, *, archive=None, expires=None):
             size = 0
             for row in compressed.infolist():
                 path = row.filename
-                need(path not in seen and not (row.flag_bits & 1), "duplicate or encrypted focused member")
+                need(path == row.orig_filename and path not in seen and not (row.flag_bits & 1),
+                     "duplicate, noncanonical or encrypted focused member")
                 seen.add(path)
                 mode = S_IFMT(row.external_attr >> 16)
                 if row.is_dir():

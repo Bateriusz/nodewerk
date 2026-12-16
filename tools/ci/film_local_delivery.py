@@ -1526,10 +1526,12 @@ def verify_candidate_worker(request):
     folder = production.ordinary_root(request.parent.absolute())
     need(request.name == "request.json", "unexpected film-local worker request path")
     row = worker_record(folder, request.name)
-    need(set(row) == {"context", "candidate", "target", "role", "artifact", "index", "input", "helper_sha256",
-                      "deadline", "sampled_allowance"} and folder.name == row["target"]
+    need(set(row) == {"context", "candidate", "target", "role", "artifact", "index", "archive", "input",
+                      "helper_sha256", "deadline", "sampled_allowance"} and folder.name == row["target"]
          and (row["role"], row["target"]) in {("gallery", "gallery"), *(("FHD", slug) for slug in local.SLUGS)}
-         and service.ACTION_ID.fullmatch(row["artifact"]) and shared.HEX64.fullmatch(row["index"])
+         and all(type(row[key]) is str and shared.HEX64.fullmatch(row[key])
+                 for key in ("index", "archive", "input", "helper_sha256"))
+         and type(row["artifact"]) is str and service.ACTION_ID.fullmatch(row["artifact"])
          and type(row["sampled_allowance"]) in (int, float) and math.isfinite(row["sampled_allowance"])
          and row["sampled_allowance"] > 0, "invalid verifier worker request")
     deadline = row["deadline"]
@@ -1562,7 +1564,7 @@ def verify_candidate_worker(request):
             need(sha(receipt) == row["input"], "changed candidate receipt")
             demo, observed = verify_candidate_film(ctx, candidate, out, target, deadline,
                 sampled_allowance=row["sampled_allowance"],
-                artifact={"id":row["artifact"],"sha256":row.get("archive"),"index_sha256":row["index"]})
+                artifact={"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]})
             need(sha(receipt) == row["input"], "candidate receipt changed during replay")
     need(sha(index) == row["index"], "packet index changed during replay")
     worker_deadline(deadline)
@@ -1584,12 +1586,13 @@ def check_worker_result(folder, row, accounts):
         demo = result["demo"]
         need(isinstance(demo, dict) and demo.get("target") == "sample." + row["target"]
              and demo.get("receipt") == row["input"], "wrong FHD verifier result")
-        from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+        from raster_subdivision_verify import ROLE as STENCIL
         roles = production.program_replay_roles(proof)
         stencil = roles.get(STENCIL)
-        if stencil is not None:
-            context = row["context"]
-            validate_receipt(stencil, extent=production.PROFILES[0]["extent"], binding={
+        context = row["context"]
+        production.verify_profile_stencil_join(
+            folder.parent.parent / row["artifact"] / "production" / row["target"],
+            production.PROFILES[0], proof, {
                 **{k:context[k] for k in ("repository","source","tree","run","attempt")},
                 "target":demo["target"],"profile":"FHD","receipt_sha256":row["input"],
                 "artifact":{"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]}})
@@ -1613,6 +1616,8 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
     need(sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") == "true",
          "owned film-local verification requires hosted Linux")
     require_candidate_worker(ctx, candidate)
+    need(type(anchors.get("archive")) is str and shared.HEX64.fullmatch(anchors["archive"]),
+         "missing authenticated candidate archive digest")
     packet_deadline, film_deadline = end - NATIVE_RETIRE_SECONDS, end - 260
     doc = local.verify(packet, anchors["index"], packet_deadline)
     need(exact({k: doc[k] for k in ctx}, ctx) and exact(doc["production"], candidate)
@@ -1646,7 +1651,7 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         input_hash = (production.digest(gallery_inputs(doc)) if gallery else
                       sha(production.members.member(product_root / slug, production.RECEIPT)))
         row = dict(context=ctx, candidate=candidate, target=slug, role="gallery" if gallery else "FHD",
-                   artifact=anchors["id"], index=anchors["index"], archive=anchors.get("archive"),
+                   artifact=anchors["id"], index=anchors["index"], archive=anchors["archive"],
                    input=input_hash, helper_sha256=helper_hash, deadline=deadline, sampled_allowance=sampled_allowance)
         folder = work / slug
         folder.mkdir()
