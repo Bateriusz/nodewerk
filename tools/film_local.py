@@ -178,15 +178,30 @@ def candidate_startup_manifest(root, deadline, *, staged=False):
             "policy_sha256":None if staged else shared.digest(overrides)}
 
 
+def _candidate_search_path(root, entries):
+    error="candidate interpreter started outside its exact bundled roots"
+    paths=[str((root/p).resolve(strict=True)).casefold() for p in ("tools","tools/ci","python/Lib","python/DLLs")]
+    seen=[]
+    for entry in entries:
+        need(type(entry) is str and Path(entry).is_absolute(),error)
+        path=Path(entry)
+        # The existing NW-13 and NW-11 PE helpers both prepend bundled tools.
+        # A foreign path or alias never disappears in the stable normalization.
+        name=str(path).casefold()
+        need(name in paths and path.is_dir() and str(path.resolve(strict=True)).casefold()==name,error)
+        seen.append(name)
+    need(seen in (paths,[paths[0],*paths],[paths[0],paths[0],*paths]),error)
+    return tuple(dict.fromkeys(seen))
+
+
 def verify_candidate_environment(root):
     flags=sys.flags
-    paths=[str((root/p).resolve()).casefold() for p in ("tools","tools/ci","python/Lib","python/DLLs")]
     need(flags.isolated == flags.ignore_environment == flags.no_user_site == flags.no_site == 1
          and flags.dont_write_bytecode == 1 and sys.version_info[:2]==(3,12)
-         and [str(Path(p).resolve()).casefold() for p in sys.path if p] == paths
-         and all(sys.path) and "site" not in sys.modules
+         and "site" not in sys.modules
          and Path(sys.executable).resolve()==(root/"python/python.exe").resolve(),
          "candidate interpreter started outside its exact bundled roots")
+    _candidate_search_path(root,sys.path)
     import importlib.util
     key=CANDIDATE_HELPER.removesuffix(".py")
     spec=importlib.util.find_spec(key)
@@ -196,12 +211,22 @@ def verify_candidate_environment(root):
     return key,expected
 
 
+def candidate_packet_signal(doc):
+    # This can only require stricter closure. It never authenticates delivery
+    # or selects source epochs; the independent owner has its own live pins.
+    bound=doc.get("production")
+    return ((type(bound) is dict and bound.get("pr")=="299" and
+             bound.get("source_ref")=="refs/heads/dot/nw295-rdl12-typed-geometry-tables") or
+            any(row["path"].casefold() in {CANDIDATE_PTH.casefold(),("tools/"+CANDIDATE_HELPER).casefold()}
+                for row in doc["files"]))
+
+
 def candidate_packet_facts(root, doc, facts, deadline, *, expected=None):
     """Packet closure, not authenticated Git or workflow authority."""
     role=facts.get("candidate_startup")
     paths={item["path"] for item in doc["files"]}
     reserved={CANDIDATE_PTH, "tools/"+CANDIDATE_HELPER}
-    if role is None and "tools/"+CANDIDATE_HELPER not in paths and expected is not True:
+    if "candidate_startup" not in facts and not candidate_packet_signal(doc) and expected is not True:
         return False
     need(expected is not False and type(role) is dict and set(role)=={"runtime","helpers","decoder"}
          and reserved <= paths and type(role["helpers"]) is dict
@@ -229,7 +254,7 @@ def verify(root, index, deadline, *, expected_candidate=None, bundled=False):
          and exact(doc["pair"], PAIR) and exact(doc["files"], files(root, INDEX, deadline)),
          "wrong identity or incomplete files")
     need(sha(root / "provenance/build.json") == doc["build"], "wrong build provenance")
-    facts = (read(root / "provenance/build.json") if expected_candidate is None and not any(row['path']=='tools/'+CANDIDATE_HELPER for row in doc['files']) else
+    facts = (read(root / "provenance/build.json") if expected_candidate is None and not candidate_packet_signal(doc) else
              shared.json_object(_bounded_packet_member(root,"provenance/build.json",CANDIDATE_FACTS_MAX,deadline)))
     candidate=candidate_packet_facts(root,doc,facts,deadline,expected=expected_candidate)
     runtime=verify_candidate_environment(root) if candidate and bundled else None

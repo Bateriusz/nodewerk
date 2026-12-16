@@ -42,7 +42,16 @@ if ((Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $index -Algorithm SH
 $doc = Get-Content -LiteralPath $index -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($doc.schema -cne 'nodewerk.film-local.v1' -or $doc.role -cne 'offline-handoff') { throw 'Wrong version' }
 $extra = 'tools/nw06_retained_procedural_tables.py'
+$policy = 'python/python312._pth'
 $hasExtra = @($doc.files | Where-Object { $_.path -ieq $extra }).Count -ne 0
+$hasReservedPolicy = @($doc.files | Where-Object { $_.path -ieq $policy }).Count -ne 0
+# These signals can only demand stricter validation; neither authenticates
+# a run or permits the production candidate exporter.
+$hasCampaign = $doc.PSObject.Properties['production'] -and $doc.production -and
+    $doc.production.PSObject.Properties['pr'] -and $doc.production.PSObject.Properties['source_ref'] -and
+    $doc.production.pr -is [string] -and $doc.production.pr -ceq '299' -and
+    $doc.production.source_ref -ceq 'refs/heads/dot/nw295-rdl12-typed-geometry-tables'
+$candidateRequired = $RequireCandidateStartup -or $hasExtra -or $hasReservedPolicy -or $hasCampaign
 $members = @{}
 foreach ($row in $doc.files) {
     if ($members.ContainsKey($row.path)) { throw 'Aliased path' }
@@ -56,10 +65,10 @@ function Check-Directory([string]$Path) {
         if ($item.FullName -ceq $index) { continue }
         $relative = $item.FullName.Substring($PSScriptRoot.Length + 1).Replace('\','/')
         $row = $members[$relative]
-        if ($RequireCandidateStartup -or $hasExtra) {
+        if ($candidateRequired) {
             if (($relative -ieq $extra -and ($item.Length -lt 1 -or $item.Length -gt 65536)) -or
                 ($relative -ieq 'provenance/build.json' -and ($item.Length -lt 1 -or $item.Length -gt 1048576)) -or
-                ($relative -ieq 'python/python312._pth' -and $item.Length -ne 11)) {
+                ($relative -ieq $policy -and ($relative -cne $policy -or $item.Length -ne 11))) {
                 throw 'Candidate startup member exceeds bound'
             }
         }
@@ -81,7 +90,7 @@ finally { $digestTool.Dispose() }
 if ($factsHash -cne $doc.build) { throw 'Wrong build provenance' }
 $facts = [Text.UTF8Encoding]::new($false,$true).GetString($raw) | ConvertFrom-Json
 $hasCandidateFact = $null -ne $facts.PSObject.Properties['candidate_startup']
-if ($RequireCandidateStartup -or $hasExtra -or $hasCandidateFact) {
+if ($candidateRequired -or $hasCandidateFact) {
     if ((Get-Item -LiteralPath $index).Length -gt 16777216) { throw 'Oversize candidate index' }
     if (!$hasExtra -or !$hasCandidateFact) { throw 'Missing candidate startup policy/helper' }
     $startup = $facts.candidate_startup
@@ -90,7 +99,6 @@ if ($RequireCandidateStartup -or $hasExtra -or $hasCandidateFact) {
         $startup.decoder.path -cne $extra -or $startup.decoder.bytes -lt 1 -or $startup.decoder.bytes -gt 65536) {
         throw 'Foreign candidate startup closure'
     }
-    $policy = 'python/python312._pth'
     $havePolicy = $false
     $startupRequired = @('python.exe','python312.dll','Lib/os.py','Lib/encodings/__init__.py','Lib/json/__init__.py')
     $startupSeen = @{}
