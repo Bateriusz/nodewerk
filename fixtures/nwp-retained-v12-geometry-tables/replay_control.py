@@ -1,11 +1,13 @@
 """Nonregistered linked RDL12 verification controls over prior synthetic package evidence.
 
-Usage: replay_control.py SCRATCH-RESULT-OF-PACKAGE-CONTROL. No DXC or device.
+Usage: python -I -B replay_control.py SCRATCH-RESULT-OF-PACKAGE-CONTROL.
+No external environment setup, DXC or device.
 """
 from copy import deepcopy
 from dataclasses import replace
 from hashlib import blake2s, sha256
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -97,6 +99,9 @@ def main():
     for name,pin in PINS.items():
         path=scratch/name
         assert path.is_file() and not path.is_symlink() and digest(path.read_bytes())==pin,name
+    # The pinned neutral fixture deliberately uses the isolated test digest.
+    # This is CLI-fixture setup only, never enabled by the reusable verifier.
+    os.environ["NODEWERK_NW03_TEST_DIGEST"]="1"
     compiler._NW02_DIGEST_BINARY=False
     document=compiler.load_graph(scratch/"linked/master.nwgraph")
     film=composition.read(document)
