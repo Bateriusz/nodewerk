@@ -1210,6 +1210,116 @@ def test_owned_zero_stencil_demand_never_invokes_helper_or_lowers_source(tmp_pat
         shipping.receive_profile_stencil_demand(tmp_path,b"stale request",prepared["authority"],profile)
 
 
+def _rpt5_topology_only_source(path, tessellation=(10,10,7), *, linked=False, master_begin=0):
+    from offline_rpt5_sealed_linux import topology_only_source_text
+    path.write_text(topology_only_source_text(tessellation,linked=linked,master_begin=master_begin),encoding="utf-8")
+    return path
+
+
+def _check_topology_only_linked(tmp_path, plan, monkeypatch):
+    from nwp_raster_grouped import STENCIL_TYPE
+    import nwp_raster_mesh_topology as topology
+    from raster_shader_verify import RasterShaderReplay
+    from test_nw06_raster_package import encode_invalid
+
+    out = tmp_path / "linked-topology"
+    source = out / "source"
+    source.mkdir(parents=True)
+    leaves = tuple(_rpt5_topology_only_source(source / name, tess, linked=True, master_begin=begin)
+                   for name,tess,begin in (("peer-a.nwgraph",(10,10,7),0),("peer-b.nwgraph",(10,7,10),4800)))
+    base = ROOT / "fixtures/whole_film"
+    master = (base / "signal.nwgraph").read_text(encoding="utf-8")
+    for child in leaves:
+        master = master.replace('"lantern.production.json"', '"' + child.name + '"', 1)
+    master = master.replace("  param local_start 4800\n","  param local_start 0\n")
+    (source / "linked.nwgraph").write_text(master,encoding="utf-8")
+    # signal.song.json has one authored SOPHO-B control peer; keep the exact
+    # original audio and its declared hash rather than substituting a score.
+    for name in ("signal.song.json", "sopho-b-control-00.json"):
+        shutil.copyfile(base / name, source / name)
+    target = {"id":"fixture.rpt5-topology-only", "kind":"film", "graph":"linked.nwgraph"}
+    document,film = shipping.read_film(target,out)
+    profile = shipping.PROFILES[0]
+    exported = tmp_path / "linked-topology-build"
+    report = whole.export(document,exported,dxc="synthetic-codec-test",generic_assets=True,render_profile="1080p")
+    raw = (exported / "film.nwp").read_bytes()
+    model = nwp.decode_package(raw,allow_dev=False)
+    assert not any(p.type == STENCIL_TYPE for p in model.parameters)
+    owners = topology.fingerprints(model.parameters,model.root_signatures,model.initialization)
+    a,b = (next(p for p in model.parameters if p.parameter_id == row["owner"]) for row in owners)
+    assert len(a.value) == len(b.value) and a.value[:-24] != b.value[:-24]
+    assert all(row["normal_mode"] == 1 and row["groups"] == 180 for row in owners)
+    sealed = {s.shader_id:s.blob for s in model.shaders if s.entry_point == topology.ENTRY}
+    assert sorted(sealed) == sorted(row["shader"] for row in owners)
+
+    def install(package):
+        image = pe(package)
+        parsed = dict(report,delivery_state="whole-film-executable",native_assets_verified=True,
+                      package_bytes=len(package),package_sha256=rs.sha(package),
+                      executable_bytes=len(image),executable_sha256=rs.sha(image))
+        dest = out / "FHD"
+        dest.mkdir(exist_ok=True)
+        for name,value in (("film.nwp",package),("nodewerk-player.exe",image),
+                           ("composition.json",shipping.encode(parsed))):
+            (dest / name).write_bytes(value)
+        (out/shipping.RECEIPT).write_bytes(shipping.encode({"package_sha256":rs.sha(package),
+            "files":shipping.inventory(out,excluded=(shipping.RECEIPT,))}))
+        return {key:plan[key] for key in ("repository","source","tree","run","attempt")} | {
+            "target":target["id"],"profile":"FHD","receipt_sha256":shipping.members.sha(out/shipping.RECEIPT),
+            "artifact":{"id":"4242","sha256":"e"*64}}
+
+    observed = []
+    def fixture_verify(self, *, hlsl, slot, actual_dxil, mesh_shape, **kwargs):
+        assert kwargs["entry_point"] == topology.ENTRY and mesh_shape == (1,1922,2136,11520,1)
+        assert "float3 normal=0;" in hlsl and "Load2(" not in hlsl and "rsqrt(" not in hlsl
+        if actual_dxil != sealed[slot]:
+            raise ValueError("foreign sealed topology DXIL at an actual slot")
+        observed.append(slot)
+        key = (hlsl,mesh_shape)
+        if key not in self.compiled:
+            self.compiled[key] = True
+            self.tooling.compile_count += 1
+        self.tooling.checked_slots += 1
+        return dict(windows_dxil_sha256=rs.sha(actual_dxil),linux_dxil_sha256=rs.sha(actual_dxil),
+                    canonical_ir_sha256=rs.sha(hlsl.encode()))
+    monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
+    authority = install(raw)
+    row = {"role":shipping.FILM_ROLE,"extent":profile["extent"],"inbox_imports":[],"shared_build":"shared-film-build"}
+    proof = shipping.verify_film(target,out,profile,row,replay_authority=authority)
+    assert proof["version"] == 2 and list(proof["roles"]) == [topology.TYPE]
+    receipt = proof["roles"][topology.TYPE]
+    assert receipt["matched_slots"] == 2 and receipt["distinct_compiles"] == 1 and observed == list(sealed)
+    demand = shipping._profile_stencil_demand(target,out,profile,authority)
+    assert not demand["demand"]["stencils"] and len(demand["demand"]["topology"]) == 2
+    shipping.join_profile_stencil_proof(demand,proof)
+
+    slot_swap = deepcopy(proof)
+    one,two = slot_swap["roles"][topology.TYPE]["records"]
+    one["shader"],two["shader"] = two["shader"],one["shader"]
+    with pytest.raises(ValueError,match="owner/slot coverage"):
+        shipping.join_profile_stencil_proof(demand,slot_swap)
+
+    # Raw parameter relocation authenticates each cue, even at equal size.
+    owner_swap = replace(model,parameters=[replace(p,value=b.value) if p == a else replace(p,value=a.value)
+                                          if p == b else p for p in model.parameters])
+    with monkeypatch.context() as unauthorized_encoding:
+        bad_owners = encode_invalid(owner_swap,unauthorized_encoding)
+    assert bad_owners != raw
+    valid, diagnostics = nwp.validate_package_bytes(bad_owners,allow_dev=False)
+    assert not valid and any(d["code"] == "package_raster_schedule" and
+                             d["message"] == "mesh topology names a foreign owner" for d in diagnostics), diagnostics
+
+    # Structurally valid swapped data with the original cue IDs must fail
+    # independent authenticated-source verification, not just wire validation.
+    body_swap = replace(model,parameters=[replace(p,value=b.value[:-24]+a.value[-24:]) if p == a else
+                                        replace(p,value=a.value[:-24]+b.value[-24:]) if p == b else p
+                                        for p in model.parameters])
+    bad_body = nwp.encode_package(body_swap)
+    assert bad_body != raw and nwp.decode_package(bad_body,allow_dev=False)
+    with pytest.raises(ValueError,match="whole-film source/score/resources/commands differ from independent lowering"):
+        shipping.verify_film(target,out,profile,row,replay_authority=install(bad_body))
+
+
 def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, codec_dxc, plan, monkeypatch):
     from raster_subdivision_verify import ROLE
     from nwp_raster_grouped import STENCIL_ENTRY
@@ -1292,10 +1402,6 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
     without_topology = dict(envelope,version=1,roles={ROLE:proof})
     with pytest.raises(ValueError,match="missing or unexpected sealed mesh topology proof"):
         shipping.join_profile_stencil_proof(prepared,without_topology)
-    # A v2 topology-only receipt is independent of the legacy v1 stencil prerequisite.
-    topology_only = dict(envelope,roles={TOPOLOGY:mesh_proof})
-    topology_demand = {**prepared,"demand":{**prepared["demand"],"stencils":[]}}
-    shipping.join_profile_stencil_proof(topology_demand,topology_only)
     from test_nw06_retained_sampled_recipe_controls import source_blob
     donor = source_blob("valid different codec fixture", "cs_6_0")
     for damaged, expected_calls in ((slot,[slot.shader_id]), (mesh_slot,[slot.shader_id,mesh_slot.shader_id])):
@@ -1313,6 +1419,8 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
     authority = install(nwp.encode_package(changed))
     with pytest.raises(ValueError,match="source/score/resources/commands differ"):
         shipping.verify_film(target,out,profile,row,replay_authority=authority)
+    _check_topology_only_linked(tmp_path,plan,monkeypatch)
+
 
 def _rpt5_static_pe(manifest):
     """Structure-only PE control, with no executable behavior."""
@@ -1570,8 +1678,8 @@ def test_rpt5_frozen_loader_receipt_requires_same_typed_binary_and_both_outcomes
 
 
 def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):
-    from raster_subdivision_verify import ROLE, verify_standalone
-    from nwp_raster_grouped import STENCIL_ENTRY
+    from raster_subdivision_verify import ROLE, receive_ordinary_zip, verify_standalone
+    from nwp_raster_grouped import STENCIL_ENTRY, STENCIL_TYPE
     from nwp_raster_mesh_topology import ENTRY as TOPOLOGY_ENTRY, TYPE as TOPOLOGY
     from raster_shader_verify import RasterShaderReplay
     from test_nw06_raster_generated_groups import SOURCE
@@ -1592,7 +1700,8 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
         if kwargs["entry_point"] == STENCIL_ENTRY:
             assert stencil_count == 1026 and mesh_shape is None
         else:
-            assert kwargs["entry_point"] == TOPOLOGY_ENTRY and mesh_shape == (7,1026,1184,6144,0)
+            assert kwargs["entry_point"] == TOPOLOGY_ENTRY and mesh_shape in (
+                (7,1026,1184,6144,0), (1,1922,2136,11520,1))
         seen.append((slot,actual_dxil))
         self.tooling.checked_slots += 1
         self.tooling.compile_count += 1
@@ -1606,10 +1715,45 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
     assert not seen
     import raster_subdivision_verify
     monkeypatch.setattr(raster_subdivision_verify,"_verify_standalone_pe",lambda *args:None)
-    envelope = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"},include_roles=True)
+    envelope = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
     assert envelope["format"] == "nodewerk.standalone-raster-replays" and envelope["roles"].keys() == {ROLE,TOPOLOGY}
     for proof in envelope["roles"].values():
         assert proof["mode"] == "standalone" and proof["binding"]["pe_sha256"] == rs.sha(image)
     assert seen == [(workload.shader_id,workload.blob),(topology.shader_id,topology.blob)]
     with pytest.raises(ValueError,match="does not bind"):
         verify_standalone(SOURCE,raw,image,manifest+b" ",binding={"input":"fixture only"})
+
+    # An authentic topology-only ordinary export goes through the real
+    # bounded archive/source/package/manifest entry; only native PE and DXIL
+    # linkage/execution are mocked by these codec fixtures.
+    from zipfile import ZipFile
+    source = _rpt5_topology_only_source(tmp_path / "standalone-zero.nwgraph")
+    authored = source.read_bytes()
+    result = exporter.export_graph(source,tmp_path / "standalone-zero-export",_package_host_preview=True,
+                                   dxc_executable="synthetic-codec-test")
+    zero = result.artifacts[nwp.COMMON_PROFILE_ID]
+    assert not any(p.type == STENCIL_TYPE for p in zero.package.parameters)
+    slot, = (s for s in zero.package.shaders if s.entry_point == TOPOLOGY_ENTRY)
+    manifest = exporter.optimizer.manifest_bytes(zero.manifest)
+    image = exporter.embed_package(b"MZ topology-only fixture",zero.package_bytes,manifest)
+    zipped = tmp_path / "ordinary-standalone.zip"
+    with ZipFile(zipped,"w") as archive:
+        for name,value in (("source.nwgraph",authored),("standalone.nwp",zero.package_bytes),
+                           ("standalone.exe",image),("link-manifest.json",manifest)):
+            archive.writestr(name,value)
+    raw_archive = zipped.read_bytes()
+    identity = {"repository":"Bateriusz/nodewerk","source":"a"*40,"tree":"b"*40,"run":"155","attempt":"1",
+                "source_sha256":rs.sha(authored),
+                "artifact":{"id":"321","size":len(raw_archive),"sha256":rs.sha(raw_archive)}}
+    seen.clear()
+    verified = receive_ordinary_zip(zipped,identity)
+    assert list(verified["roles"]) == [TOPOLOGY] and seen == [(slot.shader_id,slot.blob)]
+    proof = verified["roles"][TOPOLOGY]
+    assert proof["mode"] == "standalone" and proof["binding"]["artifact"] == identity["artifact"]
+    assert proof["binding"]["source_sha256"] == identity["source_sha256"]
+    assert proof["records"][0]["normal_mode"] == 1
+    with pytest.raises(ValueError,match="source differs from authenticated Git"):
+        receive_ordinary_zip(zipped,dict(identity,source_sha256="0"*64))
+    with pytest.raises(ValueError,match="archive differs from authenticated original"):
+        receive_ordinary_zip(zipped,dict(identity,artifact={**identity["artifact"],"sha256":"0"*64}))
+    assert seen == [(slot.shader_id,slot.blob)]
