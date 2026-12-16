@@ -1146,24 +1146,37 @@ def _validate_typed_peer(role, proof):
     return rows
 
 
-def _match_typed_peer_slots(roles, model, extent, *, demanded=None, source_digest=None, source_shaders=None):
+def _source_typed_peer_slots(document, film, model, lowered, extent):
+    """Derive demand purely from authenticated source and validated package structure."""
+    from point_shadow_shader_verify import source_demands as point_demands
+    from quad_fracture_shader_verify import source_demands as fracture_demands
+    from retained_sampling_shader_verify import demands as sampled_demands
+    frame,shaders = lowered[3],lowered[5]
+    point, compositor = point_demands(film,frame,shaders)
+    return {
+        POINT_SHADOW_PROGRAMS:({(row.slot,row.entry) for row in point} | {(compositor,"FilmCompose")}) if point else set(),
+        QUAD_FRACTURE_PROGRAMS:{(row.slot,row.entry) for row in fracture_demands(film,frame,shaders)},
+        RETAINED_SAMPLING_PROGRAMS:{(row.shader_id,code.entry_point)
+            for _,_,_,code,row in sampled_demands(document,film,model,lowered,extent)}}
+
+
+def _match_typed_peer_slots(roles, model, extent, *, demanded, source_digest, source_shaders):
     from raster_subdivision_verify import ROLE as STENCIL
     if STENCIL not in roles:
         return
     peers = {role:_validate_typed_peer(role,proof) for role,proof in roles.items() if role != STENCIL}
-    if demanded is not None:
-        need(set(peers) == {role for role,slots in demanded.items() if slots},
-             "typed peer proof roles differ from independent source demand")
+    need(set(peers) == {role for role,slots in demanded.items() if slots},
+         "typed peer proof roles differ from independent source demand")
     for role,rows in peers.items():
         proof = roles[role]
-        need(proof["extent"] == list(extent) and (demanded is None or
-             {(row["slot"],row["entry"]) for row in rows} == demanded[role]) and
-             (source_digest is None or proof.get("source_digest",proof.get("source")) == source_digest),
+        need(proof["extent"] == list(extent) and
+             {(row["slot"],row["entry"]) for row in rows} == demanded[role] and
+             proof.get("source_digest",proof.get("source")) == source_digest,
              "typed peer source, extent or slot roster differs")
         need(all(0 < row["slot"] <= len(model.shaders) and
              model.shaders[row["slot"]-1].entry_point == row["entry"] and
              rs.sha(model.shaders[row["slot"]-1].blob) == row["windows_dxil_sha256"] and
-             (source_shaders is None or source_shaders[row["slot"]-1].hlsl_sha256 == row["hlsl_sha256"])
+             source_shaders[row["slot"]-1].hlsl_sha256 == row["hlsl_sha256"]
              for row in rows), "typed peer proof differs from sealed actual slots")
 
 
@@ -1179,7 +1192,7 @@ def program_replay_roles(proof):
              and type(proof["roles"]) is dict and STENCIL in proof["roles"]
              and proof["roles"].keys() <= legacy | {STENCIL}, "unknown typed replay envelope")
         by_role = proof["roles"]
-        validate_receipt(by_role[STENCIL])
+        validate_receipt(by_role[STENCIL],mode="linked")
         for role in by_role.keys() - {STENCIL}:
             _validate_typed_peer(role,by_role[role])
         return by_role
@@ -1343,16 +1356,9 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
     observed = roles.get(STENCIL)
     need(bool(stencils) == (observed is not None), "missing or unexpected subdivision proof")
     if observed is not None:
-        validate_receipt(observed, extent=extent, binding=identity)
-        from point_shadow_shader_verify import source_demands as point_demands
-        from quad_fracture_shader_verify import source_demands as fracture_demands
-        from retained_sampling_shader_verify import demands as sampled_demands
-        point, compositor = point_demands(film,frame,shaders)
-        _match_typed_peer_slots(roles,model,extent,source_digest=film.digest,source_shaders=shaders,demanded={
-            POINT_SHADOW_PROGRAMS:({(row.slot,row.entry) for row in point} | {(compositor,"FilmCompose")}) if point else set(),
-            QUAD_FRACTURE_PROGRAMS:{(row.slot,row.entry) for row in fracture_demands(film,frame,shaders)},
-            RETAINED_SAMPLING_PROGRAMS:{(row.shader_id,code.entry_point)
-                for _,_,_,code,row in sampled_demands(document,film,model,lowered,extent)}})
+        validate_receipt(observed, mode="linked", extent=extent, binding=identity)
+        _match_typed_peer_slots(roles,model,extent,source_digest=film.digest,source_shaders=shaders,
+                                demanded=_source_typed_peer_slots(document,film,model,lowered,extent))
     return proof
 
 
@@ -1398,15 +1404,20 @@ def expected_files(plan, target, repo):
     return names
 
 
+def _profile_authority(plan,target,profile,receipt_sha):
+    auth = {key:plan[key] for key in ("repository","source","tree","run","attempt")}
+    auth.update(plan=plan["id"], target=target["id"],profile=profile["name"],receipt_sha256=receipt_sha)
+    bound = producer_archive()
+    if bound is not None:
+        auth["artifact"] = bound
+    return auth
+
+
 def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=900, expires=None):
     if target["kind"] == "native":
         verify_native(repo, plan, target, root, profile, row, work)
         return None
-    auth = {key:plan[key] for key in ("repository","source","tree","run","attempt")}
-    auth.update(plan=plan["id"], target=target["id"],profile=profile["name"],receipt_sha256=members.sha(root / RECEIPT))
-    bound = producer_archive()
-    if bound is not None:
-        auth["artifact"] = bound
+    auth = _profile_authority(plan,target,profile,members.sha(root / RECEIPT))
     return verify_film(target, root, profile, row, sampled_remaining=remaining, expires=expires, replay_authority=auth)
 
 
@@ -1513,7 +1524,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
         if bound is not None:
             env.update(PRODUCTION_INPUT_ARTIFACT_ID=bound["id"], PRODUCTION_INPUT_ARCHIVE_SHA256=bound["sha256"])
 
-        def finish(local=local, profile=profile):
+        def finish(local=local, profile=profile, private_helper=private_helper):
             result = object_json(members.member(local, "result.json").read_bytes())
             identity = {"profile": profile["name"], "plan": plan["id"],
                         "source": plan["source"], "run": plan["run"], "attempt": plan["attempt"],
@@ -1523,11 +1534,10 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
                  "verification child result identity differs")
             proof = result["proof"]
             roles = program_replay_roles(proof)
-            from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
-            if STENCIL in roles:
-                validate_receipt(roles[STENCIL], extent=profile["extent"], binding={"profile": profile["name"],
-                    "source":plan["source"],"tree":plan["tree"],"run":plan["run"],"attempt":plan["attempt"],
-                    "target":target["id"],"receipt_sha256":receipt_sha})
+            if target["kind"] != "native":
+                authority = _profile_authority(plan,target,profile,receipt_sha)
+                with compiler._verified_nw02_executable(private_helper,local,expected_hash=helper_hash):
+                    verify_profile_stencil_join(target,root,profile,proof,authority)
             sampled = roles.get(RETAINED_SAMPLING_PROGRAMS)
             clock = local / "sampled-clock.json"
             if sampled is None:
@@ -1557,8 +1567,9 @@ def _collect_profile_replay(program_replays, profile, replay, remaining):
     return remaining
 
 
-def verify_profile_stencil_join(root, profile, proof, binding):
+def verify_profile_stencil_join(target, root, profile, proof, binding):
     """Independently join the verifier receipt to the authenticated on-disk input."""
+    import nw20_whole_film as whole
     import nwp_package as nwp
     import nwp_raster_grouped as wire
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
@@ -1575,13 +1586,24 @@ def verify_profile_stencil_join(root, profile, proof, binding):
         return
     from raster_subdivision_verify import artifact_identity
     artifact_identity(binding.get("artifact"))
-    validate_receipt(observed, extent=profile["extent"], binding={**binding,
-        "package_sha256":rs.sha(raw), "pe_sha256":members.sha(members.member(directory, "nodewerk-player.exe")),
+    validate_receipt(observed, mode="linked", extent=profile["extent"], binding={**binding,
+        "graph_sha256":members.sha(film_source(target,root)), "package_sha256":rs.sha(raw), "pe_sha256":members.sha(members.member(directory, "nodewerk-player.exe")),
         "manifest_sha256":members.sha(members.member(directory, "composition.json"))})
-    _match_typed_peer_slots(roles,model,profile["extent"])
+    document,film = read_film(target,root)
+    extent = tuple(profile["extent"])
+    lowered = whole.lower_program(document,film,whole.overlay_atlas(film,extent),extent)
+    resources,params,init,frame,signature,sources,_ = lowered
+    source_roots = whole.program_roots(signature)
+    need((list(model.resources),list(model.parameters),list(model.initialization),list(model.frame),
+          list(model.root_signatures),model.audio_song) == (resources,params,init,frame,source_roots,film.score)
+         and wire.stencil_fingerprints(params,source_roots,init) == expected
+         and len(sources) == len(model.shaders), "sealed verifier join source/program differs")
+    _match_typed_peer_slots(roles,model,extent,demanded=_source_typed_peer_slots(document,film,model,lowered,extent),
+                            source_digest=film.digest,source_shaders=sources)
     shaders = {row.shader_id:row for row in model.shaders}
     need(len(observed["records"]) == len(expected) and all(
         all(row.get(k) == v for k,v in demand.items())
+        and row["hlsl_sha256"] == sources[demand["shader"]-1].hlsl_sha256
         and row["windows_dxil_sha256"] == rs.sha(shaders[demand["shader"]].blob)
         for row,demand in zip(observed["records"],expected,strict=True)),
         "sealed stencil owner/slot coverage or actual byte digest differs at verifier join")
@@ -1621,23 +1643,13 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     remaining = 900
     receipt_sha = members.sha(root / RECEIPT)
 
-    def collect(profile, proof, remaining):
-        if target["kind"] != "native":
-            authority = {k:plan[k] for k in ("repository","source","tree","run","attempt")}
-            authority.update(plan=plan["id"],target=identifier,profile=profile["name"],receipt_sha256=receipt_sha)
-            bound = producer_archive()
-            if bound is not None:
-                authority["artifact"] = bound
-            verify_profile_stencil_join(root,profile,proof,authority)
-        return _collect_profile_replay(program_replays,profile,proof,remaining)
-
     if parallel:
         scratch = owned_scratch_root(tempfile.mkdtemp(prefix="production-reopen-"))
         try:
             proofs = _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha)
             need(len(proofs) == len(PROFILES), "incomplete parallel verification")
             for profile, proof in zip(PROFILES, proofs, strict=True):
-                remaining = collect(profile, proof, remaining)
+                remaining = _collect_profile_replay(program_replays,profile,proof,remaining)
         except BaseException:
             print(f"Production verification failed; quarantined scratch: {scratch}", flush=True)
             raise
@@ -1651,7 +1663,7 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
                 work.mkdir()
                 proof = _profile_replay(repo, plan, target, root, profile,
                                         receipt["profiles"][profile["name"]], work, remaining=remaining)
-                remaining = collect(profile, proof, remaining)
+                remaining = _collect_profile_replay(program_replays,profile,proof,remaining)
     need(members.sha(root / RECEIPT) == receipt_sha
          and same(inventory(root, excluded=(RECEIPT,)), receipt["files"]),
          "production inputs changed during verification")

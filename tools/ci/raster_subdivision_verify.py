@@ -33,17 +33,20 @@ def artifact_identity(value):
     return value
 
 
-def validate_receipt(proof, *, extent=None, binding=None):
+def validate_receipt(proof, *, mode=None, extent=None, binding=None):
     from solid_surface_shader_verify import ARCHIVE_SHA256
     need(type(proof) is dict and set(proof) == {"format", "version", "mode", "extent", "binding",
          "compiler", "verifier_archive", "records", "distinct_compiles", "matched_slots"} and
-         proof["format"] == FORMAT and proof["version"] == 1 and proof["mode"] in ("linked", "standalone")
+         proof["format"] == FORMAT and type(proof["version"]) is int and proof["version"] == 1
+         and proof["mode"] in ("linked", "standalone") and (mode is None or proof["mode"] == mode)
+         and type(proof["extent"]) is list and len(proof["extent"]) == 2
+         and all(type(value) is int and value > 0 for value in proof["extent"])
          and proof["compiler"] == "1.8.2407.7" and proof["verifier_archive"] == ARCHIVE_SHA256 and type(proof["binding"]) is dict
          and (extent is None or list(extent) == proof["extent"])
          and (binding is None or all(proof["binding"].get(k) == v for k,v in binding.items())),
          "receipt mode, artifact binding or schema differs")
     rows = proof["records"]
-    need(type(rows) is list and rows and proof["matched_slots"] == len(rows) and
+    need(type(rows) is list and rows and type(proof["matched_slots"]) is int and proof["matched_slots"] == len(rows) and
          type(proof["distinct_compiles"]) is int and 0 < proof["distinct_compiles"] <= len(rows),
          "incomplete actual program receipts")
     keys = {"owner", "previous", "position", "root", "shader", "init", "groups", "parameter_sha256", "table_sha256",
@@ -110,6 +113,75 @@ def verify_programs(model, *, resources, parameters, roots, initialization, shad
         "records": records, "matched_slots": len(records), "distinct_compiles": distinct}, extent=extent, binding=binding)
 
 
+def _pe_loader_contract(image, options, directories, topology):
+    """Check stock AMD64 image mapping and bounded import ranges statically."""
+    import struct
+    section_alignment, file_alignment = struct.unpack_from("<II",image,options+32)
+    image_size, header_size = struct.unpack_from("<II",image,options+56)
+    power_of_two = lambda x: x > 0 and not x & (x-1)
+    need(power_of_two(file_alignment) and 512 <= file_alignment <= 65536
+         and power_of_two(section_alignment) and section_alignment >= max(4096,file_alignment)
+         and image_size > 0 and image_size % section_alignment == 0
+         and header_size > 0 and header_size % file_alignment == 0,
+         "invalid PE image or section alignment")
+    sections = topology["sections"]
+    spans = sorted((sec["virtual_address"],sec["virtual_address"]+
+                    max(sec["virtual_size_bytes"],sec["raw_size_bytes"])) for sec in sections)
+    need(sections and all(header_size <= start < end <= image_size and start % section_alignment == 0
+                          for start,end in spans)
+         and all(left[1] <= right[0] for left,right in zip(spans,spans[1:]))
+         and all(not sec["raw_size_bytes"] or
+                 sec["raw_ptr"] % file_alignment == sec["raw_size_bytes"] % file_alignment == 0 for sec in sections),
+         "invalid PE virtual image mapping")
+
+    def mapping(rva, size):
+        for sec in sections:
+            offset = rva-sec["virtual_address"]
+            length = min(sec["virtual_size_bytes"],sec["raw_size_bytes"])
+            if 0 <= offset < length and size <= length-offset:
+                start = sec["raw_ptr"]+offset
+                return start,length-offset
+        raise ValueError("PE import points outside the mapped image")
+
+    need(directories > 12, "missing PE import or address-table directory")
+    table_rva, table_size = struct.unpack_from("<II",image,options+112+8)
+    iat_rva, iat_size = struct.unpack_from("<II",image,options+112+12*8)
+    need(table_rva and table_size >= 40 and iat_rva and iat_rva % 8 == 0 and iat_size >= 16 and iat_size % 8 == 0,
+         "missing required import descriptor or address table")
+    table, _ = mapping(table_rva,table_size)
+    mapping(iat_rva,iat_size)
+    dlls = []
+    for offset in range(table,table+table_size-19,20):
+        original,timestamp,forward,name,first_thunk = struct.unpack_from("<IIIII",image,offset)
+        if not (original or timestamp or forward or name or first_thunk):
+            need(dlls == topology["imports"], "PE imports do not match mapped descriptors")
+            return
+        need(name and first_thunk and first_thunk % 8 == 0 and
+             iat_rva <= first_thunk <= iat_rva+iat_size-16, "invalid PE import FirstThunk/IAT")
+        name_offset,name_len = mapping(name,1)
+        end = image.find(b"\0",name_offset,name_offset+min(name_len,256))
+        need(end > name_offset, "unterminated PE DLL name")
+        dlls.append(image[name_offset:end].decode("ascii"))
+        lookup = original or first_thunk
+        need(lookup % 8 == 0, "unaligned PE import lookup table")
+        start, length = mapping(lookup,16)
+        available = min(length//8,(iat_rva+iat_size-first_thunk)//8,65536)
+        for index in range(available):
+            value, = struct.unpack_from("<Q",image,start+8*index)
+            if value == 0:
+                need(index > 0, "empty PE import thunk")
+                break
+            if value & (1 << 63):
+                need(value & 0x7fffffffffff0000 == 0, "invalid PE ordinal thunk")
+            else:
+                hint, room = mapping(value,4)
+                end = image.find(b"\0",hint+2,hint+min(room,4096))
+                need(end > hint+2, "unterminated PE import symbol")
+        else:
+            raise ValueError("missing bounded PE thunk terminator")
+    raise ValueError("missing PE import descriptor terminator")
+
+
 def _verify_standalone_pe(image, embedded_manifest, facts):
     import struct
     import dependency_check
@@ -140,6 +212,7 @@ def _verify_standalone_pe(image, embedded_manifest, facts):
              and any(sec["name"] == ".text" and sec["characteristics_flags"] & 0x20000000
                      and 0 <= entry-sec["virtual_address"] < min(sec["virtual_size_bytes"],sec["raw_size_bytes"])
                      for sec in sects), "standalone AMD64 executable section or entry differs")
+        _pe_loader_contract(image,options,directories,topology)
         imports = exporter._pe_runtime_dependencies(image)
         need(bool(imports) and not topology["delay_imports"]
              and not nw11_pe_dependencies.forbidden(topology["imports"])
@@ -160,7 +233,7 @@ def _verify_standalone_pe(image, embedded_manifest, facts):
         need(len(offsets) == 1 and image[offsets[0]+8:offsets[0]+16] ==
              struct.pack("<Q",exporter._manifest_fnv64(embedded_manifest)),
              "standalone executable manifest binding differs")
-    except (ValueError, KeyError, TypeError, struct.error) as error:
+    except (ValueError, KeyError, TypeError, struct.error, exporter.ExportError) as error:
         raise ValueError(f"standalone sealed PE closure rejected: {error}") from error
 
 

@@ -1098,6 +1098,34 @@ def test_rpt5_sealed_subdivision_replay_is_complete_and_normalizes_combined_role
     with pytest.raises(ValueError,match="source table bytes differ"):
         verify_programs(modified,replay=Replay(),**params)
 
+def test_rpt5_typed_parent_join_rejects_missing_peer_role_or_valid_slot():
+    from types import SimpleNamespace
+    from raster_subdivision_verify import ROLE
+    digest = "sha256:v1:"+"f"*64
+    blob = b"sealed actual program"
+    hashes = dict(hlsl_sha256="b"*64,windows_dxil_sha256=rs.sha(blob),
+                  linux_dxil_sha256="c"*64,canonical_ir_sha256="d"*64)
+    role = shipping.QUAD_FRACTURE_PROGRAMS
+    binding = dict(cue=0,begin=0,end=10,local_start=0,scene_resource=16,
+                   child_digest="e"*64,root="shader",recipe_sha256="f"*64)
+    rows = [dict(slot=i,entry=entry,binding=binding,**hashes) for i,entry in
+            enumerate(("CSMain","FilmRefit"),1)]
+    metrics = dict(distinct_compiles=2,matched_slots=2,wall_seconds_since_first_replay=0.1,peak_single_tool_rss_kib=1)
+    peer = dict(format="nodewerk.quad-fracture-program-replay",version=1,extent=[96,96],source_digest=digest,
+                programs=rows,metrics=metrics)
+    model = SimpleNamespace(shaders=[SimpleNamespace(entry_point=row["entry"],blob=blob) for row in rows])
+    sources = [SimpleNamespace(hlsl_sha256="b"*64)] * len(rows)
+    def join(roles,demanded):
+        shipping._match_typed_peer_slots(roles,model,(96,96),demanded=demanded,source_digest=digest,
+                                         source_shaders=sources)
+    demand = {role:{(row["slot"],row["entry"]) for row in rows}}
+    join({ROLE:object(),role:peer},demand)
+    with pytest.raises(ValueError,match="roles differ"):
+        join({ROLE:object()},demand)
+    with pytest.raises(ValueError,match="slot roster"):
+        join({ROLE:object(),role:{**peer,"programs":rows[:1],"metrics":dict(metrics,distinct_compiles=1,matched_slots=1)}},demand)
+
+
 def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, codec_dxc, plan, monkeypatch):
     from raster_subdivision_verify import ROLE
     from nwp_raster_grouped import STENCIL_ENTRY
@@ -1150,11 +1178,18 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
     expected = slot
     monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
     envelope = shipping.verify_film(target,out,profile,row,replay_authority=authority)
-    shipping.verify_profile_stencil_join(out,profile,envelope,authority)
+    shipping.verify_profile_stencil_join(target,out,profile,envelope,authority)
     with pytest.raises(ValueError,match="missing or unexpected sealed stencil proof"):
-        shipping.verify_profile_stencil_join(out,profile,None,authority)
+        shipping.verify_profile_stencil_join(target,out,profile,None,authority)
     with pytest.raises(ValueError,match="artifact binding"):
-        shipping.verify_profile_stencil_join(out,profile,envelope,{**authority,"artifact":{"id":"124","sha256":"e"*64}})
+        shipping.verify_profile_stencil_join(target,out,profile,envelope,{**authority,"artifact":{"id":"124","sha256":"e"*64}})
+    altered = deepcopy(envelope)
+    altered["roles"][ROLE]["binding"]["graph_sha256"] = "0"*64
+    with pytest.raises(ValueError,match="artifact binding"):
+        shipping.verify_profile_stencil_join(target,out,profile,altered,authority)
+    altered["roles"][ROLE]["mode"] = "standalone"
+    with pytest.raises(ValueError,match="receipt mode"):
+        shipping.verify_profile_stencil_join(target,out,profile,altered,authority)
     proof = shipping.program_replay_roles(envelope)[ROLE]
     assert proof["binding"]["package_sha256"] == rs.sha(raw)
     assert proof["matched_slots"] == 1 and observed == [slot.shader_id]
@@ -1175,25 +1210,38 @@ def test_rpt5_standalone_requires_bound_loaded_pe_and_imports():
     struct.pack_into("<I",data,0x3c,0x80)
     struct.pack_into("<4sHHIIIHH",data,0x80,b"PE\0\0",0x8664,2,0,0,0,240,2)
     optional = 0x98
-    for fmt,offset,value in (("<H",0,0x20b),("<I",16,0x1000),("<I",60,512),("<I",108,16)):
+    for fmt,offset,value in (("<H",0,0x20b),("<I",16,0x1000),("<I",32,4096),("<I",36,512),
+                             ("<I",56,12288),("<I",60,512),("<I",108,16)):
         struct.pack_into(fmt,data,optional+offset,value)
     struct.pack_into("<II",data,optional+120,0x2000,40)
+    struct.pack_into("<II",data,optional+112+12*8,0x2028,16)
     for i,(name,va,raw,flags) in enumerate(((b".text",0x1000,512,0x60000020),(b".rdata",0x2000,1024,0x40000040))):
         struct.pack_into("<8sIIIIIIHHI",data,optional+240+40*i,name,512,va,512,raw,0,0,0,0,flags)
-    struct.pack_into("<IIIII",data,1024,0,0,0,0x2040,0)
+    struct.pack_into("<IIIII",data,1024,0x2028,0,0,0x2040,0x2028)
+    struct.pack_into("<QQ",data,1064,0x2050,0)
     data[1088:1101] = b"kernel32.dll\0"
+    data[1106:1118] = b"ExitProcess\0"
     manifest = b"canonical companion"
-    offset = 1152
+    record_offset = 1152
     record = (exporter.MANIFEST_BINDING_HEAD,exporter._manifest_fnv64(manifest),exporter.MANIFEST_BINDING_TAIL)
-    struct.pack_into("<QQQ",data,offset,*record)
+    struct.pack_into("<QQQ",data,record_offset,*record)
     facts = {"retained":{"dependencies":["kernel32"]},"dependencies_source":"specialized-pe-imports"}
     _verify_standalone_pe(bytes(data),manifest,facts)
     with pytest.raises(ValueError,match="binding differs"):
         _verify_standalone_pe(bytes(data),manifest+b" ",facts)
     with pytest.raises(ValueError,match="closure differs"):
         _verify_standalone_pe(bytes(data),manifest,{**facts,"retained":{"dependencies":["user32"]}})
+    for offset,value,reason in (
+        (optional+32,0,"image or section alignment"),(optional+36,0,"image or section alignment"),
+        (optional+56,0,"image or section alignment"),(optional+56,8192,"virtual image mapping"),
+        (optional+16,0x2000,"executable section or entry"),(1040,0,"FirstThunk/IAT"),
+        (1040,0x2048,"FirstThunk/IAT"),(optional+112+12*8,0,"address table")):
+        changed = bytearray(data)
+        struct.pack_into("<I",changed,offset,value)
+        with pytest.raises(ValueError,match=reason):
+            _verify_standalone_pe(bytes(changed),manifest,facts)
     duplicate = bytearray(data)
-    struct.pack_into("<QQQ",duplicate,offset+24,*record)
+    struct.pack_into("<QQQ",duplicate,record_offset+24,*record)
     with pytest.raises(ValueError,match="binding differs"):
         _verify_standalone_pe(bytes(duplicate),manifest,facts)
 

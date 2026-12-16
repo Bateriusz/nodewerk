@@ -2140,12 +2140,20 @@ assert json.loads((folder / 'result.json').read_bytes())['archive'] == '5'*64
     monkeypatch.setenv("PYTHONPATH", str(ROOT / "tools/ci"))
     monkeypatch.setattr(delivery, "worker_command", lambda _, request:
                         [sys.executable, "-c", script, str(request), local.SLUGS[-1]])
-    def joins_sealed_fhd(root,profile,proof,binding):
+    def joins_sealed_fhd(target,root,profile,proof,binding):
         assert root in [production / slug for slug in local.SLUGS]
+        assert target == {"slug":root.name,"id":"sample."+root.name}
         assert profile["name"] == "FHD" and proof is None
         assert binding["artifact"] == {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]}
         assert binding["receipt_sha256"] == delivery.sha(root / delivery.production.RECEIPT)
     monkeypatch.setattr(delivery.production,"verify_profile_stencil_join",joins_sealed_fhd)
+    monkeypatch.setattr(delivery,"candidate_targets",lambda ctx, deadline: [
+        {"slug":slug,"id":"sample."+slug} for slug in local.SLUGS])
+    from contextlib import nullcontext
+    def verify_helper(path, folder, *, expected_hash):
+        assert path.parent == folder and delivery.sha(path) == expected_hash
+        return nullcontext()
+    monkeypatch.setattr(compiler,"_verified_nw02_executable",verify_helper)
     delivery.verify_candidate_packet(ctx, candidate, packet, anchors, tmp_path, time.monotonic() + 300)
     assert len(observed) == 1 and observed[0]["production"] == candidate
     assert [row["target"] for row in observed[0]["demos"]] == ["sample." + slug for slug in local.SLUGS]
@@ -2442,7 +2450,7 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     cfg = {"fixture":"toolchain"}
     monkeypatch.setattr(delivery,"candidate_targets",lambda ctx:targets)
     monkeypatch.setattr(release_sample_delivery,"toolchain",lambda *a:cfg)
-    seen = []
+    seen, bound = [], []
     def verify_sources(repo,target,folder):
         assert (folder/"source/graph.nwgraph").read_bytes()==target["id"].encode()
     def verify_facts(facts,*args):
@@ -2450,6 +2458,7 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     def verify_film(target,folder,profile,row,**kwargs):
         assert profile==delivery.production.PROFILES[0] and row=={"fixture":True}
         seen.append(target["id"])
+        bound.append(kwargs["replay_authority"].get("artifact"))
     monkeypatch.setattr(delivery.production,"verify_sources",verify_sources)
     monkeypatch.setattr(delivery.production,"verify_build_facts",verify_facts)
     monkeypatch.setattr(delivery.production,"verify_film",verify_film)
@@ -2473,6 +2482,30 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
         return delivery.verify_candidate_films(ctx,candidate,tmp_path,time.monotonic()+10)
     assert reopen()=={"production":candidate,"demos":[{"target":t["id"]} for t in targets]}
     assert seen==[t["id"] for t in targets]
+    assert bound == [None]*4
+    import shutil
+    artifact = {"id":"1234","sha256":"a"*64,"index_sha256":"b"*64}
+    packet = tmp_path / artifact["id"]
+    packet.mkdir()
+    product = packet / "production"
+    product.mkdir()
+    for slug in local.SLUGS:
+        shutil.copytree(tmp_path / slug,product / slug)
+    checks = []
+    def check(root, identity, deadline):
+        assert root == packet and identity == artifact["index_sha256"]
+        checks.append(identity)
+        return dict(ctx,production=candidate)
+    with monkeypatch.context() as sealed:
+        sealed.setattr(local,"verify",check)
+        bound.clear()
+        assert delivery.verify_candidate_films(ctx,candidate,product,time.monotonic()+10,
+                    authenticated_artifact=artifact)["production"] == candidate
+        assert len(checks) == 2 and bound == [artifact]*4
+        with pytest.raises(ValueError,match="original packet root"):
+            delivery.verify_candidate_films(ctx,candidate,product,time.monotonic()+10,
+                    authenticated_artifact={**artifact,"id":"1235"})
+    shutil.rmtree(packet)
     path = tmp_path/local.SLUGS[0]/delivery.production.RECEIPT
     original = local.read(path)
     for changes in (dict(candidate=dict(candidate,base="c"*40)),dict(role=delivery.production.ROLE),

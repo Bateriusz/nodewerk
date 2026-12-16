@@ -1192,17 +1192,35 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     return demo, proof
 
 
-def verify_candidate_films(ctx, candidate, root, deadline):
-    """Reopen candidate films directly for offline exact-source inspection."""
+def verify_candidate_films(ctx, candidate, root, deadline, *, authenticated_artifact=None):
+    """Direct offline replay. Typed roles require the original, caller-authenticated Actions identity.
+
+    Pass the API-authenticated original archive ID and digest, not a local ZIP's
+    self-asserted hash. Recheck that exact packet's sealed index and files here
+    before and after opening any production profile.
+    """
     need({p.name for p in root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
-    from raster_subdivision_verify import ROLE as STENCIL
+    from raster_subdivision_verify import ROLE as STENCIL, artifact_identity
+    def check_packet():
+        if authenticated_artifact is None:
+            return
+        artifact_identity(authenticated_artifact)
+        need(set(authenticated_artifact) == {"id","sha256","index_sha256"}
+             and root.name == "production" and root.parent.name == authenticated_artifact["id"],
+             "direct verification requires the authenticated original packet root and index")
+        doc = local.verify(root.parent,authenticated_artifact["index_sha256"],deadline)
+        need(exact({k:doc[k] for k in ctx},ctx) and exact(doc["production"],candidate),
+             "direct verification packet differs from the accepted source/run/attempt")
+    check_packet()
     demos, checked = [], {}
     for target in candidate_targets(ctx):
-        demo, proof = verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline)
+        demo, proof = verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline,
+                                           artifact=authenticated_artifact)
         demos.append(demo)
         stencil = production.program_replay_roles(proof).get(STENCIL)
         if stencil is not None:
             checked[target["id"]] = stencil
+    check_packet()
     return {"production": candidate, "demos": demos, **({STENCIL:checked} if checked else {})}
 
 
@@ -1571,7 +1589,8 @@ def verify_candidate_worker(request):
     production.write_new(folder, "result.json", production.encode(dict(row, demo=demo, proof=observed)))
 
 
-def check_worker_result(folder, row, accounts):
+def check_worker_result(folder, row, accounts, *, target=None):
+    import nw03_compiler as compiler
     from retained_sampling_shader_verify import sampled_usage
 
     result = worker_record(folder, "result.json")
@@ -1590,12 +1609,15 @@ def check_worker_result(folder, row, accounts):
         roles = production.program_replay_roles(proof)
         stencil = roles.get(STENCIL)
         context = row["context"]
-        production.verify_profile_stencil_join(
-            folder.parent.parent / row["artifact"] / "production" / row["target"],
-            production.PROFILES[0], proof, {
-                **{k:context[k] for k in ("repository","source","tree","run","attempt")},
-                "target":demo["target"],"profile":"FHD","receipt_sha256":row["input"],
-                "artifact":{"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]}})
+        need(target is not None and target["id"] == demo["target"], "missing parent-authenticated FHD target")
+        helper = production.members.member(folder,"nw_graph_cli")
+        with compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]):
+            production.verify_profile_stencil_join(target,
+                folder.parent.parent / row["artifact"] / "production" / row["target"],
+                production.PROFILES[0], proof, {
+                    **{k:context[k] for k in ("repository","source","tree","run","attempt")},
+                    "target":demo["target"],"profile":"FHD","receipt_sha256":row["input"],
+                    "artifact":{"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]}})
         sampled = roles.get(production.RETAINED_SAMPLING_PROGRAMS)
         account = folder / "sampled-clock.json"
         need(account in accounts, "unknown candidate replay clock")
@@ -1644,6 +1666,7 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
     helper_hash = sha(production.members.member(helper_dir, helper.name))
     (work / "replay-dxc").mkdir()
     accounts = [work / slug / "sampled-clock.json" for slug in local.SLUGS]
+    targets = {target["slug"]:target for target in candidate_targets(ctx,deadline=film_deadline)}
     tasks = []
     for slug in (*local.SLUGS, "gallery"):
         gallery = slug == "gallery"
@@ -1666,8 +1689,8 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         request = folder / "request.json"
         production.write_new(folder, request.name, production.encode(row))
 
-        def finish(folder=folder, row=row):
-            return check_worker_result(folder, row, accounts)
+        def finish(folder=folder, row=row, target=targets.get(slug)):
+            return check_worker_result(folder, row, accounts, target=target)
 
         tasks.append(Command("film-local/verify-" + slug, worker_command("verify-candidate", request),
                              ROOT, env, remaining(deadline), finish, deadline))
