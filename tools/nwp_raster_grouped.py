@@ -17,6 +17,58 @@ CAGE_MAGIC = 0x34545052
 GENERATED_MAGIC = 0x35545052
 HEADER = struct.Struct("<4I")
 ROW = struct.Struct("<16I")
+STENCIL_TYPE = "raster_subdivision_stencils_v1"
+STENCIL_NAME = "subdivision_stencils3"
+STENCIL_ENTRY = "RasterSubdivideStencilsCS"
+STENCIL_MAGIC = 0x3154534E
+STENCIL_MAX_BYTES = 376 * 1024 + 44
+STENCIL_OWNER = struct.Struct("<4I")
+
+
+def stencil_shape(r):
+    return ((r.name, r.kind, r.usage, r.format, r.pass_family, r.binding_slot, r.binding_space,
+             r.width, r.height, r.depth, r.array_size, r.mip_levels, r.flags)
+            == (STENCIL_NAME, "buffer", "srv", UINT, INIT, 0, 0, 0, 0, 0, 1, 1, 0)
+            and 44 < r.size_bytes <= STENCIL_MAX_BYTES and r.size_bytes % 4 == 0)
+
+
+def stencil_parameter(parameter, resource):
+    require(resource is not None and stencil_shape(resource)
+            and parameter.name == PREFIX + str(resource.resource_id)
+            and (parameter.parameter_id, parameter.type, parameter.phase, parameter.component_count * 4,
+                 parameter.timeline_start_frame, parameter.timeline_end_frame, parameter.timeline_step,
+                 parameter.timeline_interpolation)
+            == (resource.resource_id, STENCIL_TYPE, "initialization", resource.size_bytes, 0, 0, 0, "none")
+            and len(parameter.value) == resource.size_bytes, "invalid subdivision stencil parameter or descriptor")
+
+
+def relocate_stencil(parameter, resources):
+    magic, owner, previous, current = STENCIL_OWNER.unpack_from(parameter.value, len(parameter.value) - STENCIL_OWNER.size)
+    require(magic == STENCIL_MAGIC and owner == parameter.parameter_id
+            and all(key in resources for key in (owner, previous, current)), "unowned subdivision stencil relocation")
+    return parameter.value[:-STENCIL_OWNER.size] + STENCIL_OWNER.pack(
+        magic, resources[owner], resources[previous], resources[current])
+
+
+def prove_stencil(parameter, resource, previous, current):
+    stencil_parameter(parameter, resource)
+    prior_count, count = previous.size_bytes // 12, current.size_bytes // 12
+    faces = prior_count - 2
+    require(0 < faces <= 1024 and count == 4 * faces + 2
+            and resource.size_bytes == 376 * faces + 44, "subdivision stencil size or topology differs")
+    raw = parameter.value
+    require(STENCIL_OWNER.unpack_from(raw, len(raw) - STENCIL_OWNER.size)
+            == (STENCIL_MAGIC, resource.resource_id, previous.resource_id, current.resource_id),
+            "subdivision stencil names the wrong position owner")
+    offsets = struct.unpack_from(f"<{count + 1}I", raw)
+    terms = 45 * faces + 2
+    require(offsets[0] == 0 and offsets[-1] == terms, "subdivision stencil offset endpoints differ")
+    for row, (lo, hi) in enumerate(zip(offsets[:-1], offsets[1:], strict=True)):
+        spans = (16, 21) if row < prior_count else (4,) if row < prior_count + faces else (10,)
+        require(hi <= terms and hi - lo in spans, "subdivision stencil row shape differs")
+    for index, weight in struct.iter_unpack("<2I", raw[4 * (count + 1):-STENCIL_OWNER.size]):
+        require(index < prior_count and (weight <= 0x3f800000 or weight == 0x80000000),
+                "subdivision stencil index or weight is out of domain")
 
 
 @dataclass(frozen=True)
@@ -232,12 +284,15 @@ def frame_prefix(body, draws, color, depth, vertex, index, resources, roots, pip
     return at, draw_shaders, primary, auxiliary
 
 
-def prove_initialization(table, upload, draws, init_blocks, resources, roots, shaders, bindings, *, cage_uploads=(), generated=False, ordered=False):
+def prove_initialization(table, upload, draws, init_blocks, resources, roots, shaders, bindings, *, cage_uploads=(), generated=False, ordered=False,
+                         stencil_payloads=None, uploads=None):
     primary, auxiliary = draws[0], next(row for row in draws if row.group == 1)
     generated = generated or ordered
     vertex, index = (auxiliary.vertex, auxiliary.index) if cage_uploads else (primary.vertex, primary.index)
     used_resources, used_roots, used_shaders, used_blocks = set(), set(), set(), set()
-    order = []
+    order, stencil_uploads, l3_storage = [], [], set()
+    stencil_payloads = stencil_payloads or {}
+    uploads = uploads or {}
 
     def entry(block):
         return shaders[block[3]].entry_point
@@ -253,10 +308,19 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
                 "RPT3 initializer size or dispatch count differs")
         descriptors = []
         for parameter, (rid, slot) in enumerate(zip(bound, slots, strict=True)):
-            r = storage(resources, rid, slot, generated, ordered)
-            descriptors.append((r.name, "srv" if slot == 8 else "uav", slot))
+            stencil = role == STENCIL_ENTRY and parameter == 2
+            r = resources[rid] if stencil else storage(resources, rid, slot, generated, ordered)
+            descriptors.append((r.name, "srv" if slot == 8 or stencil else "uav", slot))
             bindings.add((root, parameter, rid))
         _root(roots[root], INIT, descriptors, version=source.ROOT_VERSION if ordered else 3)
+        if role == STENCIL_ENTRY:
+            from nwp_package import _decode_root_signature_blob
+            diagnostics, flags = [], []
+            serialized = _decode_root_signature_blob(roots[root].blob, diagnostics, flags)
+            wanted = (tuple((0, 0, index, 1, 0) for index in range(3)),
+                      ((1, 1, 2, 0, 0), (1, 1, 7, 0, 0), (0, 1, 0, 0, 0)))
+            require(serialized == wanted and flags == [0] and not diagnostics,
+                    "subdivision stencil root must serialize only two UAVs and one SRV")
         _shader(shaders[shader], INIT, root, role, "cs_6_0", (64, 1, 1))
         require(shader not in used_shaders, "one RPT3 initializer owns multiple roles")
         used_resources.update(bound)
@@ -276,18 +340,35 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
         subdivisions = []
         level = slots.index(position.binding_slot)
         for i in range(level, 0, -1):
-            block = single("RasterSubdivideCS", lambda bound: len(bound) == 2 and bound[1] == position.resource_id)
+            matches = [block for block in init_blocks if len(block[2]) in (2, 3)
+                       and block[2][1] == position.resource_id and entry(block) in ("RasterSubdivideCS", STENCIL_ENTRY)]
+            require(len(matches) == 1, "RPT3 requires one subdivision initializer")
+            block = matches[0]
+            role = entry(block)
+            binding_slots = (slots[i-1], slots[i])
             prior = storage(resources, block[2][0], slots[i-1], generated)
             current_count = position.size_bytes // 12
             require(current_count == 4*(prior.size_bytes//12-2)+2, "box subdivision recurrence differs")
-            subdivisions.append((block, (slots[i-1], slots[i]), current_count))
+            data_backed = role == STENCIL_ENTRY
+            require(len(block[2]) == 2 + data_backed and
+                    (not data_backed or generated and not ordered and i == 3),
+                    "subdivision stencil role is limited to generated-group level 3")
+            if i == 3:
+                l3_storage.add(data_backed)
+            if data_backed:
+                rid = block[2][2]
+                require(rid in stencil_payloads and rid in uploads, "missing immutable subdivision stencil upload")
+                prove_stencil(stencil_payloads[rid], resources[rid], prior, position)
+                stencil_uploads.append(uploads[rid])
+                binding_slots += (0,)
+            subdivisions.append((block, role, binding_slots, current_count))
             position = prior
         seed_count = position.size_bytes // 12
         require(any(2*(a*b+a*c+b*c)+2 == seed_count for a in range(1,17) for b in range(1,17) for c in range(1,17)),
                 "seed is not an admitted box tessellation")
         consume(single("RasterSeedCS", lambda bound: bound == (position.resource_id,)), "RasterSeedCS", (0,), seed_count)
-        for block, bindings_for_level, count in reversed(subdivisions):
-            consume(block, "RasterSubdivideCS", bindings_for_level, count)
+        for block, role, bindings_for_level, count in reversed(subdivisions):
+            consume(block, role, bindings_for_level, count)
         consume(final, "RasterMeshCS", (slots[level], 3, 4), max(vertices, indices))
 
     if ordered:
@@ -331,7 +412,8 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
         counts = mip_counts(storage(resources, image, slot, generated, ordered).size_bytes, tuple(block[4] for block in blocks))
         for level, (block, count) in enumerate(zip(blocks, counts, strict=True)):
             consume(block, "RasterImageCS" if level == 0 else "RasterMipCS", (slot,), count)
-    uploads = (upload, *cage_uploads, order[0])
+    require(len(l3_storage) <= 1, "one RPT5 bank mixes legacy and immutable level 3")
+    uploads = (upload, *cage_uploads, *stencil_uploads, order[0])
     require(order == sorted(order) and all(t is not None for t in uploads)
             and all(a < b for a, b in zip(uploads, uploads[1:])),
             "grouped raster upload and INIT dependency order differs")

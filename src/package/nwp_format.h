@@ -563,8 +563,17 @@ constexpr bool IsRasterPartsType(std::string_view type) noexcept {
     return type == kRasterPartsType || type == kRasterGroupedPartsType || type == kRasterCagePartsType ||
            type == kRasterGeneratedPartsType || type == kRasterSourcePartsType || type == kRasterHierarchyPartsType;
 }
+inline constexpr std::string_view kRasterSubdivisionStencilType = "raster_subdivision_stencils_v1";
+inline constexpr std::uint32_t kMaxRasterSubdivisionStencilBytes = 376u * 1024u + 44u;
 constexpr bool IsRasterInitializationType(std::string_view type) noexcept {
-    return IsRasterPartsType(type) || IsRasterCagePayload(type);
+    return IsRasterPartsType(type) || IsRasterCagePayload(type) || type == kRasterSubdivisionStencilType;
+}
+inline bool IsRasterSubdivisionStencilResource(const ResourceDescriptor& r) noexcept {
+    return r.name == "subdivision_stencils3" && r.pass_family == "compute.nw06.raster_init" &&
+        r.usage == "srv" && r.kind == "buffer" && r.format == "DXGI_FORMAT_R32_UINT" &&
+        !r.binding_slot && !r.binding_space && !r.width && !r.height && !r.depth && !r.flags &&
+        r.array_size == 1u && r.mip_levels == 1u && r.size_bytes > 44u &&
+        r.size_bytes <= kMaxRasterSubdivisionStencilBytes && !(r.size_bytes % 4u);
 }
 inline std::string_view RasterCagePayloadType(const ResourceDescriptor& r) noexcept {
     if (r.pass_family != "compute.nw06.raster_init" || r.usage != "srv") return {};

@@ -62,7 +62,16 @@ def test_generated_shared_prototypes_and_independent_draw_owners(native_reader, 
     assert scene.viewport == (0, 12, 96, 72)
 
     model = structural_model(document)
-    roundtrip(native_reader, tmp_path, model)
+    placements = roundtrip(native_reader, tmp_path, model)
+    stencil, = (p for p in model.parameters if p.type == wire.STENCIL_TYPE)
+    assert stencil.parameter_id == 116 and len(stencil.value) == 96300
+    assert sha256(stencil.value[:-16]).hexdigest() == "ac3dd542de7a7cc3152da7e93f55f95af40db0627110157ff3c88d17d107393a"
+    assert wire.STENCIL_OWNER.unpack(stencil.value[-16:]) == (wire.STENCIL_MAGIC, 116, 112, 113)
+    stage, = (role for role in raster.lower_program(document, (96, 96)).shaders
+              if role.generated.entry_point == wire.STENCIL_ENTRY)
+    assert "ByteAddressBuffer Stencils : register(t0);" in stage.generated.hlsl
+    assert "4108u+8u*q" in stage.generated.hlsl and "static const" not in stage.generated.hlsl
+    assert placements[116][2] == 0  # INIT payload never aliases frame scratch.
     table = draw_table(model)
     bank, = ownership.parse_ownership(model).banks
     _, rows = wire.decode(table.value, table.type)
@@ -103,6 +112,30 @@ def test_generated_reader_rejects_foreign_roles_and_ranges(native_reader, tmp_pa
         parameters = [replace(p, value=bytes(blob)) if p == table else p for p in model.parameters]
         reject(native_reader, tmp_path, replace(model, parameters=parameters), monkeypatch, case)
 
+    stencil, = (p for p in model.parameters if p.type == wire.STENCIL_TYPE)
+    shader, = (s for s in model.shaders if s.entry_point == wire.STENCIL_ENTRY)
+    upload, = (i for i in model.initialization if i == op("init.upload_resource", ("resource_ref", stencil.parameter_id)))
+    at = model.initialization.index(upload)
+    for reason, offset, word in (
+        ("wrong stencil owner", len(stencil.value) - 8, 113),
+        ("nonzero first stencil offset", 0, 1),
+        ("decreasing stencil offset", 4, 0),
+        ("out-of-range stencil source index", 4108, 258),
+        ("non-finite stencil weight", 4112, 0x7f800000),
+    ):
+        changed = bytearray(stencil.value)
+        struct.pack_into("<I", changed, offset, word)
+        changed_model = replace(model, parameters=[
+            replace(p, value=bytes(changed)) if p == stencil else p for p in model.parameters])
+        reject(native_reader, tmp_path, changed_model, monkeypatch, reason)
+    reject(native_reader, tmp_path, replace(model, initialization=model.initialization[:at] + model.initialization[at+1:]),
+           monkeypatch, "missing immutable stencil upload")
+    reject(native_reader, tmp_path, replace(model, initialization=model.initialization[:at] + model.initialization[at+1:] + [upload]),
+           monkeypatch, "late immutable stencil upload")
+    reject(native_reader, tmp_path, replace(model, shaders=[
+        replace(s, entry_point="RasterSubdivideCS") if s == shader else s for s in model.shaders]),
+        monkeypatch, "legacy role cannot claim the new descriptor")
+
     frame = list(model.frame)
     index = next(i for i, row in enumerate(frame) if row.opcode == "frame.set_indexed_mesh" and i > 3)
     frame[index] = frame[3]
@@ -136,6 +169,12 @@ def test_generated_linked_profiles_relocate_owned_shader_and_resource_rows(nativ
         assert (bank.width, bank.height) == extent
         row = draw_table(model)
         assert row.parameter_id != 24
+        stencil, = (p for p in model.parameters if p.type == wire.STENCIL_TYPE)
+        magic, rid, previous, current = wire.STENCIL_OWNER.unpack(stencil.value[-16:])
+        assert magic == wire.STENCIL_MAGIC and rid == stencil.parameter_id
+        assert rid != 116 and {rid, previous, current} <= bank.resources
+        assert stencil.name == f"nw.buffer.init.{rid}"
+        assert sha256(stencil.value[:-16]).hexdigest() == "ac3dd542de7a7cc3152da7e93f55f95af40db0627110157ff3c88d17d107393a"
         assert bank.parts[0].vs != bank.parts[1].vs and bank.parts[0].instance == bank.parts[1].instance
 
 

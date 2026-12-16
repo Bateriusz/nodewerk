@@ -42,10 +42,11 @@ def advertised(capability):
 
 def present(package, other=None):
     from nwp_raster_cage import TYPES
+    from nwp_raster_grouped import STENCIL_TYPE
     from nwp_raster_source import TYPE as SOURCE_TYPE
     from nwp_raster_hierarchy import TYPE as HIERARCHY_TYPE
 
-    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, HIERARCHY_TYPE, *TYPES} for p in package.parameters)
+    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, HIERARCHY_TYPE, STENCIL_TYPE, *TYPES} for p in package.parameters)
            or any(r.pass_family in FAMILIES for r in package.resources)
            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
     if own:
@@ -102,8 +103,9 @@ def descriptor_shape(resource):
     from nwp_raster_source import descriptor_shape as source_shape
     from nwp_raster_hierarchy import descriptor_shape as hierarchy_shape
 
+    from nwp_raster_grouped import stencil_shape
     r = resource
-    return (_v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or hierarchy_shape(r) or
+    return (stencil_shape(r) or _v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or hierarchy_shape(r) or
             (r.pass_family == INIT and r.kind == "buffer" and not (r.width or r.height or r.depth)
              and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and
              (storage_shape(r) or grouped_shape(r) or generated_shape(r))))
@@ -249,7 +251,16 @@ def parse_ownership(package, other=None):
     generated_tables = {p.parameter_id for p in package.parameters if p.type == grouped.GENERATED_TYPE}
     source_tables = {p.parameter_id for p in package.parameters if p.type == source.TYPE}
     cage_payloads = cage.validate_ids(package.parameters, resources)
-    upload_ids = part_tables.keys() | group_tables.keys() | cage_payloads.keys()
+    stencil_payloads = {}
+    for parameter in package.parameters:
+        if parameter.type == grouped.STENCIL_TYPE:
+            rid = parameter.parameter_id
+            grouped.stencil_parameter(parameter, resources.get(rid))
+            require(rid not in stencil_payloads, "duplicate subdivision stencil payload")
+            stencil_payloads[rid] = parameter
+    require(set(stencil_payloads) == {rid for rid, r in resources.items() if grouped.stencil_shape(r)},
+            "unpaired subdivision stencil descriptor")
+    upload_ids = part_tables.keys() | group_tables.keys() | cage_payloads.keys() | stencil_payloads.keys()
     require(not (cage_payloads.keys() & (part_tables.keys() | group_tables.keys())), "overlapping cage payload IDs")
     require(not (part_tables.keys() & group_tables.keys() or table_by_root.keys() & group_by_root.keys()),
             "raster table versions overlap ownership")
@@ -588,7 +599,8 @@ def parse_ownership(package, other=None):
                 hierarchy_tables[table], uploads, init_blocks, resources, roots, shaders, binding_views)
                 if table in hierarchy_tables else grouped.prove_initialization(
                 table, uploads.get(table), draws, init_blocks, resources, roots, shaders, binding_views,
-                cage_uploads=cage_uploads, generated=table in generated_tables, ordered=table in source_tables))
+                cage_uploads=cage_uploads, generated=table in generated_tables, ordered=table in source_tables,
+                stencil_payloads=stencil_payloads, uploads=uploads))
             used_group_tables.add(table)
             bank_resources.update(group_owned)
             bank_roots.update({*group_roots, *(draw.root for draw in draws)})
