@@ -84,12 +84,16 @@ PROGRAM = (
 )
 
 
-def load(op, row, lane, fetch):
+def locate(op, row, lane):
     if (type(row) is not int or not 0 <= row < op.count
             or type(lane) is not int or not 0 <= lane < len(op.offsets)):
         raise Guard("local index")
     # Use unbounded intermediate arithmetic; never wrap to a valid u32.
-    address = op.base + row * op.stride + op.offsets[lane]
+    return op.base + row * op.stride + op.offsets[lane]
+
+
+def load(op, row, lane, fetch):
+    address = locate(op, row, lane)
     if address % 4 or not 0 <= address <= BYTE_COUNT - 4:
         raise Guard("raw view extent")
     word = fetch(op.source, address)
@@ -106,29 +110,83 @@ def marker(family, row, lane):
     return (0x3F000000 if family < 2 else 0xA0000000) | family << 16 | row << 2 | lane
 
 
-def sentinels():
-    return b"".join(pack("<I", marker(i, row, lane))
+def alternate_marker(family, row, lane):
+    # Disjoint from every canonical sentinel. For the float families flip
+    # one exponent and one mantissa bit, keeping all encodings finite.
+    mask = 0x00808000 if family < 2 else 0x40008000
+    return marker(family, row, lane) ^ mask
+
+
+def sentinels(word_for=marker):
+    return b"".join(pack("<I", word_for(i, row, lane))
                     for i, (_, _, count, width, _) in enumerate(FAMILIES)
                     for row in range(count) for lane in range(width))
 
 
 def check_guard(reader, op, row, lane):
+    attempted = False
+
     def forbidden(*_):
+        nonlocal attempted
+        # The reader must not be able to hide the callback by catching its
+        # exception and failing later for another reason.
+        attempted = True
         raise Rejected("access before guard")
 
     try:
         reader(op, row, lane, forbidden)
     except Guard:
+        if attempted:
+            raise Rejected("access before guard")
         return
     raise Rejected("missing guard")
+
+
+def check_view_guards(reader):
+    # All local indices are valid. These are independent raw-view bounds
+    # negatives, not failures of the per-word address/identity oracle.
+    face = PROGRAM[-1]
+    for base in (-4, 1, BYTE_COUNT):
+        check_guard(reader, replace(face, base=base), 0, 0)
+    # A uint32 calculation would wrap this address to zero.
+    check_guard(reader, replace(face, base=0xFFFFFFFC), 1, 0)
+
+
+def check_read(reader, op, row, lane, offset, conversion, payload, target):
+    attempts = 0
+    reads = []
+
+    def fetch(source, address):
+        nonlocal attempts
+        attempts += 1
+        if source != "raw:t1:space0" or type(address) is not int or address != offset:
+            raise Rejected(f"wrong raw address at {op.site}[{row},{lane}]")
+        word, = unpack_from("<I", payload, address)
+        reads.append(word)
+        return word
+
+    value = reader(op, row, lane, fetch)
+    if attempts != 1 or reads != [target]:
+        raise Rejected(f"missing, repeated or wrong read at {op.site}[{row},{lane}]")
+    if conversion == "asfloat":
+        if type(value) is not float or pack("<f", value) != target.to_bytes(4, "little"):
+            raise Rejected(f"reinterpreted float bits at {op.site}[{row},{lane}]")
+    elif type(value) is not int or value != target:
+        raise Rejected(f"unsigned value at {op.site}[{row},{lane}]")
 
 
 def check_model(program, payload, reader=load):
     """Replay the synthetic domain, NOT a DXIL or archived-table verifier."""
     if type(payload) is not bytes or len(payload) != BYTE_COUNT:
         raise Rejected("wrong payload extent")
+    # This identity check is independent of the model and of the alternate
+    # values used only to challenge the reader on the same address.
+    if payload != sentinels():
+        raise Rejected("wrong canonical payload")
     if len(program) != len(FAMILIES):
         raise Rejected("incomplete or additional family")
+    check_view_guards(reader)
+    alternate = sentinels(alternate_marker)
     expected = 0
     for i, (op, family) in enumerate(zip(program, FAMILIES, strict=True)):
         site, table, count, width, conversion = family
@@ -146,24 +204,10 @@ def check_model(program, payload, reader=load):
 
         for row in range(count):
             for lane in range(width):
-                target = marker(i, row, lane)
-                reads = []
-
-                def fetch(source, address):
-                    if source != "raw:t1:space0" or type(address) is not int or address != expected:
-                        raise Rejected(f"wrong raw address at {site}[{row},{lane}]")
-                    word, = unpack_from("<I", payload, address)
-                    reads.append(word)
-                    return word
-
-                value = reader(op, row, lane, fetch)
-                if reads != [target]:
-                    raise Rejected(f"missing, repeated or wrong word at {site}[{row},{lane}]")
-                if conversion == "asfloat":
-                    if type(value) is not float or pack("<f", value) != target.to_bytes(4, "little"):
-                        raise Rejected("reinterpreted float bits")
-                elif type(value) is not int or value != target:
-                    raise Rejected("unsigned value")
+                check_read(reader, op, row, lane, expected, conversion, payload,
+                           marker(i, row, lane))
+                check_read(reader, op, row, lane, expected, conversion, alternate,
+                           alternate_marker(i, row, lane))
                 expected += 4
     if expected != BYTE_COUNT:
         raise Rejected("domain does not cover the view")
@@ -219,8 +263,51 @@ def controls():
             return marker(2, 1, 0)  # Correct bits, but not a raw load.
         return load(op, row, lane, fetch)
 
+    def swallowed_pre_guard(op, row, lane, fetch):
+        if type(row) is not int or row < 0:
+            try:
+                fetch(op.source, op.base)
+            except Rejected:
+                pass
+        return load(op, row, lane, fetch)
+
+    def swallowed_wrong_address(op, row, lane, fetch):
+        if op.site == "cap.upper" and row == 1 and lane == 0:
+            try:
+                fetch(op.source, op.base)
+            except Rejected:
+                pass
+        return load(op, row, lane, fetch)
+
+    def omit_view_guard(op, row, lane, fetch):
+        if op.cast == "uint":
+            return fetch(op.source, locate(op, row, lane))
+        return load(op, row, lane, fetch)
+
+    def wrap_before_view_guard(op, row, lane, fetch):
+        address = locate(op, row, lane) & 0xFFFFFFFF
+        if address % 4 or address > BYTE_COUNT - 4:
+            raise Guard("raw view extent")
+        return fetch(op.source, address)
+
     must_reject("pre-guard fetch", check_model, PROGRAM, data, premature)
+    must_reject("swallowed pre-guard fetch", check_model, PROGRAM, data, swallowed_pre_guard)
+    must_reject("swallowed wrong address", check_model, PROGRAM, data, swallowed_wrong_address)
+    must_reject("omitted raw-view guard", check_view_guards, omit_view_guard)
+    must_reject("omitted raw-view guard in replay", check_model, PROGRAM, data, omit_view_guard)
+    must_reject("wrapped u32 address", check_view_guards, wrap_before_view_guard)
+    def fixed_result(site, wanted_lane, literal):
+        def decoy_fetch(op, row, lane, fetch):
+            value = load(op, row, lane, fetch)
+            return literal if (op.site, row, lane) == (site, 1, wanted_lane) else value
+        return decoy_fetch
+
     must_reject("live literal", check_model, PROGRAM, data, fallback)
+    must_reject("decoy fetch plus fixed uint", check_model, PROGRAM, data,
+                fixed_result("cap.upper", 0, marker(2, 1, 0)))
+    fixed_float = unpack_from("<f", pack("<I", marker(0, 1, 1)))[0]
+    must_reject("decoy fetch plus fixed float", check_model, PROGRAM, data,
+                fixed_result("sphere.row", 1, fixed_float))
     return checked
 
 

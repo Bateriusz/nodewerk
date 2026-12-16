@@ -33,13 +33,21 @@ The checker enumerates a dense reference stream independently of the
 model's byte operands. The model executes scalar load instructions, not
 HLSL. A callback checks the actual byte address **before** reading a DWORD.
 Every site/row/lane must read once from the right binding and preserve the
-synthetic word and cast. This exercises all 25,482 logical words, including
+synthetic word and cast. Canonical payload identity is checked before the
+reader runs. At every address a separate alternate sentinel challenges the
+returned value: a correct decoy fetch followed by a fixed value is rejected.
+This makes 50,964 qualified reads over all 25,482 logical words, including
 addresses that a particular sphere may never read. It does not trace a
 shader control-flow path. The asymmetric sentinels are deliberately **not**
 valid sphere data. The controls include identical-payload cap-base swaps,
 wrong cap contents, aligned wrong strides and lanes, invalid local indices,
 view overrun, premature fetches, dead tables and a correct-value literal
-that bypasses the load. There is no candidate seal to trust.
+that bypasses the load. Both the local and the raw-view guard witnesses
+require zero callback attempts, including attempts the reader catches and
+hides. The raw-view challenge uses valid row/lane inputs and separately
+checks negative, misaligned, one-past-end and uint32 wraparound addresses.
+An in-range read must make exactly one callback attempt, not merely one
+successful read. There is no candidate seal to trust.
 
 ## Identity targets only: archive admission remains BLOCKED
 
