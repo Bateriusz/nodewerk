@@ -1,7 +1,11 @@
 """Neutral CPU-only RGT1 source and exact-format checks; no player or DXC."""
 from hashlib import sha256
+from pathlib import Path
 import struct
+import sys
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 import nw06_retained_procedural as procedural
 import nw06_retained_procedural_shaders as shaders
