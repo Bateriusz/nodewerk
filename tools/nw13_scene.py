@@ -255,6 +255,12 @@ class CameraState:
     cut: bool
 
 
+@dataclass(frozen=True)
+class ZoomCameraState(CameraState):
+    """Prepared vertical slope for optics v3. Public FOV remains in degrees."""
+    vertical_tangent: float
+
+
 @dataclass
 class Scene:
     duration_ticks: int
@@ -808,6 +814,10 @@ def camera_state(scene: Scene, tick: float, *, action_tick: float | None = None)
             return replace(state,up=_normalize(_cross(state.up,state.forward)))
         return state
 
+    if scene.film_camera_optics is not None:
+        from film_camera_layered import ZoomOptics
+        if isinstance(scene.film_camera_optics, ZoomOptics):
+            tick = scene.film_camera_optics.presentation_tick(tick)
     if tick < 0:
         tick = 0.0
     if scene.contiguous_shots:

@@ -15,7 +15,8 @@ import film_finite_patches as patches
 from film_role_demand import SharedCommonReplay, authored_cues, known_material_markers, require, resolve_scene_block, split_global_glare
 
 
-SELECTED_MARKERS = (casters.MARKER,casters.MARKER_V2,receiver.MARKER,optics.MARKER,unlit.MARKER,planar.MARKER,patches.MARKER)
+SELECTED_MARKERS = (casters.MARKER,casters.MARKER_V2,receiver.MARKER,optics.MARKER,optics.ZOOM_MARKER,
+                    unlit.MARKER,planar.MARKER,patches.MARKER)
 
 
 def source_demands(film, frame, shaders):
