@@ -1109,6 +1109,9 @@ def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
 
 
 _NATIVE_PARAMETER_LEXERS = {
+    (_retained_contract.RAMP15, "1.0.0"): "ramp15 parameter",
+    (_retained_contract.RAMP15, "2.0.0"): "ramp15 parameter",
+    **{(op, "1.0.0"): "packed-15 filter parameter" for op in _retained_contract.FILTER15_FIELDS},
     ("nw.light.directional", "2.0.0"): "directional v2 parameter",
     ("nw.light.directional", "4.0.0"): "directional v4 parameter",
     ("nw.render.raster_passes", "3.0.0"): "raster v3 parameter",
@@ -1246,6 +1249,7 @@ def parse_graph_text(
     nodes: dict[str, GraphNode] = {}
     layout: dict[str, tuple[float, float]] = {}
     current: GraphNode | None = None
+    duplicate_inputs: list[dict[str, Any]] = []
     # Match the native reader's physical LF lines. CR/VT/FF are inline token
     # whitespace, and Unicode separators cannot end a directive or comment.
     # Keep legacy grammar outside the six settings and exact versions above.
@@ -1410,6 +1414,13 @@ def parse_graph_text(
                     "unknown_parameter", "use a seed directive, not a __seed__ parameter",
                     node_id=current.node_id, operator_id=current.operator_id, line=line_number,
                 ))
+            elif (current.operator_id == _retained_contract.RAMP15 or
+                  current.operator_id in _retained_contract.FILTER15_FIELDS) and tokens[1] in current.params:
+                name = "ramp15" if current.operator_id == _retained_contract.RAMP15 else "packed-15"
+                diagnostics.append(_diagnostic(
+                    "invalid_retained_source", f"{name} parameter '{tokens[1]}' is declared more than once",
+                    node_id=current.node_id, operator_id=current.operator_id, line=line_number,
+                ))
             else:
                 current.params[tokens[1]] = tokens[2:]
         elif keyword == "input":
@@ -1430,12 +1441,16 @@ def parse_graph_text(
                     node_id=current.node_id, operator_id=current.operator_id, line=line_number,
                 ))
                 continue
-            if current.operator_id in FILM_COMPOSITION_OPERATORS and tokens[1] in current.inputs:
-                diagnostics.append(_diagnostic(
+            if tokens[1] in current.inputs:
+                error = _diagnostic(
                     "duplicate_input_port", f"input '{tokens[1]}' connected more than once",
                     node_id=current.node_id, operator_id=current.operator_id, port_id=tokens[1],
                     line=line_number,
-                ))
+                )
+                if current.operator_id in FILM_COMPOSITION_OPERATORS:
+                    diagnostics.append(error)
+                else:
+                    duplicate_inputs.append(error)
             current.inputs[tokens[1]] = (source_node, source_port)
         elif keyword == "seed":
             if current.operator_id in FILM_COMPOSITION_OPERATORS:
@@ -1525,6 +1540,9 @@ def parse_graph_text(
             "nw06_output_width and nw06_output_height must be authored together",
             line=setting_lines.get("nw06_output_width", setting_lines.get("nw06_output_height", 0)),
         ))
+    if any(node.operator_id == _retained_contract.RAMP15 or _retained_contract.work15_node(node)
+           for node in nodes.values()):
+        diagnostics.extend(duplicate_inputs)
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
     _apply_clamp01_normalisation(nodes)
@@ -1676,6 +1694,12 @@ def parameter_rules(node: GraphNode) -> dict[str, dict[str, Any]]:
     """Select authoring metadata by the complete operator identity."""
     if node.operator_id == FILM_COMPOSITION_ROOT and node.version == "2.0.0":
         return _FILM_COMPOSE_V2_PARAMS
+    if node.operator_id in _retained_contract.FILTER15_FIELDS and node.version == "1.0.0":
+        return {name: {"type": kind, "minimum": low, "maximum": high}
+                for name, (kind, low, high) in _retained_contract.FILTER15_FIELDS[node.operator_id].items()}
+    if node.operator_id == _retained_contract.RAMP15 and node.version in ("1.0.0", "2.0.0"):
+        return {name: {"type": "int", "minimum": low, "maximum": high}
+                for name, (low, high) in _retained_contract.RAMP15_FIELDS.items()}
     return PARAM_RULES.get(node.operator_id, {})
 
 
@@ -2114,6 +2138,22 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
 
 
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if _retained_contract.work15_node(node):
+        from nw06_work_chain15 import read_node as read
+        try:
+            read(node)
+        except ValueError as exc:
+            return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
+        return []
+    if node.operator_id == _retained_contract.RAMP15:
+        from nw06_ramp15 import read
+        try:
+            read(node)
+        except ValueError as exc:
+            return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
+        return []
     if node.operator_id in _retained_contract.RETAINED_OPERATORS:
         import nw06_retained
         try:
@@ -2566,6 +2606,7 @@ def validate_graph_document(document: GraphDocument, *, _defer_source_admission=
         film_compose_version = (node.operator_id == FILM_COMPOSITION_ROOT
                                 and node.version in FILM_COMPOSE_VERSIONS)
         if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
+                and (node.operator_id, node.version) != (_retained_contract.RAMP15, "2.0.0")
                 and not retained_v2 and not retained_new and not film_compose_version):
             diagnostics.append(
                 _diagnostic(
@@ -2864,6 +2905,21 @@ def validate_graph_document(document: GraphDocument, *, _defer_source_admission=
         if not any(n.operator_id in _retained_contract.V16_OPERATORS and n.version == _retained_contract.V16
                    for n in document.nodes.values()):
             diagnostics.append(_diagnostic("invalid_retained_source", "procedural geometry and ordered images require retained_passes v16 ownership"))
+    # Source ownership is not one of the expensive semantic checks deferred by
+    # catalog discovery. The RDL3 reader repeats it for direct lowering.
+    if any(n.operator_id == _retained_contract.RAMP15 for n in document.nodes.values()):
+        from nw06_ramp15 import owned_source
+        try:
+            owned_source(document)
+        except ValueError as exc:
+            diagnostics.append(_diagnostic("invalid_retained_source", str(exc),
+                                           operator_id=_retained_contract.RAMP15))
+    if any(_retained_contract.work15_node(n) for n in document.nodes.values()):
+        from nw06_work_chain15 import owned_source
+        try:
+            owned_source(document)
+        except ValueError as exc:
+            diagnostics.append(_diagnostic("invalid_retained_source", str(exc)))
     # Internal catalog scanning still validates graph records and ports, but
     # defers source consumers which can materialize geometry. All ordinary
     # parse/validate callers retain full admission by default; the actual
