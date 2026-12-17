@@ -1257,13 +1257,11 @@ def test_film_local_campaign_seals_before_replaying_one_reopen(monkeypatch):
         assert touched == ["open","project"]
 
 
+@pytest.mark.skipif(sys.platform!="linux",reason="film-local receiver owns Unix process groups")
 def test_film_local_campaign_parent_joins_both_retired_records(tmp_path):
     import time
     import ci.film_local_delivery as local
     from ci.linux_owned import Command, LinuxOwner
-
-    if sys.platform != "linux":
-        return
     folder=tmp_path/"neutral"
     folder.mkdir()
     receipt="1"*64
@@ -1306,9 +1304,10 @@ def test_film_local_campaign_parent_joins_both_retired_records(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform!="linux",reason="film-local receiver owns Unix process groups")
-@pytest.mark.parametrize("case",["complete","actual-slot","missing-film","gallery","freshness","sibling"])
+@pytest.mark.parametrize("case",["complete","actual-slot","missing-film","gallery","freshness","sibling","late-fault"])
 def test_film_local_rgt1_controller(tmp_path,monkeypatch,case):
     """Use the live controller/owner/join with file-backed neutral worker records."""
+    import time
     from contextlib import nullcontext
     import runpy
     from types import SimpleNamespace
@@ -1421,6 +1420,22 @@ def test_film_local_rgt1_controller(tmp_path,monkeypatch,case):
             os.killpg(int((folder/"started").read_text()),0)
         result=real_join(folder,row,accounts,**kwargs)
         events.append("joined:"+row["target"])
+        if case=="late-fault" and row["target"]==slugs[0]:
+            (folder/"joined-ns").write_text(str(time.monotonic_ns()))
+            # Finish remains in the first arm's real parent callback. Confirm
+            # the second arm has exited (without reaping it) before allowing
+            # LinuxOwner to finish its current scan and consider queued work.
+            stop=time.monotonic()+5
+            while time.monotonic()<stop:
+                started=work/slugs[1]/"started"
+                if started.is_file() and (pid:=started.read_text()):
+                    exit_info=os.waitid(os.P_PID,int(pid),os.WEXITED|os.WNOHANG|os.WNOWAIT)
+                    if exit_info is not None:
+                        assert (exit_info.si_code,exit_info.si_status)==(os.CLD_EXITED,19)
+                        break
+                time.sleep(.005)
+            else:
+                pytest.fail("second group did not exit after the first joined")
         return result
 
     def final_packet(folder,context,binding,root,pins,deadline,*,qualification):
@@ -1455,6 +1470,16 @@ if case=='sibling' and row['target']==second:
         assert time.monotonic()<stop
         time.sleep(.01)
     raise SystemExit(17)
+if case=='late-fault' and row['target']==second:
+    witness=folder.parent/first/'joined-ns'
+    stop=time.monotonic()+5
+    while not witness.is_file() or not witness.read_text():
+        assert time.monotonic()<stop
+        time.sleep(.01)
+    now=time.monotonic_ns()
+    assert now>=int(witness.read_text())
+    (folder/'faulted-ns').write_text(str(now))
+    raise SystemExit(19)
 if demand: (folder/record).write_text(demand)
 if row['target']=='theta':
     now=time.monotonic()
@@ -1495,7 +1520,7 @@ if result: (folder/'result.json').write_text(result)
     monkeypatch.setattr(local,"worker_command",command)
     errors={"actual-slot":"missing or changed source-selected actual slot","missing-film":"result.json",
             "gallery":"incomplete gallery verifier result","freshness":"closed, stale, foreign or mismatched",
-            "sibling":"command exited 17"}
+            "sibling":"command exited 17","late-fault":"command exited 19"}
     if case=="complete":
         local.dispatch("receive")
         assert output.read_text().splitlines()==[f"{k}={v}" for k,v in anchors.items()]
@@ -1505,14 +1530,23 @@ if result: (folder/'result.json').write_text(result)
             local.dispatch("receive")
         assert not output.exists()
         assert ("metadata" in events)==(case=="freshness")
-        if case=="sibling":
-            assert {(f.parent.name) for f in work.glob("*/started")}==set(slugs[:2])
-            descendant=int((work/slugs[0]/"descendant").read_text())
-            with pytest.raises(ProcessLookupError):
-                os.kill(descendant,0)
+        if case in ("sibling","late-fault"):
+            assert {f.parent.name for f in work.glob("*/started")}==set(slugs[:2])
             for slug in slugs[:2]:
                 with pytest.raises(ProcessLookupError):
                     os.killpg(int((work/slug/"started").read_text()),0)
+        if case=="sibling":
+            descendant=int((work/slugs[0]/"descendant").read_text())
+            with pytest.raises(ProcessLookupError):
+                os.kill(descendant,0)
+        if case=="late-fault":
+            assert events==["freshness","joined:"+slugs[0]]
+            first,second=(work/slug for slug in slugs[:2])
+            assert (first/shipping.DEMAND_RECORD).is_file() and (first/"result.json").is_file()
+            joined_ns=int((first/"joined-ns").read_text())
+            faulted_ns=int((second/"faulted-ns").read_text())
+            assert 0<joined_ns<=faulted_ns
+            print(f"late fault: first joined at {joined_ns} ns, sibling failed at {faulted_ns} ns")
 
 
 def test_owned_zero_stencil_demand_never_invokes_helper_or_lowers_source(tmp_path, monkeypatch):
