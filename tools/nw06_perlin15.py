@@ -13,15 +13,9 @@ import struct
 
 from nw06_raster_noise import tables
 
-PERLIN15 = "nw.texture.perlin15"
-ADD15 = "nw.texture.add15"
+from nw06_retained_contract import ADD15, PERLIN15, PERLIN15_FIELDS as FIELDS
+
 MAX_PERLIN_WORDS = 1409
-FIELDS = {
-    "width": ("int", 2, 1024), "height": ("int", 2, 1024),
-    "frequency": ("int", 0, 8), "octaves": ("int", 1, 4), "seed": ("int", 0, 255),
-    **{f"{end}_{axis}": ("int", 0, 255) for end in ("low", "high") for axis in "rgba"},
-    "fadeoff": ("float", 0, 1), "amplitude": ("float", 0, 1), "gamma": ("float", .5, 4),
-}
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _INT = re.compile(r"[+-]?[0-9]+")
 
@@ -177,10 +171,122 @@ def reference_texel(recipe, x, y):
     index = clip15(signed_scale(acc, round(f32(recipe.amplitude*16384)))+16384)
     t = interpolate_gamma(gamma_table(recipe.gamma), index) >> 1
     inv = min(32767,32768-t)
-    expand = lambda b: (b<<7)|(b>>1)
+    def expand(b):
+        return (b<<7)|(b>>1)
+
     rgba = tuple(2*((expand(a)*inv>>16)+(expand(b)*t>>16)) for a,b in zip(recipe.low,recipe.high,strict=True))
     return rgba, index, tuple(incoming)
 
 
 def saturated_add(left, right):
     return tuple(min(32767,a+b) for a,b in zip(left,right,strict=True))
+
+
+_HLSL = """
+uint Perlin15Permutation(uint i){
+    return (Perlin15Order[i>>2u]>>(8u*(i&3u)))&255u;
+}
+uint Perlin15Word(uint bits,uint i){
+    return (bits>>(16u*(i&1u)))&65535u;
+}
+float2 Perlin15Gradient(uint i){
+    uint p=Perlin15Pairs[i];
+    int2 pair=int2(int(p<<16u)>>16,int(p)>>16);
+    return float2(pair)/32768.0;
+}
+float Perlin15Quintic(float t){
+    precise float t2=t*t;
+    precise float t3=t2*t;
+    precise float t6=6.0*t;
+    precise float inner=t6-15.0;
+    precise float outer=t*inner;
+    precise float shape=10.0+outer;
+    precise float result=t3*shape;
+    return result;
+}
+int2 Perlin15Row(float2 a,float2 b,float q,float y0,float y1,int dtx){
+    precise float dx=b.x-a.x;
+    precise float blend=dx*q;
+    precise float h=a.x+blend;
+    precise float v0=a.y*y0;
+    precise float v1=b.y*y1;
+    precise float v=v0+v1;
+    precise float scaled=h*float(dtx);
+    return int2(int(round(v*65536.0)),int(round(scaled)));
+}
+int Perlin15SignedScale(int value,uint amp){
+    uint mag=uint(abs(value));
+    uint low=(mag&65535u)*amp;
+    uint q=(mag>>16u)*amp+(low>>16u);
+    return value<0?-int(q)-int((low&65535u)!=0u):int(q);
+}
+int Perlin15Gamma(uint index){
+    uint j=index>>5u;
+    int a=int(Perlin15Word(Perlin15Curve[j>>1u],j));
+    int b=int(Perlin15Word(Perlin15Curve[(j+1u)>>1u],j+1u));
+    return a+(((b-a)*int(index&31u))>>5);
+}
+"""
+
+
+def hlsl(recipe):
+    from nw06_raster_shaders import array, f, u
+
+    order,pairs,poly,gamma = packed_tables(recipe)
+    arrays = "".join(array("uint", "Perlin15"+name, (f"{j}u" for j in words))
+                     for name,words in (("Order",order),("Pairs",pairs),("Poly",poly),("Curve",gamma)))
+    shift_x,shift_y = 17-recipe.width.bit_length(),17-recipe.height.bit_length()
+    amplitude = round(f32(recipe.amplitude*16384))
+    low,high = (u(tuple((b<<7)|(b>>1) for b in fields)) for fields in (recipe.low,recipe.high))
+    # Each invocation reconstructs the source row's once-rounded Q16
+    # recurrence at its own lattice point, so no extra image/bank is needed.
+    return arrays + _HLSL + f"""
+uint4 Perlin15Work(uint2 p){{
+    int sum=0;
+    precise float weight=1.0;
+    [loop]for(uint k=0u;k<{recipe.octaves}u;++k){{
+        uint i={recipe.frequency}u+k;
+        uint mask=(1u<<i)-1u;
+        uint2 coordinate=p<<uint2({shift_x}u+i,{shift_y}u+i);
+        uint2 cell=(coordinate>>16u)&mask;
+        uint2 next=(cell+1u)&mask;
+        uint yA=Perlin15Permutation(cell.y^{recipe.seed}u);
+        uint yB=Perlin15Permutation(next.y^{recipe.seed}u);
+        float2 g00=Perlin15Gradient(Perlin15Permutation(cell.x+yA));
+        float2 g01=Perlin15Gradient(Perlin15Permutation(next.x+yA));
+        float2 g10=Perlin15Gradient(Perlin15Permutation(cell.x+yB));
+        float2 g11=Perlin15Gradient(Perlin15Permutation(next.x+yB));
+        precise float t=float(coordinate.y&65535u)/65536.0;
+        precise float q=Perlin15Quintic(t);
+        precise float oneMinus=1.0-q;
+        precise float minusOne=t-1.0;
+        precise float y0=t*oneMinus;
+        precise float y1=minusOne*q;
+        int dtx=1<<({shift_x}u+i);
+        int2 ra=Perlin15Row(g00,g10,q,y0,y1,dtx);
+        precise float dd=g11.x-g01.x;
+        precise float tmp=dd*q;
+        precise float h1=g01.x+tmp;
+        precise float v01=g01.y*y0;
+        precise float v11=g11.y*y1;
+        precise float v1=v01+v11;
+        precise float baseB=v1-h1;
+        precise float scaledB=h1*float(dtx);
+        int b0=int(round(baseB*65536.0));
+        int bd=int(round(scaledB));
+        int xg=int(p.x&(({recipe.width}u>>i)-1u));
+        uint polyIndex=uint(xg)<<k;
+        int qi=int(Perlin15Word(Perlin15Poly[polyIndex>>1u],polyIndex));
+        int a=ra.x+xg*ra.y;
+        int b=b0+xg*bd;
+        int nn=a+(((b-a)*qi)>>14);
+        precise float scaledWeight=weight*16384.0;
+        sum+=(nn*int(round(scaledWeight)))>>14;
+        weight=weight*{f(recipe.fadeoff)};
+    }}
+    uint index=uint(clamp(Perlin15SignedScale(sum,{amplitude}u)+16384,0,32767));
+    uint t=uint(Perlin15Gamma(index))>>1u;
+    uint inv=min(32768u-t,32767u);
+    return 2u*((({low}*inv)>>16u)+(({high}*t)>>16u));
+}}
+"""

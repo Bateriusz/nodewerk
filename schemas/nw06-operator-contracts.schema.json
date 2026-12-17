@@ -106,6 +106,9 @@
           "if": { "properties": { "operator_id": { "const": "nw.texture.ramp15" } } },
           "then": { "properties": { "operator_version": { "enum": ["1.0.0", "2.0.0"] } } }
         }, {
+          "if": { "properties": { "operator_id": { "enum": ["nw.texture.perlin15", "nw.texture.add15"] } } },
+          "then": { "properties": { "operator_version": { "const": "1.0.0" } } }
+        }, {
           "if": { "properties": { "operator_version": { "const": "3.0.0" } } },
           "then": { "properties": { "operator_id": { "enum": ["nw.render.retained_passes", "nw.texture.render_once", "nw.scene.affine", "nw.light.directional", "nw.mesh.assembly", "nw.texture.channels15", "nw.texture.layered", "nw.camera.tracked", "nw.material.raster_pass"] } } }
         }, {
