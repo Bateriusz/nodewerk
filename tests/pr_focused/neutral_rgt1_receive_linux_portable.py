@@ -209,3 +209,268 @@ def test_receipt_cannot_supply_own_context_or_selector():
     raw = make_zip(files)
     with pytest.raises(r.Rejected, match="foreign-or-failed-focused-receipt"):
         r.admit_packet(raw, pin(raw), A)
+
+
+def test_git_tree_archive_source_blob_and_exact_gitlink_only():
+    raw = b"supplied source\n"
+    leaf = r.GitLeaf("a.py", "100644", r.git_object(b"blob", raw), len(raw))
+    link = r.GitLeaf("references/farbrausch/fr_public", "160000", "4"*40, 0)
+    sub = r.git_object(b"tree", b"160000 fr_public\0" + bytes.fromhex(link.oid))
+    sub = r.git_object(b"tree", b"40000 farbrausch\0" + bytes.fromhex(sub))
+    tree = r.git_object(b"tree", b"100644 a.py\0" + bytes.fromhex(leaf.oid)
+                        + b"40000 references\0" + bytes.fromhex(sub))
+    roster = r.source_tree((link, leaf), tree)
+    source = make_zip({"nodewerk-head/a.py": raw})
+    assert dict(r.verify_source_archive(source, pin(source), "nodewerk-head", roster)) == {"a.py": raw}
+    altered = make_zip({"nodewerk-head/a.py": b"substituted code"})
+    with pytest.raises(r.Rejected, match="source-blob-differs"):
+        r.verify_source_archive(altered, pin(altered), "nodewerk-head", roster)
+    extra = make_zip({"nodewerk-head/a.py": raw, "nodewerk-head/references/farbrausch/fr_public/code.py": b"x"})
+    with pytest.raises(r.Rejected, match="wrong-source-archive-leaf"):
+        r.verify_source_archive(extra, pin(extra), "nodewerk-head", roster)
+    with pytest.raises(r.Rejected, match="source-tree-digest-differs"):
+        r.source_tree((link, leaf), "5"*40)
+    with pytest.raises(r.Rejected, match="case-alias-source-tree"):
+        r.source_tree((leaf, replace(leaf, path="A.py")), tree)
+    with pytest.raises(r.Rejected, match="prefix-alias-source-tree"):
+        r.source_tree((leaf, replace(leaf, path="a.py/z.py")), tree)
+
+
+def test_import_finder_cannot_select_an_ambient_or_untracked_shadow(tmp_path, monkeypatch):
+    import importlib.util
+
+    root = tmp_path / "source"
+    ambient = tmp_path / "ambient"
+    roots = ("tools", "tools/ci", "tools/ci/pr_focused", "tests/pr_focused")
+    for path in roots:
+        folder = root / path
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "other.py").write_text("VALUE = 'approved'\n")
+    ambient.mkdir()
+    (ambient / "good.py").write_text("raise RuntimeError('SHADOW MUST NOT RUN')\n")
+    (root / "tools/good.py").write_text("VALUE = 41\n")
+    (root / "tools/foreign.py").write_text("raise RuntimeError('UNTRACKED MUST NOT RUN')\n")
+    monkeypatch.syspath_prepend(str(ambient))
+    monkeypatch.setenv("PYTHONPATH", str(ambient))
+    monkeypatch.chdir(ambient)
+    roster = {f"{path}/other.py" for path in roots} | {"tools/good.py"}
+    finder, _ = r.source_import_finder(root, roster, ())
+    loader = finder.find_spec("good")
+    module = importlib.util.module_from_spec(loader)
+    loader.loader.exec_module(module)
+    assert module.VALUE == 41
+    with pytest.raises(r.Rejected, match="ambient-import-origin"):
+        finder.find_spec("good", [str(ambient)])
+    with pytest.raises(r.Rejected, match="untracked-source-import"):
+        finder.find_spec("foreign")
+    with pytest.raises(r.Rejected, match="no-readonly-isolated-source"):
+        r.enter_verified_imports(root, {}, standard=())
+
+
+def test_missing_compiler_cannot_launch_an_installer(tmp_path):
+    class Forbidden:
+        def __getattribute__(self, key):
+            raise AssertionError("archive admission must precede replay")
+    for missing in (None, tmp_path / "missing", "relative.tar.gz"):
+        with pytest.raises(r.Rejected, match="missing-pinned-compiler-archive"):
+            r.with_pinned_replay(missing, 100, Forbidden(), Forbidden(),
+                                 lambda _: pytest.fail("must not start"))
+
+
+def exact_linux_owner():
+    """This is the actual stock containment helper, not a simulated scheduler."""
+    import importlib.util
+    from hashlib import sha1
+    import os
+
+    path = Path(os.environ.get("NW299_LINUX_OWNER", str(
+        Path(__file__).resolve().parents[2] / "tools/ci/linux_owned.py")))
+    raw = path.read_bytes()
+    assert sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() == (
+        "1f2e3f56ef22d49f002dbd2b2be77e82ade9d3c6")
+    spec = importlib.util.spec_from_file_location("nw299_exact_linux_owner", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(spec.name)
+    return module
+
+
+def own(stock, scratch, code, *, seconds=2, cleanup=.4):
+    from time import monotonic
+    start = monotonic()
+    owner = stock.LinuxOwner(seconds, cleanup, hard_end=start+seconds+cleanup)
+    command = stock.Command("neutral fixture", [sys.executable, "-I", "-S", "-B", "-c", code],
+                            scratch, {}, seconds, deadline=owner.work_end)
+    return owner, command, start, monotonic
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
+def test_real_linux_preparation_timeout_does_not_launch_or_publish(tmp_path):
+    stock = exact_linux_owner()
+    owner, command, start, clock = own(stock, tmp_path,
+        "from pathlib import Path; import time; Path('preparing').touch(); time.sleep(30); Path('replay').touch()",
+        seconds=.22)
+    writes = []
+    with pytest.raises(r.Rejected, match="owned-deadline"):
+        r.owned_result(A, tmp_path, owner, command, lambda *x: writes.append(x),
+                       started=start, clock=clock)
+    assert (tmp_path/"preparing").is_file() and not (tmp_path/"replay").exists() and writes == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
+@pytest.mark.parametrize("first", [None, "arm-11"])
+def test_real_linux_retirement_and_first_later_arm_failure(tmp_path, first):
+    import os
+
+    stock = exact_linux_owner()
+    fault = dict(phase=first, identity=A.context, artifact=A.artifact)
+    # Worker succeeds in arm A, then ends with a still-active child. In the
+    # arm-B case it also records the original proof failure before exiting.
+    source = f"""from pathlib import Path
+import subprocess,sys,time,json
+started=time.monotonic()
+Path('arm-9-completed').touch()
+p=subprocess.Popen([sys.executable,'-I','-S','-B','-c','import time; time.sleep(30)'])
+Path('descendant').write_text(str(p.pid))
+if {first is not None}:
+ f={fault!r}; f['offset']=time.monotonic()-started
+ Path('first.json').write_text(json.dumps(f))
+ sys.exit(7)
+"""
+    owner, command, start, clock = own(stock, tmp_path, source)
+    writes = []
+    with pytest.raises(r.Rejected, match="owned-" + (first or "retire")):
+        r.owned_result(A, tmp_path, owner, command, lambda *x: writes.append(x),
+                       started=start, clock=clock)
+    assert (tmp_path/"arm-9-completed").is_file() and writes == []
+    pid = int((tmp_path/"descendant").read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+def test_failed_seal_does_not_leave_published_receipt(tmp_path):
+    from types import SimpleNamespace
+    from time import monotonic
+
+    controller = tmp_path/"private"
+    controller.mkdir()
+    published = tmp_path/"receipt.json"
+
+    def fail(path, obj, deadline):
+        path.write_bytes(enc(obj))
+        raise ValueError("injected seal failure after recording")
+
+    guard = SimpleNamespace(Deadline=lambda *_: None, seal=fail)
+    with pytest.raises(ValueError, match="injected"):
+        r.seal_detached_attempt({"state": "observed"}, monotonic()+2, guard, controller, published)
+    assert not published.exists() and list(controller.iterdir()) == []
+
+
+def test_windows_receipt_is_not_a_retirement_duration_measurement():
+    from datetime import timedelta
+    origin = datetime(2026, 12, 17, 5, tzinfo=timezone.utc)
+    at = lambda seconds: origin + timedelta(seconds=seconds)
+    marked = {"auth_started_ms": int(origin.timestamp()*1000), "bootstrap_elapsed_at_selector_s": 20,
+              "phase_offsets_from_authorization_s": dict(before_setup=21, after_setup=38, after_preparation=60,
+                                                         after_byte_control=70, retired_arm_9=110,
+                                                         retired_arm_11=160)}
+    steps = tuple((at(a), at(b)) for a,b in ((0,3), (18,167), (167,170), (170,175)))
+    trace = {key: (at(a),at(b)) for key,a,b in
+             (("prepare",38,59),("byte-control",60,69),("arm-9",71,109),("arm-11",112,159))}
+    assert r.expect_windows_timing(marked, steps, trace) == {
+        "work_cutoff_s": 50, "retirement_reserve_s": 10, "outer_bound_s": 60,
+        "separate_retirement_measurement": "NOT_OBSERVED",
+    }
+    trace["arm-11"] = (at(112), at(173))
+    with pytest.raises(r.Rejected):
+        r.expect_windows_timing(marked, steps, trace)
+
+
+def test_two_real_neutral_packages_visit_all_sixteen_slots_and_reject_wrong_peer():
+    """Actual source projection/package reopen; mock shader compiler/verifier."""
+    from hashlib import blake2s
+    import struct
+    from test_nw03_package_contract import make_dxil_container
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"tools/ci/pr_focused"))
+    try:
+        import neutral_rgt1_init as w
+    finally:
+        sys.path.pop(0)
+
+    def structural(role):
+        kind = {"cs_6_0": 5, "vs_6_0": 1, "ps_6_0": 0}[role.generated.target]
+        raw = make_dxil_container(shader_type=kind)
+        return raw[:4] + blake2s(str(role.shader_id).encode(), digest_size=16).digest() + raw[20:]
+
+    models = {i: w.model_of(w.source_leaf(i), structural, release=True) for i in r.FLAGS}
+    expected = {role.shader_id: structural(role) for role in w.source_leaf(9).shaders}
+    phases, seen = [], []
+
+    class SyntheticIndependent:
+        def verify(self, *, slot, actual_dxil, **role):
+            seen.append((slot, role["entry_point"]))
+            if actual_dxil != expected[slot]:
+                raise ValueError("valid structure, wrong independent actual slot")
+            return {"windows_dxil_sha256": r.sha(actual_dxil), "linux_dxil_sha256": r.sha(b"compiled"+actual_dxil),
+                    "canonical_ir_sha256": r.sha(role["hlsl"].encode())}
+
+    def sealed_pair():
+        packages, output = {}, {}
+        for flag, model in models.items():
+            raw = w.wire.encode_package(model)
+            output[r.EVIDENCE+f"arm-{flag}.nwp"] = raw
+            packages[str(flag)] = {"writers": {str(row.shader_id): r.sha(row.blob) for row in model.shaders
+                                               if row.shader_id in r.WRITERS}}
+            output[r.EVIDENCE+f"arm-{flag}/indices.bin"] = struct.pack("<60I", *range(60))
+            output[r.EVIDENCE+f"arm-{flag}/vertices.bin"] = b"".join(
+                struct.pack("<8f", *row) for row in ((0,)*8,)*24 + tuple(w.box_rows(flag)))
+        output[r.EVIDENCE+"pre-device.json"] = enc({"packages": packages})
+        return output
+
+    matched = r.replay_actual_pair(sealed_pair(), w, SyntheticIndependent(), phase=phases.append)
+    assert tuple(sorted(map(int, matched["9"]))) == r.WRITERS
+    assert [slot for slot, _ in seen] == list(r.WRITERS)*2
+    assert phases == ["arm-9", "arm-11"]
+    foreign = next(row.blob for row in models[11].shaders if row.shader_id == 601)
+    models[11] = replace(models[11], shaders=tuple(replace(row, blob=foreign)
+                         if row.shader_id == 604 else row for row in models[11].shaders))
+    seen.clear()
+    with pytest.raises(ValueError, match="wrong independent actual slot"):
+        r.replay_actual_pair(sealed_pair(), w, SyntheticIndependent())
+    assert [slot for slot, _ in seen] == list(r.WRITERS) + [601, 604]
+
+
+def test_first_worker_cause_is_exclusive_and_attempt_bound(tmp_path):
+    r.first_worker_cause(tmp_path, A, "arm-11", 600, lambda: 601)
+    r.first_worker_cause(tmp_path, A, "retire", 600, lambda: 602)
+    assert r.bounded_private_record(tmp_path/"first.json") == {
+        "artifact": A.artifact, "identity": A.context, "offset": 1, "phase": "arm-11",
+    }
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
+def test_real_owner_joins_all_sixteen_before_private_promotion(tmp_path):
+    stock = exact_linux_owner()
+    same = {str(slot): {kind: "b"*64 for kind in (
+        "windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256")} for slot in r.WRITERS}
+    observation = {"state": "observed", "matched_slots": 16, "original_sha256": "c"*64,
+                   "identity": A.context, "artifact": A.artifact, "proofs": {"9": same, "11": same}}
+    source = f"from pathlib import Path; Path('observed.json').write_bytes({enc(observation)!r})"
+    owner, command, start, clock = own(stock, tmp_path, source)
+    committed = []
+    marker = r.owned_result(A, tmp_path, owner, command,
+                            lambda row, _: committed.append(row) or "fixture-receipt",
+                            started=start, clock=clock)
+    assert marker == "fixture-receipt" and committed == [observation]
+    broken = {**observation, "proofs": {"9": same, "11": {}}}
+    (tmp_path/"observed.json").unlink()
+    source = f"from pathlib import Path; Path('observed.json').write_bytes({enc(broken)!r})"
+    owner, command, start, clock = own(stock, tmp_path, source)
+    with pytest.raises(r.Rejected, match="owned-owner-exit"):
+        r.owned_result(A, tmp_path, owner, command, lambda row, _: committed.append(row),
+                       started=start, clock=clock)
+    assert committed == [observation]

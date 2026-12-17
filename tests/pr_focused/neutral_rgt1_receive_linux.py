@@ -309,3 +309,670 @@ def admit_packet(original, pin, attempt):
          and packages["9"]["writers"] == packages["11"]["writers"],
          "wrong-pair-package-or-writer-identity")
     return members
+
+
+@dataclass(frozen=True)
+class GitLeaf:
+    path: str
+    mode: str
+    oid: str
+    size: int
+
+
+def source_path(name):
+    need(type(name) is str and 0 < len(name) <= 512
+         and not any(c in name for c in ("\\", "\0", ":"))
+         and all(part not in ("", ".", "..") and part.casefold() != ".git"
+                 and part != "__pycache__" and not part.endswith((".pyc", ".pyo", ".pth"))
+                 for part in name.split("/"))
+         and all(ord(c) >= 32 and ord(c) != 127 for c in name), "unsafe-source-path")
+    return name
+
+
+def git_object(kind, data):
+    return sha1(kind + b" " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+
+def source_tree(leaves, expected):
+    """Validate authenticated exact path/blob/mode facts and construct Git trees."""
+    need(hex_id(expected) and 0 < len(leaves) <= SOURCE_FILES_LIMIT, "invalid-source-tree")
+    root, roster, folds = {}, {}, {}
+    for leaf in leaves:
+        need(type(leaf) is GitLeaf, "invalid-source-tree")
+        name = source_path(leaf.path)
+        allowed = (leaf.mode, leaf.path) == ("160000", "references/farbrausch/fr_public")
+        need((allowed or leaf.mode in ("100644", "100755")) and hex_id(leaf.oid)
+             and type(leaf.size) is int and 0 <= leaf.size <= SOURCE_TOTAL_LIMIT
+             and (not allowed or leaf.size == 0) and name not in roster, "invalid-source-tree")
+        node = root
+        parts = name.split("/")
+        for i, part in enumerate(parts):
+            prefix = "/".join(parts[:i+1])
+            need(folds.setdefault(prefix.casefold(), prefix) == prefix, "case-alias-source-tree")
+            if i < len(parts)-1:
+                node = node.setdefault(part, {})
+                need(type(node) is dict, "prefix-alias-source-tree")
+            else:
+                need(part not in node, "prefix-alias-source-tree")
+                node[part] = leaf
+        roster[name] = leaf
+    need(sum(leaf.size for leaf in roster.values()) <= SOURCE_TOTAL_LIMIT, "source-expanded-bound")
+
+    def tree(node):
+        entries = []
+        for name, child in node.items():
+            name = name.encode()
+            if type(child) is dict:
+                order, mode, oid = name + b"/", b"40000", tree(child)
+            else:
+                order, mode, oid = name, child.mode.encode(), child.oid
+            entries.append((order, mode + b" " + name + b"\0" + bytes.fromhex(oid)))
+        return git_object(b"tree", b"".join(blob for _, blob in sorted(entries)))
+    need(tree(root) == expected, "source-tree-digest-differs")
+    return MappingProxyType(roster)
+
+
+def verify_source_archive(original, pin, prefix, roster):
+    """Authenticate source data bytes against independent Git leaf metadata."""
+    need(type(original) is bytes and len(original) == pin.size <= SOURCE_ZIP_LIMIT
+         and sha(original) == pin.digest, "wrong-source-archive-bytes")
+    need(source_path(prefix) == prefix and "/" not in prefix, "wrong-source-archive-root")
+    base = prefix + "/"
+    files = {name: leaf for name, leaf in roster.items() if leaf.mode != "160000"}
+    dirs = {str(parent) for name in roster for parent in PurePosixPath(name).parents}
+    dirs |= {name for name, leaf in roster.items() if leaf.mode == "160000"}
+    verified, seen = {}, set()
+    try:
+        with ZipFile(BytesIO(original)) as archive:
+            entries = archive.infolist()
+            need(len(entries) <= len(files) + len(dirs), "source-archive-member-count")
+            for entry in entries:
+                name = entry.orig_filename
+                need(name == entry.filename and name.startswith(base) and not entry.flag_bits & 1
+                     and entry.compress_type in (ZIP_STORED, ZIP_DEFLATED), "unsafe-source-archive-entry")
+                relative = name[len(base):]
+                if entry.is_dir():
+                    relative = relative[:-1] if relative else "."
+                    need(relative in dirs and entry.file_size == 0
+                         and stat.S_IFMT(entry.external_attr >> 16) in (0, stat.S_IFDIR),
+                         "unexpected-source-directory")
+                else:
+                    source_path(relative)
+                    mode = entry.external_attr >> 16
+                    leaf = files.get(relative)
+                    need(leaf is not None and entry.file_size == leaf.size
+                         and not entry.external_attr & 0x400
+                         and stat.S_IFMT(mode) in (0, stat.S_IFREG)
+                         and (not mode or bool(mode & 0o111) == (leaf.mode == "100755")),
+                         "wrong-source-archive-leaf")
+                    with archive.open(entry) as member:
+                        raw = member.read(leaf.size + 1)
+                        need(len(raw) == leaf.size and git_object(b"blob", raw) == leaf.oid
+                             and not member.read(1), "source-blob-differs")
+                    verified[relative] = raw
+                need(relative.casefold() not in seen, "duplicate-source-archive-member")
+                seen.add(relative.casefold())
+            need(verified.keys() == files.keys(), "source-archive-closure-differs")
+    except (BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError):
+        raise Rejected("invalid-source-archive") from None
+    return MappingProxyType(verified)
+
+
+def source_import_finder(root, approved, standard):
+    """Resolve code only in trusted interpreter roots or manifest-bound source."""
+    import importlib.machinery as machinery
+    from pathlib import Path
+    import sys
+
+    root = Path(root)
+    approved_paths = frozenset(root / source_path(name) for name in approved)
+    local = (root / "tools", root / "tools/ci", root / "tools/ci/pr_focused",
+             root / "tests/pr_focused")
+    stdlib = tuple(map(Path, standard))
+    roots = (*stdlib, *local)
+
+    class Finder:
+        def find_spec(self, fullname, search=None, target=None):
+            def tracked_directory(path):
+                return any(path in item.parents for item in approved_paths)
+
+            def checked(path, *, directory):
+                path = Path(path)
+                need(path.is_absolute() and path.resolve() == path, "shadow-import-path")
+                if path.is_relative_to(root):
+                    need(tracked_directory(path) if directory else path in approved_paths,
+                         "untracked-source-import")
+                else:
+                    need(any(path == parent or path.is_relative_to(parent) for parent in stdlib),
+                         "ambient-import-origin")
+                return str(path)
+
+            search = roots if search is None else search
+            checked_paths = [checked(p, directory=True) for p in search]
+            spec = machinery.PathFinder.find_spec(fullname, checked_paths, target)
+            if spec is None:
+                return None
+            if spec.origin is not None:
+                need(isinstance(spec.loader, (machinery.SourceFileLoader, machinery.ExtensionFileLoader)),
+                     "unapproved-source-loader")
+                filename = Path(checked(spec.origin, directory=False))
+                need(not filename.is_relative_to(root) or filename.suffix == ".py",
+                     "unapproved-source-extension")
+            if spec.submodule_search_locations is not None:
+                spec.submodule_search_locations = [checked(p, directory=True)
+                                                   for p in spec.submodule_search_locations]
+            return spec
+    return Finder(), tuple(map(str, roots))
+
+
+def enter_verified_imports(root, roster, *, standard):
+    """Production path only: reject writable/unverified staging and ambient imports."""
+    import importlib.machinery as machinery
+    import os
+    from pathlib import Path
+    import sys
+
+    root = Path(root)
+    need(sys.flags.isolated and sys.flags.no_site and sys.dont_write_bytecode
+         and root.is_absolute() and root.resolve() == root and root.is_dir()
+         and os.statvfs(root).f_flag & os.ST_RDONLY, "no-readonly-isolated-source")
+    expected = {name for name, leaf in roster.items() if leaf.mode != "160000"}
+    directories = {str(parent) for name in roster for parent in PurePosixPath(name).parents}
+    directories |= {name for name, leaf in roster.items() if leaf.mode == "160000"}
+    actual = set()
+    for path, folder_names, file_names in os.walk(root, followlinks=False):
+        for name in folder_names:
+            folder = Path(path) / name
+            need(folder.is_dir() and not folder.is_symlink() and
+                 folder.relative_to(root).as_posix() in directories and
+                 os.statvfs(folder).f_flag & os.ST_RDONLY, "untracked-or-writable-source-directory")
+        for name in file_names:
+            file = Path(path) / name
+            relative = file.relative_to(root).as_posix()
+            need(relative in expected and not file.is_symlink() and file.is_file()
+                 and os.statvfs(file).f_flag & os.ST_RDONLY
+                 and file.stat().st_size == roster[relative].size, "untracked-or-writable-source-leaf")
+            raw = file.read_bytes()
+            need(git_object(b"blob", raw) == roster[relative].oid
+                 and bool(file.stat().st_mode & 0o111) == (roster[relative].mode == "100755"),
+                 "source-blob-differs")
+            actual.add(relative)
+    need(actual == expected, "source-snapshot-closure-differs")
+    finder, roots = source_import_finder(root, expected, standard)
+    # Python startup and this separately pinned bootstrap may have loaded stdlib.
+    # No candidate project/module may be loaded from an ambient path or inherited site.
+    stdlib = tuple(map(Path, standard))
+    own = Path(__file__).resolve()
+    for module in tuple(sys.modules.values()):
+        filename = getattr(module, "__file__", None)
+        if filename:
+            loaded = Path(filename).resolve()
+            need(loaded == own or any(loaded.is_relative_to(path) for path in stdlib),
+                 "ambient-module-already-loaded")
+    sys.path[:] = roots
+    sys.meta_path[:] = [machinery.BuiltinImporter, machinery.FrozenImporter, finder]
+    sys.path_importer_cache.clear()
+
+
+def bind_candidate(attempt, pull, main, head_rows, base_rows):
+    need(pull.get("number") == PR and pull.get("state") == "open"
+         and pull.get("head", {}).get("sha") == attempt.head
+         and pull.get("head", {}).get("ref") == REF.removeprefix("refs/heads/")
+         and pull.get("head", {}).get("repo", {}).get("full_name") == REPOSITORY
+         and pull.get("base", {}).get("sha") == attempt.base
+         and pull.get("base", {}).get("ref") == "main" and main == attempt.base,
+         "stale-or-foreign-candidate")
+    head_workflow = head_rows.get(WORKFLOW)
+    base_workflow = base_rows.get(WORKFLOW)
+    need(head_workflow is not None and head_workflow == base_workflow
+         and head_workflow.mode == "100644", "wrong-stock-focused-workflow")
+
+
+READER_PREFIXES = ("CMakeLists.txt", "CMakePresets.json", "src", "tools", "schemas",
+                   "cmake", "shaders", "fixtures/graphs/golden-field-digests.json",
+                   "tests/pr_focused/neutral_rgt1_init.nwgraph",
+                   "tests/pr_focused/nw299_rgt1_init_windows.py")
+CMAKE_PROFILE = {"CMAKE_BUILD_TYPE": "Debug", "NW_BUILD_PROFILE": "dev", "NW_ENABLE_DLSS": "OFF"}
+DXC_ARCHIVE = BytePin(13222255, "b58725ac191df0686994fb9d54d27ee8dd3f180b023d562733112a499ea1195c")
+MAX_TOOL_LAUNCHES = 59
+
+
+def verify_reader_setup(members, roster, attempt, rules_raw):
+    """Non-Git-dependent equivalent of the exact Focused reader receipt joins."""
+    from pathlib import PureWindowsPath
+
+    read = lambda name: members[EVIDENCE + "reader/" + name]
+    obj = lambda name: object_json(read(name))
+    context = {**attempt.context, "selector": SELECTOR}
+    bound, tools = obj("setup.json"), obj("toolchain.json")
+    setup_time = bound.get("setup_seconds")
+    need(bound.get("identity") == context and bound.get("setup_seconds_limit") == 480
+         and type(setup_time) in (int, float) and 0 <= setup_time <= 460
+         and positive(bound.get("slots")), "wrong-reader-setup-identity")
+    for name, field in (("toolchain.json", "toolchain_sha256"),
+                        ("source-files.json", "source_files_sha256"),
+                        ("bootstrap-provenance.json", "bootstrap_sha256")):
+        need(sha(read(name)) == bound.get(field), "wrong-reader-setup-digest")
+    expected = {name: leaf.oid for name, leaf in roster.items() if leaf.mode in ("100644", "100755")
+                and any(name == root or name.startswith(root+"/") for root in READER_PREFIXES)}
+    sources = obj("source-files.json")
+    need(obj("source-objects.json") == expected and sources.keys() == expected.keys()
+         and all(hex_id(digest, 64) for digest in sources.values()), "wrong-reader-source-closure")
+    # Stock Windows bootstrap may emit a BOM; the raw member digest was already joined.
+    bootstrap = object_json(read("bootstrap-provenance.json").removeprefix(b"\xef\xbb\xbf"))
+    need(bootstrap.get("source_commit") == attempt.head
+         and tools.get("bootstrap_sha256") == bound["bootstrap_sha256"]
+         and tools.get("identity_rules_sha256") == sha(rules_raw), "wrong-bootstrap-identity")
+    rules = object_json(rules_raw)
+    compiler = rules.get("dxc", {}).get("1.8.2407", {}).get("reported_banner")
+    need(type(compiler) is str and tools.get("dxc_banner") ==
+         compiler + " (416fab6b5); dxil.dll: 1.8(101.8.2407.12)", "wrong-windows-dxc-banner")
+    selected = bound.get("tools", {})
+    need(set(selected) == {"reader", "nw02", "dxc", "dxcompiler.dll", "dxil.dll"}
+         and "clang-cl.exe" in tools.get("files", {}), "wrong-reader-tool-roster")
+    paths = {}
+    for key, row in selected.items():
+        need(type(row) is dict and set(row) == {"path", "sha256"} and type(row["path"]) is str
+             and hex_id(row["sha256"], 64), "wrong-reader-tool-identity")
+        pos = PureWindowsPath(row["path"])
+        need(pos.is_absolute(), "wrong-reader-tool-path")
+        paths[key] = pos
+    for name in ("dxc", "dxcompiler.dll", "dxil.dll"):
+        tool = "dxc.exe" if name == "dxc" else name
+        need(selected[name] == tools["files"].get(tool)
+             and paths[name] == paths["dxc"].with_name(tool), "wrong-windows-dxc-custody")
+    headers = bound.get("runtime_headers", {})
+    need(set(headers) == {"compute_fixture_dxil.h", "display_fixture_dxil.h"}
+         and all(hex_id(digest, 64) for digest in headers.values()), "wrong-reader-header-roster")
+    try:
+        cache = read("reader-CMakeCache.txt").decode("utf-8")
+        cmake = read("reader-CMakeCXXCompiler.cmake").decode("utf-8")
+    except UnicodeError:
+        raise Rejected("wrong-reader-profile") from None
+    for key, value in CMAKE_PROFILE.items():
+        need(re.findall(r"^" + key + r":[^=\n]+=(.*)$", cache, re.M) == [value],
+             "wrong-reader-profile")
+    configured = re.findall(r'^set\(CMAKE_CXX_COMPILER "([^";]+)"\)$', cmake, re.M)
+    clang = tools["files"]["clang-cl.exe"]
+    need(type(clang) is dict and hex_id(clang.get("sha256"), 64) and type(clang.get("path")) is str
+         and len(configured) == 1 and PureWindowsPath(configured[0]) == PureWindowsPath(clang["path"]),
+         "wrong-reader-compiler")
+    return {key: row["sha256"] for key, row in selected.items()}
+
+
+def expect_windows_timing(observed, times, trace):
+    """Validate reported cutoffs and conservative intervals from original job logs.
+
+    trace maps fixed stage names to UTC start/retired datetime upper/lower
+    bounds supplied by the authenticated log reader, not to claimed work or
+    retirement durations extracted from producer JSON.
+    """
+    start_ms = observed.get("auth_started_ms")
+    elapsed = observed.get("bootstrap_elapsed_at_selector_s")
+    need(type(start_ms) is int and 10**12 <= start_ms < 10**13
+         and type(elapsed) in (int, float) and 0 <= elapsed < 680 and len(times) == 4,
+         "invalid-windows-authorization-clock")
+    auth, selected, validate, upload = times
+    start = start_ms / 1000
+    sec = lambda x: x.timestamp()
+    need(sec(auth[0]) <= start <= sec(auth[1])+1 and start+elapsed >= sec(selected[0])
+         and start+elapsed <= sec(selected[1])+1
+         and sec(selected[1])+1 <= start+700 and sec(validate[1])+1 <= start+720
+         and sec(upload[1])+1 <= start+900 and sec(upload[1])+1-sec(upload[0]) <= 180,
+         "windows-authorization-envelope-exceeded")
+    expected = ("before_setup", "after_setup", "after_preparation", "after_byte_control",
+                "retired_arm_9", "retired_arm_11")
+    timing = observed.get("phase_offsets_from_authorization_s", {})
+    need(set(timing) == set(expected)
+         and all(type(timing[key]) in (int, float) for key in expected),
+         "invalid-windows-owner-offsets")
+    offsets = [timing[key] for key in expected]
+    need(elapsed <= offsets[0] <= offsets[1] <= offsets[2] <= offsets[3] <= offsets[4]
+         <= offsets[5] <= 680 and offsets[1]-offsets[0] <= 480
+         and offsets[2]-offsets[1] <= 120, "invalid-windows-owner-offsets")
+    stages = ("prepare", "byte-control", "arm-9", "arm-11")
+    need(set(trace) == set(stages), "missing-windows-owner-trace")
+    last = sec(selected[0])
+    for stage in stages:
+        led, done = trace[stage]
+        began, ended = sec(led), sec(done)
+        need(last <= began <= ended <= min(start+680, sec(selected[1])+1), "wrong-windows-owner-order")
+        limit = {"prepare": 120, "byte-control": 15, "arm-9": 60, "arm-11": 60}[stage]
+        need(ended-began <= limit, "windows-owner-outer-bound-exceeded")
+        index = {"prepare": 2, "byte-control": 3, "arm-9": 4, "arm-11": 5}[stage]
+        need(ended <= start+offsets[index]+0.001, "windows-retirement-trace-disagrees")
+        last = ended
+    return {"work_cutoff_s": 50, "retirement_reserve_s": 10, "outer_bound_s": 60,
+            "separate_retirement_measurement": "NOT_OBSERVED"}
+
+
+def replay_actual_pair(members, witness, replay, *, phase=lambda _: None):
+    """Derive the real writer closure, independently replay all 16 actual slots."""
+    pre = object_json(members[EVIDENCE + "pre-device.json"])
+    records = {}
+    for flag in FLAGS:
+        phase(f"arm-{flag}")
+        arm = str(flag)
+        raw = members[EVIDENCE + f"arm-{flag}.nwp"]
+        reopened = witness.wire.decode_package(raw, allow_dev=False, max_total_bytes=NWP_LIMIT,
+                                               max_section_bytes=NWP_LIMIT)
+        needed = witness.actual_writers(reopened)
+        need(tuple(sorted(needed)) == WRITERS, "wrong-actual-init-writer-closure")
+        actual = witness.roster(reopened.shaders, "shader_id")
+        seen = {}
+
+        def bind_actual(role):
+            slot, program = role.shader_id, role.generated
+            need(slot in needed and slot not in seen, "wrong-replay-source-slot")
+            blob = actual[slot].blob
+            receipt = replay.verify(hlsl=program.hlsl, slot=slot, actual_dxil=blob,
+                                    entry_point=program.entry_point, target=program.target,
+                                    thread_group=program.thread_group, family=program.family)
+            need(type(receipt) is dict and receipt.keys() ==
+                 {"windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256"}
+                 and receipt["windows_dxil_sha256"] == sha(blob) ==
+                 pre["packages"][arm]["writers"][str(slot)]
+                 and all(hex_id(value, 64) for value in receipt.values()),
+                 "wrong-actual-writer-proof")
+            seen[slot] = receipt
+            return blob
+
+        admitted = witness.admit(flag, raw, bind_actual, release=True)
+        need(admitted.package_bytes is raw and admitted.package_sha256 == sha(raw)
+             and tuple(sorted(seen)) == WRITERS, "wrong-independent-admission")
+        records[arm] = {str(slot): seen[slot] for slot in sorted(seen)}
+    need(records["9"] == records["11"], "wrong-replayed-pair")
+    witness.compare_captures(*(members[EVIDENCE + f"arm-{flag}/{name}"]
+                               for flag in FLAGS for name in CAPTURES))
+    return records
+
+
+def verify_windows_observed(members, attempt, adapter_identity, times, trace):
+    observed = object_json(members[EVIDENCE + "receipt.json"])
+    pre = object_json(members[EVIDENCE + "pre-device.json"])
+
+    def events(name, count):
+        lines = members[EVIDENCE + name].splitlines()
+        need(len(lines) == count, "wrong-native-transcript")
+        return tuple(object_json(line) for line in lines)
+
+    control, = events("byte-control.stdout", 1)
+    arm_a = pre["packages"]["9"]
+    need(control == {"event": "typed-retained-byte-control", "wrong_before_initialize_calls": 0,
+                     "replaced_after_read_initialize_calls": 1, "device_opens": 0,
+                     "consumed_bytes": arm_a["bytes"], "consumed_sha256": arm_a["sha256"]}
+         and control == observed.get("byte_admission_control"), "wrong-native-byte-handoff")
+    need(observed.get("normal_startup") == observed.get("physical") == "NOT_RUN"
+         and type(observed.get("frames_rendered")) is int and observed["frames_rendered"] == 0
+         and type(observed.get("frames_presented")) is int and observed["frames_presented"] == 0,
+         "wrong-native-frame-or-acceptance")
+    candidates, allocations = {}, {}
+    for flag in FLAGS:
+        arm = str(flag)
+        ready, retired = events(f"arm-{flag}.stdout", 2)
+        need(not any(b"NW299_TYPED_INIT_FAILURE=" in members[EVIDENCE+f"{stage}.stderr"]
+                     for stage in ("byte-control", f"arm-{flag}")), "native-first-failure")
+        candidates[arm] = adapter_identity(ready, pre["packages"][arm]["sha256"], "ready")
+        need(set(retired) == {"event", "vertices", "indices", "frames_rendered", "frames_presented",
+                              "fence_retired", "vertices_copy", "indices_copy"},
+             "wrong-native-transcript")
+        need(retired["event"] == "typed-retained-init" and retired["fence_retired"] is True
+             and retired["vertices"] == 1920 and retired["indices"] == 240
+             and type(retired["frames_rendered"]) is int and retired["frames_rendered"] == 0
+             and type(retired["frames_presented"]) is int and retired["frames_presented"] == 0,
+             "wrong-native-retirement")
+        allocations[arm] = {}
+        for kind, actual_size in (("vertices", 1920), ("indices", 240)):
+            row = retired[kind+"_copy"]
+            parts = {"resources", "upload", "descriptor_bytes", "swapchain", "readback"}
+            need(type(row) is dict and set(row) == parts | {"projected"}
+                 and all(type(x) is int and x >= 0 for x in row.values())
+                 and row["resources"] > 0 and row["swapchain"] == 0
+                 and row["descriptor_bytes"] % 64 == 0 and row["readback"] >= actual_size
+                 and row["projected"] == sum(row[name] for name in parts) <= 128 * 1024**2,
+                 "wrong-native-allocation")
+            allocations[arm][kind] = row
+    need(candidates["9"] == candidates["11"] == observed.get("adapter")
+         and allocations == observed.get("allocations")
+         and observed.get("identity") == {**attempt.context, "selector": SELECTOR},
+         "wrong-native-adapter-or-attempt")
+    return expect_windows_timing(observed, times, trace)
+
+
+def with_pinned_replay(path, work_end, solid, raster, operation):
+    """Require the authenticated read-only archive and the stock owned tool group."""
+    import os
+    from pathlib import Path
+
+    need(path is not None, "missing-pinned-compiler-archive")
+    path = Path(path)
+    need(path.is_absolute() and path.resolve() == path and path.is_file()
+         and not path.is_symlink() and os.statvfs(path).f_flag & os.ST_RDONLY,
+         "missing-pinned-compiler-archive")
+    read_original(lambda: path.open("rb"), DXC_ARCHIVE, limit=DXC_ARCHIVE.size)
+    launches = 0
+
+    class BoundedReplay(solid.SolidSurfaceReplay):
+        def _run(self, arguments):
+            nonlocal launches
+            need(launches < MAX_TOOL_LAUNCHES, "replay-tool-submission-bound")
+            launches += 1
+            return super()._run(arguments)
+
+    with solid.shared_replay_archive(path, owned_group=True):
+        with BoundedReplay(archive=path, expires=work_end) as tooling:
+            records = operation(raster.RasterShaderReplay(tooling))
+            metrics = tooling.metrics()
+    need(metrics["matched_slots"] == 16 and 0 < metrics["distinct_compiles"] <= 8
+         and launches == 3 + 3*metrics["distinct_compiles"] + 2*metrics["matched_slots"],
+         "wrong-replay-tool-metrics")
+    return records, {**metrics, "direct_tool_launches": launches}
+
+
+CAUSES = frozenset(("source", "provider", "original-stream", "parse", "reader", "windows-receipt",
+                    "tool-archive", "arm-9", "arm-11", "seal", "retire", "deadline", "owner-exit"))
+
+
+def first_worker_cause(private, attempt, phase, started, clock):
+    """Worker call before unwinding; only a closed first record is eligible."""
+    need(phase in CAUSES and attempt.run > 0, "invalid-first-cause-stage")
+    record = {"phase": phase, "offset": max(0, clock()-started), "identity": attempt.context,
+              "artifact": attempt.artifact}
+    try:
+        with (private / "first.json").open("xb") as handle:
+            handle.write(json.dumps(record, allow_nan=False).encode())
+    except FileExistsError:
+        pass  # Never replace an earlier worker cause.
+
+
+def bounded_private_record(path):
+    import os
+    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        need(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= LOG_LIMIT,
+             "wrong-private-record-bounds")
+        raw = stream.read(LOG_LIMIT+1)
+        need(len(raw) == info.st_size, "wrong-private-record-bounds")
+    return object_json(raw)
+
+
+def owned_result(attempt, private, owner, command, promote, *, started, clock):
+    """Join a single already-pinned worker; no IO callbacks while it runs.
+
+    The trusted controller creates the stock LinuxOwner before handing it this
+    worker. The worker stages observations, not an eligible success receipt.
+    No transport is acquired here, and an absent owner is never a fallback.
+    """
+    need(owner is not None and command is not None and owner.work_end <= started+180
+         and owner.hard_end <= started+200 and callable(promote), "unbound-receiver-owner")
+    observed_phase = None
+    try:
+        owner.run([command], workers=1)
+        need(clock() < owner.hard_end, "receiver-terminal-deadline")
+        need(not (private / "first.json").exists() and not (private / "first.json").is_symlink(),
+             "stale-worker-failure")
+        record = bounded_private_record(private / "observed.json")
+        need(record.get("identity") == attempt.context and record.get("artifact") == attempt.artifact
+             and record.get("state") == "observed" and record.get("matched_slots") == 16
+             and hex_id(record.get("original_sha256"), 64), "wrong-detached-observation")
+        claims = record.get("proofs")
+        slots = {str(slot) for slot in WRITERS}
+        need(type(claims) is dict and claims.keys() == {"9", "11"}
+             and type(claims["9"]) is dict and claims["9"].keys() == slots
+             and claims["9"] == claims["11"]
+             and all(type(row) is dict and set(row) ==
+                     {"windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256"}
+                     and all(hex_id(value, 64) for value in row.values())
+                     for row in claims["9"].values()), "wrong-detached-proof-roster")
+        # Existing guard.seal must be supplied by the trusted controller and
+        # write into separate, exact attempt custody. Return only on success.
+        observed_phase = "seal"
+        return promote(record, owner.hard_end)
+    except Exception as error:
+        timeout = clock() >= owner.work_end or "deadline" in str(error).lower()
+        phase = observed_phase or ("deadline" if timeout else "owner-exit")
+        try:
+            failure = bounded_private_record(private / "first.json")
+            offset = failure.get("offset")
+            if (failure.get("identity") == attempt.context and failure.get("artifact") == attempt.artifact
+                and failure.get("phase") in CAUSES and type(offset) in (int, float)
+                and 0 <= offset < min(180, owner.work_end-started, clock()-started)):
+                phase = failure["phase"]
+        except (OSError, Rejected):
+            pass  # A malformed/later record cannot replace the trusted first result.
+        if phase == "owner-exit" and "descendants remain" in str(error):
+            phase = "retire"
+        raise Rejected("owned-" + phase) from None
+
+
+def unavailable_transport():
+    """No implicit runtime, network credential, connection or download route."""
+    raise Rejected("no-admitted-deadline-controlled-transport")
+
+
+def detached_worker(attempt, transport, work_end, *, started, private, clock, standard):
+    """Owned worker; only separately admitted transport may supply API and inputs."""
+    from importlib import import_module
+    import os
+    import sys
+    from pathlib import Path
+
+    need(sys.platform == "linux" and os.getpgrp() == os.getpid() and clock() < work_end,
+         "no-private-receiver-group")
+    if transport is None:
+        return unavailable_transport()
+    phase = "provider"
+
+    def mark(next_phase):
+        nonlocal phase
+        phase = next_phase
+
+    try:
+        admission = transport(attempt, work_end)
+        need(clock() < work_end, "receiver-preparation-deadline")
+        bind_candidate(attempt, admission.pull, admission.main, admission.head_tree, admission.base_tree)
+        mark("source")
+        source = source_tree(tuple(admission.head_tree.values()), attempt.tree)
+        source_zip = read_original(admission.open_source, admission.source_pin, limit=SOURCE_ZIP_LIMIT)
+        source_bytes = verify_source_archive(source_zip, admission.source_pin, admission.source_root, source)
+        rules_raw = source_bytes["tools/nw01/tool-version-identities.json"]
+        fixture = source_bytes["tests/pr_focused/neutral_rgt1_init.nwgraph"]
+        del source_bytes, source_zip
+        mark("provider")
+        pin, times = bind_original(attempt, admission.run, admission.job, admission.artifact, now=admission.now)
+        mark("original-stream")
+        original = read_original(admission.open_artifact, pin)
+        mark("parse")
+        members = admit_packet(original, pin, attempt)
+        mark("reader")
+        setup = verify_reader_setup(members, source, attempt, rules_raw)
+        need(object_json(members[EVIDENCE+"pre-device.json"])["source_sha256"] == sha(fixture),
+             "wrong-neutral-fixture")
+        mark("source")
+        enter_verified_imports(admission.snapshot, source, standard=standard)
+        witness, solid, raster, guard = (import_module(name) for name in (
+            "neutral_rgt1_init", "solid_surface_shader_verify", "raster_shader_verify",
+            "debris_retained_geometry"))
+        mark("windows-receipt")
+        timing = verify_windows_observed(members, attempt, guard.adapter_identity, times, admission.trace)
+        mark("tool-archive")
+        gxx = Path("/usr/bin/g++")
+        with gxx.open("rb") as stream:
+            gxx_hash = sha256()
+            for chunk in iter(lambda: stream.read(65536), b""):
+                gxx_hash.update(chunk)
+        need(hex_id(admission.gxx_sha256, 64) and gxx_hash.hexdigest() == admission.gxx_sha256,
+             "wrong-host-validator-compiler")
+        records, metrics = with_pinned_replay(
+            admission.compiler_archive, work_end, solid, raster,
+            lambda replay: replay_actual_pair(members, witness, replay, phase=mark))
+        need(clock() < work_end, "receiver-replay-deadline")
+        observed = {
+            "identity": attempt.context, "artifact": attempt.artifact, "state": "observed",
+            "original_sha256": pin.digest, "outer_receipt_sha256": sha(members["focused-receipt.json"]),
+            "nested_receipt_sha256": sha(members[EVIDENCE+"receipt.json"]),
+            "nested_seal_sha256": sha(members[EVIDENCE+"ci-payload.json"]),
+            "source": "github-tree-verified-archive", "source_archive_sha256": admission.source_pin.digest,
+            "windows_tools": setup, "windows_timing": timing, "proofs": records,
+            "metrics": metrics, "matched_slots": 16, "compiler_archive_sha256": DXC_ARCHIVE.digest,
+            "host_gxx_sha256": gxx_hash.hexdigest(), "normal_startup": "NOT_RUN", "physical": "NOT_RUN",
+        }
+        mark("seal")
+        raw = json.dumps(observed, sort_keys=True, allow_nan=False).encode()
+        need(len(raw) <= LOG_LIMIT and clock() < work_end, "receiver-observation-bound")
+        with (private / "observed.json").open("xb") as output:
+            output.write(raw)
+        need(clock() < work_end, "receiver-observation-deadline")
+        return observed
+    except Exception:
+        try:
+            first_worker_cause(private, attempt, phase, started, clock)
+        except (OSError, Rejected):
+            pass
+        raise Rejected("worker-" + phase) from None
+
+
+def run_detached(attempt, private, linux_owned, command_builder, promote, *, clock):
+    """Own the already approved bootstrap before it performs any input preparation.
+
+    command_builder is receiver-local and constructs only its preapproved
+    isolated process, without IO; there is deliberately no configurable
+    transport or command-line executable in this module.
+    """
+    started = clock()
+    owner = linux_owned.LinuxOwner(180, 20, hard_end=started+200)
+    command = command_builder(started, owner.work_end)
+    need(command.deadline == owner.work_end and command.finish is None,
+         "unbound-receiver-command")
+    return owned_result(attempt, private, owner, command, promote, started=started, clock=clock)
+
+
+def seal_detached_attempt(record, stop, guard, controller, destination):
+    """Keep all partial/late bytes private until the trusted owner has retired."""
+    import os
+
+    need(controller.resolve() == controller and controller.is_dir() and
+         destination.parent.resolve() == destination.parent and destination.parent.is_dir() and
+         destination.parent != controller and not os.path.lexists(destination),
+         "wrong-detached-seal-path")
+    temporary = controller / "verified-receipt.json"
+    need(not os.path.lexists(temporary), "wrong-detached-seal-path")
+    deadline = guard.Deadline(stop, "detached neutral Focused receiver")
+    promoted = False
+    try:
+        # Use the fixed projected receipt only, never raw logs or capture bytes.
+        verdict = {**record, "state": "verified", "receiver": "neutral-rgt1-linux-v1"}
+        receipt_sha = guard.seal(temporary, verdict, deadline)
+        deadline.remaining("promote exact detached receipt")
+        promoted = True
+        os.replace(temporary, destination)
+        deadline.remaining("complete detached receipt")
+        return receipt_sha
+    except BaseException:
+        for path in ((temporary, destination) if promoted else (temporary,)):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # The trusted controller still returns no eligible receipt.
+        raise
