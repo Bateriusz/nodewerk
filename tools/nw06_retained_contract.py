@@ -3,7 +3,50 @@
 This contract is independent of the Bunt v1 and multipart-unlit variants.
 """
 
+RAMP15 = "nw.texture.ramp15"
+RAMP15_FIELDS = {
+    "width": (2, 1024), "height": (2, 1024),
+    **{f"{end}_{lane}": (0, 255) for end in ("low", "high") for lane in "rgba"},
+    **{key: (-(1 << 20), 1 << 20) for key in ("origin_q15", "step_x_q15", "step_y_q15")},
+}
+
+GLOW15 = "nw.texture.glow_rect15"
+TONE15 = "nw.texture.tone15"
+FILTER15_FIELDS = {
+    GLOW15: {
+        **{n: ("float", -4, 4) for n in ("cx", "cy")},
+        **{n: ("float", 0, 4) for n in ("rx", "ry", "sx", "sy")},
+        **{n: ("int", 0, 255) for n in ("r", "g", "b", "a")},
+        "alpha": ("float", 0, 1),
+        "power": ("float", 2**-16, 16),
+    },
+    TONE15: {"saturation": ("float", 0, 1), "contrast": ("float", .125, 4),
+             "brightness": ("float", 0, 4)},
+}
+MAX_WORK15_GLOWS = 16
+
+PERLIN15 = "nw.texture.perlin15"
+ADD15 = "nw.texture.add15"
+PERLIN15_FIELDS = {
+    "width": ("int", 2, 1024), "height": ("int", 2, 1024),
+    "frequency": ("int", 0, 8), "octaves": ("int", 1, 4), "seed": ("int", 0, 255),
+    **{f"{end}_{axis}": ("int", 0, 255) for end in ("low", "high") for axis in "rgba"},
+    "fadeoff": ("float", 0, 1), "amplitude": ("float", 0, 1), "gamma": ("float", .5, 4),
+}
+
+
+def work15_node(node):
+    return node.operator_id in (PERLIN15, ADD15, *FILTER15_FIELDS) or (
+        node.operator_id == RAMP15 and node.version == "2.0.0")
+
+
 OPERATORS = {
+    **{op: ("texture", "logical", {"source": ("texture", "logical")},
+            {key: spec[0] for key, spec in fields.items()})
+       for op, fields in FILTER15_FIELDS.items()},
+    RAMP15: ("texture", "logical", {}, {key: "int" for key in RAMP15_FIELDS}),
+    PERLIN15: ("texture", "logical", {}, {key: spec[0] for key, spec in PERLIN15_FIELDS.items()}),
+    ADD15: ("texture", "logical", {port: ("texture", "logical") for port in ("left", "right")}, {}),
     "nw.mesh.assembly": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.subdivided_shell": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.fragments": ("mesh", "logical", {}, {"recipe": "string"}),
@@ -20,7 +63,7 @@ RENDER_OPERATORS = frozenset({"nw.render.retained_passes"})
 OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux"})}
 V2 = "2.0.0"
 V2_OPERATORS = {
-    **{key:value for key,value in OPERATORS.items() if key != 'nw.mesh.subdivided_shell'},
+    **{key:value for key,value in OPERATORS.items() if key not in ("nw.mesh.subdivided_shell", RAMP15, GLOW15, TONE15, PERLIN15, ADD15)},
     "nw.texture.render_once": (*OPERATORS["nw.texture.render_once"][:3], {
         **OPERATORS["nw.texture.render_once"][3], "rgb_curve": "string"}),
     "nw.render.retained_passes": (*OPERATORS["nw.render.retained_passes"][:2], {
