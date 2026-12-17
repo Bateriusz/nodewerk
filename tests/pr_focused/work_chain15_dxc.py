@@ -23,7 +23,7 @@ SELECTOR = "tests/pr_focused/work_chain15_dxc.py::test_two_neutral_work_arms_wit
 ROLE = "nw42-packed15-work-compile.v1"
 REPOSITORY, PR, BRANCH = "Bateriusz/nodewerk", 326, "refs/heads/dot/nw42-work-chain15"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
-REVIEW_BASE = "db052e54387190f24882cc6f9c977aee6350acde"
+REVIEW_BASE = "bcd5931ebe51964e47a029c6d3a75b6a3017d785"
 STOCK_PATHS = (WORKFLOW, ".github/actions/windows-build/action.yml",
                "tools/ci/development.py", "ci/focused-workloads.v1.json",
                "tools/ci/runner_budget.py", "tools/ci/bounded_build.py",
@@ -865,7 +865,7 @@ def test_portable_foreign_context_request_and_no_archive(tmp_path, monkeypatch):
         admitted_context(identity, event | {"inputs": event["inputs"] | {"runner": "ubuntu"}},
                          env, root, git, "native-serial")
     with pytest.raises(ValueError, match="exact reviewed main"):
-        admitted_context(identity | {"base_sha":"b"*40}, event, env, root, git, "native-serial")
+        admitted_context(identity | {"base_sha":"db052e54387190f24882cc6f9c977aee6350acde"}, event, env, root, git, "native-serial")
     with pytest.raises(ValueError, match="moved"):
         admitted_context(identity, event, env, root,
                          lambda *args: sha if args[-1] == "refs/remotes/origin/main" else git(*args),
