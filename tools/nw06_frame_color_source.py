@@ -297,8 +297,8 @@ uint ToUNorm8(uint n) {{
 float4 FrameColorMaterialPS(VertexOut i):SV_Target {{
     if (any(i.uv < 0.0) || any(i.uv >= 1.0)) discard;
     // Recover the authored odd pixel-center lattice from interpolated UV0.
-    int2 lattice = int2(round(i.uv*float2(160,180)))+int2({40*mat.uv_u_quarters},{45*mat.uv_v_quarters});
-    int2 wrapped = ((lattice%int2(160,180))+int2(160,180))%int2(160,180);
+    uint2 lattice = uint2(round(i.uv*float2(160,180)))+uint2({(40*mat.uv_u_quarters)%160},{(45*mat.uv_v_quarters)%180});
+    uint2 wrapped = lattice%uint2(160,180);
     uint w, h; View.GetDimensions(w, h);
     uint2 pixel = uint2(wrapped)*uint2(w,h)/uint2(160,180);
     uint3 sampleCode = uint3(round(View.Load(int3(pixel,0)).rgb*255.0));

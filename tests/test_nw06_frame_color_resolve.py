@@ -1311,7 +1311,7 @@ class EditableFrameColorSourceTests(unittest.TestCase):
         def material(role):
             self.assertNotIn("register(b", role)
             self.assertIn("Texture2D<float4>View:register(t0);", role)
-            self.assertIn("int2wrapped=((lattice%int2(160,180))+int2(160,180))%int2(160,180);", role)
+            self.assertIn("uint2wrapped=lattice%uint2(160,180);", role)
             self.assertIn("uint2pixel=uint2(wrapped)*uint2(w,h)/uint2(160,180);"
                           "uint3sampleCode=uint3(round(View.Load(int3(pixel,0)).rgb*255.0));", role)
             self.assertIn("uintToUNorm8(uintn){uintq=n/4080u,r=n%4080u;"
@@ -1319,7 +1319,7 @@ class EditableFrameColorSourceTests(unittest.TestCase):
             self.assertIn("uint3total=(16u-fog)*surface+(255u*fog)*uint3(16,32,64);"
                           "returnfloat4(float3(ToUNorm8(total.x),ToUNorm8(total.y),ToUNorm8(total.z))/255.0,1);", role)
             pairs = (
-                r"int2lattice=int2\(round\(i\.uv\*float2\(160,180\)\)\)\+int2\((-?\d+),(-?\d+)\);",
+                r"uint2lattice=uint2\(round\(i\.uv\*float2\(160,180\)\)\)\+uint2\((\d+),(\d+)\);",
                 r"uintmaskCode=\(wrapped\.x>=40&&wrapped\.y>=90\)\?(\d+)u:0u;",
                 r"uint3surface=uint3\(max\(int3\(sampleCode\)-int\(maskCode\),int3\(0,0,0\)\)\)\*uint3\((\d+),(\d+),(\d+)\);",
                 r"uintfog=(\d+)u;",
@@ -1330,6 +1330,9 @@ class EditableFrameColorSourceTests(unittest.TestCase):
             return (du // 40, dv // 45), groups[1][0], groups[2], groups[3][0]
 
         params = [material(roles[ps]) for ps in (37, 39)]
+        # Negative authored quarter offsets are canonically positive before
+        # hitting shader modulo; role0 v=-1 => 135, role1 u=-1 => 120.
+        self.assertEqual([param[0] for param in params], [(1, 3), (3, 1)])
         for ordinal, vs in enumerate((36, 38)):
             self.assertIn("i.pos.x*0.5+" + ("-0.5", "0.5")[ordinal], roles[vs])
             ps = vs + 1
