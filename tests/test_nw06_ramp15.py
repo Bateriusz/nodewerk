@@ -1,7 +1,9 @@
 """Neutral RDL3 ramp tests through ordinary authoring, compilation and package readers."""
 
+from dataclasses import replace
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -68,6 +70,143 @@ def packed(row):
     return bytes(c >> 7 for c in row).hex()
 
 
+
+# Decode only the emitted image kernels of the neutral graph, not arbitrary HLSL.
+# Complete matches make unsupported shader syntax a test failure. The layout
+# helpers below are frozen shader semantics, not imported compiler constants.
+_PACK_HELPERS = """
+uint4 Decode15(uint2 p){return uint4(p.x&65535u,p.x>>16,p.y&65535u,p.y>>16);}
+uint2 Pack15(uint4 c){return uint2(c.x|(c.y<<16),c.z|(c.w<<16));}
+uint4 Decode8(uint p){return (p >> uint4(0,8,16,24)) & 255;}
+uint Pack8(uint4 c){return c.x|(c.y<<8)|(c.z<<16)|(c.w<<24);}
+"""
+_COMMON = (r"\[numthreads\(64,1,1\)\]voidENTRY\(uint3thread:SV_DispatchThreadID\)\{"
+           r"uinti=thread\.x;if\(i>=(?P<count>[0-9]+)u\)return;"
+           r"int2pixel=int2\(i%(?P<width>[0-9]+)u,i/(?P=width)u\);")
+_WRITE_SCRATCH = r"uint2packed=Pack15\(c\);Dst\[2u\*i\]=packed\.x;Dst\[2u\*i\+1u\]=packed\.y;"
+_READ_SCRATCH = r"Decode15\(uint2\(Src\[j\],Src\[j\+1u\]\)\)"
+_RGBA = r"[0-9]+u,[0-9]+u,[0-9]+u,[0-9]+u"
+
+
+def weighted(name):
+    return (rf"\(\(uint4\((?P<color_{name}>{_RGBA})\)\*(?P<weight_{name}>inv|t)\)"
+            rf">>(?P<shift_{name}>[0-9]+)u\)")
+
+
+_WORK = (
+    r"intq=(?P<origin>-?[0-9]+)\+\((?P<dx>-?[0-9]+)\)\*pixel\.x\+\((?P<dy>-?[0-9]+)\)\*pixel\.y;"
+    r"uintt=uint\(clamp\(q,(?P<min>[0-9]+),(?P<max>[0-9]+)\)\);"
+    r"uintinv=min\((?P<top>[0-9]+)u-t,(?P<cap>[0-9]+)u\);"
+    r"uint4c=(?:(?P<scale>[0-9]+)u\*)?\(" +
+    weighted("a") + r"\+" + weighted("b") + r"\);"
+    r"uint2packed=Pack15\(c\);Out\[2u\*i\]=packed\.x;Out\[2u\*i\+1u\]=packed\.y;\}"
+)
+_STORE = (r"uintj=2u\*i;uint4c=" + _READ_SCRATCH + ";" + _WRITE_SCRATCH +
+          r"Image\[i\]=Pack8\(c>>(?P<pack>[0-9]+)\);\}")
+_MIP = (
+    r"uint2p=uint2\(pixel\)\*2u;uint4sum=0u;"
+    r"\[unroll\]for\(uinty=0;y<2u;\+\+y\)\[unroll\]for\(uintx=0;x<2u;\+\+x\)\{"
+    r"uintj=2u\*\(p\.x\+x\+\(p\.y\+y\)\*(?P<previous_width>[0-9]+)u\);"
+    r"sum\+=(?:\(" + _READ_SCRATCH + r">>(?P<discard>[0-9]+)u\)|" + _READ_SCRATCH + r");\}"
+    r"uint4c=(?P<rescale>\()?\(sum\+(?P<bias>[0-9]+)u\)>>(?P<reduce>[0-9]+)"
+    r"(?(rescale)\)<<(?P<restore>[0-9]+)u);" + _WRITE_SCRATCH +
+    r"Image\[(?P<offset>[0-9]+)u\+i\]=Pack8\(c>>(?P<pack>[0-9]+)\);\}"
+)
+
+
+def compact(source):
+    return re.sub(r"[ \t\r\n]", "", source)
+
+
+def replay_neutral_kernels(roles):
+    """Evaluate the closed Work/Store/Mip source subset on CPU, not actual DXIL."""
+    assert 3 <= len(roles) <= 6
+    banks, image, levels = {}, {}, []
+
+    def pack15(rgba):
+        assert len(rgba) == 4 and all(0 <= c <= 65535 for c in rgba)
+        r, g, b, a = rgba
+        return r | (g << 16), b | (a << 16)
+
+    def unpack15(words):
+        a, b = words
+        return a & 65535, a >> 16, b & 65535, b >> 16
+
+    for index, shader in enumerate(roles):
+        work, store = index == 0, index == 1
+        entry = "RetainedImage" + ("WorkCS" if work else "Store15CS" if store else "Mip15CS")
+        assert shader.entry_point == entry and shader.target == "cs_6_0"
+        declarations = (r"RWBuffer<uint>Out:register\(u(?P<dst>[67])\);" if work else
+                        r"RWBuffer<uint>Src:register\(u(?P<src>[67])\);"
+                        r"RWBuffer<uint>Dst:register\(u(?P<dst>[67])\);"
+                        r"RWBuffer<uint>Image:register\(u8\);")
+        match = re.fullmatch(
+            declarations + re.escape(compact(_PACK_HELPERS)) +
+            _COMMON.replace("ENTRY", entry) + (_WORK if work else _STORE if store else _MIP),
+            compact(shader.hlsl),
+        )
+        assert match, f"unrecognized neutral kernel {index}: {entry}"
+        n, w, dst = (int(match[k]) for k in ("count", "width", "dst"))
+        assert 1 <= w <= n <= 16 and n % w == 0  # This adapter never sizes product buffers.
+        old = []
+        if not work:
+            src = int(match["src"])
+            assert src != dst and src == previous_dst
+            old = banks[src]
+        if work:
+            assert dst == 6
+        if store:
+            assert (n, w) == (previous_n, previous_w)
+        if not work and not store:
+            assert int(match["previous_width"]) == previous_w == 2 * w
+            assert n * 4 == previous_n and int(match["offset"]) == len(image)
+
+        def number(key, default=0):
+            return int(match[key]) if match[key] is not None else default
+
+        result = []
+        for i in range(n):
+            x, y = i % w, i // w
+            if work:
+                q = number("origin") + number("dx") * x + number("dy") * y
+                t = max(number("min"), min(number("max"), q))
+                weights = {"t": t, "inv": min(number("cap"), number("top") - t)}
+
+                def term(name):
+                    c = [int(v[:-1]) for v in match["color_" + name].split(",")]
+                    return [(v * weights[match["weight_" + name]]) >> number("shift_" + name) for v in c]
+
+                rgba = tuple(number("scale", 1) * (a + b) for a, b in zip(term("a"), term("b"), strict=True))
+            elif store:
+                rgba = unpack15(old[i])
+            else:
+                taps = [unpack15(old[2 * x + dx + (2 * y + dy) * previous_w])
+                        for dy in range(2) for dx in range(2)]
+                rgba = tuple(((sum(p[c] >> number("discard") for p in taps) + number("bias"))
+                              >> number("reduce")) << number("restore") for c in range(4))
+            result.append(pack15(rgba))
+            if not work:
+                offset = 0 if store else number("offset")
+                assert offset + i not in image
+                image[offset + i] = bytes(c >> number("pack") for c in rgba)
+        banks[dst] = result
+        levels.append(tuple(unpack15(p) for p in result))
+        previous_n, previous_w, previous_dst = n, w, dst
+    return tuple(levels), tuple(image[i] for i in range(len(image)))
+
+
+def assert_neutral_replay(observed, base):
+    def flatten(rows):
+        return tuple(pixel for row in rows for pixel in row)
+
+    flat_base, mip1, mip2 = flatten(base), flatten(half(base)), flatten(half(half(base)))
+    levels, packed_image = observed
+    assert levels == (flat_base, flat_base, mip1, mip2), "emitted packed-15 levels differ from neutral oracle"
+    expected_packed = tuple(bytes.fromhex(packed(pixel)) for pixel in (*flat_base, *mip1, *mip2))
+    assert packed_image == expected_packed, "emitted packed-8 image differs from neutral oracle"
+
+
+
 def test_neutral_integer_codes_and_real_work_store_mips():
     document = parsed(ramp_graph())
     r = ramp15.read(document.nodes["pattern"])
@@ -95,18 +234,50 @@ def test_neutral_integer_codes_and_real_work_store_mips():
     leaf, roles = image_roles(document)
     assert [r.entry_point for r in roles] == ["RetainedImageWorkCS", "RetainedImageStore15CS",
                                         "RetainedImageMip15CS", "RetainedImageMip15CS"]
-    work, store, mip_a, mip_b = (role.hlsl for role in roles)
-    assert "int q=-8192+(16384)*pixel.x+(8192)*pixel.y;" in work
-    assert "uint t=uint(clamp(q,0,32767));" in work
-    assert "min(32768u-t,32767u)" in work and "*inv)>>16u)" in work and "*t)>>16u)" in work
-    assert "uint4(2184u,3983u,8095u,32767u)" in work
-    assert "RWBuffer<uint> Out:register(u6);" in work and "Out[2u*i+1u]=packed.y;" in work
-    assert "Src:register(u6)" in store and "Dst:register(u7)" in store and "Image[i]=Pack8(c>>7)" in store
-    assert "Src:register(u7)" in mip_a and "Dst:register(u6)" in mip_a and "Image[16u+i]" in mip_a
-    assert "Src:register(u6)" in mip_b and "Dst:register(u7)" in mip_b and "Image[20u+i]" in mip_b
-    assert all("uint4 c=(sum+2u)>>2;" in role for role in (mip_a, mip_b))
+    assert_neutral_replay(replay_neutral_kernels(roles), base)
     resource = {r.name: r.size_bytes for r in leaf.resources}
     assert resource["image_work_a"] == resource["image_work_b"] == 128 and resource["image"] == 84
+
+
+
+@pytest.mark.parametrize("mutation", ["same-endpoint", "missing-double", "premature-pack", "wrong-output-shift"])
+def test_generated_arithmetic_mutations_fail_the_neutral_oracle(mutation):
+    document = parsed(ramp_graph())
+    base = oracle(ramp15.read(document.nodes["pattern"]))
+    _, roles = image_roles(document)
+    if mutation == "same-endpoint":
+        # Both terms use a valid vector; checking only for the low literal
+        # and for the presence of t does not distinguish this wrong shader.
+        source = roles[0].hlsl
+        low = re.search(r"uint4\([0-9u,]+\)(?=\*inv)", source)
+        high = re.search(r"uint4\([0-9u,]+\)(?=\*t)", source)
+        assert low and high and low.group() != high.group()
+        roles[0] = replace(roles[0], hlsl=source[:high.start()] + low.group() + source[high.end():])
+    elif mutation == "missing-double":
+        source = roles[0].hlsl
+        assert source.count("uint4 c=2u*") == 1
+        roles[0] = replace(roles[0], hlsl=source.replace("uint4 c=2u*", "uint4 c="))
+    elif mutation == "wrong-output-shift":
+        assert roles[1].hlsl.count("Image[i]=Pack8(c>>7);") == 1
+        roles[1] = replace(roles[1], hlsl=roles[1].hlsl.replace("Image[i]=Pack8(c>>7);", "Image[i]=Pack8(c>>8);"))
+    else:
+        # Average 8-bit input and expand again instead of reducing 15-bit
+        # source channels. This leaves level zero untouched.
+        source = roles[2].hlsl
+        assert source.count("sum+=Decode15(uint2(Src[j],Src[j+1u]));") == 1
+        assert source.count("uint4 c=(sum+2u)>>2;") == 1
+        roles[2] = replace(roles[2], hlsl=source
+                           .replace("sum+=Decode15(uint2(Src[j],Src[j+1u]));",
+                                    "sum+=(Decode15(uint2(Src[j],Src[j+1u]))>>7u);")
+                           .replace("uint4 c=(sum+2u)>>2;", "uint4 c=((sum+2u)>>2)<<7u;"))
+    # The changed shader must still parse. A grammar rejection is not counted
+    # as catching a semantic mutation.
+    observed = replay_neutral_kernels(roles)
+    if mutation == "premature-pack":
+        assert observed[1][16].hex() == "3a3f4eff"
+    mismatch = "packed-8 image differs" if mutation == "wrong-output-shift" else "packed-15 levels differ"
+    with pytest.raises(AssertionError, match=mismatch):
+        assert_neutral_replay(observed, base)
 
 
 @pytest.mark.parametrize("width,height,mip_count", [(2, 2, 1), (8, 2, 1), (1_024, 1_024, 10)])
