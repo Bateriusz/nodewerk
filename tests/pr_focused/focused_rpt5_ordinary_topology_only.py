@@ -23,8 +23,9 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 PATH = "tests/pr_focused/focused_rpt5_ordinary_topology_only.py"
 NODE = PATH + "::test_rpt5_ordinary_topology_only"
-ANCHOR = "fe5f5cff3908c2ba46cb3b35cf8a94c982bf078a"
-BASE = "5c322c3cc9f4fa7f7b9414e671630d875deb06c8"
+ANCHOR = "89145ec0b91cb36966068da6f5551fdb7fc71807"
+PREDECESSOR = "4f9a103200845505b7297c4d8fccf447fdf2080b"
+BASE = "0b7a95f95f756309aa50e6d4a1c6d2c1d47899f1"
 REPO = "Bateriusz/nodewerk"
 BRANCH = "dot/nw290-immutable-raster-mesh-topology"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
@@ -67,7 +68,8 @@ def git(*args):
 
 def candidate():
     head = git("rev-parse", "HEAD")
-    need(re.fullmatch(r"[a-f0-9]{40}", head) and git("show", "-s", "--format=%P", head) == "5b3b91db2e7c0789be1feba6bef14fcee862283e"
+    need(re.fullmatch(r"[a-f0-9]{40}", head) and git("show", "-s", "--format=%P", head) == PREDECESSOR
+         and git("rev-parse", PREDECESSOR+"^2") == ANCHOR and git("rev-parse", ANCHOR+"^2") == BASE
          and not git("status", "--porcelain", "--untracked-files=no")
          and git("diff-tree", "--no-commit-id", "--name-status", "-r", ANCHOR, head) == "A\t" + PATH
          and git("ls-tree", head, "--", PATH).startswith("100644 blob "), "wrong selector checkout/delta")
@@ -106,7 +108,11 @@ def instant(value):
 
 
 def draft(head):
+    # A pulls/300 snapshot can retain an old base while refs/heads/main advances.
     row = metadata("/pulls/300")
+    ref = metadata("/git/ref/heads/main")
+    need(ref["ref"] == "refs/heads/main" and ref["object"]["type"] == "commit"
+         and ref["object"]["sha"] == BASE, "reviewed main ref moved")
     need(row["number"] == 300 and row["state"] == "open" and row["draft"] is True
          and row["head"]["repo"]["full_name"] == row["base"]["repo"]["full_name"] == REPO
          and (row["head"]["ref"], row["head"]["sha"], row["base"]["ref"], row["base"]["sha"])
@@ -249,13 +255,13 @@ def check_facts(facts):
 
 def test_rpt5_ordinary_topology_only():
     imports()
-    from ci import bounded_build as b
-    import focused_native_setup as setup
-    from production_distribution import object_json
     ctx = context()
     head, tree = candidate()
     need((head, tree) == (ctx["source_sha"], ctx["tree"]), "source changed")
     draft(head)
+    from ci import bounded_build as b
+    import focused_native_setup as setup
+    from production_distribution import object_json
     provider = job(ctx["run_id"], ctx["run_attempt"], "in_progress", head)
     marker = os.environ["NW_CI_FOCUSED_STARTED_MS"]
     need(re.fullmatch(r"[0-9]{13}", marker), "invalid start marker")
@@ -343,6 +349,7 @@ def check_attestation(report, provider):
 
 def transfer(folder, run, attempt, artifact):
     head, tree = candidate()
+    draft(head)
     run_path = f"/actions/runs/{run}/attempts/{attempt}"
     row = metadata(run_path)
     need(str(row["id"]) == run and str(row["run_attempt"]) == attempt
@@ -466,7 +473,7 @@ def run_owned(args, folder, env, end):
     work = end - 5
     need(time.monotonic() < work, "no worker budget")
     env = dict(env, TMPDIR=str(folder))
-    proc = subprocess.Popen(args, cwd=ROOT, env=env, start_new_session=True)
+    proc = subprocess.Popen(args, cwd=ROOT, env=env, start_new_session=True, stdout=subprocess.DEVNULL)
     try:
         code = proc.wait(timeout=max(0, work-time.monotonic()))
         need(code == 0 and time.monotonic() <= work, "receiver worker failed or late")
@@ -498,22 +505,39 @@ def receive(run, attempt, artifact, archive):
     archive = Path(archive).resolve(strict=True)
     own_descendants()
     folder = Path(tempfile.mkdtemp(prefix="nw300-receive-")).resolve()
+    # Keep reclamation (including a separately retired process group) INSIDE
+    # the current phase, even on failure. Never reclaim an unretired worker.
+    cleanup_reserve = 15
+    end = time.monotonic() + 90
     try:
-        for mode, seconds, extra in (("_transfer", 90, [run, attempt, artifact]), ("_verify", 180, [archive])):
-            end = time.monotonic() + seconds
+        for mode, extra in (("_transfer", [run, attempt, artifact]), ("_verify", [archive])):
+            if mode == "_verify":
+                end = time.monotonic() + 180
+            worker_end = end - cleanup_reserve
             env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "LANG", "LC_ALL"}}
             if mode == "_transfer" and os.environ.get("GH_TOKEN"):
                 env["GH_TOKEN"] = os.environ["GH_TOKEN"]
             args = [sys.executable, "-IB", __file__, mode, folder, *extra]
             if mode == "_verify":
-                args.append(str(end - 5))
-            run_owned(args, folder, env, end)
+                args.append(str(worker_end - 5))
+            run_owned(args, folder, env, worker_end)
+        # Only the parent can report acceptance. Workers cannot publish a
+        # success record on inherited stdout while retirement is still pending.
+        candidate_json = read(folder / "candidate.json", JSON_CAP).decode("utf-8")
     except RetirementError:
-        folder = None
         raise
-    finally:
-        if folder is not None:
-            shutil.rmtree(folder)
+    except BaseException:
+        retire_scratch(folder, end)
+        raise
+    retire_scratch(folder, end)
+    need(time.monotonic() <= end, "late receiver completion")
+    print(candidate_json, flush=True)
+
+
+def retire_scratch(folder, end):
+    run_owned([sys.executable, "-IS", "-c", "import shutil,sys;shutil.rmtree(sys.argv[1])", folder],
+              folder, {}, end)
+    need(not folder.exists(), "receiver scratch was not removed")
 
 
 def stalled_child_control():
@@ -538,10 +562,78 @@ subprocess.run([sys.executable, '-IB', '-c', sys.argv[1]], check=True)
     raise AssertionError(f"stalled child was not retired, inspect {folder}")
 
 
+def gate_controls():
+    """Offline checks for a stale admission and for publication after final cleanup only."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+    from unittest.mock import patch
+    this = sys.modules[__name__]
+    head = "1" * 40
+    ctx = dict(source_sha=head, tree="2" * 40)
+    row = dict(number=300, state="open", draft=True,
+               head=dict(repo=dict(full_name=REPO), ref=BRANCH, sha=head),
+               base=dict(repo=dict(full_name=REPO), ref="main", sha=BASE))
+    main = dict(ref="refs/heads/main", object=dict(type="commit", sha="3" * 40))
+    records = {"/pulls/300": row, "/git/ref/heads/main": main}
+    with patch.object(this, "metadata", side_effect=records.__getitem__), \
+         patch.object(this, "context", return_value=ctx), \
+         patch.object(this, "candidate", return_value=(head, ctx["tree"])), \
+         patch.object(this, "allocation", side_effect=AssertionError("allocated stale work")) as alloc:
+        try:
+            test_rpt5_ordinary_topology_only()
+        except ValueError as exc:
+            need("reviewed main ref moved" in str(exc), "wrong stale-base rejection")
+        else:
+            raise AssertionError("accepted stale snapshot")
+        alloc.assert_not_called()
+        main["object"]["sha"] = BASE
+        draft(head)  # matching live ref and snapshot remain admissible
+
+    for outcome in ("pass", "late", "failed", "unretired"):
+        with tempfile.TemporaryDirectory() as test_root:
+            folder = Path(test_root) / "private"
+            folder.mkdir()
+            clock = [0.]
+            output = StringIO()
+            calls = []
+            def worker(args, private, env, end):
+                need(private == folder, "wrong control scratch")
+                if "_transfer" in args:
+                    calls.append("transfer")
+                elif "_verify" in args:
+                    (folder / "candidate.json").write_bytes(b'{"portable":true}')
+                    calls.append("verify")
+                    if outcome == "unretired":
+                        raise RetirementError("control: unretired worker")
+                else:
+                    calls.append("cleanup")
+                    need(end == 180 and output.getvalue() == "", "outside deadline or early publication")
+                    if outcome == "failed":
+                        raise ValueError("control: cleanup failed")
+                    shutil.rmtree(folder)
+                    if outcome == "late":
+                        clock[0] = end + .1
+            with patch.object(tempfile, "mkdtemp", return_value=str(folder)), \
+                 patch.object(time, "monotonic", side_effect=lambda: clock[0]), \
+                 patch.object(this, "run_owned", side_effect=worker), redirect_stdout(output):
+                try:
+                    receive("1", "1", "1", __file__)
+                except (ValueError, RetirementError):
+                    need(outcome != "pass", "valid receiver rejected")
+                else:
+                    need(outcome == "pass", "accepted failed terminal gate")
+            need(calls == (["transfer", "verify"] if outcome == "unretired"
+                           else ["transfer", "verify", "cleanup"]), "wrong retirement/cleanup order")
+            need(output.getvalue() == ('{"portable":true}\n' if outcome == "pass" else ""),
+                 "terminal verdict escaped before successful cleanup")
+
+
 if __name__ == "__main__":
     imports()
     mode, *args = sys.argv[1:]
-    if mode == "check-retirement" and not args:
+    if mode == "check-gates" and not args:
+        gate_controls()
+    elif mode == "check-retirement" and not args:
         stalled_child_control()
     elif mode == "receive" and len(args) == 4:
         receive(*args)
@@ -550,7 +642,12 @@ if __name__ == "__main__":
     elif mode == "_transfer" and len(args) == 4:
         transfer(Path(args[0]), *args[1:])
     elif mode == "_verify" and len(args) == 3:
-        print(json.dumps(verify(Path(args[0]), Path(args[1]), float(args[2])), sort_keys=True))
+        folder = Path(args[0])
+        data = json.dumps(verify(folder, Path(args[1]), float(args[2])), sort_keys=True,
+                          allow_nan=False).encode("utf-8")
+        need(0 < len(data) <= JSON_CAP, "oversized private verdict")
+        with (folder / "candidate.json").open("xb") as f:
+            f.write(data)
     else:
         raise SystemExit("usage: receive RUN ATTEMPT ARTIFACT PINNED_LINUX_DXC")
 
