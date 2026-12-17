@@ -24,6 +24,8 @@ BRANCH = "refs/heads/dot/nw42-m5a-ordered-work-suffix"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
 BASE = "0b7a95f95f756309aa50e6d4a1c6d2c1d47899f1"
 PRODUCT = "5c6ffe5bc2cbdf96e013bcb49b7ad7f4e8294cdf"
+FIRST_HELPER = "d5df75337d406974afa12362ca134b6886f3b79e"
+MAIN_REF = "refs/heads/main"
 ROLE = "nw42-m5a-work-compile.v1"
 PROFILE = "nw.common.d3d12.fl12_0.sm6_0.v1"
 ENTRY, TARGET, FAMILY = "RetainedImageWorkCS", "cs_6_0", "compute.nw06.retained_init.v3"
@@ -137,9 +139,12 @@ def stock_context(deadline):
             os.environ.get("GITHUB_JOB") == "focused-tests" and
             os.environ.get("GITHUB_WORKFLOW_REF") == f"{REPO}/{WORKFLOW}@{BRANCH}", "only exact Windows stock Focused")
 
-    def git(root, *args):
+    def git_output(root, *args):
         return subprocess.check_output(["git", *args], cwd=root, text=True,
-                                       timeout=min(20, deadline.remaining("git "+args[0]))).strip()
+                                       timeout=min(20, deadline.remaining("git " + args[0])))
+
+    def git(root, *args):
+        return git_output(root, *args).strip()
 
     with patch.object(development, "git", git):
         identity = development.context(ROOT)
@@ -156,12 +161,20 @@ def stock_context(deadline):
             SHA.fullmatch(identity["tree"]) and selectors == [SELECTOR] and
             event["inputs"] == {"pr": "332", "source": source, "runner": "windows",
                                 "tests": os.environ["FOCUSED_TESTS_JSON"]}, "unexpected Focused identity or input")
-    require(git(ROOT, "show", "-s", "--format=%P", source) == PRODUCT and
+    require(git(ROOT, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD" and
+            git(ROOT, "show", "-s", "--format=%P", source) == FIRST_HELPER and
+            git(ROOT, "show", "-s", "--format=%P", FIRST_HELPER) == PRODUCT and
+            git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", FIRST_HELPER, source) == "M\t" + REL and
             git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", PRODUCT, source) == "A\t" + REL and
-            git(ROOT, "ls-tree", source, "--", REL).startswith("100644 blob "), "wrong disposable-only commit")
-    require(git(ROOT, "remote", "get-url", "origin") in (f"https://github.com/{REPO}", f"https://github.com/{REPO}.git") and
-            git(ROOT, "ls-remote", "--exit-code", "origin", "refs/heads/main") == BASE + "\trefs/heads/main",
-            "authoritative main moved or unavailable")
+            git(ROOT, "ls-tree", source, "--", REL).startswith("100644 blob "), "wrong detached disposable-only commit")
+    require(git(ROOT, "remote", "get-url", "origin") in (f"https://github.com/{REPO}", f"https://github.com/{REPO}.git"),
+            "unexpected authoritative remote")
+    rows = git_output(ROOT, "ls-remote", "--exit-code", "--refs", "origin", MAIN_REF, BRANCH)
+    # Check the whole two-row snapshot (not a dict that collapses
+    # duplicates), allowing Git to return either ref order only.
+    expected = [BASE + "\t" + MAIN_REF, source + "\t" + BRANCH]
+    require(sorted(rows.removesuffix("\n").split("\n")) == sorted(expected),
+            "authoritative main or source ref moved, missing or ambiguous")
     return {**identity, "selector": SELECTOR}
 
 
@@ -268,8 +281,7 @@ def worker(expiry):
     shader, graph, facts = source_work()
     exe, banner, tool = executable_custody(identity)
     commands = ordinary_compile(shader, staged, exe, banner, deadline)
-    require(active_tools(exe) == tool["members"] and stock_context(deadline) == identity,
-            "compiler distribution or exact source moved after compile")
+    require(active_tools(exe) == tool["members"], "compiler distribution moved after compile")
     require(digest(read(staged / "work.hlsl", HLSL_CAP)) == CRLF_SHA, "staged Work changed after compile")
     dxil = read(staged / "work.dxil", DXIL_CAP)
     (staged / "neutral.nwgraph").write_text(graph, encoding="utf-8", newline="\n")
@@ -281,6 +293,7 @@ def worker(expiry):
               "toolchain": tool, "commands": commands}
     (staged / "compile-observation.json").write_text(json.dumps(record, sort_keys=True, allow_nan=False)+"\n",
                                                      encoding="utf-8", newline="\n")
+    require(stock_context(deadline) == identity, "exact Focused identity moved before seal")
     seal(staged, ROLE, identity, deadline)
 
 
@@ -313,11 +326,101 @@ def test_m5a_emitted_work_with_pinned_dxc():
     print("M5a Work compile candidate retained; exact successful stock receipt still required", flush=True)
 
 
+def check_ref_guards(shader, graph, facts):
+    import focused_native_setup
+    from debris_retained_geometry import Deadline
+
+    source, tree = "a" * 40, "b" * 40
+    base_row, head_row = BASE + "\t" + MAIN_REF, source + "\t" + BRANCH
+    exact = head_row + "\n" + base_row + "\n"
+    moved = "c" * 40 + "\t" + BRANCH + "\n" + base_row + "\n"
+    registry = json.dumps({"schema": "nodewerk-focused-workloads-v1", "workloads": []})
+    fixed_git = {("rev-parse", "HEAD"): source, ("rev-parse", "HEAD^{tree}"): tree,
+                 ("rev-parse", "--abbrev-ref", "HEAD"): "HEAD",
+                 ("status", "--porcelain", "--untracked-files=no"): "",
+                 ("show", "HEAD:ci/focused-workloads.v1.json"): registry,
+                 ("diff", "--name-only", "--no-renames", "-z", BASE, "HEAD"): REL + "\0",
+                 ("show", "-s", "--format=%P", source): FIRST_HELPER,
+                 ("show", "-s", "--format=%P", FIRST_HELPER): PRODUCT,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", FIRST_HELPER, source): "M\t" + REL,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", PRODUCT, source): "A\t" + REL,
+                 ("ls-tree", source, "--", REL): "100644 blob " + "d" * 40 + "\t" + REL,
+                 ("remote", "get-url", "origin"): f"https://github.com/{REPO}.git"}
+    with tempfile.TemporaryDirectory(prefix="m5a-portable-refs-") as raw_dir:
+        folder = Path(raw_dir).resolve()
+        event = folder / "event.json"
+        tests = json.dumps([SELECTOR])
+        event.write_text(json.dumps({"repository": {"full_name": REPO},
+                    "inputs": {"pr": "332", "source": source, "runner": "windows", "tests": tests}}),
+                         encoding="utf-8")
+        env = {"GITHUB_ACTIONS": "true", "GITHUB_JOB": "focused-tests", "GITHUB_SHA": source,
+               "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_EVENT_PATH": str(event),
+               "GITHUB_WORKFLOW_REF": f"{REPO}/{WORKFLOW}@{BRANCH}", "GITHUB_WORKFLOW_SHA": source,
+               "GITHUB_REF": BRANCH, "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": "1",
+               "GITHUB_RUN_ATTEMPT": "1", "FOCUSED_TESTS_JSON": tests,
+               "NW_CI_CONTEXT": json.dumps({"source_sha": source, "head_sha": source, "base_sha": BASE,
+                   "source_ref": BRANCH, "repository": REPO, "pr_number": 332, "run_id": "1",
+                   "run_attempt": "1", "role": "focused-tests"})}
+        for index, (case, snapshots) in enumerate((
+                ("exact", (exact,)), ("stale-head", (moved,)),
+                ("missing-branch", (base_row + "\n",)), ("missing-main", (head_row + "\n",)),
+                ("duplicate", (exact + head_row + "\n",)),
+                ("extra", (exact + "e" * 40 + "\trefs/heads/extra\n",)),
+                ("stale-main", (head_row + "\n" + "e" * 40 + "\t" + MAIN_REF + "\n",)),
+                ("stale-preseal", (exact, moved)))):
+            staged, destination = folder / f"pending-{index}", folder / f"evidence-{index}"
+            observed = []
+
+            def git(argv, *, cwd, text, timeout):
+                require(argv[0] == "git" and cwd == ROOT and text and 0 < timeout <= 20,
+                        "unbounded or foreign git command")
+                args = tuple(argv[1:])
+                if args[0] != "ls-remote":
+                    return fixed_git[args] + "\n"
+                require(args == ("ls-remote", "--exit-code", "--refs", "origin", MAIN_REF, BRANCH),
+                        "main and source must share one authoritative lookup")
+                observed.append(args)
+                return snapshots[len(observed)-1]
+
+            def compile_fixture(_shader, output, *_args):
+                (output / "work.hlsl").write_bytes(shader.hlsl.replace("\n", "\r\n").encode())
+                (output / "work.dxil").write_bytes(b"fixture bytes, not a DXIL observation")
+                return []
+
+            expiry = time.monotonic() + 10
+            with (patch.dict(os.environ, env, clear=True), patch.object(sys, "platform", "win32"),
+                  patch.object(subprocess, "check_output", git),
+                  patch.object(focused_native_setup, "seal") as seal_observed,
+                  patch.dict(globals(), locations=lambda: (staged, destination),
+                             source_work=lambda: (shader, graph, facts),
+                             executable_custody=lambda _: (folder / "test-double", "fixture", {"members": {}}),
+                             active_tools=lambda _: {}),
+                  patch(__name__ + ".ordinary_compile", side_effect=compile_fixture) as compile_observed):
+                # The substitute never invokes Git or a tool, and its deliberately
+                # non-DXIL files can never become success evidence.
+                if case == "exact":
+                    require(stock_context(Deadline(expiry, "portable refs"))["source_sha"] == source,
+                            "exact authoritative pair did not qualify")
+                else:
+                    try:
+                        worker(expiry)
+                    except ValueError as exc:
+                        require("authoritative main or source ref" in str(exc), "wrong ref failure boundary")
+                    else:
+                        raise AssertionError(f"{case} reported a success")
+                preseal = case == "stale-preseal"
+                require(len(observed) == (2 if preseal else 1) and
+                        compile_observed.call_count == int(preseal) and staged.exists() == preseal and
+                        not seal_observed.called and not (staged / "ci-payload.json").exists() and
+                        not destination.exists(), f"{case} crossed the wrong proof boundary")
+
+
 def check_portable():
     shader, graph, facts = source_work()
     require(digest(shader.hlsl.replace("\n", "\r\n").encode()) == CRLF_SHA and
             digest(graph.encode()) == GRAPH_SHA and facts["tone_words"] == [1025, 1025],
             "normalized/staged source identity differs")
+    check_ref_guards(shader, graph, facts)
     # Small sealed archive and custody mutation; this never reaches DXC.
     mem = BytesIO()
     contents = {name: name.encode() for name in TOOLS}
