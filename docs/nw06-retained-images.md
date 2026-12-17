@@ -457,8 +457,8 @@ An opt-in initialization/logical texture chain uses the same ramp fields as
 above on `nw.texture.ramp15@2.0.0`, then one or more
 `nw.texture.glow_rect15@1.0.0` or `nw.texture.tone15@1.0.0` filters.
 Each filter's sole input is `source` and its result is logical TextureRecipe
-`out`. Only the last filter connects to the static `retained_passes@3.0.0`
-texture port. The same independent assembly and Present close the graph.
+`out`. In the standalone chain only the last filter connects to the static
+`retained_passes@3.0.0` texture port. The same independent assembly and Present close the graph.
 V2 cannot connect directly; V1 cannot connect to filters. The chain is
 unshared, has no history or unused nodes, and admits at most sixteen glows
 and one tone in author-specified order.
@@ -486,6 +486,43 @@ Resource signatures, command schedule and package wire are unchanged.
 The portable fixture exercises editing, ordinary source/export structure,
 closed-source scalar replay and negative cases; that does not observe
 actual DXIL execution, a GPU device, or original demo fidelity.
+
+### Joining fixed-row Perlin in packed-15 Work
+
+The joined RDL3 recipe has one `nw.texture.add15@1.0.0`; its `left` port
+takes the last filter of the above ramp-v2 Work chain, and its `right`
+port takes one input-free `nw.texture.perlin15@1.0.0`. Add has no parameters.
+Both inputs and the Add result are initialization/logical TextureRecipe.
+Both input extents must match. Only Add's `out` connects to the static
+renderer's texture input. Neither producer may be shared or left dead,
+and no filter is admitted after Add in this version. Standalone ramp and
+Work recipes remain separate, unchanged choices.
+
+Perlin's required integers are `width`, `height`, `frequency`, `octaves`,
+`seed` (0…255) and the eight low/high RGBA bytes. Both extents are powers
+of two in [2,1024]; the first octave is nonnegative, there are 1–4 octaves,
+and the last octave is no greater than the smaller axis exponent and 8.
+The required ASCII decimal controls lower once to binary32: `fadeoff`
+and `amplitude` in [0,1], `gamma` in [.5,4]. There is no editable mode
+or table input. These controls belong to the closed fixed-row owner,
+not the legacy cubic, sine or absolute-noise recipes.
+
+The [M4 numeric and ownership contract](https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7796551324)
+specifies exact seed-Y permutation addressing, Q14 quintic X weights,
+once-rounded signed Q16 row increments, explicit binary32 Y terms,
+signed-floor octave accumulation and the split 32-bit amplitude product.
+The mode-0 transfer uses the derived gamma curve and replicated endpoints
+with both independently truncated Fade64 products. Add saturates all four
+packed-15 channels before any packing or mip reduction. Only small
+procedural coefficient tables are generated offline, up to 1,409 additional
+uint words, never image pixels.
+
+The join occupies the same one Work dispatch and existing Store/full-level
+mip tail. Root, banks, runtime/FRAME commands and package wire do not change.
+Portable checks cover emitted operations, exact typed ownership, Studio
+save/reopen and ordinary export structure; they are not actual DXIL or GPU
+evidence. The source reconstruction cutoff is the packed-15 join only:
+later filters, receiver, scene and shipping are outside this capability.
 
 ## Finite affine motion for the source15 consumer (v5)
 
