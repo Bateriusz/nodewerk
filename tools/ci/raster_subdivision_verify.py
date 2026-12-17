@@ -1,4 +1,4 @@
-"""Independent receipt for the exact sealed RPT5 stencil program, never playback."""
+"""Independent receipt for exact sealed RPT5 initialization, never playback."""
 from hashlib import sha256
 import re
 import time
@@ -266,12 +266,17 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
          (leaf.resources,leaf.parameters,leaf.roots,leaf.initialization,frame),
          "standalone sealed source and package program differ")
     roles = {row.shader_id:row.generated for row in leaf.shaders}
+    import nwp_raster_mesh_topology as topology_wire
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY, verify_programs as verify_topology
     rows = wire.stencil_fingerprints(leaf.parameters, leaf.roots, leaf.initialization)
+    topology = topology_wire.fingerprints(leaf.parameters, leaf.roots, leaf.initialization)
     fingerprint = {"graph": optimized.ir_sha256(), "roles": [
         {"id": row.shader_id,"root":row.root_signature_id,"target":row.generated.target,
          "family":row.generated.family,"hlsl":row.generated.hlsl_sha256} for row in leaf.shaders]}
     if rows:
         fingerprint[wire.STENCIL_FINGERPRINT] = rows
+    if topology:
+        fingerprint[topology_wire.FINGERPRINT] = topology
     need(model.capability.compiler_fingerprint == "sha256:v1:" + digest(nwp.canonical_json_bytes(fingerprint)),
          "standalone independently lowered compiler fingerprint differs")
     need(len(model.shaders) == len(leaf.shaders) and all(
@@ -299,7 +304,7 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
         _check_frozen_static(receipt,context,package_raw,executable,manifest,checker,checker_log,extent=extent)
     else:
         _verify_standalone_pe(executable[:image_end], embedded_manifest, facts)
-    for row in rows:
+    for row in (*rows,*topology):
         code = roles[row["shader"]]
         actual_shader = next(record for record in model.shaders if record.shader_id == row["shader"])
         manifest_rows = [entry for entry in facts["shaders"] if entry["specialization_id"] == code.specialization_id]
@@ -307,12 +312,20 @@ def verify_standalone(source_path, package_raw, executable, manifest, *, binding
              (manifest_rows[0]["target"],manifest_rows[0]["hlsl_sha256"],manifest_rows[0]["blob_sha256"],
               manifest_rows[0]["blob_bytes"]) ==
              (code.target,code.hlsl_sha256,digest(actual_shader.blob),len(actual_shader.blob)),
-             "standalone manifest stencil shader binding differs")
-    return verify_programs(model, resources=leaf.resources, parameters=leaf.parameters, roots=leaf.roots,
+             "standalone manifest raster shader binding differs")
+    from solid_surface_shader_verify import SolidSurfaceReplay
+    typed_inputs = dict(resources=leaf.resources, parameters=leaf.parameters, roots=leaf.roots,
         initialization=leaf.initialization, shaders=roles, extent=extent, mode="standalone",
         binding={**binding, "package_sha256": digest(package_raw), "pe_sha256": digest(executable),
                  "manifest_sha256": digest(manifest), "source_sha256": digest(source_path.read_bytes())},
-        archive=archive, expires=expires)
+        expires=expires)
+    with SolidSurfaceReplay(archive=archive, expires=expires) as tools:
+        stencil_proof = verify_programs(model, tooling=tools, **typed_inputs)
+        topology_proof = verify_topology(model, tooling=tools, **typed_inputs)
+    if topology_proof is not None:
+        return {"format":"nodewerk.standalone-raster-replays","version":1,"roles": {
+            role:proof for role,proof in ((ROLE,stencil_proof),(TOPOLOGY,topology_proof)) if proof is not None}}
+    return stencil_proof if stencil_proof is not None else topology_proof
 
 FOCUSED_ROLE = "rpt5-standalone-stencils.v1"
 SELECTOR = "tests/test_ci_production_distribution.py::test_real_windows_rpt5_standalone_subdivision_transport"
@@ -611,7 +624,127 @@ def receive_standalone(out, focused_receipt, expected, artifact, *, archive=None
                    frozen_loader_receipt_sha256=digest(loader.read_bytes()),native_exe_loader="verified-cpu-only")
     proof = verify_standalone(src,package,executable,manifest,binding=binding,archive=archive,
                               expires=expires,frozen_evidence=frozen_evidence)
-    need(proof is not None, "required standalone L3 role was not actually verified")
+    # This one named Focused selector still claims L3 stencil evidence. A
+    # topology-only ordinary export belongs to the separate ordinary receiver.
+    need(proof is not None and (proof.get("format") != "nodewerk.standalone-raster-replays"
+         or ROLE in proof["roles"]), "required standalone L3 role was not actually verified")
+    return proof
+
+
+ORDINARY_CAP = 32 * 1024**2
+
+
+def stage_ordinary_zip(source, exported, ordinary_zip, *, source_sha256, expires):
+    """Seal a completed NW-05 Common export before upload, under its owner's deadline.
+
+    The source digest comes from Git. The receiver separately requires the
+    provider's identity for the original ZIP and re-lowers the enclosed source.
+    """
+    from math import isfinite
+    from zipfile import ZipFile, ZipInfo
+    import nw05_export as exporter
+    import nwp_package as nwp
+    from production_distribution import object_json
+
+    def before_expiry():
+        need(isfinite(expires) and time.monotonic() < expires, "ordinary standalone staging deadline expired")
+
+    before_expiry()
+    need(exported.is_dir() and not exported.is_symlink(), "invalid ordinary Common export directory")
+    stem = exporter._profile_file_stem(nwp.COMMON_PROFILE_ID)
+    remaining = ORDINARY_CAP
+    members = {}
+    for name, path in (("source.nwgraph", source), ("standalone.nwp", exported / (stem + ".nwp")),
+                       ("standalone.exe", exported / (stem + ".exe")),
+                       ("link-manifest.json", exported / "link-manifest.json")):
+        before_expiry()
+        need(path.is_file() and not path.is_symlink(), "missing or linked ordinary export member " + name)
+        size = path.stat().st_size
+        need(0 < size < remaining, "empty or oversized ordinary export member " + name)
+        with path.open("rb") as stream:
+            data = stream.read(size + 1)
+        need(len(data) == size, "ordinary export member extent changed")
+        members[name] = data
+        remaining -= size
+    need(digest(members["source.nwgraph"]) == source_sha256, "ordinary export source differs from authenticated Git")
+    manifest = members["link-manifest.json"]
+    facts = object_json(manifest)
+    need(facts.get("artifact_profile_id") == nwp.COMMON_PROFILE_ID and facts.get("optional_artifact") is False
+         and facts.get("dependencies_source") == "specialized-pe-imports", "expected a linked Common export")
+    need(exporter.extract_embedded_package(members["standalone.exe"]) == (members["standalone.nwp"], manifest),
+         "ordinary export executable does not bind package and manifest bytes")
+    before_expiry()
+    stream = ordinary_zip.open("xb")
+    try:
+        with stream:
+            with ZipFile(stream, "w") as archive:
+                for name, data in members.items():
+                    before_expiry()
+                    archive.writestr(ZipInfo(name), data)
+            need(stream.tell() < ORDINARY_CAP, "oversized ordinary standalone archive")
+        before_expiry()
+    except BaseException:
+        ordinary_zip.unlink(missing_ok=True)
+        raise
+
+
+def receive_ordinary_zip(ordinary_zip, identity, *, archive=None, expires=None):
+    """Verify an ordinary standalone exporter archive, not a Focused receipt.
+
+    The caller authenticates the Git source hash and original provider archive
+    outside this command. This reader reopens the exact archive, source, PE
+    and package; authored source alone demands the applicable raster roles.
+    """
+    from io import BytesIO
+    from pathlib import Path
+    from stat import S_IFMT, S_IFREG
+    from tempfile import TemporaryDirectory
+    from zipfile import ZipFile
+
+    cap = ORDINARY_CAP
+    def before_expiry():
+        need(expires is None or time.monotonic() < expires,"ordinary standalone custody deadline expired")
+    before_expiry()
+    need(type(identity) is dict and set(identity) ==
+         {"repository","source","tree","run","attempt","source_sha256","artifact"},
+         "wrong ordinary standalone source and archive authority")
+    artifact = artifact_identity(identity["artifact"])
+    need(set(artifact) == {"id","sha256","size"} and
+         type(identity["repository"]) is str and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+",identity["repository"])
+         and all(type(identity[k]) is str and re.fullmatch(r"[a-f0-9]{40}",identity[k]) for k in ("source","tree"))
+         and all(type(identity[k]) is str and re.fullmatch(r"[1-9][0-9]{0,19}",identity[k]) for k in ("run","attempt"))
+         and type(identity["source_sha256"]) is str and HEX64.fullmatch(identity["source_sha256"]),
+         "wrong ordinary standalone source, run or attempt")
+    need(ordinary_zip.is_file() and not ordinary_zip.is_symlink() and
+         ordinary_zip.stat().st_size == artifact["size"], "ordinary standalone archive size or path differs")
+    with ordinary_zip.open("rb") as stream:
+        raw = stream.read(cap)
+    need(len(raw) == artifact["size"] and digest(raw) == artifact["sha256"],
+         "ordinary standalone archive differs from authenticated original")
+    members = {"source.nwgraph","standalone.nwp","standalone.exe","link-manifest.json"}
+    with ZipFile(BytesIO(raw)) as zipped:
+        info = zipped.infolist()
+        need(len(info) == len(members) and {row.filename for row in info} == members and
+             0 < sum(row.file_size for row in info) < cap, "wrong or oversized ordinary standalone member roster")
+        output = {}
+        for row in info:
+            before_expiry()
+            need(row.filename == row.orig_filename and not row.is_dir() and not (row.flag_bits & 1)
+                 and S_IFMT(row.external_attr >> 16) in (0,S_IFREG) and row.file_size > 0,
+                 "unsafe ordinary standalone archive member")
+            with zipped.open(row) as stream:
+                data = stream.read(row.file_size+1)
+            need(len(data) == row.file_size, "ordinary standalone archive member extent differs")
+            output[row.filename] = data
+    before_expiry()
+    source = output["source.nwgraph"]
+    need(digest(source) == identity["source_sha256"], "ordinary standalone editable source differs from authenticated Git")
+    with TemporaryDirectory(prefix="rpt5-ordinary-receive-") as private:
+        source_path = Path(private) / "source.nwgraph"
+        source_path.write_bytes(source)
+        proof = verify_standalone(source_path, output["standalone.nwp"], output["standalone.exe"],
+                                  output["link-manifest.json"], binding=identity, archive=archive, expires=expires)
+    need(proof is not None, "ordinary standalone source demanded no verified typed raster role")
     return proof
 
 
@@ -682,9 +815,31 @@ if __name__ == "__main__":
     receive.add_argument("focused_zip",type=Path)
     receive.add_argument("identity",type=Path)
     receive.add_argument("--archive",type=Path)
+    stage = modes.add_parser("stage-ordinary", help="seal the linked Common export for receive-ordinary")
+    stage.add_argument("source",type=Path)
+    stage.add_argument("exported",type=Path,help="completed NW-05 export directory")
+    stage.add_argument("ordinary_zip",type=Path)
+    stage.add_argument("source_sha256",help="SHA-256 of the original Git source bytes")
+    stage.add_argument("expires",type=float,help="export owner's absolute monotonic deadline")
+    ordinary = modes.add_parser("receive-ordinary")
+    ordinary.add_argument("ordinary_zip",type=Path)
+    ordinary.add_argument("identity",type=Path)
+    ordinary.add_argument("--archive",type=Path)
     args = parse.parse_args()
     if args.mode == "build":
         _export_focused(args.out,args.private,args.tools,args.expires)
+    elif args.mode == "stage-ordinary":
+        stage_ordinary_zip(args.source,args.exported,args.ordinary_zip,
+                           source_sha256=args.source_sha256,expires=args.expires)
+    elif args.mode == "receive-ordinary":
+        limit = 16 * 1024
+        need(args.identity.is_file() and not args.identity.is_symlink() and
+             0 < args.identity.stat().st_size <= limit, "ordinary standalone identity size or path differs")
+        with args.identity.open("rb") as stream:
+            authority = stream.read(limit+1)
+        need(len(authority) <= limit, "oversized ordinary standalone identity")
+        identity = json.loads(authority)
+        print(json.dumps(receive_ordinary_zip(args.ordinary_zip,identity,archive=args.archive),sort_keys=True,allow_nan=False))
     else:
         identity = json.loads(args.identity.read_bytes())
         need(set(identity)=={"expected","artifact"}, "wrong standalone handoff schema")
