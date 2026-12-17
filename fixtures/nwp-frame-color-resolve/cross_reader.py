@@ -125,6 +125,8 @@ def cases():
     verified["legacy-duplicate-dxil"] = ("legacy", nwp.encode_package(legacy_duplicate))
     for name, section, payload, kind in fixture["blob_inventory_wire_controls"](package):
         verified[name] = (kind, fixture["changed_section"](blob, section, payload))
+    for name, data, _ in fixture["typed_marker_wire_controls"]():
+        verified[name] = ("invalid", data)
     ordinary = fixture["legacy_same_names"]()
     ordinary_wire = nwp.encode_package(ordinary)
     for name, section, payload, _ in fixture["blob_inventory_wire_controls"](ordinary, include_counts=False):

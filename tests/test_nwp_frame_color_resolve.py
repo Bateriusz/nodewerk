@@ -620,6 +620,28 @@ def legacy_same_names(capability=None):
     return legacy
 
 
+def typed_marker_wire_controls():
+    """Valid legacy envelope with exactly one newly typed metadata field."""
+    legacy = legacy_same_names()
+    data = nwp.encode_package(legacy)
+    for name, section, payload, evidence in (
+        ("selector-only", b"PARM", nwp._encode_parameters(
+            [replace(legacy.parameters[0], type=resolve.SELECTOR)]), "selectors=1"),
+        ("attachment-only", b"RES ", nwp._encode_resources(
+            [replace(legacy.resources[0], pass_family=resolve.FAMILY), *legacy.resources[1:]]), "attachments=1"),
+        ("root-family-only", b"RSIG", nwp._encode_root_signatures(
+            [replace(legacy.root_signatures[0], family=resolve.FAMILY)]), "roots=1, paired_roots=0"),
+        ("root-convention-only", b"RSIG", nwp._encode_root_signatures(
+            [replace(legacy.root_signatures[0], convention=resolve.CONVENTION)]), "roots=1, paired_roots=0"),
+        ("root-pair-only", b"RSIG", nwp._encode_root_signatures(
+            [replace(legacy.root_signatures[0], family=resolve.FAMILY, convention=resolve.CONVENTION)]),
+         "roots=1, paired_roots=1"),
+        ("shader-family-only", b"SHDR", nwp._encode_shaders(
+            [replace(legacy.shaders[0], family=resolve.FAMILY)]), "shaders=1"),
+    ):
+        yield name, changed_section(data, section, payload), evidence
+
+
 def reprofile(capability, **changes):
     updated = replace(capability, **changes)
     return replace(updated, profile_fingerprint=updated.computed_profile_fingerprint())
@@ -664,26 +686,48 @@ class SerializedNeutralTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 self.assertTrue(resolve.present(replace(legacy, **mutation)))
 
+    def test_all_typed_wire_markers_gate_stock_decode_workers(self):
+        for name, data, evidence in typed_marker_wire_controls():
+            with self.subTest(name=name), patch.object(nwp, "_decode_root_signatures") as rsig, \
+                    patch.object(nwp, "_decode_shaders") as shdr, patch.object(nwp, "_decode_instructions") as ins, \
+                    patch.object(nwp, "_decode_parameters") as parm:
+                self.assert_rejected(data, "package_frame_color_resolve_wire", evidence)
+                for worker in (ins, parm, rsig, shdr):
+                    worker.assert_not_called()
+
+    def test_exact_tokens_in_untyped_legacy_fields_do_not_select_neutral(self):
+        for name in (resolve.SELECTOR, resolve.FAMILY, resolve.CONVENTION):
+            with self.subTest(untyped=name):
+                legacy = legacy_same_names()
+                legacy.parameters[0] = replace(legacy.parameters[0], name=name)
+                legacy.shaders[0] = replace(legacy.shaders[0], entry_point=resolve.SELECTOR)
+                data = nwp.encode_package(legacy)
+                model = nwp.decode_package(data)
+                self.assertFalse(resolve.present(model))
+                self.assertEqual(nwp.encode_package(model), data)
+
     def test_reader_rejects_missing_or_malformed_abi_markers(self):
         neutral = neutral_package()
         data = nwp.encode_package(neutral)
         parm = neutral.parameters
         changes = (
             (b"PARM", nwp._encode_parameters([parm[0], replace(parm[1], type="uint")]),
-             "one resolve selector required"),
+             "package_frame_color_resolve_wire", "selectors=0"),
             (b"PARM", nwp._encode_parameters([parm[0], replace(parm[1], name="legacy_label")]),
-             "resolve parameter flags or encoding are not canonical"),
+             "package_frame_color_resolve", "resolve parameter flags or encoding are not canonical"),
             (b"RES ", nwp._encode_resources([replace(r, pass_family="graphics.nw06.raster_surface")
-               if r.resource_id == 20 else r for r in neutral.resources]), "wrong resolve attachment"),
+               if r.resource_id == 20 else r for r in neutral.resources]),
+             "package_frame_color_resolve_wire", "attachments=3"),
             (b"SHDR", nwp._encode_shaders([replace(s, family="graphics.nw06.raster_surface")
-               if s.shader_id == 30 else s for s in neutral.shaders]), "wrong or repeated neutral shader role"),
+               if s.shader_id == 30 else s for s in neutral.shaders]),
+             "package_frame_color_resolve_wire", "shaders=3"),
             (b"RSIG", nwp._encode_root_signatures([replace(r, convention="graphics.nw06.raster_surface.v1")
-               if r.root_signature_id == 40 else r for r in neutral.root_signatures]), "resolve root requires"),
+               if r.root_signature_id == 40 else r for r in neutral.root_signatures]),
+             "package_frame_color_resolve_wire", "roots=1, paired_roots=0"),
         )
-        for section, payload, message in changes:
+        for section, payload, code, message in changes:
             with self.subTest(section=section, message=message):
-                self.assert_rejected(changed_section(data, section, payload),
-                                     "package_frame_color_resolve", message)
+                self.assert_rejected(changed_section(data, section, payload), code, message)
 
     def test_neutral_requires_exact_primary_common_and_no_optional_profile(self):
         data = nwp.encode_package(neutral_package())

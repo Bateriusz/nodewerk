@@ -1873,6 +1873,108 @@ def _encode_root_signatures(
     return bytes(writer.buffer)
 
 
+def _scan_resolve_wire_markers(payload, section, family, convention, selector):
+    """Count typed markers at v1 field boundaries without decoding any blobs.
+
+    Malformed legacy metadata is still diagnosed by the stock reader. Preserve
+    any marker seen before a broken row so a typed prefix cannot fall through.
+    All skips are bounded by the section view and the stock wire limits.
+    """
+    reader = _Reader(payload, [], section)
+    tagged = paired = 0
+
+    def require(value):
+        if value is None:
+            raise ValueError
+        return value
+
+    def skip(size):
+        require(reader._take(size))
+
+    def string():
+        size = require(reader.u16())
+        if size > MAX_STRING_BYTES:
+            raise ValueError
+        return require(reader._take(size))
+
+    def count():
+        size = require(reader.u32())
+        if size > MAX_RECORD_COUNT:
+            raise ValueError
+        return size
+
+    def skip_blob():
+        size = require(reader.u32())
+        if size > MAX_BLOB_BYTES:
+            raise ValueError
+        skip(size)
+
+    try:
+        if reader.u16() != 1:
+            return 0, 0, False
+        if section != SECTION_PARAMETERS:
+            for _ in range(count()):
+                skip_blob()
+        for _ in range(count()):
+            skip(4)  # record ID
+            if section == SECTION_PARAMETERS:
+                string()  # name is not a type
+                tagged += string() == selector
+                string()  # phase
+                skip(4)  # component count
+                skip_blob()
+                skip(20)  # start u64, end u64, step u32
+                string()  # interpolation
+            elif section == SECTION_ROOT_SIGNATURES:
+                has_family = string() == family
+                tagged += has_family
+                has_convention = string() == convention
+                tagged += has_convention and not has_family
+                paired += has_family and has_convention
+                skip(8)  # DWORD cost, blob index
+                for _ in range(count()):
+                    string()  # binding name
+                    string()  # binding usage
+                    skip(12)  # binding slot, space, root parameter
+            else:
+                string()  # shader entry point is not a family
+                string()  # target
+                skip(12)  # blob index, root ID, flags
+                tagged += string() == family
+                skip(12)  # three thread group dimensions
+    except ValueError:
+        return tagged, paired, False
+    return tagged, paired, reader.at_end()
+
+
+def _preflight_neutral_wire(payloads, resources) -> None:
+    # RES already passed the bounded metadata-only reader (no payload blobs).
+    # All other marker fields must be discovered before generic workers run.
+    attachments = sum(r.pass_family == frame_color.FAMILY for r in resources)
+    if attachments == 4:
+        # Keep the more specific raw count/owner diagnosis for the established
+        # attachment route, even if a damaged blob table obscures its markers.
+        _preflight_neutral_instruction_wire(payloads[SECTION_INITIALIZATION], SECTION_INITIALIZATION, 50)
+        _preflight_neutral_instruction_wire(payloads[SECTION_FRAME], SECTION_FRAME, 43)
+        _preflight_neutral_blob_wires(payloads)
+    family, convention, selector = (word.encode("ascii") for word in
+                                   (frame_color.FAMILY, frame_color.CONVENTION, frame_color.SELECTOR))
+    parm, roots, shaders = (_scan_resolve_wire_markers(payloads[section], section, family, convention, selector)
+                            for section in (SECTION_PARAMETERS, SECTION_ROOT_SIGNATURES, SECTION_SHADERS))
+    selectors, marked_roots, marked_shaders = parm[0], roots[0], shaders[0]
+    if not any((attachments, selectors, marked_roots, marked_shaders)):
+        return
+    if ((attachments, selectors, marked_roots, roots[1], marked_shaders) != (4, 1, 1, 1, 4)
+            or not all(row[2] for row in (parm, roots, shaders))
+            or len(resources) != 17
+            or struct.unpack_from("<I", payloads[SECTION_PARAMETERS], 2)[0] != 2):
+        raise PackageValidationError(package_diagnostic(
+            "package_frame_color_resolve_wire",
+            "incomplete neutral typed metadata before record decode "
+            f"(attachments={attachments}, selectors={selectors}, roots={marked_roots}, "
+            f"paired_roots={roots[1]}, shaders={marked_shaders})"))
+
+
 def _preflight_neutral_blob_wires(payloads) -> None:
     """Check neutral wire ownership without materializing either blob table."""
     for section, owners in ((SECTION_ROOT_SIGNATURES, 6), (SECTION_SHADERS, 13)):
@@ -5869,17 +5971,13 @@ def decode_package(
     if diagnostics:
         raise PackageValidationError(diagnostics)
     assert resources is not None
+    _preflight_neutral_wire(payloads, resources)
     resource_diagnostics: list[dict[str, Any]] = []
     _validate_resources(resources, resource_diagnostics, extended_cue_buffers=_advertises_cue_buffers(capability),
                         native_uhd_buffers=_advertises_native_uhd_buffers(capability),
                         defer_raster_bindings=nwp_raster.advertised(capability))
     if resource_diagnostics:
         raise PackageValidationError(resource_diagnostics)
-    neutral_attachments = any(resource.pass_family == frame_color.FAMILY for resource in resources)
-    if neutral_attachments:
-        _preflight_neutral_instruction_wire(payloads[SECTION_INITIALIZATION], SECTION_INITIALIZATION, 50)
-        _preflight_neutral_instruction_wire(payloads[SECTION_FRAME], SECTION_FRAME, 43)
-        _preflight_neutral_blob_wires(payloads)
     initialization = _decode_instructions(
         payloads[SECTION_INITIALIZATION], diagnostics, SECTION_INITIALIZATION
     )
@@ -5887,8 +5985,6 @@ def decode_package(
         payloads[SECTION_FRAME], diagnostics, SECTION_FRAME
     )
     parameters = _decode_parameters(payloads[SECTION_PARAMETERS], diagnostics)
-    if not neutral_attachments and parameters and any(p.type == frame_color.SELECTOR for p in parameters):
-        _preflight_neutral_blob_wires(payloads)
     root_signatures = _decode_root_signatures(
         payloads[SECTION_ROOT_SIGNATURES], diagnostics
     )
