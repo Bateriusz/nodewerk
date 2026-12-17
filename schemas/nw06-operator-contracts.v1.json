@@ -1163,6 +1163,36 @@
       "produces_resource": false
     },
     {
+      "operator_id": "nw.texture.add15",
+      "operator_version": "2.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "left",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        },
+        {
+          "port": "right",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
       "operator_id": "nw.mesh.displaced_pair",
       "operator_version": "1.0.0",
       "kind": "cpu_control",

@@ -48,22 +48,26 @@ class Chain:
     filters: tuple[Glow | Tone, ...]
     node_ids: tuple[str, ...]
     perlin: noise.Perlin | None = None
+    suffix: tuple[Glow, Tone] | None = None
 
 
 def f32(value):
     return struct.unpack("<f", struct.pack("<f", value))[0]
 
 
+def _read_add(node, version):
+    if node.params:
+        raise ValueError(f"add15 does not define parameter '{min(node.params)}'")
+    if (node.version, node.frequency, node.residency, node.history, set(node.inputs)) != (
+            version, "initialization", "logical", None, {"left", "right"}):
+        raise ValueError(f"add15 requires a parameterless initialization/logical {version} owner with left and right")
+
+
 def read_node(node):
     if node.operator_id == PERLIN15:
         return noise.read(node)
     if node.operator_id == ADD15:
-        if node.params:
-            raise ValueError(f"add15 does not define parameter '{min(node.params)}'")
-        if (node.version, node.frequency, node.residency, node.history, set(node.inputs)) != (
-                "1.0.0", "initialization", "logical", None, {"left", "right"}):
-            raise ValueError("add15 requires a parameterless initialization/logical v1 owner with left and right")
-        return None
+        return _read_add(node, "2.0.0" if node.version == "2.0.0" else "1.0.0")
     if (node.operator_id, node.version) == (RAMP15, "2.0.0"):
         return ramps.read(node, version="2.0.0")
     if (node.operator_id not in FILTER15_FIELDS or node.version != "1.0.0" or
@@ -101,9 +105,20 @@ def read_node(node):
 
 
 def owned_source(document):
+    with_suffix = any((node.operator_id, node.version) == (ADD15, "2.0.0")
+                      for node in document.nodes.values())
+    return _owned_source(document, with_suffix=with_suffix)
+
+
+def owned_suffix_source(document):
+    """Prove the reciprocal Add v2 owner; public graph admission is separate."""
+    return _owned_source(document, with_suffix=True)
+
+
+def _owned_source(document, *, with_suffix):
     nodes = document.nodes
     recipe = {node.node_id: node for node in nodes.values() if work15_node(node)}
-    if not recipe:
+    if not recipe and not with_suffix:
         return None
 
     def shape(node, key, version, frequency, residency, ports):
@@ -112,7 +127,13 @@ def owned_source(document):
         ) == (key, version, frequency, residency, None, set(ports))
 
     joins = [node for node in recipe.values() if node.operator_id in (PERLIN15, ADD15)]
-    if (len(joins) not in (0, 2) or not 2 <= len(recipe)-len(joins) <= MAX_WORK15_GLOWS+2 or
+    # The original terminal-Add and standalone inspectors retain their former
+    # aggregate bound. The suffix's two mandatory nodes get a separate count;
+    # enforce the tighter total Glow, pre-Tone and post-Tone bounds below.
+    if with_suffix:
+        if len(joins) != 2 or not 9 <= len(nodes) <= 24 or len(nodes) != len(recipe) + 3:
+            raise ValueError(_MESSAGE)
+    elif (len(joins) not in (0, 2) or not 2 <= len(recipe)-len(joins) <= MAX_WORK15_GLOWS+2 or
             len(nodes) != len(recipe) + 3):
         raise ValueError(_MESSAGE)
     uses = {node_id: [] for node_id in recipe}
@@ -136,11 +157,24 @@ def owned_source(document):
     consumer, port = render_id, "texture"
     node_id, out = render.inputs[port]
     perlin = None
+    suffix = None
+    if with_suffix:
+        reverse = []
+        for operator in (TONE15, GLOW15):
+            owner = recipe.get(node_id)
+            if (out != "out" or not shape(owner, operator, "1.0.0", "initialization", "logical", ("source",))
+                    or uses[node_id] != [(consumer, port, "out")]):
+                raise ValueError(_MESSAGE)
+            reverse.append(read_node(owner))
+            visited.append(node_id)
+            consumer, port = node_id, "source"
+            node_id, out = owner.inputs[port]
+        suffix = (reverse[1], reverse[0])
     if joins:
         join = recipe.get(node_id)
         if out != "out" or join is None or join.operator_id != ADD15 or uses[node_id] != [(consumer, port, "out")]:
             raise ValueError(_MESSAGE)
-        read_node(join)
+        _read_add(join, "2.0.0" if with_suffix else "1.0.0")
         right_id, right_port = join.inputs["right"]
         right = recipe.get(right_id)
         if (right_port != "out" or right is None or right.operator_id != PERLIN15 or
@@ -160,12 +194,12 @@ def owned_source(document):
         visited.append(node_id)
         if isinstance(value, ramps.Ramp):
             if (not filters or len(visited) != len(recipe) or
-                    sum(isinstance(f, Glow) for f in filters) > MAX_WORK15_GLOWS or
+                    sum(isinstance(f, Glow) for f in filters) > MAX_WORK15_GLOWS - int(with_suffix) or
                     sum(isinstance(f, Tone) for f in filters) > 1):
                 break
             if perlin is not None and (perlin.width, perlin.height) != (value.width, value.height):
                 raise ValueError("add15 requires equal packed-15 extents")
-            return Chain(value, tuple(reversed(filters)), tuple(reversed(visited)), perlin)
+            return Chain(value, tuple(reversed(filters)), tuple(reversed(visited)), perlin, suffix)
         filters.append(value)
         consumer, port = node_id, "source"
         node_id, out = node.inputs[port]
@@ -251,20 +285,68 @@ uint4 ToneWork(uint4 src,uint sat){
 """
 
 
+# Only v2 chooses offsets. The original symbols and exact _TONE string
+# are deliberately preserved for all old graph exports.
+_SUFFIX_TONE = (_TONE.replace("ToneGamma(uint v)", "ToneGammaSuffix(uint v,uint offset)")
+                .replace("ToneCurve[i]", "ToneCurveSuffix[offset+i]")
+                .replace("ToneCurve[i+1u]", "ToneCurveSuffix[offset+i+1u]")
+                .replace("ToneWork(uint4 src,uint sat)", "ToneWorkSuffix(uint4 src,uint sat,uint offset)")
+                .replace("ToneGamma(src.x)", "ToneGammaSuffix(src.x,offset)")
+                .replace("ToneGamma(src.y)", "ToneGammaSuffix(src.y,offset)")
+                .replace("ToneGamma(src.z)", "ToneGammaSuffix(src.z,offset)"))
+_GLOW_CODES = 1058  # Low32 + Gamma1025 + one explicit 16-bit pad.
+_TONE_WORDS = 1025
+_MAX_SUFFIX_RAW_BYTES = 47692
+
+
+def _check_suffix_budget(chain):
+    if (chain.perlin is None or not chain.filters or
+            not all(isinstance(row, (Tone, Glow)) for row in chain.filters) or
+            len(chain.suffix) != 2 or not isinstance(chain.suffix[0], Glow) or
+            not isinstance(chain.suffix[1], Tone)):
+        raise ValueError("packed-15 Add suffix requires a closed prefix, Perlin, Glow and Tone")
+    glows = 1 + sum(isinstance(row, Glow) for row in chain.filters)
+    tones = 1 + sum(isinstance(row, Tone) for row in chain.filters)
+    if glows > MAX_WORK15_GLOWS or tones > 2:
+        raise ValueError("packed-15 Add suffix exceeds its whole-Work filter budget")
+    if (chain.ramp.width, chain.ramp.height) != (chain.perlin.width, chain.perlin.height):
+        raise ValueError("add15 requires equal packed-15 extents")
+    # Use Perlin's reviewed max before allocating any of the component tables.
+    bound = glows * _GLOW_CODES * 2 + tones * _TONE_WORDS * 4 + noise.MAX_PERLIN_WORDS * 4
+    if bound > _MAX_SUFFIX_RAW_BYTES:
+        raise ValueError("packed-15 Add suffix exceeds its whole-Work raw table budget")
+
+
 def work_stage(chain):
     from nw06_multipart_images import PACK, declaration, make_stage, shader
     from nw06_raster_shaders import array, u, v
     from nw06_retained import curve_table
 
+    if chain.suffix is not None:
+        _check_suffix_budget(chain)
     w, h = chain.ramp.width, chain.ramp.height
     helper, words, ops = PACK, [], [ramps.ramp_body(chain.ramp)]
-    for row in chain.filters:
-        if isinstance(row, Tone):
-            lut = curve_table(row.contrast, row.brightness)
+    tone_words, tone_wrappers = [], []
+
+    def tone(row, role):
+        nonlocal helper
+        lut = curve_table(row.contrast, row.brightness)
+        if chain.suffix is None:
             helper += array("int", "ToneCurve", (str(i) for i in lut)) + _TONE
             ops.append(f"c=ToneWork(c,{int(row.saturation*65536)}u);")
-            continue
+        else:
+            if len(lut) != _TONE_WORDS:
+                raise ValueError("invalid packed-15 Tone table")
+            offset = len(tone_words)
+            tone_words.extend(lut)
+            name = f"ToneWork{role}"
+            tone_wrappers.append(f"uint4 {name}(uint4 c,uint sat){{return ToneWorkSuffix(c,sat,{offset}u);}}\n")
+            ops.append(f"c={name}(c,{int(row.saturation*65536)}u);")
+
+    def glow(row):
         codes = (*coverage_tables(row), 0)
+        if chain.suffix is not None and len(codes) != _GLOW_CODES:
+            raise ValueError("invalid packed-15 Glow table")
         offset = 2*len(words)
         words.extend(codes[j] | (codes[j+1]<<16) for j in range(0, len(codes), 2))
         center = (f32(row.cx*w), f32(row.cy*h))
@@ -273,11 +355,24 @@ def work_stage(chain):
         reciprocal = tuple(f32(1 / f32(x*x)) for x in radius)
         target = u(tuple((b<<7) | (b>>1) for b in (row.r, row.g, row.b, row.a)))
         ops.append(f"c=GlowWork(c,{target},pixel,{v(center)},{v(size)},{v(reciprocal)},{offset}u);")
+    for row in chain.filters:
+        if isinstance(row, Tone):
+            tone(row, "Pre")
+        else:
+            glow(row)
+    add = "c=min(32767u,c+Perlin15Work(uint2(pixel)));"
+    if chain.suffix is not None:
+        ops.append(add)
+        glow(chain.suffix[0])
+        tone(chain.suffix[1], "Post")
+        helper += array("int", "ToneCurveSuffix", (str(i) for i in tone_words))
+        helper += _SUFFIX_TONE + "".join(tone_wrappers)
     if words:
         helper += array("uint", "Coverage", (f"{i}u" for i in words)) + _GLOW
     if chain.perlin is not None:
         helper += noise.hlsl(chain.perlin)
-        ops.append("c=min(32767u,c+Perlin15Work(uint2(pixel)));")
+        if chain.suffix is None:
+            ops.append(add)
     ops.append("uint2 packed=Pack15(c);Out[2u*i]=packed.x;Out[2u*i+1u]=packed.y;")
     entry = "RetainedImageWorkCS"
     source = shader(entry, (w, h), "\n    ".join(ops), declaration(6, "Out") + helper)
