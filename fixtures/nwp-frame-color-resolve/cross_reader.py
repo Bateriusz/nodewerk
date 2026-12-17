@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Build a standalone CPU-only companion; cross-check real Python-encoded NWP bytes.
 
-Usage: python3 fixtures/nwp-frame-color-resolve/cross_reader.py [--cxx c++]
-No production guard, Windows/player, Windows runtime, or shader execution.
+Usage: python3 fixtures/nwp-frame-color-resolve/cross_reader.py [--cxx c++] [--package-library PATH]
+Tests the linked authoring validator and both unchanged ordinary decoder modes.
+No player/device, offline shader compilation or Windows execution.
 """
 import argparse
 from dataclasses import replace
@@ -123,12 +124,25 @@ def cases():
     legacy_duplicate.shaders[0] = replace(stock_cs, blob=duplicate)
     verified["legacy-duplicate-dxil"] = ("legacy", nwp.encode_package(legacy_duplicate))
     verified["bad-cap-fingerprint"] = ("early-cap", wire(b"CAP ", bad_fingerprint, nwp._encode_capability))
+    for title, changes in (
+            ("rehashed-cap-resource-limit", dict(limit_max_buffer_bytes=model.capability.limit_max_buffer_bytes + 4)),
+            ("rehashed-cap-opcode-set", dict(required_frame_instructions=tuple(
+                opcode for opcode in model.capability.required_frame_instructions if opcode != "frame.present"))),
+    ):
+        cap = fixture["reprofile"](model.capability, **changes)
+        verified[title] = ("cap-closure", wire(b"CAP ", cap, nwp._encode_capability))
+    for name, minor, flags in (("shipping-envelope", 0, 1), ("linked-envelope", 3, 12)):
+        out = bytearray(blob)
+        struct.pack_into("<H", out, 10, minor)
+        struct.pack_into("<I", out, 16, flags)
+        out[-nwp.CHECKSUM_SIZE:] = hashlib.sha256(out[:-nwp.CHECKSUM_SIZE]).digest()
+        verified[name] = ("envelope", bytes(out))
     verified["invalid-envelope-checksum"] = ("checksum", blob[:-1] + bytes([blob[-1] ^ 1]))
     for name, (expected, data) in verified.items():
         try:
             decoded = nwp.decode_package(data)
         except nwp.PackageValidationError:
-            if expected not in ("invalid", "checksum", "early-cap", "overlap"):
+            if expected not in ("invalid", "checksum", "early-cap", "overlap", "cap-closure", "envelope"):
                 raise
         else:
             assert expected in ("legacy", "neutral"), name
@@ -137,61 +151,21 @@ def cases():
     return verified
 
 
-def fixture_translation_unit():
-    """Expose the stock record decoder past its pre-ownership RES family gate.
-
-    Keep the real DecodePackage in the same TU for the non-registration check.
-    The fixture clone permits only the known unregistered resource-family
-    diagnostic on ingress; everything else, including final semantic validation,
-    stays stock. No decoded records or product files are changed.
-    """
-    source = (ROOT / "src/package/nwp_format.cpp").read_text()
-    begin = source.index("bool DecodePackage(const std::uint8_t* data")
-    end = source.index("#undef NW_NWP_DECODE_DIAGNOSTIC", begin)
-    original = source[begin:end]
-    gate = """    if (!ValidateResources(package.resources, diagnostics, AdvertisesCueBuffers(package.capability),
-                           AdvertisesNativeUhdBuffers(package.capability), nullptr,
-                           AdvertisesRaster(package.capability))) {
-        return false;
-    }"""
-    assert original.count(gate) == 1, "stock early RES gate changed"
-    fixture_gate = """    const auto probe_begin = diagnostics.size();
-    if (!ValidateResources(package.resources, diagnostics, AdvertisesCueBuffers(package.capability),
-                           AdvertisesNativeUhdBuffers(package.capability), nullptr,
-                           AdvertisesRaster(package.capability))) {
-        using frame_color_resolve::kFamily;
-        auto known_candidate = [](const auto& resource) { return resource.pass_family == kFamily; };
-        const auto expected = std::count_if(package.resources.begin(), package.resources.end(), known_candidate);
-        if (!expected || diagnostics.size() - probe_begin != static_cast<std::size_t>(expected) ||
-            !std::all_of(package.resources.begin(), package.resources.end(),
-                [&](const auto& resource) {
-                    return known_candidate(resource) || IsKnownPassFamily(resource.pass_family);
-                }) ||
-            !std::all_of(diagnostics.begin() + probe_begin, diagnostics.end(),
-                [](const auto& diag) { return diag.code == "package_pass_family_unknown"; }))
-            return false;
-        diagnostics.resize(probe_begin);
-    }"""
-    adapter = original.replace("bool DecodePackage(", "bool DecodeResolveFixtureRecords(", 1)
-    adapter = adapter.replace(gate, fixture_gate, 1)
-    return '#include "nwp_frame_color_resolve.h"\n' + source[:end] + adapter + source[end:]
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cxx", default="c++")
+    parser.add_argument("--package-library", type=Path, help="Reuse the built authoring nw_package archive")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="nw-frame-color-resolve-") as work:
         work = Path(work)
         suite = cases()
         executable = work / "package-reader"
-        fixture_decoder = work / "fixture_decoder.cpp"
-        fixture_decoder.write_text(fixture_translation_unit())
+        linked = ([args.package_library.resolve(strict=True)] if args.package_library else
+                  ["-DNW_PACKAGE_FRAME_RESOLVE_TOOLS=1", ROOT / "src/package/nwp_frame_color_resolve.cpp",
+                   ROOT / "src/package/nwp_format.cpp"])
         subprocess.run(
             [args.cxx, "-std=c++20", "-O1", "-I", ROOT / "src/package",
-             ROOT / "fixtures/nwp-frame-color-resolve/package_reader.cpp",
-             ROOT / "src/package/nwp_frame_color_resolve.cpp",
-             fixture_decoder, "-o", executable],
+             ROOT / "fixtures/nwp-frame-color-resolve/package_reader.cpp", *linked, "-o", executable],
             check=True, timeout=180, cwd=ROOT,
         )
         command = [executable]

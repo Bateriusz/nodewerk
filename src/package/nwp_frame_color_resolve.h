@@ -9,6 +9,13 @@ namespace nw::package::frame_color_resolve {
 inline constexpr std::string_view kFamily = "graphics.nw06.frame_color_resolve";
 inline constexpr std::string_view kConvention = "graphics.nw06.frame_color_resolve.v1";
 inline constexpr std::string_view kSelector = "frame_color_resolve_v1";
+inline constexpr std::uint32_t kResourceRecords = 17u;
+inline constexpr std::uint32_t kParameterRecords = 2u;
+inline constexpr std::uint32_t kRootRecords = 6u;
+inline constexpr std::uint32_t kShaderRecords = 13u;
+inline constexpr std::uint32_t kInitRecords = 50u;
+inline constexpr std::uint32_t kFrameRecords = 43u;
+inline constexpr std::uint32_t kSelectorBytes = 128u;
 
 struct Row {
     std::uint32_t ordinal, producer, src_w, src_h, color, depth, dst_w, dst_h;
@@ -31,6 +38,12 @@ inline bool IsMetadataOnly(const ParameterRecord& parameter) noexcept {
 }
 
 bool HasMarkers(const Package& package) noexcept;
+bool IsIngressAttachment(const ResourceDescriptor& descriptor) noexcept;
+
+// Authoring nw_package only. Validates exact NWP 1.0 neutral development
+// bytes without returning a playable Package or enabling ordinary admission.
+bool ValidateDevelopmentBytes(const std::uint8_t* data, std::size_t size_bytes,
+                              std::vector<Diagnostic>& diagnostics);
 std::optional<std::array<Row, 2>> DecodeSelector(const ParameterRecord& parameter) noexcept;
 
 // Derives a closed direct neutral bank from decoded stock package records, not

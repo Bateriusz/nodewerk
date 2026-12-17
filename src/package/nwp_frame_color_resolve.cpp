@@ -244,8 +244,9 @@ public:
         if (c.profile_id != kCommonProfileId || c.requirements_digest != kCommonRequirementsDigest ||
             !c.optional_profile_id.empty() || !c.optional_requirements_digest.empty() ||
             c.profile_fingerprint != ComputeProfileFingerprint(c)) return error("wrong Common capability identity or fingerprint");
-        if (p.parameters.size() != 2 || p.resources.size() != 17 || p.root_signatures.size() != 6 ||
-            p.shaders.size() != 13 || p.initialization.size() != 50 || p.frame.size() != 43 ||
+        if (p.parameters.size() != kParameterRecords || p.resources.size() != kResourceRecords ||
+            p.root_signatures.size() != kRootRecords || p.shaders.size() != kShaderRecords ||
+            p.initialization.size() != kInitRecords || p.frame.size() != kFrameRecords ||
             !IndexRecords(p.parameters, &ParameterRecord::parameter_id, params_) ||
             !IndexRecords(p.resources, &ResourceDescriptor::resource_id, resources_) ||
             !IndexRecords(p.root_signatures, &RootSignatureRecord::root_signature_id, roots_) ||
@@ -454,11 +455,19 @@ bool HasMarkers(const Package& p) noexcept {
         std::any_of(p.shaders.begin(), p.shaders.end(), [](const auto& s) { return s.family == kFamily; });
 }
 
+bool IsIngressAttachment(const ResourceDescriptor& descriptor) noexcept {
+    if (descriptor.pass_family != kFamily || descriptor.binding_slot > 1u) return false;
+    const Ref extent = descriptor.binding_slot == 0u ? 256u : 128u;
+    return Texture(&descriptor, extent, extent, descriptor.usage == "rtv_srv",
+                   kFamily, descriptor.binding_slot);
+}
+
 std::optional<std::array<Row, 2>> DecodeSelector(const ParameterRecord& p) noexcept {
     constexpr std::uint32_t magic = 0x31524346u; // FCR1
     constexpr std::size_t header = 16, stride = 56;
+    static_assert(kSelectorBytes == header + 2 * stride);
     if (!IsMetadataOnly(p) || !OrdinaryParameter(p) || p.name != kSelector ||
-        p.phase != "initialization" || p.component_count != 32 || p.value.size() != header + 2 * stride) return {};
+        p.phase != "initialization" || p.component_count != kSelectorBytes / 4u || p.value.size() != kSelectorBytes) return {};
     const auto* data = p.value.data();
     if (ReadU32(data) != magic || ReadU32(data + 4) != 1 ||
         ReadU32(data + 8) != 2 || ReadU32(data + 12) != stride) return {};
