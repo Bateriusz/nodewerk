@@ -24,7 +24,7 @@ import neutral_rgt1_init as witness
 SELECTOR = "tests/pr_focused/nw299_rgt1_init_windows.py::test_neutral_rgt1_init"
 # Only the reviewed source base is locally admitted. A carry changes this
 # disposable pin through review; exact head/run dispatch release is external.
-REVIEWED_BASE = "62b200224a08f7fa3b1d91c7ffaf3abbc5b58407"
+REVIEWED_BASE = "6663fc5108c72a4b4a5e9a695f88bfa66deb6120"
 SOURCE_REF = "refs/heads/dot/nw295-rdl12-typed-geometry-tables"
 BYTE_CONTROL_SECONDS = 15
 ENGINE_BUDGET = 128 * 1024**2

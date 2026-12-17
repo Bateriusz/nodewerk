@@ -642,6 +642,47 @@ def test_windows_profile_text_both_newlines_and_wrong_profile(newline):
         r.verify_reader_setup(*setup_packet(newline, profile="Release"))
 
 
+@pytest.mark.parametrize("receipt_kind", ["fresh", "missing-m3", "stale-helper-source", "stale-attempt"])
+def test_exact_731_member_reader_inventory_rejects_pre_m3_receipts(receipt_kind):
+    # Only names/objects are exercised; no Windows build or executable is
+    # available here. The ordinary exact-tree join, not a constant count,
+    # rejects both a missing new input and an old helper at the same count.
+    members, _, attempt, rules, window = setup_packet("\r\n")
+    prefix = r.EVIDENCE + "reader/"
+    expected = {f"tools/synthetic_{i:03d}.py": "b"*40 for i in range(729)}
+    native = "src/graph/nw_graph.cpp"
+    m3 = "tools/nw06_work_chain15.py"
+    expected.update({
+        native: "3731c6c0d5a819854154abf51910753e2fff70f5",
+        m3: "de4ed3a1b48cca7bdb996938413d36023c97ba19",
+    })
+    roster = {path: r.GitLeaf(path, "100644", oid, 1) for path, oid in expected.items()}
+    reported = dict(expected)
+    bound = r.object_json(members[prefix+"setup.json"])
+    if receipt_kind == "missing-m3":
+        del reported[m3]
+    elif receipt_kind == "stale-helper-source":
+        reported[native] = "c2860137bdaee4eaba8fa10eba39cfcdb7155cdc"
+    elif receipt_kind == "stale-attempt":
+        bound["identity"]["source_sha"] = "9"*40
+    # This deliberately invented value is a receipt projection, never a
+    # promoted digest. No previously observed or known Windows helper SHA.
+    dummy = "f"*64
+    bound["tools"]["nw02"]["sha256"] = dummy
+    members[prefix+"source-objects.json"] = enc(reported)
+    members[prefix+"source-files.json"] = enc({path: "d"*64 for path in reported})
+    bound["source_files_sha256"] = r.sha(members[prefix+"source-files.json"])
+    members[prefix+"setup.json"] = enc(bound)
+    assert len(roster) == 731
+    if receipt_kind == "fresh":
+        assert r.verify_reader_setup(members, roster, attempt, rules, window)["nw02"] == dummy
+    else:
+        reason = ("wrong-reader-setup-identity" if receipt_kind == "stale-attempt"
+                  else "wrong-reader-source-closure")
+        with pytest.raises(r.Rejected, match=reason):
+            r.verify_reader_setup(members, roster, attempt, rules, window)
+
+
 @pytest.mark.parametrize(("change", "reason"), [
     ({"declared_path": r"C:\stale\dxc.exe"}, "wrong-declared-dxc-executable"),
     ({"declared_version": "1.9.0"}, "wrong-declared-dxc-version"),
@@ -1017,7 +1058,7 @@ def acquisition_fixture(Clock=RehearsalClock, *, selector_case="reviewed", workf
     main_rows = ((b"40000", b".github", github), (b"40000", b"tools", tools))
     main_tree = tree(main_rows)
     windows = r.GitLeaf("tools/ci/pr_focused/neutral_rgt1_init_windows.py", "100644",
-                        "37c1dee3d57c04aeaa38eb03b056311fc432f75a", 23367)
+                        "713bbf9a1e80607cc3dedf263ab4fd28c035b85e", 23367)
     owner = r.GitLeaf("tools/ci/bounded_build.py", "100644",
                       "1bd79e407782c9b113129157469d36adf409e1f7", 23886)
     if timing_source_case == "windows-replaced":
