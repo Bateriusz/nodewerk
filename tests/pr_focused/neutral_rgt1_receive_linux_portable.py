@@ -73,6 +73,7 @@ def packet():
 def provider(raw):
     start = lambda seconds: f"2026-12-17T05:00:{seconds:02}Z"
     step_names = ("Authenticate PR branch before candidate code or cache access",
+                  r.BOOTSTRAP_STEP,
                   "Execute only the explicitly selected Windows tests",
                   "Validate focused artifact paths before publication",
                   "Retain selected Windows collection and outcomes")
@@ -84,7 +85,7 @@ def provider(raw):
            "path": r.WORKFLOW, "head_branch": r.REF.removeprefix("refs/heads/"), "event": "workflow_dispatch",
            "repository": {"full_name": r.REPOSITORY}, "head_repository": {"full_name": r.REPOSITORY}}
     row = {"id": A.artifact, "name": A.artifact_name, "expired": False,
-           "workflow_run": {"id": A.run, "head_sha": A.head}, "created_at": start(16),
+           "workflow_run": {"id": A.run, "head_sha": A.head}, "created_at": start(21),
            "expires_at": "2026-12-18T05:00:00Z", "size_in_bytes": len(raw), "digest": "sha256:" + r.sha(raw)}
     now = datetime(2026, 12, 17, 5, 1, tzinfo=timezone.utc)
     return run, job, row, now
@@ -95,7 +96,7 @@ def test_file_backed_attempt_zip_and_immutable_reads(tmp_path):
     raw = make_zip(files)
     run, job, row, now = provider(raw)
     authority, times = r.bind_original(A, run, job, row, now=now)
-    assert authority == pin(raw) and len(times) == 4
+    assert authority == pin(raw) and len(times) == 5
     archive = tmp_path / "original.zip"
     archive.write_bytes(raw)
     opens = []
@@ -302,6 +303,7 @@ def own(stock, scratch, code, *, seconds=2, cleanup=.4):
     from time import monotonic
     start = monotonic()
     owner = stock.LinuxOwner(seconds, cleanup, hard_end=start+seconds+cleanup)
+    code = code.replace("__OWNER_ZERO__", repr(start))
     command = stock.Command("neutral fixture", [sys.executable, "-I", "-S", "-B", "-c", code],
                             scratch, {}, seconds, deadline=owner.work_end)
     return owner, command, start, monotonic
@@ -326,12 +328,12 @@ def test_real_linux_retirement_and_first_later_arm_failure(tmp_path, first):
     import os
 
     stock = exact_linux_owner()
-    fault = dict(phase=first, identity=A.context, artifact=A.artifact)
+    fault = dict(phase=first, cause="wrong-actual-writer-proof", identity=A.context, artifact=A.artifact)
     # Worker succeeds in arm A, then ends with a still-active child. In the
     # arm-B case it also records the original proof failure before exiting.
     source = f"""from pathlib import Path
 import subprocess,sys,time,json
-started=time.monotonic()
+started=__OWNER_ZERO__
 Path('arm-9-completed').touch()
 p=subprocess.Popen([sys.executable,'-I','-S','-B','-c','import time; time.sleep(30)'])
 Path('descendant').write_text(str(p.pid))
@@ -342,9 +344,15 @@ if {first is not None}:
 """
     owner, command, start, clock = own(stock, tmp_path, source)
     writes = []
-    with pytest.raises(r.Rejected, match="owned-" + (first or "retire")):
+    with pytest.raises(r.DetachedFailure, match="owned-" + (first or "retire")) as err:
         r.owned_result(A, tmp_path, owner, command, lambda *x: writes.append(x),
                        started=start, clock=clock)
+    record = err.value.failure
+    assert record["retirement_confirmed"]
+    assert record["owner"]["cause"] == ("owner-exit" if first else "owner-retirement")
+    if first:
+        assert record["first"]["cause"] == "wrong-actual-writer-proof"
+        assert record["first"]["offset"] < record["owner"]["offset"]
     assert (tmp_path/"arm-9-completed").is_file() and writes == []
     pid = int((tmp_path/"descendant").read_text())
     with pytest.raises(ProcessLookupError):
@@ -377,7 +385,7 @@ def test_windows_receipt_is_not_a_retirement_duration_measurement():
               "phase_offsets_from_authorization_s": dict(before_setup=21, after_setup=38, after_preparation=60,
                                                          after_byte_control=70, retired_arm_9=110,
                                                          retired_arm_11=160)}
-    steps = tuple((at(a), at(b)) for a,b in ((0,3), (18,167), (167,170), (170,175)))
+    steps = tuple((at(a), at(b)) for a,b in ((0,3), (4,16), (18,167), (167,170), (170,175)))
     trace = {key: (at(a),at(b)) for key,a,b in
              (("prepare",38,59),("byte-control",60,69),("arm-9",71,109),("arm-11",112,159))}
     assert r.expect_windows_timing(marked, steps, trace) == {
@@ -445,32 +453,203 @@ def test_two_real_neutral_packages_visit_all_sixteen_slots_and_reject_wrong_peer
 
 
 def test_first_worker_cause_is_exclusive_and_attempt_bound(tmp_path):
-    r.first_worker_cause(tmp_path, A, "arm-11", 600, lambda: 601)
-    r.first_worker_cause(tmp_path, A, "retire", 600, lambda: 602)
+    r.first_worker_cause(tmp_path, A, "arm-11", "wrong-actual-writer-proof", 600, lambda: 601)
+    r.first_worker_cause(tmp_path, A, "arm-11", "wrong-replay-source-slot", 600, lambda: 602)
     assert r.bounded_private_record(tmp_path/"first.json") == {
         "artifact": A.artifact, "identity": A.context, "offset": 1, "phase": "arm-11",
+        "cause": "wrong-actual-writer-proof",
     }
+
+
+def synthetic_observation():
+    same = {str(slot): {kind: "b"*64 for kind in (
+        "windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256")} for slot in r.WRITERS}
+    return {"state": "observed", "matched_slots": 16, "original_sha256": "c"*64,
+            "identity": A.context, "artifact": A.artifact, "proofs": {"9": same, "11": same},
+            "arm_bytes": {str(flag): {"package_sha256": r.sha(str(flag).encode()),
+                                      "capture_sha256": {name: r.sha((name+str(flag)).encode())
+                                                         for name in r.CAPTURES}} for flag in r.FLAGS}}
+
+
+def record_worker(observation):
+    return f"""from pathlib import Path
+import time,json
+work_started=time.monotonic()-__OWNER_ZERO__
+row={observation!r}
+row['linux_worker']={{'started_offset': work_started,'work_finished_offset': time.monotonic()-__OWNER_ZERO__}}
+Path('observed.json').write_bytes(json.dumps(row).encode())
+"""
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
 def test_real_owner_joins_all_sixteen_before_private_promotion(tmp_path):
     stock = exact_linux_owner()
-    same = {str(slot): {kind: "b"*64 for kind in (
-        "windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256")} for slot in r.WRITERS}
-    observation = {"state": "observed", "matched_slots": 16, "original_sha256": "c"*64,
-                   "identity": A.context, "artifact": A.artifact, "proofs": {"9": same, "11": same}}
-    source = f"from pathlib import Path; Path('observed.json').write_bytes({enc(observation)!r})"
-    owner, command, start, clock = own(stock, tmp_path, source)
+    observation = synthetic_observation()
+    owner, command, start, clock = own(stock, tmp_path, record_worker(observation))
     committed = []
-    marker = r.owned_result(A, tmp_path, owner, command,
-                            lambda row, _: committed.append(row) or "fixture-receipt",
-                            started=start, clock=clock)
-    assert marker == "fixture-receipt" and committed == [observation]
-    broken = {**observation, "proofs": {"9": same, "11": {}}}
+
+    def promote(row, _):
+        committed.append(enc({**row, "state": "verified"}))
+        return r.sha(committed[-1])
+
+    authority = r.owned_result(A, tmp_path, owner, command, promote, started=start, clock=clock)
+    receipt = r.accept_completed_receipt(authority, committed[0], A)
+    assert receipt["arm_bytes"] == observation["arm_bytes"]
+    t = receipt["linux_timing"]
+    assert t["owner_admitted_offset"] <= t["started_offset"] <= t["work_finished_offset"]
+    assert t["work_finished_offset"] <= t["group_retired_offset"] <= t["owner_joined_offset"]
+    assert t["owner_joined_offset"] < authority.committed_offset < authority.terminal_offset
+    with pytest.raises(r.Rejected, match="no-parent-completion"):
+        r.accept_completed_receipt(None, committed[0], A)
+    broken = {**observation, "proofs": {"9": observation["proofs"]["9"], "11": {}}}
     (tmp_path/"observed.json").unlink()
-    source = f"from pathlib import Path; Path('observed.json').write_bytes({enc(broken)!r})"
-    owner, command, start, clock = own(stock, tmp_path, source)
-    with pytest.raises(r.Rejected, match="owned-owner-exit"):
-        r.owned_result(A, tmp_path, owner, command, lambda row, _: committed.append(row),
-                       started=start, clock=clock)
-    assert committed == [observation]
+    owner, command, start, clock = own(stock, tmp_path, record_worker(broken))
+    with pytest.raises(r.DetachedFailure, match="owned-seal") as rejected:
+        r.owned_result(A, tmp_path, owner, command, promote, started=start, clock=clock)
+    assert rejected.value.failure["first"]["cause"] == "wrong-detached-proof-roster"
+    assert len(committed) == 1
+
+
+def test_later_worker_record_cannot_rewrite_parent_first_cause(tmp_path):
+    from types import SimpleNamespace
+
+    when = iter((20.1, 20.2, 20.3, 20.4, 20.5, 20.6))
+    clock = lambda: next(when)
+
+    def run(*_, **__):
+        print("START CI neutral fixture work=1.0s", flush=True)
+        print("FAIL CI Linux owner: neutral fixture: command exited 7", flush=True)
+        r.first_worker_cause(tmp_path, A, "arm-11", "wrong-actual-writer-proof", 20, clock)
+        print("RETIRED CI neutral fixture after fault", flush=True)
+        raise RuntimeError("sensitive raw cleanup text outside closed vocabulary")
+
+    owner = SimpleNamespace(run=run, work_end=21, hard_end=22)
+    with pytest.raises(r.DetachedFailure, match="owned-owner-exit") as rejected:
+        r.owned_result(A, tmp_path, owner, SimpleNamespace(name="neutral fixture"),
+                       lambda *_: pytest.fail("cannot promote later failure"), started=20, clock=clock)
+    assert rejected.value.failure["first"] == rejected.value.failure["owner"]
+    assert rejected.value.failure["retirement_confirmed"] and "sensitive" not in str(rejected.value.failure)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
+def test_late_actual_replace_with_failed_unlink_has_no_parent_authority(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    observed = tmp_path/"observation"
+    observed.mkdir()
+    private = tmp_path/"controller"
+    private.mkdir()
+    leaked = tmp_path/"unqualified.json"
+    stock = exact_linux_owner()
+    owner, command, start, clock = own(stock, observed, record_worker(synthetic_observation()))
+    clean = Path.unlink
+
+    def refuse(path, *args, **kwargs):
+        if path == leaked:
+            raise PermissionError("injected unlink failure")
+        return clean(path, *args, **kwargs)
+
+    class Deadline:
+        def __init__(self, _stop, _detail):
+            pass
+
+        def remaining(self, label):
+            if label == "complete detached receipt":
+                assert leaked.is_file()  # os.replace genuinely ran.
+                raise TimeoutError("injected late actual replacement")
+
+    def stage(path, record, _deadline):
+        raw = enc(record)
+        path.write_bytes(raw)
+        return r.sha(raw)
+
+    guard = SimpleNamespace(Deadline=Deadline, seal=stage)
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with pytest.raises(r.DetachedFailure, match="owned-seal"):
+        authority = r.owned_result(A, observed, owner, command,
+                                   lambda row, stop: r.seal_detached_attempt(row, stop, guard, private, leaked),
+                                   started=start, clock=clock)
+    assert "authority" not in locals()
+    raw = leaked.read_bytes()
+    assert r.object_json(raw)["state"] == "verified"
+    with pytest.raises(r.Rejected, match="no-parent-completion"):
+        r.accept_completed_receipt(None, raw, A)
+
+
+def setup_packet(newline, *, profile="Debug", declared_path=None, declared_version="1.8.2407",
+                 banner=None):
+    begin = datetime(2026, 12, 17, 5, 0, 5, tzinfo=timezone.utc)
+    end = datetime(2026, 12, 17, 5, 0, 12, tzinfo=timezone.utc)
+    root = r"C:\runner\toolbin"
+    dxc = root + r"\dxc.exe"
+    active = {k: {"path": root + "\\" + n, "sha256": "e"*64}
+              for k, n in (("dxc", "dxc.exe"), ("dxcompiler.dll", "dxcompiler.dll"),
+                           ("dxil.dll", "dxil.dll"), ("reader", "nodewerk-studio-preview.exe"),
+                           ("nw02", "nw_graph_cli.exe"))}
+    rules = enc({"dxc": {"1.8.2407": {"reported_banner": "dxcompiler.dll: 1.8 - 1.8.2407.7"}}})
+    bootstrap = b"\xef\xbb\xbf" + enc({
+        "schema_version": "1", "source_commit": A.head,
+        "generated_at_utc": "2026-12-17T05:00:06.1234567Z",
+        "tools": {"DXC": {"expected_version": declared_version, "executable": declared_path or dxc}},
+    })
+    tools = enc({"bootstrap_sha256": r.sha(bootstrap), "identity_rules_sha256": r.sha(rules),
+                 "dxc_banner": banner or "dxcompiler.dll: 1.8 - 1.8.2407.7 (416fab6b5); dxil.dll: 1.8(101.8.2407.12)",
+                 "files": {"dxc.exe": active["dxc"], "dxcompiler.dll": active["dxcompiler.dll"],
+                           "dxil.dll": active["dxil.dll"],
+                           "clang-cl.exe": {"path": root+r"\clang-cl.exe", "sha256": "a"*64}}})
+    files = {
+        "bootstrap-provenance.json": bootstrap, "toolchain.json": tools,
+        "source-files.json": enc({"tools/source.py": "d"*64}), "source-objects.json": enc({"tools/source.py": "b"*40}),
+        "reader-CMakeCache.txt": (newline.join((f"CMAKE_BUILD_TYPE:STRING={profile}", "NW_BUILD_PROFILE:STRING=dev",
+                                               "NW_ENABLE_DLSS:BOOL=OFF"))+newline).encode(),
+        "reader-CMakeCXXCompiler.cmake": (f'set(CMAKE_CXX_COMPILER "{root}\\clang-cl.exe")' + newline).encode(),
+    }
+    bound = {"identity": {**A.context, "selector": r.SELECTOR}, "setup_seconds_limit": 480,
+             "setup_seconds": 31, "slots": 2, "tools": active,
+             "runtime_headers": {name: "c"*64 for name in ("compute_fixture_dxil.h", "display_fixture_dxil.h")}}
+    for filename, key in (("bootstrap-provenance.json", "bootstrap_sha256"), ("toolchain.json", "toolchain_sha256"),
+                          ("source-files.json", "source_files_sha256")):
+        bound[key] = r.sha(files[filename])
+    files["setup.json"] = enc(bound)
+    roster = {"tools/source.py": r.GitLeaf("tools/source.py", "100644", "b"*40, 3)}
+    return {r.EVIDENCE+"reader/"+name: data for name, data in files.items()}, roster, A, rules, (begin, end)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_windows_profile_text_both_newlines_and_wrong_profile(newline):
+    args = setup_packet(newline)
+    raw = args[0][r.EVIDENCE+"reader/reader-CMakeCache.txt"]
+    assert newline.encode() in raw
+    assert r.verify_reader_setup(*args)["dxc"] == "e"*64
+    assert args[0][r.EVIDENCE+"reader/reader-CMakeCache.txt"] == raw
+    with pytest.raises(r.Rejected, match="wrong-reader-profile"):
+        r.verify_reader_setup(*setup_packet(newline, profile="Release"))
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"declared_path": r"C:\stale\dxc.exe"}, "wrong-declared-dxc-executable"),
+    ({"declared_version": "1.9.0"}, "wrong-declared-dxc-version"),
+    ({"banner": "dxcompiler.dll: 1.8 - 1.8.2407.7 (416fab6b5); wrong validator"}, "wrong-windows-dxc-banner"),
+])
+def test_sealed_wrong_bootstrap_tool_decl_or_active_banner(change, reason):
+    with pytest.raises(r.Rejected, match=reason):
+        r.verify_reader_setup(*setup_packet("\r\n", **change))
+
+
+def test_windows_api_must_observe_the_exact_stock_bootstrap():
+    run, job, row, now = provider(make_zip(packet()))
+    job["steps"] = [step for step in job["steps"] if step["name"] != r.BOOTSTRAP_STEP]
+    with pytest.raises(r.Rejected, match="missing-passed-windows-step"):
+        r.bind_original(A, run, job, row, now=now)
+
+
+def test_linux_receipt_rejects_wrong_independent_chronology():
+    from types import SimpleNamespace
+    tape = SimpleNamespace(entered=101, retired=104, first=None)
+    def check(start, finish, joined=105):
+        return r.linux_owner_timing({"linux_worker": {"started_offset": start, "work_finished_offset": finish}},
+                                   tape, started=100, joined=joined, work_end=280, hard_end=300)
+    assert check(2, 3)["group_retired_offset"] == 4
+    for start, finish, joined in ((0, 2, 105), (2, 5, 105), (3, 2, 105), (2, 3, 103), (2, 3, 280)):
+        with pytest.raises(r.Rejected, match="wrong-linux-owner-chronology"):
+            check(start, finish, joined)

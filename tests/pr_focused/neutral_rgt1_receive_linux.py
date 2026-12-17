@@ -21,6 +21,9 @@ REPOSITORY = "Bateriusz/nodewerk"
 PR = 299
 REF = "refs/heads/dot/nw295-rdl12-typed-geometry-tables"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
+BOOTSTRAP_ACTION = ".github/actions/windows-build/action.yml"
+BOOTSTRAP_SOURCE = "tools/nw01/bootstrap-windows.ps1"
+BOOTSTRAP_STEP = "Run ./.github/actions/windows-build"
 SELECTOR = "tests/pr_focused/nw299_rgt1_init_windows.py::test_neutral_rgt1_init"
 ROLE = "neutral-renderer16-rgt1-init-v1"
 EVIDENCE = "evidence/neutral-rgt1-init/"
@@ -170,6 +173,7 @@ def bind_original(attempt, run, job, row, *, now):
          and (job.get("status"), job.get("conclusion")) == ("completed", "success"),
          "foreign-windows-job")
     wanted = ("Authenticate PR branch before candidate code or cache access",
+              BOOTSTRAP_STEP,
               "Execute only the explicitly selected Windows tests",
               "Validate focused artifact paths before publication",
               "Retain selected Windows collection and outcomes")
@@ -522,10 +526,10 @@ def bind_candidate(attempt, pull, main, head_rows, base_rows):
          and pull.get("base", {}).get("sha") == attempt.base
          and pull.get("base", {}).get("ref") == "main" and main == attempt.base,
          "stale-or-foreign-candidate")
-    head_workflow = head_rows.get(WORKFLOW)
-    base_workflow = base_rows.get(WORKFLOW)
-    need(head_workflow is not None and head_workflow == base_workflow
-         and head_workflow.mode == "100644", "wrong-stock-focused-workflow")
+    for path in (WORKFLOW, BOOTSTRAP_ACTION, BOOTSTRAP_SOURCE):
+        head_input = head_rows.get(path)
+        need(head_input is not None and head_input == base_rows.get(path)
+             and head_input.mode == "100644", "wrong-stock-focused-bootstrap-source")
 
 
 READER_PREFIXES = ("CMakeLists.txt", "CMakePresets.json", "src", "tools", "schemas",
@@ -537,7 +541,16 @@ DXC_ARCHIVE = BytePin(13222255, "b58725ac191df0686994fb9d54d27ee8dd3f180b023d562
 MAX_TOOL_LAUNCHES = 59
 
 
-def verify_reader_setup(members, roster, attempt, rules_raw):
+def windows_profile_text(raw):
+    try:
+        # Match Path.read_text's universal newline parsing. Hash raw bytes at
+        # the surrounding custody boundary, never this normalized projection.
+        return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeError:
+        raise Rejected("wrong-reader-profile") from None
+
+
+def verify_reader_setup(members, roster, attempt, rules_raw, bootstrap_window):
     """Non-Git-dependent equivalent of the exact Focused reader receipt joins."""
     from pathlib import PureWindowsPath
 
@@ -560,9 +573,17 @@ def verify_reader_setup(members, roster, attempt, rules_raw):
          and all(hex_id(digest, 64) for digest in sources.values()), "wrong-reader-source-closure")
     # Stock Windows bootstrap may emit a BOM; the raw member digest was already joined.
     bootstrap = object_json(read("bootstrap-provenance.json").removeprefix(b"\xef\xbb\xbf"))
-    need(bootstrap.get("source_commit") == attempt.head
+    need(bootstrap.get("schema_version") == "1" and bootstrap.get("source_commit") == attempt.head
          and tools.get("bootstrap_sha256") == bound["bootstrap_sha256"]
          and tools.get("identity_rules_sha256") == sha(rules_raw), "wrong-bootstrap-identity")
+    from datetime import timedelta
+    generated = date(bootstrap.get("generated_at_utc"))
+    began, ended = bootstrap_window
+    need(began <= generated < ended + timedelta(seconds=1), "wrong-bootstrap-clock")
+    declared = bootstrap.get("tools", {}).get("DXC", {})
+    need(type(declared) is dict and declared.get("expected_version") == "1.8.2407"
+         and type(declared.get("executable")) is str, "wrong-declared-dxc-version")
+    declared_dxc = PureWindowsPath(declared["executable"])
     rules = object_json(rules_raw)
     compiler = rules.get("dxc", {}).get("1.8.2407", {}).get("reported_banner")
     need(type(compiler) is str and tools.get("dxc_banner") ==
@@ -577,6 +598,8 @@ def verify_reader_setup(members, roster, attempt, rules_raw):
         pos = PureWindowsPath(row["path"])
         need(pos.is_absolute(), "wrong-reader-tool-path")
         paths[key] = pos
+    need(declared_dxc.is_absolute() and declared_dxc == paths["dxc"],
+         "wrong-declared-dxc-executable")
     for name in ("dxc", "dxcompiler.dll", "dxil.dll"):
         tool = "dxc.exe" if name == "dxc" else name
         need(selected[name] == tools["files"].get(tool)
@@ -584,11 +607,8 @@ def verify_reader_setup(members, roster, attempt, rules_raw):
     headers = bound.get("runtime_headers", {})
     need(set(headers) == {"compute_fixture_dxil.h", "display_fixture_dxil.h"}
          and all(hex_id(digest, 64) for digest in headers.values()), "wrong-reader-header-roster")
-    try:
-        cache = read("reader-CMakeCache.txt").decode("utf-8")
-        cmake = read("reader-CMakeCXXCompiler.cmake").decode("utf-8")
-    except UnicodeError:
-        raise Rejected("wrong-reader-profile") from None
+    cache = windows_profile_text(read("reader-CMakeCache.txt"))
+    cmake = windows_profile_text(read("reader-CMakeCXXCompiler.cmake"))
     for key, value in CMAKE_PROFILE.items():
         need(re.findall(r"^" + key + r":[^=\n]+=(.*)$", cache, re.M) == [value],
              "wrong-reader-profile")
@@ -610,12 +630,14 @@ def expect_windows_timing(observed, times, trace):
     start_ms = observed.get("auth_started_ms")
     elapsed = observed.get("bootstrap_elapsed_at_selector_s")
     need(type(start_ms) is int and 10**12 <= start_ms < 10**13
-         and type(elapsed) in (int, float) and 0 <= elapsed < 680 and len(times) == 4,
+         and type(elapsed) in (int, float) and 0 <= elapsed < 680 and len(times) == 5,
          "invalid-windows-authorization-clock")
-    auth, selected, validate, upload = times
+    auth, bootstrap, selected, validate, upload = times
     start = start_ms / 1000
     sec = lambda x: x.timestamp()
-    need(sec(auth[0]) <= start <= sec(auth[1])+1 and start+elapsed >= sec(selected[0])
+    need(sec(auth[0]) <= start <= sec(auth[1])+1
+         and sec(auth[1]) <= sec(bootstrap[0]) <= sec(bootstrap[1]) <= sec(selected[0])
+         and start+elapsed >= sec(selected[0])
          and start+elapsed <= sec(selected[1])+1
          and sec(selected[1])+1 <= start+700 and sec(validate[1])+1 <= start+720
          and sec(upload[1])+1 <= start+900 and sec(upload[1])+1-sec(upload[0]) <= 180,
@@ -769,20 +791,113 @@ def with_pinned_replay(path, work_end, solid, raster, operation):
     return records, {**metrics, "direct_tool_launches": launches}
 
 
-CAUSES = frozenset(("source", "provider", "original-stream", "parse", "reader", "windows-receipt",
+PHASES = frozenset(("source", "provider", "original-stream", "parse", "reader", "windows-receipt",
                     "tool-archive", "arm-9", "arm-11", "seal", "retire", "deadline", "owner-exit"))
+CAUSE_CODES = frozenset((
+    "time-bound", "io", "malformed", "input-rejected", "owner-exit", "owner-retirement",
+    "owner-admission", "source-tree-digest-differs", "source-blob-differs",
+    "foreign-run-attempt", "foreign-windows-job", "missing-passed-windows-step", "foreign-artifact",
+    "original-bytes-differ", "artifact-compressed-bound", "artifact-expanded-bound", "nested-seal-differs",
+    "wrong-reader-profile", "wrong-declared-dxc-executable", "wrong-declared-dxc-version",
+    "wrong-windows-dxc-banner", "wrong-native-byte-handoff", "wrong-native-retirement",
+    "missing-pinned-compiler-archive", "wrong-actual-writer-proof", "wrong-replay-source-slot",
+    "wrong-actual-init-writer-closure", "wrong-detached-proof-roster", "wrong-linux-owner-chronology",
+    "receiver-preparation-deadline", "receiver-replay-deadline", "receiver-observation-deadline",
+))
 
 
-def first_worker_cause(private, attempt, phase, started, clock):
-    """Worker call before unwinding; only a closed first record is eligible."""
-    need(phase in CAUSES and attempt.run > 0, "invalid-first-cause-stage")
-    record = {"phase": phase, "offset": max(0, clock()-started), "identity": attempt.context,
-              "artifact": attempt.artifact}
+def closed_cause(error):
+    if isinstance(error, Rejected) and error.code in CAUSE_CODES:
+        return error.code
+    if isinstance(error, TimeoutError):
+        return "time-bound"
+    if isinstance(error, OSError):
+        return "io"
+    if isinstance(error, (KeyError, TypeError)):
+        return "malformed"
+    return "input-rejected"
+
+
+def first_worker_cause(private, attempt, phase, cause, started, clock):
+    """Worker call before unwinding; first attempt-bound phase/code wins."""
+    need(phase in PHASES and cause in CAUSE_CODES, "invalid-first-cause-stage")
+    record = {"phase": phase, "cause": cause, "offset": max(0, clock()-started),
+              "identity": attempt.context, "artifact": attempt.artifact}
     try:
         with (private / "first.json").open("xb") as handle:
             handle.write(json.dumps(record, allow_nan=False).encode())
     except FileExistsError:
-        pass  # Never replace an earlier worker cause.
+        pass
+
+
+class OwnerTrace:
+    """Private pure sink for the pinned LinuxOwner's trusted control messages."""
+    def __init__(self, name, clock):
+        self.name, self.clock = name, clock
+        self.entered = self.retired = self.first = self.fault_retired = None
+
+    def write(self, line):
+        if line.startswith("START CI " + self.name + " work="):
+            if self.entered is None:
+                self.entered = self.clock()
+        elif line.startswith("RETIRED CI " + self.name + " exit=0 "):
+            if self.retired is None:
+                self.retired = self.clock()
+        elif line == "RETIRED CI " + self.name + " after fault":
+            if self.fault_retired is None:
+                self.fault_retired = self.clock()
+        elif line.startswith("FAIL CI Linux owner: ") and self.first is None:
+            # Read the clock before interpreting this event and before the
+            # stock owner begins cleanup. Never retain or echo the raw line.
+            when = self.clock()
+            reason = line.removeprefix("FAIL CI Linux owner: ")
+            if reason in ("Linux verification phase deadline exceeded",
+                           "Linux verification deadline before admission",
+                           self.name + ": work deadline exceeded",
+                           self.name + ": work deadline exceeded during result verification",
+                           self.name + ": work deadline before admission"):
+                phase, cause = "deadline", "time-bound"
+            elif reason == self.name + ": descendants remain after exit":
+                phase, cause = "retire", "owner-retirement"
+            elif reason.startswith(self.name + ": command exited "):
+                phase, cause = "owner-exit", "owner-exit"
+            else:
+                phase, cause = "owner-exit", "owner-admission"
+            self.first = (when, phase, cause)
+        return len(line)
+
+    def flush(self):
+        pass
+
+
+class DetachedFailure(Rejected):
+    def __init__(self, record):
+        self.failure = record
+        super().__init__("owned-" + record["first"]["phase"])
+
+
+@dataclass(frozen=True)
+class ParentCompletion:
+    receipt_sha256: str
+    attempt: Attempt
+    committed_offset: float
+    terminal_offset: float
+    authority: object
+
+
+_COMPLETION_AUTHORITY = object()
+
+
+def accept_completed_receipt(completion, data, attempt):
+    """Residual receipt bytes alone can never confer a completed attempt."""
+    need(type(completion) is ParentCompletion and completion.authority is _COMPLETION_AUTHORITY
+         and completion.attempt == attempt and 0 <= completion.committed_offset < completion.terminal_offset
+         and type(data) is bytes and 0 < len(data) <= LOG_LIMIT
+         and sha(data) == completion.receipt_sha256, "no-parent-completion")
+    receipt = object_json(data)
+    need(receipt.get("identity") == attempt.context and receipt.get("artifact") == attempt.artifact
+         and receipt.get("state") == "verified", "wrong-parent-completed-receipt")
+    return receipt
 
 
 def bounded_private_record(path):
@@ -797,19 +912,35 @@ def bounded_private_record(path):
     return object_json(raw)
 
 
-def owned_result(attempt, private, owner, command, promote, *, started, clock):
-    """Join a single already-pinned worker; no IO callbacks while it runs.
+def linux_owner_timing(record, tape, *, started, joined, work_end, hard_end):
+    worker = record.get("linux_worker")
+    need(type(worker) is dict and worker.keys() == {"started_offset", "work_finished_offset"}
+         and all(type(value) in (int, float) and math.isfinite(value) for value in worker.values())
+         and tape.entered is not None and tape.retired is not None and tape.first is None,
+         "wrong-linux-owner-chronology")
+    entered, retired, joined = (tape.entered-started, tape.retired-started, joined-started)
+    limit, cutoff = work_end-started, hard_end-started
+    need(0 <= entered <= worker["started_offset"] <= worker["work_finished_offset"]
+         <= retired <= joined < limit <= 180 and limit < cutoff <= 200,
+         "wrong-linux-owner-chronology")
+    return {"owner_admitted_offset": entered, **worker, "group_retired_offset": retired,
+            "owner_joined_offset": joined, "work_deadline_offset": limit, "terminal_offset": cutoff}
 
-    The trusted controller creates the stock LinuxOwner before handing it this
-    worker. The worker stages observations, not an eligible success receipt.
-    No transport is acquired here, and an absent owner is never a fallback.
-    """
+
+def owned_result(attempt, private, owner, command, promote, *, started, clock):
+    """Join one pinned worker. Parent clock and completion, not a PASS file."""
+    from contextlib import redirect_stdout
+
     need(owner is not None and command is not None and owner.work_end <= started+180
          and owner.hard_end <= started+200 and callable(promote), "unbound-receiver-owner")
-    observed_phase = None
+    tape = OwnerTrace(command.name, clock)
+    parent_phase = "owner-exit"
     try:
-        owner.run([command], workers=1)
-        need(clock() < owner.hard_end, "receiver-terminal-deadline")
+        with redirect_stdout(tape):
+            owner.run([command], workers=1)
+        joined = clock()
+        parent_phase = "seal"
+        need(joined < owner.hard_end, "receiver-terminal-deadline")
         need(not (private / "first.json").exists() and not (private / "first.json").is_symlink(),
              "stale-worker-failure")
         record = bounded_private_record(private / "observed.json")
@@ -825,25 +956,46 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
                      {"windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256"}
                      and all(hex_id(value, 64) for value in row.values())
                      for row in claims["9"].values()), "wrong-detached-proof-roster")
-        # Existing guard.seal must be supplied by the trusted controller and
-        # write into separate, exact attempt custody. Return only on success.
-        observed_phase = "seal"
-        return promote(record, owner.hard_end)
+        arenas = record.get("arm_bytes")
+        need(type(arenas) is dict and arenas.keys() == {"9", "11"}
+             and all(type(row) is dict and row.keys() == {"package_sha256", "capture_sha256"}
+                     and hex_id(row["package_sha256"], 64) and type(row["capture_sha256"]) is dict
+                     and row["capture_sha256"].keys() == CAPTURES.keys()
+                     and all(hex_id(value, 64) for value in row["capture_sha256"].values())
+                     for row in arenas.values())
+             and arenas["9"]["package_sha256"] != arenas["11"]["package_sha256"],
+             "wrong-detached-arm-custody")
+        timing = linux_owner_timing(record, tape, started=started, joined=joined,
+                                    work_end=owner.work_end, hard_end=owner.hard_end)
+        receipt_sha = promote({**record, "linux_timing": timing}, owner.hard_end)
+        committed = clock()
+        need(hex_id(receipt_sha, 64) and committed < owner.hard_end, "late-or-unbound-parent-completion")
+        return ParentCompletion(receipt_sha, attempt, committed-started, owner.hard_end-started,
+                                _COMPLETION_AUTHORITY)
     except Exception as error:
-        timeout = clock() >= owner.work_end or "deadline" in str(error).lower()
-        phase = observed_phase or ("deadline" if timeout else "owner-exit")
-        try:
-            failure = bounded_private_record(private / "first.json")
-            offset = failure.get("offset")
-            if (failure.get("identity") == attempt.context and failure.get("artifact") == attempt.artifact
-                and failure.get("phase") in CAUSES and type(offset) in (int, float)
-                and 0 <= offset < min(180, owner.work_end-started, clock()-started)):
-                phase = failure["phase"]
-        except (OSError, Rejected):
-            pass  # A malformed/later record cannot replace the trusted first result.
-        if phase == "owner-exit" and "descendants remain" in str(error):
-            phase = "retire"
-        raise Rejected("owned-" + phase) from None
+        # On owner failure its first observation predates cleanup. Without an
+        # authenticated first owner clock, no worker file wins the ordering.
+        if tape.first is not None:
+            when, phase, cause = tape.first
+        else:
+            when, phase, cause = clock(), parent_phase, closed_cause(error)
+        first = {"phase": phase, "cause": cause, "offset": max(0, when-started)}
+        parent = dict(first)
+        if tape.first is not None:
+            try:
+                failure = bounded_private_record(private / "first.json")
+                offset = failure.get("offset")
+                if (failure.get("identity") == attempt.context and failure.get("artifact") == attempt.artifact
+                    and failure.get("phase") in PHASES and failure.get("cause") in CAUSE_CODES
+                    and type(offset) in (int, float)
+                    and 0 <= offset < min(owner.work_end-started, when-started)
+                    and (tape.entered is None or tape.entered-started <= offset)):
+                    first = {key: failure[key] for key in ("phase", "cause", "offset")}
+            except (OSError, Rejected):
+                pass
+        raise DetachedFailure({"identity": attempt.context, "artifact": attempt.artifact,
+                              "first": first, "owner": parent,
+                              "retirement_confirmed": tape.retired is not None or tape.fault_retired is not None}) from None
 
 
 def unavailable_transport():
@@ -863,6 +1015,7 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
     if transport is None:
         return unavailable_transport()
     phase = "provider"
+    worker_started = clock()
 
     def mark(next_phase):
         nonlocal phase
@@ -886,7 +1039,7 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
         mark("parse")
         members = admit_packet(original, pin, attempt)
         mark("reader")
-        setup = verify_reader_setup(members, source, attempt, rules_raw)
+        setup = verify_reader_setup(members, source, attempt, rules_raw, times[1])
         need(object_json(members[EVIDENCE+"pre-device.json"])["source_sha256"] == sha(fixture),
              "wrong-neutral-fixture")
         mark("source")
@@ -907,7 +1060,12 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
         records, metrics = with_pinned_replay(
             admission.compiler_archive, work_end, solid, raster,
             lambda replay: replay_actual_pair(members, witness, replay, phase=mark))
-        need(clock() < work_end, "receiver-replay-deadline")
+        replay_done = clock()
+        need(replay_done < work_end, "receiver-replay-deadline")
+        arm_bytes = {str(flag): {"package_sha256": sha(members[EVIDENCE+f"arm-{flag}.nwp"]),
+                                  "capture_sha256": {
+                                      name: sha(members[EVIDENCE+f"arm-{flag}/{name}"]) for name in CAPTURES}}
+                     for flag in FLAGS}
         observed = {
             "identity": attempt.context, "artifact": attempt.artifact, "state": "observed",
             "original_sha256": pin.digest, "outer_receipt_sha256": sha(members["focused-receipt.json"]),
@@ -916,6 +1074,8 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
             "source": "github-tree-verified-archive", "source_archive_sha256": admission.source_pin.digest,
             "windows_tools": setup, "windows_timing": timing, "proofs": records,
             "metrics": metrics, "matched_slots": 16, "compiler_archive_sha256": DXC_ARCHIVE.digest,
+            "arm_bytes": arm_bytes, "linux_worker": {"started_offset": worker_started-started,
+                                                    "work_finished_offset": replay_done-started},
             "host_gxx_sha256": gxx_hash.hexdigest(), "normal_startup": "NOT_RUN", "physical": "NOT_RUN",
         }
         mark("seal")
@@ -925,9 +1085,9 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
             output.write(raw)
         need(clock() < work_end, "receiver-observation-deadline")
         return observed
-    except Exception:
+    except Exception as error:
         try:
-            first_worker_cause(private, attempt, phase, started, clock)
+            first_worker_cause(private, attempt, phase, closed_cause(error), started, clock)
         except (OSError, Rejected):
             pass
         raise Rejected("worker-" + phase) from None
