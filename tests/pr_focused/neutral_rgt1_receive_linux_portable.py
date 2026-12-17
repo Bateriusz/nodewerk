@@ -835,7 +835,8 @@ def test_stock_validator_spawn_failure_and_controlled_process_rejection(tmp_path
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="exact stock LinuxOwner lifecycle")
-@pytest.mark.parametrize("launch_error", ["private spawn details", "neutral fixture: command exited 7"])
+@pytest.mark.parametrize("launch_error", ["private spawn details", "neutral fixture: command exited 7",
+                                         "chained-lookalike"])
 def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, monkeypatch, launch_error):
     from types import SimpleNamespace
     import subprocess
@@ -849,6 +850,11 @@ def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, mo
         # No process was admitted; a same-attempt file is not launch evidence.
         r.first_worker_cause(tmp_path, A, "reader", "wrong-bootstrap-clock", start, clock)
         fake_records.append(r.bounded_private_record(tmp_path/"first.json"))
+        if launch_error == "chained-lookalike":
+            try:
+                raise RuntimeError("neutral fixture: command exited 7")
+            except RuntimeError as lookalike:
+                raise PermissionError("neutral fixture: command exited 7") from lookalike
         raise PermissionError(launch_error)
 
     monkeypatch.setattr(stock, "subprocess", SimpleNamespace(Popen=fail_after_start, DEVNULL=subprocess.DEVNULL))
@@ -863,7 +869,10 @@ def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, mo
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="exact stock LinuxOwner active table")
-def test_real_immediate_exit_keeps_worker_record_before_first_live_check(tmp_path, monkeypatch):
+@pytest.mark.parametrize("restore_fails", [False, True])
+def test_real_immediate_exit_keeps_worker_record_before_first_live_check(tmp_path, monkeypatch, restore_fails):
+    import ctypes
+    import errno
     import subprocess
     from types import SimpleNamespace
 
@@ -881,8 +890,25 @@ except r.Rejected:
  raise SystemExit(7) from None
 """
     owner, command, start, clock = own(stock, tmp_path, code)
-    launched, checked_live = [], []
+    launched, checked_live, set_subreaper = [], [], []
     real_check = r.OwnerTrace.check_live
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    def prctl(operation, argument, *remaining):
+        if operation == 36:
+            set_subreaper.append(argument)
+        result = libc.prctl(operation, argument, *remaining)
+        if restore_fails and operation == 36 and len(set_subreaper) == 2:
+            # Restore the real test parent's state, then surface the failure
+            # through the untouched stock generator and exception chaining.
+            assert result == 0
+            ctypes.set_errno(errno.EIO)
+            return -1
+        return result
+
+    monkeypatch.setattr(stock, "ctypes", SimpleNamespace(
+        CDLL=lambda *args, **kwargs: SimpleNamespace(prctl=prctl),
+        c_int=ctypes.c_int, byref=ctypes.byref, get_errno=ctypes.get_errno))
 
     def watch_check(tape):
         if tape.launch_requested is not None:
@@ -913,4 +939,6 @@ except r.Rejected:
     assert evidence["retirement_confirmed"]
     assert evidence["first"]["cause"] == "independent-program-mismatch"
     assert evidence["owner"]["cause"] == "owner-exit"
+    assert evidence["cleanup_failure"] == ("subreaper-restore" if restore_fails else None)
+    assert len(set_subreaper) == 2
     assert 0 < evidence["first"]["offset"] < evidence["owner"]["offset"]

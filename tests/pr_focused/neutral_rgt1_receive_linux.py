@@ -1006,6 +1006,65 @@ def linux_owner_timing(record, completed, tape, *, started, joined, work_end, ha
             "work_deadline_offset": limit, "terminal_offset": cutoff}
 
 
+def traced_raise(error, code, literal, *, owner=None, command=None):
+    """Find a raise instruction in the exact stock code, not a copied message."""
+    import dis
+
+    if code is None:
+        return False
+    instructions = tuple(dis.get_instructions(code))
+    raises = set()
+    for i, instruction in enumerate(instructions):
+        if instruction.opname != "LOAD_CONST" or instruction.argval != literal:
+            continue
+        for site in instructions[i+1:i+9]:
+            if site.opname == "RAISE_VARARGS":
+                if site.arg == 1:
+                    raises.add(site.offset)
+                break
+            if "JUMP" in site.opname or site.opname.startswith("RETURN"):
+                break
+    trace = error.__traceback__
+    while trace is not None:
+        frame = trace.tb_frame
+        if trace.tb_lasti in raises and frame.f_code is code:
+            if owner is None or (frame.f_locals.get("self") is owner
+                                 and frame.f_locals.get("cmd") is command):
+                return True
+        trace = trace.tb_next
+    return False
+
+
+def active_child_cause(error, owner, command, tape):
+    """Corroborate the captured active-child poll against the original raise."""
+    if tape.active_exit is None or tape.launch_requested is None:
+        return False
+    run = getattr(owner.run, "__func__", None)
+    code = getattr(run, "__code__", None)
+    expected = (f"{command.name}: command exited {tape.active_exit}",)
+    pending, seen = [error], set()
+    while pending and len(seen) < 8:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if (type(current) is RuntimeError and current.args == expected
+            and traced_raise(current, code, ": command exited ", owner=owner, command=command)):
+            return True
+        pending.extend((current.__cause__, current.__context__))
+    return False
+
+
+def cleanup_failure(error, owner):
+    run = getattr(owner.run, "__func__", None)
+    restore = getattr(run, "__globals__", {}).get("_subreaper")
+    code = getattr(getattr(restore, "__wrapped__", None), "__code__", None)
+    if (isinstance(error, OSError) and error.strerror == "restore child subreaper"
+        and traced_raise(error, code, "restore child subreaper")):
+        return "subreaper-restore"
+    return None
+
+
 def owned_result(attempt, private, owner, command, promote, *, started, clock):
     """Join one pinned worker. Parent clock and completion, not a PASS file."""
     from contextlib import redirect_stdout
@@ -1063,8 +1122,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
         if tape.first is not None:
             when, phase, cause = tape.first
             if tape.active_exit is not None:
-                stock_error = f"{command.name}: command exited {tape.active_exit}"
-                if type(error) is RuntimeError and str(error) == stock_error:
+                if active_child_cause(error, owner, command, tape):
                     # The stock nonzero branch is reached only for an actual
                     # active child, and can run before the first live check.
                     # It proves launch occurred, not precisely when Popen
@@ -1093,7 +1151,8 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
                 pass
         raise DetachedFailure({"identity": attempt.context, "artifact": attempt.artifact,
                               "first": first, "owner": parent,
-                              "retirement_confirmed": tape.retired is not None or tape.fault_retired is not None}) from None
+                              "retirement_confirmed": tape.retired is not None or tape.fault_retired is not None,
+                              "cleanup_failure": cleanup_failure(error, owner)}) from None
 
 
 def unavailable_transport():
