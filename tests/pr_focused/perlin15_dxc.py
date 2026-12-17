@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -295,6 +296,56 @@ def custody(identity, *, env=os.environ, workspace=ROOT, which=shutil.which):
             "banner": banner, "rules_sha256": sha(rules)}
 
 
+def fixed_row_index(source, x, y, variant):
+    """Independent index counterfactual from the frozen emitted table/operands."""
+    from test_nw06_perlin15 import extract_work
+
+    require(variant in ("actual", "truncate", "seed-x"), "unknown source-only counterfactual")
+    _, tables, fields = extract_work(source)
+    octaves, first = (int(fields[name][0]) for name in ("octaves","frequency"))
+    seed = int(fields["seed0"][0])
+    sx, sy = map(int, fields["shifts"])
+    width, amp = (int(fields[name][0]) for name in ("width","amplitude"))
+    fade = struct.unpack(">f", bytes.fromhex(fields["fadeoff"][0]))[0]
+    F = lambda value: struct.unpack(">f", struct.pack(">f", value))[0]
+
+    def down(value, bits):
+        return math.trunc(value / (1 << bits)) if variant == "truncate" else value // (1 << bits)
+
+    def packed(kind, index, slots, bits):
+        return (tables[kind][index//slots] >> (index%slots*bits)) & ((1<<bits)-1)
+
+    def edge(u, v):
+        # The alternate X-axis hash changes only seed placement.
+        a, b = (u^seed, v) if variant == "seed-x" else (u, v^seed)
+        i = packed("Order", a + packed("Order", b, 4, 8), 4, 8)
+        return tuple(j/32768 for j in struct.unpack("<hh", tables["Pairs"][i].to_bytes(4,"little")))
+
+    total, weight = 0, 1
+    for octave in range(octaves):
+        i = first + octave
+        U, V = x << (sx+i), y << (sy+i)
+        wrap = (1<<i)-1
+        u, v = (U>>16)&wrap, (V>>16)&wrap
+        t = (V&65535)/65536
+        q = F(F(F(t*t)*t)*F(10+F(t*F(F(6*t)-15))))
+        c0, c1 = F(t*F(1-q)), F(F(t-1)*q)
+        row = x%(width>>i)
+        endpoints = []
+        for offset in (0,1):
+            ux = (u+offset)&wrap
+            g0,g1 = edge(ux,v), edge(ux,(v+1)&wrap)
+            h = F(g0[0]+F(F(g1[0]-g0[0])*q))
+            vertical = F(F(g0[1]*c0)+F(g1[1]*c1))
+            endpoints.append(round(F(F(vertical-offset*h)*65536)) + row*round(F(h*(1<<(sx+i)))))
+        a,b = endpoints
+        q14 = packed("Poly", row<<octave, 2, 16)
+        n = a + down((b-a)*q14,14)
+        total += down(n*round(F(weight*16384)),14)
+        weight = F(weight*fade)
+    return min(32767,max(0,down(total*amp,16)+16384))
+
+
 def source_work(name):
     import nw06_retained as retained
     from nw06_perlin15 import packed_tables
@@ -305,7 +356,14 @@ def source_work(name):
     arm = ARMS[name]
     rows = tuple(max_rows())
     if name == "small":
-        graph, baseline = work_graph(), None
+        graph = work_graph()
+        # Independent neutral left-only admission for exactly the same 16x8
+        # input; no choosing a baseline that skips rectangular Store or mips.
+        small_rows = (("glow_rect15", {"cx":.75,"cy":.75,"rx":.125,"ry":.125,
+                    "sx":0,"sy":0,"r":200,"g":55,"b":0,"a":255,"alpha":1,"power":1}),)
+        colors = {f"{end}_{channel}":value for end in ("low","high")
+                  for channel,value in zip("rgba",(101,219,170,171),strict=True)}
+        baseline = left_graph(small_rows,width=16,height=8,origin_q15=0,step_x_q15=0,step_y_q15=0,**colors)
     else:
         graph = work_graph(rows=rows, width=1024, height=1024, frequency=0, octaves=4, fadeoff=1)
         baseline = left_graph(rows, width=1024, height=1024, origin_q15=-8192, step_x_q15=48, step_y_q15=24)
@@ -324,13 +382,18 @@ def source_work(name):
     names = (ENTRY, "RetainedImageStore15CS") + ("RetainedImageMip15CS",) * (arm.stages - 2)
     require(tuple(r.generated.entry_point for r in roles) == names and
             any(p.type == V3_TABLE_TYPE for p in leaf.parameters), "ordinary Work, Store or mip ordering changed")
-    if baseline:
-        old = retained.lower_program(parsed(baseline))
-        left = tuple(r.generated.hlsl_sha256 for r in old.shaders
-                     if r.generated.entry_point.startswith("RetainedImage"))
-        require(left[0] == "56b1d73a8ce1f90a2fe730fe1ff7b9d9dc3b619d487618f758a46bbb02fd7e03" and
-                left[1:] == tuple(r.generated.hlsl_sha256 for r in roles[1:]) and
-                old.initialization == leaf.initialization, "unchanged stock Store/Mip/INIT not preserved")
+    old = retained.lower_program(parsed(baseline))
+    stock = tuple(r for r in old.shaders if r.generated.entry_point.startswith("RetainedImage"))
+    def role_identity(r):
+        g = r.generated
+        return r.shader_id, r.root_signature_id, g.entry_point, g.target, g.family, g.hlsl_sha256
+    require(len(stock) == arm.stages and
+            tuple(map(role_identity,stock[1:])) == tuple(map(role_identity,roles[1:])) and
+            old.initialization == leaf.initialization, "same-extent stock Store/Mip/INIT changed")
+    if name == "max":
+        require(stock[0].generated.hlsl_sha256 ==
+                "56b1d73a8ce1f90a2fe730fe1ff7b9d9dc3b619d487618f758a46bbb02fd7e03",
+                "max standalone M3 Work changed")
     role = roles[0]
     shader = role.generated
     groups = (arm.extent[0]*arm.extent[1] + 63)//64
@@ -353,7 +416,12 @@ def source_work(name):
                     ((14306,5042,16144,16192),13544,(27282,32767,32767,32767),213,212) and
                 replay_hlsl(shader.hlsl,1,1)[1] == 11652 and
                 replay_hlsl(shader.hlsl,15,7)[1] == 19860, "signed/seed/Add emitted source witness changed")
+        counterfactuals = {kind: fixed_row_index(shader.hlsl,1,1,kind)
+                           for kind in ("actual","truncate","seed-x")}
+        require(counterfactuals == {"actual":11652,"truncate":11654,"seed-x":15929},
+                "signed-floor or wrong-X seed discriminator changed before compile")
     else:
+        counterfactuals = {}
         require(replay_hlsl(shader.hlsl,1023,1023) ==
                 ((12458,4526,18680,14816),16549,(32767,32767,32767,32767)),
                 "maximum wrapped-row source witness changed")
@@ -363,7 +431,8 @@ def source_work(name):
                     "group": [64,1,1], "init_dispatch": [groups,1,1,100], "shader_id": 100,
                     "root_signature_id": 53, "family": shader.family, "entry": ENTRY, "target": TARGET,
                     "specialization_key": shader.specialization_key,
-                    "image_stage_sha256": [r.generated.hlsl_sha256 for r in roles]}
+                    "image_stage_sha256": [r.generated.hlsl_sha256 for r in roles],
+                    "counterfactuals": counterfactuals, "stock_store_mip_roles_match": True}
 
 
 def safe(value, roots=()):
@@ -405,20 +474,42 @@ def checked_banner(result, stdout, stderr, expected):
 
 
 def live(argv, *, cwd, log_dir, phase, roots):
-    # This subprocess inherits the caller's externally owned Windows Job;
-    # neither stream blocks other drainage, and neither is retained unbounded.
+    # This subprocess inherits the caller's externally owned Windows Job.
+    # A failed log sink must not stop draining the ordinary child pipe or
+    # cause a broken-pipe exit that would mask the compiler's own exit.
     stdout, stderr = Capture(), Capture()
-    errors = []
+    errors = {}
+    print_lock = Lock()
 
     def drain(stream, capture, lane):
+        sent = 0
         try:
             while chunk := stream.read1(4096):
                 capture.feed(chunk)
-                save(log_dir / f"{phase}-{lane}.json", capture.summary(roots))
+                if lane + "-spool" not in errors:
+                    try:
+                        save(log_dir / f"{phase}-{lane}.json", capture.summary(roots))
+                    except Exception as exc:
+                        errors[lane + "-spool"] = safe(exc, roots)
+                # Retain clean, bounded live evidence through the outer Job
+                # even if the private spool failed or the worker times out.
+                if lane + "-emit" not in errors and (not sent or capture.total-sent >= (16 << 10)):
+                    try:
+                        with print_lock:
+                            print(phase, lane, capture.summary(roots)["tail"], flush=True)
+                        sent = capture.total
+                    except Exception as exc:
+                        errors[lane + "-emit"] = safe(exc, roots)
         except Exception as exc:
-            errors.append(exc)
+            errors.setdefault(lane, safe(exc, roots))
         finally:
             stream.close()
+            if capture.total > sent and lane + "-emit" not in errors:
+                try:
+                    with print_lock:
+                        print(phase, lane, capture.summary(roots)["tail"], flush=True)
+                except Exception as exc:
+                    errors.setdefault(lane, safe(exc, roots))
 
     with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
@@ -429,8 +520,21 @@ def live(argv, *, cwd, log_dir, phase, roots):
         code = proc.wait()
         for thread in threads:
             thread.join()
-    require(not errors, "bounded live compiler output sink failed")
-    return code, stdout, stderr
+    return code, stdout, stderr, errors
+
+
+def evidence_or_secondary(operation, report=print):
+    """Report a secondary sink fault without changing the original cause."""
+    try:
+        operation()
+        return None
+    except Exception as secondary:
+        detail = f"secondary evidence failure: {safe(secondary)}"
+        try:
+            report(detail, flush=True)
+        except Exception:
+            pass
+        return detail
 
 
 class Commands:
@@ -466,11 +570,20 @@ class Commands:
         row = {"phase": step, "argv": ["dxc.exe", *allowed[1:]]}
         save(self.path / "command.json", row)
         require(time.monotonic() < self.deadline, "arm deadline before compiler admission")
-        rc, stdout, stderr = self.launch(allowed, cwd=self.path if compiling else ROOT,
-                                       log_dir=self.path, phase=step, roots=self.roots)
+        rc, stdout, stderr, faults = self.launch(allowed, cwd=self.path if compiling else ROOT,
+                                               log_dir=self.path, phase=step, roots=self.roots)
         row.update(code=rc, streams={lane: cap.summary(self.roots)
                                      for lane, cap in (("stdout", stdout), ("stderr", stderr))})
+        if faults:
+            row["secondary_stream_faults"] = faults
+        if rc != 0:
+            secondary = evidence_or_secondary(lambda: save(self.path / "command.json", row))
+            reason = f"exact DXC {'compile failed (exit '+str(rc)+')' if compiling else 'version probe exited '+str(rc)}"
+            if faults or secondary:
+                reason += "; stream/evidence faults are secondary"
+            raise ValueError(reason)
         save(self.path / "command.json", row)
+        require(not faults, "zero-exit exact DXC command did not retire cleanly: live output sink failed")
         if compiling:
             out, err = row["streams"]["stdout"]["tail"], row["streams"]["stderr"]["tail"]
             if rc == 0:
@@ -510,6 +623,12 @@ def ordinary_compile(shader, folder, executable, adapter):
                     allow_unpinned_dxc=False, allow_test_payloads=False)
 
 
+def controlled_compile(name, folder, tool, cutoff):
+    shader, facts = hard_io(cutoff,"ordinary source witnesses",source_work,name)
+    command = Commands(folder, tool, facts, cutoff)
+    return facts, command, ordinary_compile(shader,folder,tool["executable"],command)
+
+
 def execute_arm(name):
     folder = ordinary_dir(Path.cwd())
     temp = ordinary_dir(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))
@@ -524,9 +643,7 @@ def execute_arm(name):
     tool = custody(identity)
     cutoff = checked_request(name, private, request, identity, blobs, tool)
     save(folder / "phase.json", {"phase": "ordinary-work-source"})
-    shader, facts = source_work(name)
-    command = Commands(folder, tool, facts, cutoff)
-    output = ordinary_compile(shader, folder, tool["executable"], command)
+    facts, command, output = controlled_compile(name, folder, tool, cutoff)
     require(time.monotonic() < cutoff and [r["code"] for r in command.rows] == [0,0] and
             output["dxc_flags"] == list(FLAGS) and output["hlsl_sha256"] == facts["hlsl_sha256"] and
             output["is_test_container"] is False and output["validation"]["shader_model"] == TARGET and
@@ -549,7 +666,8 @@ def verify_result(folder, name, request):
              "staged_hlsl_sha256": arm.staged, "staged_hlsl_bytes": arm.staged_size,
              "group": [64,1,1], "init_dispatch": [groups,1,1,100], "shader_id": 100,
              "root_signature_id": 53, "family": "compute.nw06.retained_init.v3",
-             "entry": ENTRY, "target": TARGET}
+             "entry": ENTRY, "target": TARGET, "stock_store_mip_roles_match": True,
+             "counterfactuals": {"actual":11652,"truncate":11654,"seed-x":15929} if name == "small" else {}}
     for key, value in exact.items():
         require(record.get(key) == value, f"arm receipt does not bind {key}")
     digest_list = record.get("image_stage_sha256", [])
@@ -612,26 +730,108 @@ def owned_call(name, action, gate):
     return result
 
 
-def retain_first(folder, roots):
-    facts = {}
-    for p in ("phase", "command", "version-stdout", "version-stderr", "compile-stdout", "compile-stderr",
-              "worker-failure"):
-        try:
-            row = read_json(folder / (p + ".json"), 16384)
-        except (OSError, ValueError):
-            continue
-        # These are worker-written bounded receipts, already sanitized;
-        # repeat from structured text before transferring.
-        def scrub(value):
-            if type(value) is str:
-                return safe(value, roots)
-            if type(value) is dict:
-                return {k: scrub(v) for k, v in value.items()}
-            if type(value) is list:
-                return list(map(scrub, value))
-            return value
-        facts[p] = scrub(row)
-    return facts
+class CompleteReceipt:
+    """One bounded, complete JSON message; never infer authority from a tail."""
+    LIMIT = 16384
+
+    def __init__(self):
+        self.body = bytearray()
+        self.overflow = False
+
+    def feed(self, raw):
+        if len(self.body) + len(raw) > self.LIMIT:
+            self.overflow = True
+        self.body.extend(raw[:self.LIMIT-len(self.body)])
+
+    def admitted(self, result, cutoff, clock=time.monotonic):
+        require(result.safe_to_release and result.status == "succeeded" and result.returncode == 0 and clock() < cutoff,
+                "parent receipt admission despite failed, late or unconfirmed worker retirement")
+        require(not self.overflow and self.body, "parent receipt missing or exceeded its fixed bound")
+        record = unique_json(self.body)
+        require(clock() < cutoff, "parent receipt validation crossed the absolute cutoff")
+        return record
+
+
+def emit_receipt(record):
+    raw = encoded(record)
+    require(0 < len(raw) <= CompleteReceipt.LIMIT, "receipt exceeds bounded worker channel")
+    sys.stdout.buffer.write(raw)
+    sys.stdout.buffer.flush()
+
+
+def hard_io(cutoff, operation, call, *args, clock=time.monotonic):
+    require(clock() < cutoff, f"deadline before {operation}")
+    result = call(*args)
+    require(clock() < cutoff, f"deadline after {operation}")
+    return result
+
+
+def scratch_entry(temp, tag, identity):
+    stem = f"p330-r{identity['run_id']}-a{identity['run_attempt']}-"
+    require(re.fullmatch(re.escape(stem)+r"[_0-9a-z]+", tag), "attempt-private scratch identity changed")
+    return ordinary_dir(temp / tag)
+
+
+def verify_child(name):
+    folder = ordinary_dir(Path.cwd())
+    require(folder.name == name, "wrong verification directory")
+    request = read_json(folder / "request.json")
+    end = request.get("cutoff")
+    now = time.monotonic()
+    require(type(end) in (float,int) and math.isfinite(end) and now < end <= now + ARM_SECONDS,
+            "no time for bounded receipt verification")
+    identity, blobs = runtime_context(end)
+    temp = ordinary_dir(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))
+    private = scratch_entry(temp,folder.parent.name,identity)
+    require(private == folder.parent, "verified receipt escaped attempt scratch")
+    tool = request["toolchain"]
+    require(active_tools(Path(tool["executable"])) == tool["files"], "verified active tools changed")
+    checked_request(name, private, request, identity, blobs, tool)
+    result = verify_result(folder, name, request)
+    require(time.monotonic() < end, "worker receipt verification crossed the absolute cutoff")
+    emit_receipt(result)
+
+
+def intake_child(limit):
+    end = float(limit)
+    now = time.monotonic()
+    require(math.isfinite(end) and now < end <= now + ARM_SECONDS, "no remaining intake custody budget")
+    identity, blobs = runtime_context(end)
+    tool = hard_io(end,"original stock archive custody",custody,identity)
+    emit_receipt({"identity":identity, "source_blobs":blobs, "toolchain":tool})
+
+
+def intake_tool(owner, identity, blobs, gate):
+    import runner_budget as budget
+    emit = CompleteReceipt()
+    env = budget.child_environment(1)
+    end = min(owner.work_end,time.monotonic()+ARM_SECONDS)
+    argv = [sys.executable,"-B",str(ROOT / PATH),"--intake",str(end)]
+    result = owned_call("custody",lambda: owner.call(
+        "custody",owner.family(),argv,cwd=ROOT,env=env,phase="build",timeout=end-time.monotonic(),
+        emit=emit.feed,emit_stderr=lambda _:None),gate)
+    observed = emit.admitted(result,end)
+    require(observed.get("identity") == identity and observed.get("source_blobs") == blobs,
+            "initial tool custody escaped the parent attempt")
+    return observed["toolchain"]
+
+
+def finish_child(tag, limit, discard=False):
+    end = float(limit)
+    now = time.monotonic()
+    allowed = RETIRE_SECONDS if discard else WORK_SECONDS
+    require(math.isfinite(end) and now < end <= now + allowed, "no remaining finalization budget")
+    identity, blobs = runtime_context(end)
+    temp = ordinary_dir(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))
+    folder = scratch_entry(temp,tag,identity)
+    batch = read_json(folder / "batch.json")
+    require(batch["identity"] == identity and batch["source_blobs"] == blobs and
+            batch["private_tag"] == tag, "wrong attempt scratch for finalization")
+    if not discard:
+        require(custody(identity) == batch["toolchain"], "source or active tool custody changed across proof")
+    hard_io(end, "retired scratch removal", shutil.rmtree, folder)
+    emit_receipt({"private_tag":tag, "retired_scratch_removed":True, "discard":discard,
+                  "batch_sha256":sha(encoded(batch))})
 
 
 def run_owned(private, owner, identity, blobs, tool, evidence, gate, slots, roots):
@@ -641,33 +841,87 @@ def run_owned(private, owner, identity, blobs, tool, evidence, gate, slots, root
         gate.before()
         end = min(owner.work_end, time.monotonic() + ARM_SECONDS)
         folder = private / name
-        folder.mkdir()
+        hard_io(end, "arm scratch creation", folder.mkdir)
         request = arm_request(private, name, identity, blobs, tool, end)
-        save(folder / "request.json", request)
+        hard_io(end, "arm request installation", save, folder / "request.json", request)
         env = budget.child_environment(allocated)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        argv = [sys.executable, "-B", str(ROOT / PATH), "--arm", name]
-        try:
-            result = owned_call(name, lambda: owner.call(
-                name + "/work", family, argv, cwd=folder, env=env, phase="build",
-                timeout=end-time.monotonic(), emit=lambda _: None, emit_stderr=lambda _: None), gate)
-        except Exception as exc:
-            observed = getattr(exc, "result", None)
-            evidence[name] = {"failure": retain_first(folder, roots)}
-            if observed is not None:
-                evidence[name]["retirement"] = {"safe": observed.safe_to_release,
-                    "empty": observed.tree_empty, "streams_retired": observed.output_retired,
-                    "secondary": [safe(reason, roots) for reason in observed.cleanup_faults]}
-            raise
-        evidence[name] = {"retirement": {"safe": result.safe_to_release, "empty": result.tree_empty,
-                                          "streams_retired": result.output_retired}}
-        evidence[name]["result"] = verify_result(folder, name, request)
-        return evidence[name]["result"]
+        argv = [sys.executable, "-B", str(ROOT / PATH)]
+        row = evidence[name] = {}
+        def invoke(mode, capture=None):
+            phase = mode.removeprefix("--")
+            row["phase"] = phase
+            try:
+                result = owned_call(name, lambda: owner.call(
+                    name + "/" + phase, family, [*argv, mode, name],
+                    cwd=folder, env=env, phase="build", timeout=end-time.monotonic(),
+                    emit=(lambda _: None) if capture is None else capture.feed, emit_stderr=lambda _: None), gate)
+            except Exception as exc:
+                observed = getattr(exc, "result", None)
+                if observed is not None:
+                    row["retirement"] = {"safe": observed.safe_to_release, "empty": observed.tree_empty,
+                        "streams_retired": observed.output_retired,
+                        "secondary": [safe(reason, roots) for reason in observed.cleanup_faults]}
+                    row["first_observed_output"] = {"stdout":safe(observed.tail,roots),
+                                                    "stderr":safe(observed.stderr_tail,roots)}
+                raise
+            row[phase + "_retirement"] = {"safe": result.safe_to_release, "empty": result.tree_empty,
+                                          "streams_retired": result.output_retired}
+            return result
+        invoke("--arm")
+        require(time.monotonic() < end, "arm compiler retired after the work cutoff")
+        capture = CompleteReceipt()
+        verification = invoke("--verify", capture)
+        # Verification includes independent rehash/structural reading in the
+        # owned command. No parent disk reads happen after its retirement.
+        member = capture.admitted(verification, end)
+        require(member.get("arm") == name and member.get("request_sha256") == sha(encoded(request)),
+                "verified receipt escaped its exact arm request")
+        require(time.monotonic() < end, "checked arm receipt is late")
+        row["result"] = member
+        return member
 
     def task(name):
         return name, name, lambda allocated, family: action(name, allocated, family)
 
     return budget.run_independent_owned(tuple(map(task, ARMS)), owner=owner, max_workers=2, total=slots)
+
+
+def close_owned_scratch(private, owner, gate, batch, discard=False):
+    import bounded_build
+    import runner_budget as budget
+
+    env = budget.child_environment(1)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    capture = CompleteReceipt()
+    family = owner.family()
+    if discard:
+        # Work has failed. Only safely retired arms reach this cleanup lane;
+        # reserve a final second for retirement within the original hard end.
+        end = min(owner.hard_end - 1,time.monotonic()+RETIRE_SECONDS-1)
+        until = end + 1
+        require(time.monotonic() < end, "no retirement envelope for private scratch cleanup")
+        argv = [sys.executable, "-B", str(ROOT / PATH), "--discard", private.name, str(end)]
+        command = lambda: bounded_build.run_command("discard",argv,cwd=ROOT,env=env,family=family,
+            window=bounded_build.Window(end,until,owner.hard_end,1),
+            emit=capture.feed,emit_stderr=lambda _:None)
+    else:
+        end = min(owner.work_end,time.monotonic()+ARM_SECONDS)
+        argv = [sys.executable, "-B", str(ROOT / PATH), "--finish", private.name, str(end)]
+        command = lambda: owner.call("finalize",family,argv,cwd=ROOT,env=env,phase="build",
+            timeout=end-time.monotonic(),emit=capture.feed,emit_stderr=lambda _:None)
+        until = end
+    retired = owned_call("finalize",command,gate)
+    expected = {"private_tag":private.name,"retired_scratch_removed":True,"discard":discard,
+                "batch_sha256":sha(encoded(batch))}
+    require(retired.status == "succeeded" and capture.admitted(retired,until) == expected,
+            "retired private scratch was not removed inside its budget")
+
+
+def save_original_failure(path, record, deadline, writer, report=print):
+    # Evidence-writing problems are separate from the caught work exception.
+    return evidence_or_secondary(
+        lambda: hard_io(deadline,"failure evidence write",writer,path,record), report)
 
 
 def test_two_neutral_fixed_row_join_arms_with_pinned_dxc():
@@ -679,8 +933,8 @@ def test_two_neutral_fixed_row_join_arms_with_pinned_dxc():
     owner = budget.OwnedBuilds(WORK_SECONDS, 20, ARM_SECONDS, RETIRE_SECONDS,
                               hard_end=min(outer, now + WORK_SECONDS + RETIRE_SECONDS))
     identity, blobs = runtime_context(owner.work_end)
-    target = evidence_dir() / "observation.json"
-    private, gate = None, Retirement()
+    target = hard_io(owner.work_end,"evidence directory admission",evidence_dir) / "observation.json"
+    private, batch, gate = None, None, Retirement()
     record = {"role": ROLE, "selector": SELECTOR, "identity": identity, "status": "FAILED",
               "claim": "two ordinary Work compiles, no shader execution, rendering, PSO, runtime or hardware",
               "source_blobs": blobs, "ordered_arms": {}}
@@ -688,13 +942,16 @@ def test_two_neutral_fixed_row_join_arms_with_pinned_dxc():
     roots = ROOT, temp, os.environ.get("USERPROFILE", "")
     phase = "stock-custody"
     try:
-        tool = custody(identity)
+        tool = intake_tool(owner,identity,blobs,gate)
         record["toolchain"] = {k:v for k,v in tool.items() if k != "executable"}
         deadline = Deadline(owner.work_end, "M4 bounded compile")
         deadline.remaining(phase)
         slots = budget.hosted_build_slots()
         record["allocation"] = {"total_slots": slots, "workers": min(slots, 2)}
-        private = Path(tempfile.mkdtemp(prefix=f"p330-r{identity['run_id']}-a{identity['run_attempt']}-", dir=temp))
+        private = Path(hard_io(owner.work_end,"attempt-private scratch allocation",lambda:
+            tempfile.mkdtemp(prefix=f"p330-r{identity['run_id']}-a{identity['run_attempt']}-", dir=temp)))
+        batch = {"identity":identity,"source_blobs":blobs,"toolchain":tool,"private_tag":private.name}
+        hard_io(owner.work_end,"batch request installation",save,private/"batch.json",batch)
         record["ordered_arms"] = evidence = {}
         phase = "owned-work-arms"
         result = run_owned(private, owner, identity, blobs, tool, evidence, gate, slots, roots)
@@ -703,13 +960,16 @@ def test_two_neutral_fixed_row_join_arms_with_pinned_dxc():
         if faults:
             first = min(faults, key=lambda fault: fault["observed_at"])
             first["detail"] = safe(first["detail"], roots)
+            arm_name = first["command"].split("/",1)[0]
+            fallback = evidence.get(arm_name,{}).get("first_observed_output",{}).get("stderr","")
+            preserved = re.search(r"^first worker failure: ([^\r\n]+)",fallback,re.MULTILINE)
+            if preserved:
+                first["worker_cause"] = preserved[1]
             record["first_arm_failure"] = first
         result.require_success()
         require(not gate.unknown and len(evidence) == 2, "cannot seal unretired compile arms")
         phase = "end-of-proof-binding"
-        require(runtime_context(owner.work_end) == (identity, blobs) and custody(identity) == tool,
-                "source or active tool custody changed across proof")
-        deadline.call(phase, shutil.rmtree, private)
+        deadline.call(phase, close_owned_scratch, private, owner, gate, batch)
         private = None
         record["status"] = "PASSED"
         phase = "seal"
@@ -718,15 +978,16 @@ def test_two_neutral_fixed_row_join_arms_with_pinned_dxc():
         record["status"] = "FAILED"
         record["failure"] = {"phase": phase, "first": record.get("first_arm_failure") or safe(exc, roots)}
         if private is not None:
-            if gate.unknown or time.monotonic() >= owner.hard_end:
+            if gate.unknown or batch is None or time.monotonic() >= owner.hard_end:
                 record["scratch"] = {"state": "private-quarantine", "unconfirmed_arms": sorted(gate.unknown)}
             else:
                 try:
-                    shutil.rmtree(private)
-                except OSError as cleanup:
+                    close_owned_scratch(private, owner, gate, batch, discard=True)
+                except Exception as cleanup:
                     record["scratch_cleanup_error"] = safe(cleanup, roots)
-        save_failure(target, record)
-        raise ValueError("M4 Work proof failed; inspect bounded observation and stock selected-test receipt") from None
+                    record["scratch"] = {"state":"private-quarantine","unconfirmed_arms":sorted(gate.unknown)}
+        save_original_failure(target, record, owner.hard_end, save_failure)
+        raise
 
 
 def test_portable_neutral_sources_and_bounds():
@@ -819,7 +1080,7 @@ def test_portable_zero_compile_on_bad_banner_or_custody(tmp_path):
             calls.append(argv)
             out, err = Capture(), Capture()
             out.feed(prefix + b"exact pinned DXC\n")
-            return rc, out, err
+            return rc, out, err, {}
         probe = Commands(path,tool,{},time.monotonic()+5,launch=launch,admit=lambda:admitted)
         with pytest.raises(ValueError,match=error):
             probe([tool["executable"],"--version"],capture_output=True,text=True,check=False)
@@ -858,10 +1119,10 @@ def test_portable_ordinary_tool_call_wiring(tmp_path):
             out, err = Capture(), Capture()
             if phase == "version":
                 out.feed((good + "\n").encode())
-                return version_rc,out,err
+                return version_rc,out,err,{}
             assert Path(cwd) == folder and sha((folder/"work.hlsl").read_bytes()) == ARMS["small"].staged
             err.feed(b"deliberate portable stop before any actual DXC/container")
-            return 7,out,err
+            return 7,out,err,{}
 
         # Emulate only the stock Windows newline staging in this Linux
         # counterfactual. Both ordinary command sites must reach the adapter.
@@ -917,14 +1178,131 @@ def test_portable_owned_retirement_and_bounded_streams(tmp_path):
     assert row["tail"].endswith("FIRST DIAGNOSTIC")
 
 
+def test_portable_late_parent_receipt_never_admitted():
+    import pytest
+    from bounded_build import Result
+
+    retired = Result("succeeded",0,None,(),True,True,b"")
+    m = CompleteReceipt()
+    m.feed(encoded({"arm":"small","good":True}))
+    assert m.admitted(retired,90,clock=lambda:89.99)["good"] is True
+    late = iter((89.99,90.01))
+    with pytest.raises(ValueError,match="validation crossed"):
+        m.admitted(retired,90,clock=lambda:next(late))
+    with pytest.raises(ValueError,match="late or unconfirmed"):
+        m.admitted(retired,90,clock=lambda:90.01)
+    unsafe = Result("failed",0,None,("cleanup",),False,True,b"")
+    with pytest.raises(ValueError,match="unconfirmed"):
+        m.admitted(unsafe,90,clock=lambda:89.99)
+    nonzero = Result("failed",17,None,(),True,True,b"")
+    with pytest.raises(ValueError,match="failed, late"):
+        m.admitted(nonzero,90,clock=lambda:89.99)
+    flood = CompleteReceipt()
+    flood.feed(b"Z"*(CompleteReceipt.LIMIT+1)+encoded({"arm":"small","good":True}))
+    with pytest.raises(ValueError,match="fixed bound"):
+        flood.admitted(retired,90,clock=lambda:89.99)
+    late = iter((209.9,210.1))
+    with pytest.raises(ValueError,match="deadline after retired scratch"):
+        hard_io(210,"retired scratch removal",lambda:True,clock=lambda:next(late))
+
+
+def test_portable_nonzero_compile_with_sink_and_evidence_errors(tmp_path, monkeypatch):
+    import pytest
+
+    class FakeProcess:
+        def __init__(self):
+            self.stdout = BytesIO(b"bounded out\n")
+            self.stderr = BytesIO(b"first compiler diagnostic\n")
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            pass
+        def wait(self):
+            return 73
+
+    original_save = save
+    def sometimes_fails(path, value):
+        if path.name.startswith("compile-") or value.get("code") == 73:
+            raise OSError("injected snapshot failure")
+        return original_save(path,value)
+    monkeypatch.setattr(sys.modules[__name__],"save",sometimes_fails)
+    with patch.object(subprocess,"Popen",return_value=FakeProcess()):
+        rc,out,err,faults = live(("placeholder",),cwd=tmp_path,log_dir=tmp_path,phase="compile",roots=())
+    assert rc == 73 and b"first compiler diagnostic" in err.tail
+    assert set(faults) == {"stdout-spool","stderr-spool"}
+    tool = {"executable":str(tmp_path/"dxc.exe"),"banner":"exact pinned DXC"}
+    (tmp_path/"work.hlsl").write_bytes(b"case")
+    c = Commands(tmp_path,tool,{"staged_hlsl_sha256":sha(b"case"),"staged_hlsl_bytes":4},
+                 time.monotonic()+10,launch=lambda *args,**kw:(rc,out,err,faults),admit=lambda:True)
+    c.version = ("exact pinned DXC","")
+    c.rows = [{"code":0}]
+    with pytest.raises(ValueError,match=r"compile failed \(exit 73\); stream/evidence faults are secondary"):
+        c([tool["executable"],*FLAGS,"-Fo","work.dxil","work.hlsl"],
+          cwd=str(tmp_path),capture_output=True,text=True,check=False)
+
+
+def test_portable_primary_exception_survives_evidence_write(tmp_path):
+    import pytest
+    original = ValueError("primary command exception")
+    secondary = []
+    def unavailable(*_):
+        raise OSError("observation write denied")
+    def work():
+        try:
+            raise original
+        except ValueError:
+            note = save_original_failure(tmp_path/"observation.json",{},
+                time.monotonic()+2,unavailable,lambda line,**_:secondary.append(line))
+            assert note == secondary[-1]
+            raise
+    with pytest.raises(ValueError,match="primary command exception") as observed:
+        work()
+    assert observed.value is original
+    assert "secondary evidence failure: observation write denied" in secondary
+
+
+def test_portable_no_tool_for_drifted_counterfactual_or_stock_baseline(tmp_path, monkeypatch):
+    import pytest
+    import nw06_retained as retained
+    from dataclasses import replace
+    scope = sys.modules[__name__]
+    with patch.object(scope,"ordinary_compile",side_effect=AssertionError("proof tool must not be called")):
+        original = fixed_row_index
+        for bad in ("seed-x","truncate"):
+            monkeypatch.setattr(scope,"fixed_row_index",
+                lambda source,x,y,variant: 11652 if variant == bad else original(source,x,y,variant))
+            with pytest.raises(ValueError,match="discriminator changed"):
+                controlled_compile("small",tmp_path,{},time.monotonic()+15)
+        monkeypatch.setattr(scope,"fixed_row_index",original)
+        lower = retained.lower_program
+        def mutated(document):
+            result = lower(document)
+            if retained.read(document).image.perlin is None:
+                roles = list(result.shaders)
+                i = next(i for i,r in enumerate(roles) if r.generated.entry_point == "RetainedImageStore15CS")
+                roles[i] = replace(roles[i],generated=replace(roles[i].generated, hlsl=roles[i].generated.hlsl+"\n// drift\n"))
+                return replace(result,shaders=tuple(roles))
+            return result
+        monkeypatch.setattr(retained,"lower_program",mutated)
+        with pytest.raises(ValueError,match="same-extent stock Store/Mip/INIT changed"):
+            controlled_compile("small",tmp_path,{},time.monotonic()+15)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3 or sys.argv[1] != "--arm" or sys.argv[2] not in ARMS:
-        raise SystemExit("not a supported exact Focused worker invocation")
     try:
-        execute_arm(sys.argv[2])
+        if len(sys.argv) == 3 and sys.argv[2] in ARMS and sys.argv[1] in ("--arm","--verify"):
+            (execute_arm if sys.argv[1] == "--arm" else verify_child)(sys.argv[2])
+        elif len(sys.argv) == 3 and sys.argv[1] == "--intake":
+            intake_child(sys.argv[2])
+        elif len(sys.argv) == 4 and sys.argv[1] in ("--finish","--discard"):
+            finish_child(sys.argv[2],sys.argv[3],discard=sys.argv[1] == "--discard")
+        else:
+            raise ValueError("not a supported exact Focused worker invocation")
     except Exception as error:
-        # Worker failures stay in private scratch; only structured redacted
-        # evidence is transferred after the bounded process owner observes exit.
-        save(Path.cwd() / "worker-failure.json", {"detail": safe(error, (ROOT,Path.cwd(),
-                os.environ.get("RUNNER_TEMP",""),os.environ.get("USERPROFILE","")))})
+        # Keep the original stdout/stderr diagnostic in the outer Job pipe;
+        # a private snapshot failure can add a note but never replace it.
+        detail = safe(error, (ROOT,Path.cwd(),os.environ.get("RUNNER_TEMP",""),os.environ.get("USERPROFILE","")))
+        if len(sys.argv) == 3 and sys.argv[1] == "--arm":
+            evidence_or_secondary(lambda: save(Path.cwd()/"worker-failure.json",{"detail":detail}))
+        print("first worker failure:",detail,file=sys.stderr,flush=True)
         raise SystemExit(1) from None
