@@ -3,7 +3,15 @@
 This contract is independent of the Bunt v1 and multipart-unlit variants.
 """
 
+RAMP15 = "nw.texture.ramp15"
+RAMP15_FIELDS = {
+    "width": (2, 1024), "height": (2, 1024),
+    **{f"{end}_{lane}": (0, 255) for end in ("low", "high") for lane in "rgba"},
+    **{key: (-(1 << 20), 1 << 20) for key in ("origin_q15", "step_x_q15", "step_y_q15")},
+}
+
 OPERATORS = {
+    RAMP15: ("texture", "logical", {}, {key: "int" for key in RAMP15_FIELDS}),
     "nw.mesh.assembly": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.subdivided_shell": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.fragments": ("mesh", "logical", {}, {"recipe": "string"}),
@@ -20,7 +28,7 @@ RENDER_OPERATORS = frozenset({"nw.render.retained_passes"})
 OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux"})}
 V2 = "2.0.0"
 V2_OPERATORS = {
-    **{key:value for key,value in OPERATORS.items() if key != 'nw.mesh.subdivided_shell'},
+    **{key:value for key,value in OPERATORS.items() if key not in ("nw.mesh.subdivided_shell", RAMP15)},
     "nw.texture.render_once": (*OPERATORS["nw.texture.render_once"][:3], {
         **OPERATORS["nw.texture.render_once"][3], "rgb_curve": "string"}),
     "nw.render.retained_passes": (*OPERATORS["nw.render.retained_passes"][:2], {
