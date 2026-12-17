@@ -25,9 +25,18 @@ FILTER15_FIELDS = {
 }
 MAX_WORK15_GLOWS = 16
 
+PERLIN15 = "nw.texture.perlin15"
+ADD15 = "nw.texture.add15"
+PERLIN15_FIELDS = {
+    "width": ("int", 2, 1024), "height": ("int", 2, 1024),
+    "frequency": ("int", 0, 8), "octaves": ("int", 1, 4), "seed": ("int", 0, 255),
+    **{f"{end}_{axis}": ("int", 0, 255) for end in ("low", "high") for axis in "rgba"},
+    "fadeoff": ("float", 0, 1), "amplitude": ("float", 0, 1), "gamma": ("float", .5, 4),
+}
+
 
 def work15_node(node):
-    return node.operator_id in FILTER15_FIELDS or (
+    return node.operator_id in (PERLIN15, ADD15, *FILTER15_FIELDS) or (
         node.operator_id == RAMP15 and node.version == "2.0.0")
 
 
@@ -36,6 +45,8 @@ OPERATORS = {
             {key: spec[0] for key, spec in fields.items()})
        for op, fields in FILTER15_FIELDS.items()},
     RAMP15: ("texture", "logical", {}, {key: "int" for key in RAMP15_FIELDS}),
+    PERLIN15: ("texture", "logical", {}, {key: spec[0] for key, spec in PERLIN15_FIELDS.items()}),
+    ADD15: ("texture", "logical", {port: ("texture", "logical") for port in ("left", "right")}, {}),
     "nw.mesh.assembly": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.subdivided_shell": ("mesh", "logical", {}, {"recipe": "string"}),
     "nw.mesh.fragments": ("mesh", "logical", {}, {"recipe": "string"}),
@@ -52,7 +63,7 @@ RENDER_OPERATORS = frozenset({"nw.render.retained_passes"})
 OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux"})}
 V2 = "2.0.0"
 V2_OPERATORS = {
-    **{key:value for key,value in OPERATORS.items() if key not in ("nw.mesh.subdivided_shell", RAMP15, GLOW15, TONE15)},
+    **{key:value for key,value in OPERATORS.items() if key not in ("nw.mesh.subdivided_shell", RAMP15, GLOW15, TONE15, PERLIN15, ADD15)},
     "nw.texture.render_once": (*OPERATORS["nw.texture.render_once"][:3], {
         **OPERATORS["nw.texture.render_once"][3], "rgb_curve": "string"}),
     "nw.render.retained_passes": (*OPERATORS["nw.render.retained_passes"][:2], {
