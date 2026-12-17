@@ -23,6 +23,7 @@ SELECTOR = "tests/pr_focused/work_chain15_dxc.py::test_two_neutral_work_arms_wit
 ROLE = "nw42-packed15-work-compile.v1"
 REPOSITORY, PR, BRANCH = "Bateriusz/nodewerk", 326, "refs/heads/dot/nw42-work-chain15"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
+REVIEW_BASE = "db052e54387190f24882cc6f9c977aee6350acde"
 STOCK_PATHS = (WORKFLOW, ".github/actions/windows-build/action.yml",
                "tools/ci/development.py", "ci/focused-workloads.v1.json",
                "tools/ci/runner_budget.py", "tools/ci/bounded_build.py",
@@ -204,6 +205,7 @@ def admitted_context(identity, event, env, workspace, git, workload):
          workload == "native-serial", "foreign Focused dispatch or non-singleton selector")
     # Full stock checkout fetches refs/remotes/origin/main. Abort if main moved
     # after authorization, or if the reviewed candidate has not carried it.
+    need(base == REVIEW_BASE, "not the exact reviewed main base")
     need(git("rev-parse", "refs/remotes/origin/main") == base and
          git("merge-base", source, base) == base and git("rev-parse", "HEAD^{tree}") == tree,
          "reviewed base moved or is absent from the source checkout")
@@ -832,7 +834,7 @@ def test_portable_exact_archive_binding_and_deadline(tmp_path):
 def test_portable_foreign_context_request_and_no_archive(tmp_path, monkeypatch):
     import pytest
     now = str(int(time.time()*1000))
-    sha, base, tree = "a"*40, "b"*40, "c"*40
+    sha, base, tree = "a"*40, REVIEW_BASE, "c"*40
     root = tmp_path / "workspace"
     root.mkdir()
     temp = tmp_path / "temp"
@@ -862,6 +864,8 @@ def test_portable_foreign_context_request_and_no_archive(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="non-singleton"):
         admitted_context(identity, event | {"inputs": event["inputs"] | {"runner": "ubuntu"}},
                          env, root, git, "native-serial")
+    with pytest.raises(ValueError, match="exact reviewed main"):
+        admitted_context(identity | {"base_sha":"b"*40}, event, env, root, git, "native-serial")
     with pytest.raises(ValueError, match="moved"):
         admitted_context(identity, event, env, root,
                          lambda *args: sha if args[-1] == "refs/remotes/origin/main" else git(*args),
