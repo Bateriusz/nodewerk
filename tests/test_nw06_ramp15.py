@@ -80,10 +80,10 @@ uint2 Pack15(uint4 c){return uint2(c.x|(c.y<<16),c.z|(c.w<<16));}
 uint4 Decode8(uint p){return (p >> uint4(0,8,16,24)) & 255;}
 uint Pack8(uint4 c){return c.x|(c.y<<8)|(c.z<<16)|(c.w<<24);}
 """
-_COMMON = (r"\[numthreads\(64,1,1\)\]voidENTRY\(uint3thread:SV_DispatchThreadID\)\{"
-           r"uinti=thread\.x;if\(i>=(?P<count>[0-9]+)u\)return;"
-           r"int2pixel=int2\(i%(?P<width>[0-9]+)u,i/(?P=width)u\);")
-_WRITE_SCRATCH = r"uint2packed=Pack15\(c\);Dst\[2u\*i\]=packed\.x;Dst\[2u\*i\+1u\]=packed\.y;"
+_COMMON = (r"\[numthreads\(64,1,1\)\]void ENTRY\(uint3 thread:SV_DispatchThreadID\)\{"
+           r"uint i=thread\.x;if\(i>=(?P<count>[0-9]+)u\)return;"
+           r"int2 pixel=int2\(i%(?P<width>[0-9]+)u,i/(?P=width)u\);")
+_WRITE_SCRATCH = r"uint2 packed=Pack15\(c\);Dst\[2u\*i\]=packed\.x;Dst\[2u\*i\+1u\]=packed\.y;"
 _READ_SCRATCH = r"Decode15\(uint2\(Src\[j\],Src\[j\+1u\]\)\)"
 _RGBA = r"[0-9]+u,[0-9]+u,[0-9]+u,[0-9]+u"
 
@@ -94,28 +94,61 @@ def weighted(name):
 
 
 _WORK = (
-    r"intq=(?P<origin>-?[0-9]+)\+\((?P<dx>-?[0-9]+)\)\*pixel\.x\+\((?P<dy>-?[0-9]+)\)\*pixel\.y;"
-    r"uintt=uint\(clamp\(q,(?P<min>[0-9]+),(?P<max>[0-9]+)\)\);"
-    r"uintinv=min\((?P<top>[0-9]+)u-t,(?P<cap>[0-9]+)u\);"
-    r"uint4c=(?:(?P<scale>[0-9]+)u\*)?\(" +
+    r"int q=(?P<origin>-?[0-9]+)\+\((?P<dx>-?[0-9]+)\)\*pixel\.x\+\((?P<dy>-?[0-9]+)\)\*pixel\.y;"
+    r"uint t=uint\(clamp\(q,(?P<min>[0-9]+),(?P<max>[0-9]+)\)\);"
+    r"uint inv=min\((?P<top>[0-9]+)u-t,(?P<cap>[0-9]+)u\);"
+    r"uint4 c=(?:(?P<scale>[0-9]+)u\*)?\(" +
     weighted("a") + r"\+" + weighted("b") + r"\);"
-    r"uint2packed=Pack15\(c\);Out\[2u\*i\]=packed\.x;Out\[2u\*i\+1u\]=packed\.y;\}"
+    r"uint2 packed=Pack15\(c\);Out\[2u\*i\]=packed\.x;Out\[2u\*i\+1u\]=packed\.y;\}"
 )
-_STORE = (r"uintj=2u\*i;uint4c=" + _READ_SCRATCH + ";" + _WRITE_SCRATCH +
+_STORE = (r"uint j=2u\*i;uint4 c=" + _READ_SCRATCH + ";" + _WRITE_SCRATCH +
           r"Image\[i\]=Pack8\(c>>(?P<pack>[0-9]+)\);\}")
 _MIP = (
-    r"uint2p=uint2\(pixel\)\*2u;uint4sum=0u;"
-    r"\[unroll\]for\(uinty=0;y<2u;\+\+y\)\[unroll\]for\(uintx=0;x<2u;\+\+x\)\{"
-    r"uintj=2u\*\(p\.x\+x\+\(p\.y\+y\)\*(?P<previous_width>[0-9]+)u\);"
+    r"uint2 p=uint2\(pixel\)\*2u;uint4 sum=0u;"
+    r"\[unroll\]for\(uint y=0;y<2u;\+\+y\)\[unroll\]for\(uint x=0;x<2u;\+\+x\)\{"
+    r"uint j=2u\*\(p\.x\+x\+\(p\.y\+y\)\*(?P<previous_width>[0-9]+)u\);"
     r"sum\+=(?:\(" + _READ_SCRATCH + r">>(?P<discard>[0-9]+)u\)|" + _READ_SCRATCH + r");\}"
-    r"uint4c=(?P<rescale>\()?\(sum\+(?P<bias>[0-9]+)u\)>>(?P<reduce>[0-9]+)"
+    r"uint4 c=(?P<rescale>\()?\(sum\+(?P<bias>[0-9]+)u\)>>(?P<reduce>[0-9]+)"
     r"(?(rescale)\)<<(?P<restore>[0-9]+)u);" + _WRITE_SCRATCH +
     r"Image\[(?P<offset>[0-9]+)u\+i\]=Pack8\(c>>(?P<pack>[0-9]+)\);\}"
 )
 
 
-def compact(source):
-    return re.sub(r"[ \t\r\n]", "", source)
+# This small lexer preserves lexical identity, not HLSL syntax. Capture whole
+# words/numeric spellings and compound punctuation before the closed recognizer;
+# a split identifier, numeral, or operator must never be joined by whitespace
+# normalization. Comments and tokens outside this small surface are rejected.
+_LEXEME = re.compile(
+    r"[A-Za-z_][A-Za-z_0-9]*|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[A-Za-z_0-9]*"
+    r"|>>=|<<=|>>|<<|\+\+|--|[+\-*/%&|^<>=!]=|&&|\|\||//|/\*|\*/"
+    r"|[{}()\[\];:.,=+*\-/%&|<>]"
+)
+
+
+def shader_tokens(source):
+    pos = 0
+    while pos < len(source):
+        if source[pos] in " \t\r\n":
+            pos += 1
+            continue
+        token = _LEXEME.match(source, pos)
+        assert token and token[0] not in ("//", "/*", "*/"), f"unsupported neutral kernel token at {pos}"
+        yield token[0]
+        pos = token.end()
+
+
+def canonical_shader(source):
+    tokens = tuple(shader_tokens(source))
+    result = []
+    previous = ""
+    for token in tokens:
+        if previous and _LEXEME.match(previous + token).end() > len(previous):
+            result.append(" ")
+        result.append(token)
+        previous = token
+    canonical = "".join(result)
+    assert tuple(shader_tokens(canonical)) == tokens, "neutral kernel token boundaries changed"
+    return canonical
 
 
 def replay_neutral_kernels(roles):
@@ -141,9 +174,9 @@ def replay_neutral_kernels(roles):
                         r"RWBuffer<uint>Dst:register\(u(?P<dst>[67])\);"
                         r"RWBuffer<uint>Image:register\(u8\);")
         match = re.fullmatch(
-            declarations + re.escape(compact(_PACK_HELPERS)) +
+            declarations + re.escape(canonical_shader(_PACK_HELPERS)) +
             _COMMON.replace("ENTRY", entry) + (_WORK if work else _STORE if store else _MIP),
-            compact(shader.hlsl),
+            canonical_shader(shader.hlsl),
         )
         assert match, f"unrecognized neutral kernel {index}: {entry}"
         n, w, dst = (int(match[k]) for k in ("count", "width", "dst"))
@@ -278,6 +311,29 @@ def test_generated_arithmetic_mutations_fail_the_neutral_oracle(mutation):
     mismatch = "packed-8 image differs" if mutation == "wrong-output-shift" else "packed-15 levels differ"
     with pytest.raises(AssertionError, match=mismatch):
         assert_neutral_replay(observed, base)
+
+
+
+@pytest.mark.parametrize("token,split", [
+    ("uint4 c=", "uint 4 c="),
+    ("(8192)*pixel.y", "(81 92)*pixel.y"),
+    ("*inv)>>16u)", "*inv)> >16u)"),
+])
+def test_generated_kernel_rejects_split_tokens(token, split):
+    _, roles = image_roles(parsed(ramp_graph()))
+    source = roles[0].hlsl
+    assert source.count(token) == 1
+    roles[0] = replace(roles[0], hlsl=source.replace(token, split))
+    with pytest.raises(AssertionError, match="unrecognized neutral kernel"):
+        replay_neutral_kernels(roles)
+
+
+def test_generated_kernel_allows_intertoken_formatting():
+    doc = parsed(ramp_graph())
+    _, roles = image_roles(doc)
+    formatted = [replace(role, hlsl=" \n\t".join(shader_tokens(role.hlsl))) for role in roles]
+    assert any(a.hlsl != b.hlsl for a, b in zip(roles, formatted, strict=True))
+    assert_neutral_replay(replay_neutral_kernels(formatted), oracle(ramp15.read(doc.nodes["pattern"])))
 
 
 @pytest.mark.parametrize("width,height,mip_count", [(2, 2, 1), (8, 2, 1), (1_024, 1_024, 10)])
