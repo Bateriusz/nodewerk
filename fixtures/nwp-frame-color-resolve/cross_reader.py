@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def cases():
-    fixture = runpy.run_path(str(ROOT / "tests/test_nwp_frame_color_resolve.py"))
+    fixture = runpy.run_path(str(ROOT / "tests/test_nw06_frame_color_resolve.py"))
     nwp = fixture["nwp"]
     resolve = fixture["resolve"]
     package = fixture["neutral_package"]()
