@@ -9,9 +9,10 @@ from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 import re
 import struct
 
-from nw06_retained_contract import (FILTER15_FIELDS, GLOW15, TONE15, MAX_WORK15_GLOWS,
-                                    RAMP15, work15_node)
+from nw06_retained_contract import (ADD15, FILTER15_FIELDS, GLOW15, PERLIN15, TONE15,
+                                    MAX_WORK15_GLOWS, RAMP15, work15_node)
 import nw06_ramp15 as ramps
+import nw06_perlin15 as noise
 
 _DECIMAL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 _INT = re.compile(r"[+-]?[0-9]+")
@@ -46,6 +47,7 @@ class Chain:
     ramp: ramps.Ramp
     filters: tuple[Glow | Tone, ...]
     node_ids: tuple[str, ...]
+    perlin: noise.Perlin | None = None
 
 
 def f32(value):
@@ -53,6 +55,15 @@ def f32(value):
 
 
 def read_node(node):
+    if node.operator_id == PERLIN15:
+        return noise.read(node)
+    if node.operator_id == ADD15:
+        if node.params:
+            raise ValueError(f"add15 does not define parameter '{min(node.params)}'")
+        if (node.version, node.frequency, node.residency, node.history, set(node.inputs)) != (
+                "1.0.0", "initialization", "logical", None, {"left", "right"}):
+            raise ValueError("add15 requires a parameterless initialization/logical v1 owner with left and right")
+        return None
     if (node.operator_id, node.version) == (RAMP15, "2.0.0"):
         return ramps.read(node, version="2.0.0")
     if (node.operator_id not in FILTER15_FIELDS or node.version != "1.0.0" or
@@ -100,7 +111,9 @@ def owned_source(document):
             node.operator_id, node.version, node.frequency, node.residency, node.history, set(node.inputs)
         ) == (key, version, frequency, residency, None, set(ports))
 
-    if not 2 <= len(recipe) <= MAX_WORK15_GLOWS + 2 or len(nodes) != len(recipe) + 3:
+    joins = [node for node in recipe.values() if node.operator_id in (PERLIN15, ADD15)]
+    if (len(joins) not in (0, 2) or not 2 <= len(recipe)-len(joins) <= MAX_WORK15_GLOWS+2 or
+            len(nodes) != len(recipe) + 3):
         raise ValueError(_MESSAGE)
     uses = {node_id: [] for node_id in recipe}
     for owner in nodes.values():
@@ -122,10 +135,27 @@ def owned_source(document):
     filters = []
     consumer, port = render_id, "texture"
     node_id, out = render.inputs[port]
+    perlin = None
+    if joins:
+        join = recipe.get(node_id)
+        if out != "out" or join is None or join.operator_id != ADD15 or uses[node_id] != [(consumer, port, "out")]:
+            raise ValueError(_MESSAGE)
+        read_node(join)
+        right_id, right_port = join.inputs["right"]
+        right = recipe.get(right_id)
+        if (right_port != "out" or right is None or right.operator_id != PERLIN15 or
+                uses[right_id] != [(join.node_id, "right", "out")]):
+            raise ValueError(_MESSAGE)
+        perlin = read_node(right)
+        visited.extend((node_id,right_id))
+        consumer, port = join.node_id, "left"
+        node_id, out = join.inputs["left"]
     while node_id in recipe and node_id not in visited:
         if out != "out" or uses[node_id] != [(consumer, port, "out")]:
             break
         node = recipe[node_id]
+        if node.operator_id not in (RAMP15, *FILTER15_FIELDS):
+            break
         value = read_node(node)
         visited.append(node_id)
         if isinstance(value, ramps.Ramp):
@@ -133,7 +163,9 @@ def owned_source(document):
                     sum(isinstance(f, Glow) for f in filters) > MAX_WORK15_GLOWS or
                     sum(isinstance(f, Tone) for f in filters) > 1):
                 break
-            return Chain(value, tuple(reversed(filters)), tuple(reversed(visited)))
+            if perlin is not None and (perlin.width, perlin.height) != (value.width, value.height):
+                raise ValueError("add15 requires equal packed-15 extents")
+            return Chain(value, tuple(reversed(filters)), tuple(reversed(visited)), perlin)
         filters.append(value)
         consumer, port = node_id, "source"
         node_id, out = node.inputs[port]
@@ -243,7 +275,12 @@ def work_stage(chain):
         ops.append(f"c=GlowWork(c,{target},pixel,{v(center)},{v(size)},{v(reciprocal)},{offset}u);")
     if words:
         helper += array("uint", "Coverage", (f"{i}u" for i in words)) + _GLOW
+    if chain.perlin is not None:
+        helper += noise.hlsl(chain.perlin)
+        ops.append("c=min(32767u,c+Perlin15Work(uint2(pixel)));")
     ops.append("uint2 packed=Pack15(c);Out[2u*i]=packed.x;Out[2u*i+1u]=packed.y;")
     entry = "RetainedImageWorkCS"
-    return make_stage(entry, (6, 7, 8), w*h,
-                      shader(entry, (w, h), "\n    ".join(ops), declaration(6, "Out") + helper))
+    source = shader(entry, (w, h), "\n    ".join(ops), declaration(6, "Out") + helper)
+    if chain.perlin is not None and len(source.encode("utf-8")) > 256*1024:
+        raise ValueError("Perlin/add Work exceeds the reviewed HLSL cap")
+    return make_stage(entry, (6, 7, 8), w*h, source)
