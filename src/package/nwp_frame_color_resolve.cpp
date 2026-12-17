@@ -163,19 +163,28 @@ bool ShaderStage(const ShaderRecord& s) {
     if (s.blob.size() > kMaxBlobBytes) return false;
     std::string reason;
     if (!ValidateDxilPayload(s.blob, reason)) return false;
-    // The stock public helper proves bounds and structure but does not expose
-    // measured stage. Read only the stage word of its validated DXIL chunk.
+    // The stock public helper proves every chunk's outer bounds and basic
+    // structure. The neutral family also requires a contained PSV0 runtime
+    // record and exactly one DXIL chunk with the declared stage.
     auto data = s.blob.data();
     const auto count = ReadU32(data + 28);
     unsigned found = 0;
+    bool psv = false;
     const Ref expected = s.target == "vs_6_0" ? 0x10060u : s.target == "ps_6_0" ? 0x60u : 0x50060u;
     for (Ref i = 0; i < count; ++i) {
         const auto* chunk = data + ReadU32(data + 32u + 4u * i);
-        if (std::string_view(reinterpret_cast<const char*>(chunk), 4) == "DXIL") {
+        const std::string_view kind(reinterpret_cast<const char*>(chunk), 4);
+        if (kind == "DXIL") {
             if (++found != 1 || (ReadU32(chunk + 8u) & 0xffff00ffu) != expected) return false;
+        } else if (kind == "PSV0") {
+            const Ref size = ReadU32(chunk + 4u);
+            if (size < 28u) return false;
+            const Ref declared = ReadU32(chunk + 8u);
+            if (declared < 24u || declared > size - 4u) return false;
+            psv = true;
         }
     }
-    return found == 1;
+    return found == 1 && psv;
 }
 
 struct DrawData {

@@ -106,6 +106,13 @@ def cases():
         "extra-upload-route": wire(b"INIT", init, nwp._encode_instructions),
     }
     verified.update({name: ("invalid", data) for name, data in negatives.items()})
+    for name, (valid, payload) in fixture["shader_structure_cases"](vs.blob).items():
+        verified[name] = ("neutral" if valid else "invalid", shader(first.vs, blob=payload))
+    legacy_duplicate = fixture["legacy_same_names"]()
+    stock_cs = legacy_duplicate.shaders[0]
+    _, duplicate = fixture["shader_structure_cases"](stock_cs.blob)["shader-duplicate-dxil"]
+    legacy_duplicate.shaders[0] = replace(stock_cs, blob=duplicate)
+    verified["legacy-duplicate-dxil"] = ("legacy", nwp.encode_package(legacy_duplicate))
     verified["bad-cap-fingerprint"] = ("early-cap", wire(b"CAP ", bad_fingerprint, nwp._encode_capability))
     verified["invalid-envelope-checksum"] = ("checksum", blob[:-1] + bytes([blob[-1] ^ 1]))
     for name, (expected, data) in verified.items():

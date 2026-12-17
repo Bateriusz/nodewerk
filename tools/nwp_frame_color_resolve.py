@@ -204,6 +204,30 @@ def _role_root(record):
            "resolve root requires one canonical IA-enabled ALL t0 SRV table")
 
 
+def _check_neutral_shader_chunks(blob):
+    """Match the native neutral envelope checks; stock still validates DXIL."""
+    _check(isinstance(blob, bytes) and len(blob) >= 32 and blob[:4] == b"DXBC",
+           "malformed neutral DXIL container")
+    count, = struct.unpack_from("<I", blob, 28)
+    table_end = 32 + 4 * count
+    _check(2 <= count <= 64 and table_end <= len(blob), "malformed neutral DXIL chunk table")
+    dxil, psv = 0, False
+    for i in range(count):
+        offset, = struct.unpack_from("<I", blob, 32 + 4 * i)
+        _check(table_end <= offset and offset + 8 <= len(blob), "neutral DXIL chunk offset out of bounds")
+        kind, size = struct.unpack_from("<4sI", blob, offset)
+        _check(size <= len(blob) - offset - 8, "neutral DXIL chunk size out of bounds")
+        if kind == b"DXIL":
+            dxil += 1
+        elif kind == b"PSV0":
+            _check(size >= 28, "neutral PSV0 has no minimum runtime info")
+            declared, = struct.unpack_from("<I", blob, offset + 8)
+            _check(24 <= declared <= size - 4, "neutral PSV0 runtime info size invalid")
+            psv = True
+    _check(dxil == 1, "neutral container must have exactly one DXIL chunk")
+    _check(psv, "neutral container lacks PSV0")
+
+
 def _role_shader(record, row, entry, stage):
     _check((record.family, record.root_signature_id, record.entry_point, record.target,
             record.thread_group_x, record.thread_group_y, record.thread_group_z,
@@ -576,6 +600,7 @@ def parse_neutral_package(package: NwpPackage):
                     s.thread_group_x, s.thread_group_y, s.thread_group_z)
                == (rid, family, entry, stage, 0, *threads),
                "wrong or repeated neutral shader role")
+        _check_neutral_shader_chunks(s.blob)
         used_shaders.add(sid)
 
     def attachment_pair(color, depth, width, height):

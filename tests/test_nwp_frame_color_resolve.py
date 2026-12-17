@@ -344,6 +344,43 @@ def _structural_dxil(stage):
             + struct.pack("<HHII3I", 1, 0, 44 + len(data), 3, *offs) + data)
 
 
+def shader_structure_cases(blob):
+    """Rebuild the recognized synthetic container with one controlled PSV0/DXIL difference."""
+    def variant(psv_size=None, psv_len=None, duplicate=False):
+        count, = struct.unpack_from("<I", blob, 28)
+        chunks = []
+        for offset in struct.unpack_from(f"<{count}I", blob, 32):
+            kind, size = struct.unpack_from("<4sI", blob, offset)
+            data = blob[offset + 8:offset + 8 + size]
+            if kind == b"PSV0" and psv_size is not None:
+                if psv_len is not None:
+                    data = data[:psv_len]
+                data = struct.pack("<I", psv_size) + data[4:]
+            record = struct.pack("<4sI", kind, len(data)) + data
+            chunks.append(record)
+            if kind == b"DXIL" and duplicate:
+                chunks.append(record)
+        at = 32 + 4 * len(chunks)
+        offsets = []
+        for chunk in chunks:
+            offsets.append(at)
+            at += len(chunk)
+        data = b"".join(chunks)
+        return (b"DXBC" + hashlib.blake2s(b"dxc-retail-sig:" + data, digest_size=16).digest()
+                + struct.pack(f"<HHII{len(chunks)}I", 1, 0, at, len(chunks), *offsets) + data)
+
+    # The fixture PSV0 chunk has 48 payload bytes, of which four are its size.
+    return {
+        "shader-psv-exact-minimum": (True, variant(psv_size=24, psv_len=28)),
+        "shader-psv-exact-remaining": (True, variant(psv_size=44)),
+        "shader-psv-zero": (False, variant(psv_size=0)),
+        "shader-psv-23-bytes": (False, variant(psv_size=23)),
+        "shader-psv-overrun-by-one": (False, variant(psv_size=45)),
+        "shader-psv-u32-overrun": (False, variant(psv_size=0xffffffff)),
+        "shader-duplicate-dxil": (False, variant(duplicate=True)),
+    }
+
+
 def neutral_package():
     import nwp_raster as raster
 
@@ -585,6 +622,29 @@ class SerializedNeutralTests(unittest.TestCase):
             with self.subTest(code=code):
                 shaders = [replace(s, blob=payload) if s.shader_id == 30 else s for s in neutral.shaders]
                 self.assert_rejected(changed_section(data, b"SHDR", nwp._encode_shaders(shaders)), code)
+
+    def test_neutral_shader_structure_is_reciprocal_and_legacy_unchanged(self):
+        from offline_shader_pack import validate_dxil_container
+
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        shader = next(s for s in package.shaders if s.shader_id == 30)
+        for label, (valid, payload) in shader_structure_cases(shader.blob).items():
+            with self.subTest(label=label):
+                shaders = [replace(s, blob=payload) if s.shader_id == 30 else s for s in package.shaders]
+                edited = changed_section(data, b"SHDR", nwp._encode_shaders(shaders))
+                if valid:
+                    self.assertEqual(nwp.encode_package(nwp.decode_package(edited)), edited)
+                else:
+                    message = "exactly one DXIL chunk" if label.endswith("duplicate-dxil") else "PSV0 runtime info size"
+                    self.assert_rejected(edited, "package_frame_color_resolve", message)
+        legacy = legacy_same_names()
+        original = legacy.shaders[0]
+        _, duplicate = shader_structure_cases(original.blob)["shader-duplicate-dxil"]
+        self.assertEqual(validate_dxil_container(duplicate)["shader_model"], original.target)
+        legacy.shaders[0] = replace(original, blob=duplicate)
+        legacy_data = nwp.encode_package(legacy)
+        self.assertEqual(nwp.encode_package(nwp.decode_package(legacy_data)), legacy_data)
 
     def test_reader_rejects_checksummed_single_field_mutations(self):
         valid = neutral_package()
