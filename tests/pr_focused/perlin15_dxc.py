@@ -1,6 +1,7 @@
 """Disposable, exact-source hosted offline compile witness for M4, not integration."""
 from __future__ import annotations
 
+import base64
 from dataclasses import asdict, dataclass
 from datetime import datetime
 import hashlib
@@ -21,12 +22,16 @@ import time
 from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / sub) for sub in ("tools", "tools/ci", "tests", ".")]
 PATH = "tests/pr_focused/perlin15_dxc.py"
 SELECTOR = PATH + "::test_two_neutral_fixed_row_join_arms_with_pinned_dxc"
-ROLE = "nw42-perlin15-join-compile.v1"
+ROLE = "nw42-perlin15-join-compile.v2"
+ENVELOPE = "NW_M4_DISPOSABLE_PARENT_RECORD"
+OBSERVED = "COMPILES_OBSERVED_PENDING_STOCK_RECEIPT"
+CONTROL_PREFIX = b"NW_M4_DXC_EXIT "
 REPOSITORY, PR, BRANCH = "Bateriusz/nodewerk", 330, "refs/heads/dot/nw42-perlin15-join"
 BASE = "81ee501308e0a25c966f41a3c2db25991dc01f9e"
 PRODUCT = "343ad0c2c233fc65c8458ffdcb20d835048bc2d2"
@@ -137,6 +142,26 @@ def encoded(value):
     return (json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n").encode()
 
 
+def transport(value):
+    """Bounded internal data transfer; no pathname or command from the voter."""
+    raw = encoded(value)
+    require(0 < len(raw) <= 64 << 10, "internal envelope exceeds bounded JSON")
+    token = base64.b64encode(zlib.compress(raw)).decode("ascii")
+    require(len(token) <= 16384, "internal envelope exceeds bounded environment member")
+    return token
+
+
+def receive(value):
+    require(type(value) is str and 0 < len(value) <= 16384, "missing bounded parent envelope")
+    d = zlib.decompressobj()
+    raw = d.decompress(base64.b64decode(value,validate=True), (64 << 10) + 1)
+    require(d.eof and not d.unused_data and not d.unconsumed_tail and 0 < len(raw) <= 64 << 10,
+            "noncanonical or oversized parent envelope")
+    doc = unique_json(raw)
+    require(encoded(doc) == raw, "parent envelope does not contain canonical evidence")
+    return doc
+
+
 def save(path, value):
     pending = path.with_suffix(".pending")
     with pending.open("xb") as stream:
@@ -153,7 +178,7 @@ def evidence_dir():
     current = ROOT
     for part in ("build", "pr-focused", "evidence", "perlin15-dxc"):
         current = current / part
-        current.mkdir(exist_ok=(part != "perlin15-dxc"))
+        current.mkdir(exist_ok=True)
         ordinary_dir(current)
     return current
 
@@ -473,7 +498,59 @@ def checked_banner(result, stdout, stderr, expected):
     return out, err
 
 
-def live(argv, *, cwd, log_dir, phase, roots):
+def report_exit(token, phase, code, writer=None):
+    if code == 0:
+        return
+    require(HEX.fullmatch(token) and phase in ("version","compile") and
+            type(code) is int and -(1 << 31) <= code < 1 << 32, "invalid observed DXC exit")
+    packet = CONTROL_PREFIX + f"{token} {phase} {code}\n".encode("ascii")
+    # Independent outer stderr pipe, empty except for this one small
+    # status record. This does not acquire a spool/diagnostic-output lock.
+    writer = writer or (lambda data: os.write(sys.stderr.fileno(),data))
+    require(writer(packet) == len(packet), "bounded DXC exit control write was incomplete")
+
+
+class ExitControl:
+    """Never performs file, console, compiler or cleanup work on this drain."""
+    def __init__(self, token, arm, family):
+        self.token, self.arm, self.family = token, arm, family
+        self.fragment = b""
+        self.overlong = False
+        self.bad_frame = False
+        self.first = None
+
+    def feed(self, raw):
+        # The stock separate stderr pipe has bufsize=0; a short packet can
+        # arrive without process exit, stdout traffic or filesystem progress.
+        for byte in raw:
+            if byte != 10:
+                if len(self.fragment) == 128:
+                    self.overlong = True
+                if not self.overlong:
+                    self.fragment += bytes((byte,))
+                continue
+            line, overlong = self.fragment.removesuffix(b"\r"), self.overlong
+            self.fragment, self.overlong = b"", False
+            if not line.startswith(CONTROL_PREFIX):
+                continue
+            match = re.fullmatch(rb"([0-9a-f]{64}) (version|compile) (-?[0-9]{1,10})",
+                                 line[len(CONTROL_PREFIX):])
+            if overlong or not match or match[1].decode("ascii") != self.token or self.first is not None:
+                self.bad_frame = True
+                continue
+            code = int(match[3])
+            if code == 0 or not -(1 << 31) <= code < 1 << 32:
+                self.bad_frame = True
+                continue
+            phase = match[2].decode("ascii")
+            self.first = {"phase":phase,"code":code,"arm":self.arm}
+            self.family.fail(self.arm+"/arm","dxc-exit",self.detail())
+
+    def detail(self):
+        return f'exact DXC {self.first["phase"]} exited {self.first["code"]}'
+
+
+def live(argv, *, cwd, log_dir, phase, roots, observed=lambda _phase,_rc:None):
     # This subprocess inherits the caller's externally owned Windows Job.
     # A failed log sink must not stop draining the ordinary child pipe or
     # cause a broken-pipe exit that would mask the compiler's own exit.
@@ -518,6 +595,9 @@ def live(argv, *, cwd, log_dir, phase, roots):
         for thread in threads:
             thread.start()
         code = proc.wait()
+        # Persist an observed nonzero status to the independent owner
+        # before either stream/spool can delay the worker indefinitely.
+        observed(phase,code)
         for thread in threads:
             thread.join()
     return code, stdout, stderr, errors
@@ -538,10 +618,10 @@ def evidence_or_secondary(operation, report=print):
 
 
 class Commands:
-    def __init__(self, path, tool, facts, deadline, *, launch=live, admit=None):
+    def __init__(self, path, tool, facts, deadline, *, launch=live, admit=None, observed=lambda _p,_c:None):
         self.path, self.tool, self.facts, self.deadline = path, tool, facts, deadline
         self.exe = Path(tool["executable"])
-        self.launch = launch
+        self.launch, self.observed = launch, observed
         self.admit = admit or (lambda: self.tool["files"] == active_tools(self.exe))
         self.rows = []
         self.version = None
@@ -571,7 +651,7 @@ class Commands:
         save(self.path / "command.json", row)
         require(time.monotonic() < self.deadline, "arm deadline before compiler admission")
         rc, stdout, stderr, faults = self.launch(allowed, cwd=self.path if compiling else ROOT,
-                                               log_dir=self.path, phase=step, roots=self.roots)
+                                               log_dir=self.path, phase=step, roots=self.roots, observed=self.observed)
         row.update(code=rc, streams={lane: cap.summary(self.roots)
                                      for lane, cap in (("stdout", stdout), ("stderr", stderr))})
         if faults:
@@ -623,9 +703,9 @@ def ordinary_compile(shader, folder, executable, adapter):
                     allow_unpinned_dxc=False, allow_test_payloads=False)
 
 
-def controlled_compile(name, folder, tool, cutoff):
+def controlled_compile(name, folder, tool, cutoff, observed=lambda _p,_c:None):
     shader, facts = hard_io(cutoff,"ordinary source witnesses",source_work,name)
-    command = Commands(folder, tool, facts, cutoff)
+    command = Commands(folder, tool, facts, cutoff, observed=observed)
     return facts, command, ordinary_compile(shader,folder,tool["executable"],command)
 
 
@@ -634,7 +714,7 @@ def execute_arm(name):
     temp = ordinary_dir(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))
     private = ordinary_dir(folder.parent)
     require(folder.name == name and private.parent == temp, "worker scratch not directly below owned attempt")
-    request = read_json(folder / "request.json")
+    request = receive(os.environ.get(ENVELOPE))
     hint = request.get("cutoff")
     now = time.monotonic()
     require(type(hint) in (float, int) and math.isfinite(hint) and now < hint <= now + ARM_SECONDS,
@@ -642,8 +722,10 @@ def execute_arm(name):
     identity, blobs = runtime_context(hint)
     tool = custody(identity)
     cutoff = checked_request(name, private, request, identity, blobs, tool)
-    save(folder / "phase.json", {"phase": "ordinary-work-source"})
-    facts, command, output = controlled_compile(name, folder, tool, cutoff)
+    hard_io(cutoff,"typed arm request installation",save,folder/"request.json",request)
+    token = sha(encoded(request))
+    facts, command, output = controlled_compile(name, folder, tool, cutoff,
+        observed=lambda phase,rc:report_exit(token,phase,rc))
     require(time.monotonic() < cutoff and [r["code"] for r in command.rows] == [0,0] and
             output["dxc_flags"] == list(FLAGS) and output["hlsl_sha256"] == facts["hlsl_sha256"] and
             output["is_test_container"] is False and output["validation"]["shader_model"] == TARGET and
@@ -775,7 +857,8 @@ def scratch_entry(temp, tag, identity):
 def verify_child(name):
     folder = ordinary_dir(Path.cwd())
     require(folder.name == name, "wrong verification directory")
-    request = read_json(folder / "request.json")
+    request = receive(os.environ.get(ENVELOPE))
+    require(read_json(folder / "request.json") == request, "stored worker request was changed")
     end = request.get("cutoff")
     now = time.monotonic()
     require(type(end) in (float,int) and math.isfinite(end) and now < end <= now + ARM_SECONDS,
@@ -797,11 +880,18 @@ def intake_child(limit):
     now = time.monotonic()
     require(math.isfinite(end) and now < end <= now + ARM_SECONDS, "no remaining intake custody budget")
     identity, blobs = runtime_context(end)
-    tool = hard_io(end,"original stock archive custody",custody,identity)
-    emit_receipt({"identity":identity, "source_blobs":blobs, "toolchain":tool})
+    tool = custody(identity)
+    temp = ordinary_dir(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))
+    private = Path(tempfile.mkdtemp(prefix=f"p330-r{identity['run_id']}-a{identity['run_attempt']}-", dir=temp))
+    for name in ARMS:
+        (private / name).mkdir()
+    batch = {"identity":identity,"source_blobs":blobs,"toolchain":tool,"private_tag":private.name}
+    save(private/"batch.json",batch)
+    require(time.monotonic() < end, "attempt-private intake completed after its cutoff")
+    emit_receipt({"batch":batch,"private":str(private)})
 
 
-def intake_tool(owner, identity, blobs, gate):
+def intake_tool(owner, gate):
     import runner_budget as budget
     emit = CompleteReceipt()
     env = budget.child_environment(1)
@@ -811,9 +901,15 @@ def intake_tool(owner, identity, blobs, gate):
         "custody",owner.family(),argv,cwd=ROOT,env=env,phase="build",timeout=end-time.monotonic(),
         emit=emit.feed,emit_stderr=lambda _:None),gate)
     observed = emit.admitted(result,end)
-    require(observed.get("identity") == identity and observed.get("source_blobs") == blobs,
-            "initial tool custody escaped the parent attempt")
-    return observed["toolchain"]
+    batch, private = observed["batch"], Path(observed["private"])
+    identity = batch["identity"]
+    require(identity["base_sha"] == BASE and identity["source_sha"] == os.environ["GITHUB_SHA"] and
+            identity["pr_number"] == PR and identity["repository"] == REPOSITORY and
+            identity["source_ref"] == BRANCH and identity["run_id"] == os.environ["GITHUB_RUN_ID"] and
+            identity["run_attempt"] == os.environ["GITHUB_RUN_ATTEMPT"] and
+            batch["private_tag"] == private.name and private.is_absolute(),
+            "intake receipt escaped the exact parent attempt")
+    return batch, private
 
 
 def finish_child(tag, limit, discard=False):
@@ -841,11 +937,11 @@ def run_owned(private, owner, identity, blobs, tool, evidence, gate, slots, root
         gate.before()
         end = min(owner.work_end, time.monotonic() + ARM_SECONDS)
         folder = private / name
-        hard_io(end, "arm scratch creation", folder.mkdir)
         request = arm_request(private, name, identity, blobs, tool, end)
-        hard_io(end, "arm request installation", save, folder / "request.json", request)
         env = budget.child_environment(allocated)
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env[ENVELOPE] = transport(request)
+        control = ExitControl(sha(encoded(request)),name,family)
         argv = [sys.executable, "-B", str(ROOT / PATH)]
         row = evidence[name] = {}
         def invoke(mode, capture=None):
@@ -855,9 +951,15 @@ def run_owned(private, owner, identity, blobs, tool, evidence, gate, slots, root
                 result = owned_call(name, lambda: owner.call(
                     name + "/" + phase, family, [*argv, mode, name],
                     cwd=folder, env=env, phase="build", timeout=end-time.monotonic(),
-                    emit=(lambda _: None) if capture is None else capture.feed, emit_stderr=lambda _: None), gate)
+                    emit=(lambda _: None) if capture is None else capture.feed,
+                    emit_stderr=control.feed if mode=="--arm" else (lambda _:None)),gate)
             except Exception as exc:
                 observed = getattr(exc, "result", None)
+                if control.first is not None:
+                    row["observed_dxc_exit"] = control.first
+                    row["primary"] = control.detail()
+                if control.bad_frame:
+                    row["secondary_control_failure"] = "unexpected bounded exit frame"
                 if observed is not None:
                     row["retirement"] = {"safe": observed.safe_to_release, "empty": observed.tree_empty,
                         "streams_retired": observed.output_retired,
@@ -865,6 +967,8 @@ def run_owned(private, owner, identity, blobs, tool, evidence, gate, slots, root
                     row["first_observed_output"] = {"stdout":safe(observed.tail,roots),
                                                     "stderr":safe(observed.stderr_tail,roots)}
                 raise
+            require(not control.bad_frame and control.first is None,
+                    "an invalid exit control cannot accompany a successful arm")
             row[phase + "_retirement"] = {"safe": result.safe_to_release, "empty": result.tree_empty,
                                           "streams_retired": result.output_retired}
             return result
@@ -918,75 +1022,149 @@ def close_owned_scratch(private, owner, gate, batch, discard=False):
             "retired private scratch was not removed inside its budget")
 
 
-def save_original_failure(path, record, deadline, writer, report=print):
-    # Evidence-writing problems are separate from the caught work exception.
-    return evidence_or_secondary(
-        lambda: hard_io(deadline,"failure evidence write",writer,path,record), report)
+def evidence_child(limit):
+    from debris_retained_geometry import Deadline, save_failure, seal
+
+    end = float(limit)
+    now = time.monotonic()
+    require(math.isfinite(end) and now < end <= now + ARM_SECONDS, "no remaining observation writer budget")
+    record = receive(os.environ.get(ENVELOPE))
+    identity, blobs = runtime_context(end)
+    require(record.get("role") == ROLE and record.get("selector") == SELECTOR and
+            record.get("identity") == identity and record.get("source_blobs") == blobs,
+            "observation writer rejected foreign attempt or source inputs")
+    path = evidence_dir()/"observation.json"
+    if path.exists() or linked(path):
+        previous = read_json(path)
+        require(previous.get("identity") == identity and previous.get("role") == ROLE and
+                record.get("status") == "FAILED", "observation writer will not replace a foreign or success candidate")
+    if record.get("status") == OBSERVED:
+        require(record.get("qualification_gate") ==
+                "exact successful stock focused-receipt.json and successful run/job are required",
+                "cannot independently seal success from a candidate observation")
+        seal(path,record,Deadline(end,"M4 bounded candidate observation"))
+    else:
+        require(record.get("status") == "FAILED", "no other observation disposition is admitted")
+        hard_io(end,"failed observation installation",save_failure,path,record)
+    emit_receipt({"observation_sha256":sha(encoded(record)),"status":record["status"]})
+
+
+def owned_observation(owner, gate, record, failed=False):
+    import bounded_build
+    import runner_budget as budget
+
+    env = budget.child_environment(1)
+    env[ENVELOPE] = transport(record)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    capture = CompleteReceipt()
+    family = owner.family()
+    if failed:
+        # Never borrow from upload time to write a failure. The first
+        # cause has already reached the parent log if this cannot run.
+        end = min(owner.hard_end-1,time.monotonic()+RETIRE_SECONDS-1)
+        retired_by = end+1
+        require(time.monotonic()<end, "no bounded failure observation writer window")
+        argv = [sys.executable,"-B",str(ROOT/PATH),"--observation",str(end)]
+        command = lambda: bounded_build.run_command("failure-observation",argv,cwd=ROOT,env=env,
+            family=family,window=bounded_build.Window(end,retired_by,owner.hard_end,1),
+            emit=capture.feed,emit_stderr=lambda _:None)
+    else:
+        end = min(owner.work_end,time.monotonic()+ARM_SECONDS)
+        retired_by = end
+        argv = [sys.executable,"-B",str(ROOT/PATH),"--observation",str(end)]
+        command = lambda: owner.call("candidate-observation",family,argv,cwd=ROOT,env=env,
+            phase="build",timeout=end-time.monotonic(),emit=capture.feed,emit_stderr=lambda _:None)
+    retired = owned_call("observation",command,gate)
+    ack = capture.admitted(retired,retired_by)
+    require(ack == {"observation_sha256":sha(encoded(record)),"status":record["status"]},
+            "owned observation writer did not acknowledge the exact bounded record")
+
+
+def preserve_primary(exc, record, roots, cleanup, write, report=print):
+    # This log uses no evidence file or private scratch. It comes before
+    # either failable filesystem lane and remains when observation is absent.
+    first = record.get("first_arm_failure") or safe(exc,roots)
+    record["failure"]["first"] = first
+    detail = first["detail"] if type(first) is dict else first
+    if type(first) is dict and "worker_cause" in first:
+        detail += "; " + first["worker_cause"]
+    try:
+        report("M4 PRIMARY: "+safe(detail,roots),flush=True)
+    except Exception:
+        # Even failing external logging cannot replace the original work error.
+        pass
+    problem = evidence_or_secondary(cleanup,report)
+    if problem:
+        record["scratch_cleanup_error"] = safe(problem,roots)
+    evidence_or_secondary(write,report)
 
 
 def test_two_neutral_fixed_row_join_arms_with_pinned_dxc():
-    from debris_retained_geometry import Deadline, save_failure, seal
+    from debris_retained_geometry import Deadline
     import runner_budget as budget
 
     now = time.monotonic()
     outer = hard_cutoff(os.environ.get("NW_CI_FOCUSED_STARTED_MS"), time.time(), now)
-    owner = budget.OwnedBuilds(WORK_SECONDS, 20, ARM_SECONDS, RETIRE_SECONDS,
-                              hard_end=min(outer, now + WORK_SECONDS + RETIRE_SECONDS))
-    identity, blobs = runtime_context(owner.work_end)
-    target = hard_io(owner.work_end,"evidence directory admission",evidence_dir) / "observation.json"
+    owner = budget.OwnedBuilds(WORK_SECONDS,20,ARM_SECONDS,RETIRE_SECONDS,
+                              hard_end=min(outer,now+WORK_SECONDS+RETIRE_SECONDS))
     private, batch, gate = None, None, Retirement()
-    record = {"role": ROLE, "selector": SELECTOR, "identity": identity, "status": "FAILED",
-              "claim": "two ordinary Work compiles, no shader execution, rendering, PSO, runtime or hardware",
-              "source_blobs": blobs, "ordered_arms": {}}
-    temp = ordinary_dir(Path(os.environ["RUNNER_TEMP"]).resolve(strict=True))
-    roots = ROOT, temp, os.environ.get("USERPROFILE", "")
-    phase = "stock-custody"
+    record = {"role":ROLE,"selector":SELECTOR,"status":"FAILED",
+              "claim":"two ordinary Work compiles, no shader execution, rendering, PSO, runtime or hardware",
+              "ordered_arms":{}}
+    roots = ROOT,os.environ.get("RUNNER_TEMP",""),os.environ.get("USERPROFILE","")
+    phase = "stock-custody-and-private-intake"
     try:
-        tool = intake_tool(owner,identity,blobs,gate)
+        batch, private = intake_tool(owner,gate)
+        identity, blobs, tool = (batch[key] for key in ("identity","source_blobs","toolchain"))
+        record.update(identity=identity,source_blobs=blobs)
         record["toolchain"] = {k:v for k,v in tool.items() if k != "executable"}
-        deadline = Deadline(owner.work_end, "M4 bounded compile")
+        deadline = Deadline(owner.work_end,"M4 bounded compile")
         deadline.remaining(phase)
         slots = budget.hosted_build_slots()
-        record["allocation"] = {"total_slots": slots, "workers": min(slots, 2)}
-        private = Path(hard_io(owner.work_end,"attempt-private scratch allocation",lambda:
-            tempfile.mkdtemp(prefix=f"p330-r{identity['run_id']}-a{identity['run_attempt']}-", dir=temp)))
-        batch = {"identity":identity,"source_blobs":blobs,"toolchain":tool,"private_tag":private.name}
-        hard_io(owner.work_end,"batch request installation",save,private/"batch.json",batch)
-        record["ordered_arms"] = evidence = {}
+        record["allocation"] = {"total_slots":slots,"workers":min(slots,2)}
+        evidence = record["ordered_arms"]
         phase = "owned-work-arms"
-        result = run_owned(private, owner, identity, blobs, tool, evidence, gate, slots, roots)
-        record["outcomes"] = {arm.name: arm.status for arm in result.arms}
+        result = run_owned(private,owner,identity,blobs,tool,evidence,gate,slots,roots)
+        record["outcomes"] = {arm.name:arm.status for arm in result.arms}
         faults = [asdict(arm.fault) for arm in result.arms if arm.fault]
         if faults:
-            first = min(faults, key=lambda fault: fault["observed_at"])
-            first["detail"] = safe(first["detail"], roots)
+            first = min(faults,key=lambda fault:fault["observed_at"])
+            first["detail"] = safe(first["detail"],roots)
             arm_name = first["command"].split("/",1)[0]
-            fallback = evidence.get(arm_name,{}).get("first_observed_output",{}).get("stderr","")
+            row = evidence.get(arm_name,{})
+            if "observed_dxc_exit" in row:
+                first["observed_dxc_exit"] = row["observed_dxc_exit"]
+            fallback = row.get("first_observed_output",{}).get("stderr","")
             preserved = re.search(r"^first worker failure: ([^\r\n]+)",fallback,re.MULTILINE)
             if preserved:
                 first["worker_cause"] = preserved[1]
             record["first_arm_failure"] = first
         result.require_success()
-        require(not gate.unknown and len(evidence) == 2, "cannot seal unretired compile arms")
+        require(not gate.unknown and len(evidence)==2, "cannot seal unretired compile arms")
         phase = "end-of-proof-binding"
-        deadline.call(phase, close_owned_scratch, private, owner, gate, batch)
+        deadline.call(phase,close_owned_scratch,private,owner,gate,batch)
         private = None
-        record["status"] = "PASSED"
-        phase = "seal"
-        seal(target, record, deadline)
+        record["status"] = OBSERVED
+        record["qualification_gate"] = "exact successful stock focused-receipt.json and successful run/job are required"
+        phase = "owned-candidate-observation"
+        deadline.call(phase,owned_observation,owner,gate,record)
     except Exception as exc:
         record["status"] = "FAILED"
-        record["failure"] = {"phase": phase, "first": record.get("first_arm_failure") or safe(exc, roots)}
-        if private is not None:
-            if gate.unknown or batch is None or time.monotonic() >= owner.hard_end:
-                record["scratch"] = {"state": "private-quarantine", "unconfirmed_arms": sorted(gate.unknown)}
-            else:
-                try:
-                    close_owned_scratch(private, owner, gate, batch, discard=True)
-                except Exception as cleanup:
-                    record["scratch_cleanup_error"] = safe(cleanup, roots)
+        record["failure"] = {"phase":phase}
+        def cleanup():
+            if private is not None:
+                if gate.unknown or batch is None or time.monotonic() >= owner.hard_end:
                     record["scratch"] = {"state":"private-quarantine","unconfirmed_arms":sorted(gate.unknown)}
-        save_original_failure(target, record, owner.hard_end, save_failure)
+                else:
+                    try:
+                        close_owned_scratch(private,owner,gate,batch,discard=True)
+                    except Exception:
+                        record["scratch"] = {"state":"private-quarantine","unconfirmed_arms":sorted(gate.unknown)}
+                        raise
+        def write():
+            if batch is not None and not gate.unknown:
+                owned_observation(owner,gate,record,failed=True)
+        preserve_primary(exc,record,roots,cleanup,write)
         raise
 
 
@@ -1114,7 +1292,7 @@ def test_portable_ordinary_tool_call_wiring(tmp_path):
         folder.mkdir()
         tool = {"executable":str(folder/"dxc.exe"),"banner":good}
         calls = []
-        def fake(argv, *, cwd, log_dir, phase, roots):
+        def fake(argv, *, cwd, log_dir, phase, roots, observed):
             calls.append(phase)
             out, err = Capture(), Capture()
             if phase == "version":
@@ -1241,24 +1419,151 @@ def test_portable_nonzero_compile_with_sink_and_evidence_errors(tmp_path, monkey
           cwd=str(tmp_path),capture_output=True,text=True,check=False)
 
 
-def test_portable_primary_exception_survives_evidence_write(tmp_path):
+def test_portable_parent_retains_nonzero_with_blocked_sink_and_failed_observation(tmp_path, monkeypatch, capsys):
     import pytest
-    original = ValueError("primary command exception")
-    secondary = []
-    def unavailable(*_):
+    from bounded_build import BuildFamily, Result
+    import runner_budget as budget
+    from threading import Event
+
+    scope = sys.modules[__name__]
+    identity = {"run_id":"42","run_attempt":"1"}
+    batch = {"identity":identity,"source_blobs":{},"toolchain":{"files":{}},"private_tag":tmp_path.name}
+    events = []
+    enter_sink, release_sink, control_received = Event(), Event(), Event()
+    emitted = []
+    dummy_job = []
+    class FakeProcess:
+        def __init__(self):
+            self.stdout = BytesIO(b"blocked compiler stdout spool")
+            self.stderr = BytesIO(b"same compiler, independent stderr spool")
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            pass
+        def wait(self):
+            assert enter_sink.wait(1), "spool was not blocked at the observed exit"
+            return 73
+
+    def blocked_save(*_):
+        enter_sink.set()
+        assert release_sink.wait(3), "test must not leave the blocked sink alive"
+
+    class FakeOwner:
+        def __init__(self,*args,**kwargs):
+            self.work_end = time.monotonic()+15
+            self.hard_end = self.work_end+RETIRE_SECONDS
+        @staticmethod
+        def clock():
+            return time.monotonic()
+        def family(self):
+            return BuildFamily()
+        def call(self,name,family,argv,*,cwd,env,phase,timeout,emit,emit_stderr):
+            assert argv[-2] == "--arm"
+            if name.startswith("max/"):
+                family.fail(name,"portable-negative","inert second arm")
+                raise budget.BoundedCommandFailure(Result("failed",31,family.first_fault,(),True,True,b""))
+            token = sha(encoded(receive(env[ENVELOPE])))
+            def notify(phase,rc):
+                assert not release_sink.is_set(), "spool must remain blocked before control"
+                def pipe(data):
+                    # Foreign and incomplete frames cannot latch the owner.
+                    emit_stderr(CONTROL_PREFIX + b"0"*64 + b" compile 12\n")
+                    assert not family.first_fault
+                    emit_stderr(data[:29])
+                    assert not family.first_fault
+                    emit_stderr(data[29:])
+                    first = family.first_fault
+                    assert first.phase == "dxc-exit" and first.detail == "exact DXC compile exited 73"
+                    emit_stderr(data.replace(b" 73",b" 77"))
+                    assert family.first_fault is first
+                    control_received.set()
+                    return len(data)
+                report_exit(token,phase,rc,writer=pipe)
+            def inner():
+                live(("inert-dxc",),cwd=tmp_path,log_dir=tmp_path,phase="compile",roots=(),observed=notify)
+
+            # This isn't the real Windows Job; the test explicitly simulates
+            # retirement only after proving control arrival while sinks block.
+            with patch.object(subprocess,"Popen",return_value=FakeProcess()), patch.object(scope,"save",blocked_save):
+                worker = Thread(target=inner,daemon=True)
+                worker.start()
+                try:
+                    assert control_received.wait(2)
+                    assert worker.is_alive() and not release_sink.is_set()
+                    dummy_job.append("control before mocked tree retirement")
+                finally:
+                    release_sink.set()
+                    worker.join(2)
+                assert not worker.is_alive()
+            raise budget.BoundedCommandFailure(Result("failed",None,family.first_fault,(),True,True,b""))
+
+    def cleanup(*args,**kwargs):
+        out = capsys.readouterr().out
+        assert "M4 PRIMARY: exact DXC compile exited 73" in out
+        emitted.append(out)
+        events.append("cleanup")
+    def unavailable(*args,**kwargs):
+        events.append("failed-observation")
         raise OSError("observation write denied")
-    def work():
-        try:
-            raise original
-        except ValueError:
-            note = save_original_failure(tmp_path/"observation.json",{},
-                time.monotonic()+2,unavailable,lambda line,**_:secondary.append(line))
-            assert note == secondary[-1]
-            raise
-    with pytest.raises(ValueError,match="primary command exception") as observed:
-        work()
-    assert observed.value is original
-    assert "secondary evidence failure: observation write denied" in secondary
+    monkeypatch.setattr(budget,"OwnedBuilds",FakeOwner)
+    monkeypatch.setattr(budget,"hosted_build_slots",lambda:1)
+    monkeypatch.setattr(scope,"intake_tool",lambda *_:(batch,tmp_path))
+    monkeypatch.setattr(scope,"close_owned_scratch",cleanup)
+    monkeypatch.setattr(scope,"owned_observation",unavailable)
+    monkeypatch.setenv("NW_CI_FOCUSED_STARTED_MS",str(int(time.time()*1000)))
+    with pytest.raises(RuntimeError,match="exact DXC compile exited 73"):
+        test_two_neutral_fixed_row_join_arms_with_pinned_dxc()
+    assert dummy_job == ["control before mocked tree retirement"]
+    assert events == ["cleanup","failed-observation"]
+    assert "secondary evidence failure: observation write denied" in capsys.readouterr().out
+    assert emitted and not (tmp_path/"observation.json").exists()
+
+
+def test_portable_owned_writer_blocked_or_late_is_not_qualification(monkeypatch):
+    import pytest
+    import bounded_build
+    import runner_budget as budget
+
+    state = {"now":400.0,"kind":"blocked"}
+    monkeypatch.setattr(sys.modules[__name__].time,"monotonic",lambda:state["now"])
+    record = {"identity":{"run_id":"42","run_attempt":"1"},"status":OBSERVED}
+    assert receive(transport(record)) == record and OBSERVED != "PASSED"
+    class Owner:
+        work_end = 410.0
+        hard_end = 425.0
+        def family(self):
+            return bounded_build.BuildFamily(clock=lambda:state["now"])
+        def call(self,name,family,argv,*,cwd,env,phase,timeout,emit,emit_stderr):
+            assert name == "candidate-observation" and argv[-2] == "--observation"
+            assert argv[-1] == "410.0" and timeout == 10.0
+            assert receive(env[ENVELOPE]) == record
+            if state["kind"] == "blocked":
+                family.fail(name,"work-deadline","observation filesystem writer blocked")
+                raise budget.BoundedCommandFailure(
+                    bounded_build.Result("failed",None,family.first_fault,(),True,True,b""))
+            emit(encoded({"observation_sha256":sha(encoded(record)),"status":OBSERVED}))
+            state["now"] = 410.01
+            return bounded_build.Result("succeeded",0,None,(),True,True,b"")
+    gate = Retirement()
+    with pytest.raises(budget.BoundedCommandFailure,match="writer blocked"):
+        owned_observation(Owner(),gate,record)
+    assert not gate.unknown
+    state["kind"] = "late"
+    with pytest.raises(ValueError,match="late"):
+        owned_observation(Owner(),gate,record)
+    assert state["now"] < Owner.hard_end
+
+    def fail_writer(name,argv,*,cwd,env,family,window,emit,emit_stderr):
+        assert name == "failure-observation" and window.work_end <= Owner.hard_end-1
+        assert window.effective_hard_end == Owner.hard_end
+        assert receive(env[ENVELOPE])["status"] == "FAILED"
+        family.fail(name,"retirement","writer retirement unconfirmed")
+        return bounded_build.Result("failed",None,family.first_fault,("retirement",),False,True,b"")
+    monkeypatch.setattr(bounded_build,"run_command",fail_writer)
+    state["now"] = 415.0
+    with pytest.raises(ValueError,match="unconfirmed"):
+        owned_observation(Owner(),gate,record|{"status":"FAILED"},failed=True)
+    assert gate.unknown == {"observation"}
 
 
 def test_portable_no_tool_for_drifted_counterfactual_or_stock_baseline(tmp_path, monkeypatch):
@@ -1292,8 +1597,8 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 3 and sys.argv[2] in ARMS and sys.argv[1] in ("--arm","--verify"):
             (execute_arm if sys.argv[1] == "--arm" else verify_child)(sys.argv[2])
-        elif len(sys.argv) == 3 and sys.argv[1] == "--intake":
-            intake_child(sys.argv[2])
+        elif len(sys.argv) == 3 and sys.argv[1] in ("--intake","--observation"):
+            (intake_child if sys.argv[1] == "--intake" else evidence_child)(sys.argv[2])
         elif len(sys.argv) == 4 and sys.argv[1] in ("--finish","--discard"):
             finish_child(sys.argv[2],sys.argv[3],discard=sys.argv[1] == "--discard")
         else:
