@@ -62,6 +62,7 @@ struct Options {
     bool profile_gpu_stages = false;
     bool observe_native_failure = false;
     bool observe_retained_geometry = false;
+    std::string typed_retained_init_sha256;
     std::uint32_t offline_frame_wait_ms = 0u; // Omitted: original policy and statistics.
     std::string capture_dir;
     std::string stats_path;
@@ -75,7 +76,8 @@ void Usage() {
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
         "[--allow-software-adapter] [--validation] [--visible] [--profile-gpu-stages] [--observe-native-failure] "
-        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry] [--software-adapter-only]\n");
+        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry] [--software-adapter-only] "
+        "[--observe-typed-retained-init SHA256]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -138,6 +140,12 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->profile_gpu_stages = true;
         } else if (arg == "--observe-native-failure") {
             options->observe_native_failure = true;
+        } else if (arg == "--observe-typed-retained-init" && next(&value)) {
+            if (!options->typed_retained_init_sha256.empty()) return false;
+            options->typed_retained_init_sha256 = value;
+            if (options->typed_retained_init_sha256.size() != 64u ||
+                options->typed_retained_init_sha256.find_first_not_of("0123456789abcdef") !=
+                    std::string::npos) return false;
         } else if (arg == "--observe-retained-geometry") {
             options->observe_retained_geometry = true;
         } else if (arg == "--offline-frame-wait-ms" && next(&value)) {
@@ -148,6 +156,15 @@ bool ParseArgs(int argc, char** argv, Options* options) {
         } else {
             return false;
         }
+    }
+    if (!options->typed_retained_init_sha256.empty()) {
+        return !options->package_path.empty() && options->headless && !options->session &&
+            options->validation && options->allow_software_adapter && !options->software_adapter_only &&
+            options->width == 64u && options->height == 64u && options->tick == 0u &&
+            !options->capture_dir.empty() && options->stats_path.empty() &&
+            !options->observe_retained_geometry && !options->profile_gpu_stages &&
+            !options->observe_native_failure && options->offline_frame_wait_ms == 0u &&
+            options->memory_budget_bytes == 128u * 1024u * 1024u;
     }
     return !options->package_path.empty() &&
            (options->headless || (!options->profile_gpu_stages && !options->observe_native_failure)) &&
@@ -459,6 +476,90 @@ bool CaptureRetainedInit(nw::player::PackagePlayer* player, const std::string& d
     }
     return true;
 }
+
+#if defined(_WIN32)
+// These files live under an exact selector-owned private directory. Do not
+// follow reparse objects, reopen the NWP, write through an existing output,
+// or admit bytes above the small witness bound.
+bool ReadTypedInitPackage(const std::string& path, const std::string& expected,
+                          std::vector<std::uint8_t>* bytes) {
+    HANDLE file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    BY_HANDLE_FILE_INFORMATION info{};
+    LARGE_INTEGER length{};
+    bool ok = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &info) &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
+        GetFileSizeEx(file, &length) && length.QuadPart > 0 && length.QuadPart <= 2 * 1024 * 1024;
+    if (ok) {
+        const auto size = static_cast<DWORD>(length.QuadPart);
+        bytes->resize(size);
+        DWORD read = 0u, trailing = 0u;
+        std::uint8_t extra = 0u;
+        ok = ReadFile(file, bytes->data(), size, &read, nullptr) && read == size &&
+            ReadFile(file, &extra, 1u, &trailing, nullptr) && trailing == 0u &&
+            nw::package::Sha256Hex(bytes->data(), bytes->size()) == expected;
+    }
+    return CloseHandle(file) && ok;
+}
+
+bool WriteTypedInitBuffer(const std::string& path, const std::vector<std::uint8_t>& bytes) {
+    HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0u;
+    const auto count = static_cast<DWORD>(bytes.size());
+    const bool ok = WriteFile(file, bytes.data(), count, &written, nullptr) && written == count;
+    return CloseHandle(file) && ok;
+}
+
+int RunTypedRetainedInit(const Options& options, const nw::player::PlayerConfig& config) {
+    const DWORD directory = GetFileAttributesA(options.capture_dir.c_str());
+    std::vector<std::uint8_t> raw;
+    if (directory == INVALID_FILE_ATTRIBUTES || !(directory & FILE_ATTRIBUTE_DIRECTORY) ||
+        (directory & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        !ReadTypedInitPackage(options.package_path, options.typed_retained_init_sha256, &raw)) {
+        std::fputs("typed retained INIT byte admission failed before initialization\n", stderr);
+        return 3;
+    }
+
+    // Only the exact owned, prehashed byte buffer reaches normal validation
+    // and initialization. The authoring overlay independently gates the
+    // semantic owner before its device call.
+    nw::player::PackagePlayer player(config);
+    const auto initialized = player.initialize(raw.data(), raw.size());
+    if (initialized != nw::player::ExitCode::Success) {
+        for (const auto& diagnostic : player.diagnostics()) {
+            std::fprintf(stderr, "%s: %s\n", diagnostic.code.c_str(), diagnostic.message.c_str());
+        }
+        return static_cast<int>(initialized);
+    }
+    EmitReady(player);
+    const auto identity = player.authoringAdapterIdentity();
+    std::vector<std::uint8_t> vertices, indices;
+    const bool read = identity.available && identity.software &&
+        identity.vendor_id == 0x1414u && identity.device_id == 0x008cu &&
+        player.package_sha256() == options.typed_retained_init_sha256 &&
+        player.readbackTypedRetainedInit(false, &vertices) == nw::player::ExitCode::Success &&
+        player.readbackTypedRetainedInit(true, &indices) == nw::player::ExitCode::Success &&
+        vertices.size() == 60u * 32u && indices.size() == 60u * 4u;
+    const auto stats = player.allocation_stats();
+    const auto retired = player.shutdown();
+    if (!read || stats.frames_rendered != 0u || stats.frames_presented != 0u ||
+        retired != nw::player::ExitCode::Success ||
+        !WriteTypedInitBuffer(options.capture_dir + "/vertices.bin", vertices) ||
+        !WriteTypedInitBuffer(options.capture_dir + "/indices.bin", indices)) return 1;
+    std::printf(
+        "{\"event\":\"typed-retained-init\",\"vertices\":1920,\"indices\":240,"
+        "\"frames_rendered\":0,\"frames_presented\":0,\"fence_retired\":true,"
+        "\"allocation\":{\"resources\":%llu,\"upload\":%llu,\"descriptors\":%llu,\"plan\":%llu}}\n",
+        static_cast<unsigned long long>(stats.engine_resource_bytes),
+        static_cast<unsigned long long>(stats.engine_upload_bytes),
+        static_cast<unsigned long long>(stats.engine_descriptor_count),
+        static_cast<unsigned long long>(stats.package_plan_bytes));
+    return 0;
+}
+#endif
 
 int RunSession(const Options& options, nw::player::PackagePlayer* player) {
     std::uint64_t session_renders = 0u;
@@ -780,7 +881,8 @@ int main(int argc, char** argv) {
     const bool report_capture_fence_timeout =
         options.headless && !options.session && !options.capture_dir.empty();
     nw::player::PlayerConfig config;
-    config.allow_audio_package = true; // explicit authoring/capture consumer
+    const bool typed_init = !options.typed_retained_init_sha256.empty();
+    config.allow_audio_package = !typed_init; // ordinary authoring/capture consumer
     config.width = options.width;
     config.height = options.height;
     config.headless = options.headless;
@@ -791,7 +893,9 @@ int main(int argc, char** argv) {
     config.profile_gpu_stages = options.profile_gpu_stages;
     config.observe_native_failure = options.observe_native_failure;
     config.observe_retained_geometry = options.observe_retained_geometry;
-    config.diagnostic_software_adapter_only = options.observe_retained_geometry || options.software_adapter_only;
+    config.observe_typed_retained_init = typed_init;
+    config.diagnostic_software_adapter_only =
+        typed_init || options.observe_retained_geometry || options.software_adapter_only;
     if (options.offline_frame_wait_ms != 0u)
         config.offline_frame_wait_ms = options.offline_frame_wait_ms;
     config.profile_history_reuse = options.profile_gpu_stages;
@@ -801,6 +905,13 @@ int main(int argc, char** argv) {
     // result.  This is the fence boundary the Python session uses to retire
     // realizations and to guarantee that readback never races presentation.
     config.wait_for_gpu_each_frame = true;
+    if (typed_init) {
+#if defined(_WIN32)
+        return RunTypedRetainedInit(options, config);
+#else
+        return 2;
+#endif
+    }
     nw::player::PackagePlayer player(config);
     const nw::player::ExitCode initialized =
         player.initializeFromFile(options.package_path.c_str());

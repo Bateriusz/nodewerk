@@ -80,3 +80,37 @@ def test_exact_capture_oracle_and_resealed_a_as_b():
         witness.compare_captures(a, indices, b, indices[:-4] + b"\0" * 4)
     with pytest.raises(ValueError, match="byte extent"):
         witness.compare_captures(a, indices, b[:-1], indices)
+
+
+def test_authentication_clock_debits_bootstrap_and_rejects_future_or_late(monkeypatch):
+    import neutral_rgt1_init_windows as owned
+
+    start = 1797478000000
+    monkeypatch.setenv("NW_CI_FOCUSED_STARTED_MS", str(start))
+    monkeypatch.setattr(owned.time, "time", lambda: start / 1000 + 125)
+    monkeypatch.setattr(owned.time, "monotonic", lambda: 2000.0)
+    clock = owned.Clock.enter()
+    assert clock.end(680) == 2555 and clock.end(700) == 2575
+    monkeypatch.setattr(owned.time, "time", lambda: start / 1000 + 132)
+    assert clock.now() == 2007
+    monkeypatch.setattr(owned.time, "time", lambda: start / 1000 - 1)
+    with pytest.raises(ValueError, match="invalid or expired"):
+        owned.Clock.enter()
+    monkeypatch.setattr(owned.time, "time", lambda: start / 1000 + 680)
+    with pytest.raises(ValueError, match="invalid or expired"):
+        owned.Clock.enter()
+    monkeypatch.delenv("NW_CI_FOCUSED_STARTED_MS")
+    with pytest.raises(ValueError, match="clock missing"):
+        owned.Clock.enter()
+
+
+def test_owner_refuses_insufficient_retirement_reservation(tmp_path, monkeypatch):
+    import neutral_rgt1_init_windows as owned
+
+    calls = []
+    monkeypatch.setattr(owned.bounded_build, "run_command", lambda *a, **k: calls.append(a))
+    family = owned.bounded_build.BuildFamily(clock=lambda: 6.0)
+    with pytest.raises(ValueError, match="before owner spawn"):
+        owned.owned(family, "fixture", ["must-not-launch"], 15.0, 10.0,
+                    stdout=tmp_path / "out", stderr=tmp_path / "err")
+    assert calls == [] and list(tmp_path.iterdir()) == []
