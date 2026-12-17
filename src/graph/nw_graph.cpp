@@ -5076,18 +5076,31 @@ CurveKeyParseResult ParseCurveKeys(std::string_view text) {
 void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
                     std::vector<Diagnostic>& diagnostics) {
     if (node.operator_id == kFrameColorMaterial && node.operator_version == SemanticVersion{1, 0, 0}) {
-        const auto zero = [&node](const char* channel) {
-            const auto param = node.params.find(channel);
-            return param != node.params.end() && param->second.type == ParamType::Int &&
-                   param->second.integer == 0;
+        const auto int_in = [&node](const char* field, int high) -> std::optional<int> {
+            const auto param = node.params.find(field);
+            if (param == node.params.end() || param->second.type != ParamType::Int ||
+                param->second.integer < 0 || param->second.integer > high) return std::nullopt;
+            return static_cast<int>(param->second.integer);
         };
-        if (zero("tint_r") && zero("tint_g") && zero("tint_b")) {
-            DiagnosticSource source;
-            source.node_id = node.id;
-            source.operator_id = node.operator_id;
-            source.port_id = "tint_r";
-            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
-                "frame-color material requires at least one nonzero tint channel", source));
+        const auto rte = [](int v) {
+            const int q = v / 16, r = v % 16;
+            return q + (r > 8 || (r == 8 && (q & 1) != 0));
+        };
+        const auto f = int_in("fog_sixteenths", 15);
+        const auto r = int_in("tint_r", 255), g = int_in("tint_g", 255), b = int_in("tint_b", 255);
+        if (f && r && g && b) {
+            const auto varies = [&](int t, int c) {
+                const int minimum = *f * c;
+                return rte(minimum + (16 - *f) * t) > rte(minimum);
+            };
+            if (!varies(*r, 16) && !varies(*g, 32) && !varies(*b, 64)) {
+                DiagnosticSource source;
+                source.node_id = node.id;
+                source.operator_id = node.operator_id;
+                source.port_id = "tint_r";
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                    "frame-color material cannot vary with an RGBA8 view code after output quantization", source));
+            }
         }
     }
     for (const auto& spec : schema.params) {

@@ -72,6 +72,7 @@ class _DormantPreviewSettings:
     os_build: str
     toolchain: ToolchainIdentity | None
     refresh_toolchain: bool = False
+    refresh_budget: bool = False
 
 
 @dataclass
@@ -239,6 +240,11 @@ class StudioApplication:
         if (config.refresh_toolchain and result.explicit_backend and
                 isinstance(result.pipeline.backend, WindowsRuntimePreviewBackend)):
             result._configure_explicit_backend(result.pipeline.backend)
+        if config.refresh_budget:
+            if result._dormant_preview is not None:
+                result._dormant_preview = replace(result._dormant_preview, refresh_budget=True)
+            elif result.explicit_backend and hasattr(result.pipeline.backend, "memory_budget_bytes"):
+                result.pipeline.backend.memory_budget_bytes = result.gpu_cache_budget_bytes
         return result
 
     # -- editing ----------------------------------------------------------
@@ -492,7 +498,9 @@ class StudioApplication:
     def configure_gpu_cache_budget(self, budget_bytes: int) -> None:
         self.pipeline.set_gpu_budget(budget_bytes)
         self.gpu_cache_budget_bytes = budget_bytes
-        if hasattr(self.pipeline.backend, "memory_budget_bytes"):
+        if self._dormant_preview is not None:
+            self._dormant_preview = replace(self._dormant_preview, refresh_budget=True)
+        elif hasattr(self.pipeline.backend, "memory_budget_bytes"):
             self.pipeline.backend.memory_budget_bytes = budget_bytes
 
     def configure_preview_resolution(self, width: int, height: int) -> None:

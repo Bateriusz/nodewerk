@@ -53,8 +53,15 @@ def values(node):
         if not low <= value <= high:
             raise ValueError(f"{node.node_id}.{key}: must be in [{low}, {high}]")
         result[key] = value
-    if node.operator_id == MATERIAL and not any(result[channel] for channel in ("tint_r", "tint_g", "tint_b")):
-        raise ValueError(f"{node.node_id}: at least one tint channel must be nonzero")
+    if node.operator_id == MATERIAL:
+        from nwp_frame_color_resolve import _round_even
+        f = result["fog_sixteenths"]
+        # The unmasked branch admits the full input-code range. The masked
+        # branch is monotone and cannot exceed these same global extrema.
+        # This checks format-domain sensitivity, not visibility at each tick.
+        if not any(_round_even(f * c + (16 - f) * result[k], 16) > _round_even(f * c, 16)
+                   for k, c in zip(("tint_r", "tint_g", "tint_b"), (16, 32, 64), strict=True)):
+            raise ValueError(f"{node.node_id}: material cannot vary with an RGBA8 view code after output quantization")
     return result
 
 
@@ -223,15 +230,22 @@ float4 ResolvePS(VertexOut i):SV_Target {{
 def _material(mat):
     return _VERTEX + f"""
 Texture2D<float4> View:register(t0);
+uint ToUNorm8(uint n) {{
+    uint q=n/4080u, r=n%4080u;
+    return q+uint(r>2040u || (r==2040u && (q&1u)!=0u));
+}}
 float4 FrameColorMaterialPS(VertexOut i):SV_Target {{
     if (any(i.uv < 0.0) || any(i.uv >= 1.0)) discard;
     float2 uv = frac(i.uv + float2({mat.uv_u_quarters},{mat.uv_v_quarters})*0.25);
     uint w, h; View.GetDimensions(w, h);
     uint2 pixel = min(uint2(uv*float2(w,h)), uint2(w-1u,h-1u));
-    float3 sampleColor = View.Load(int3(pixel, 0)).rgb;
-    float m = (uv.x >= 0.25 && uv.y >= 0.5) ? ({mat.mask}.0/255.0) : 0.0;
-    float3 surface = saturate(sampleColor - m) * float3({mat.tint_r},{mat.tint_g},{mat.tint_b})/255.0;
-    return float4(lerp(surface, float3(16,32,64)/255.0, {mat.fog_sixteenths}.0/16.0), 1);
+    uint3 sampleCode = uint3(round(View.Load(int3(pixel,0)).rgb*255.0));
+    uint maskCode = (uv.x>=0.25 && uv.y>=0.5) ? {mat.mask}u : 0u;
+    uint3 surface = uint3(max(int3(sampleCode)-int(maskCode), int3(0,0,0)))
+                    *uint3({mat.tint_r},{mat.tint_g},{mat.tint_b});
+    uint fog = {mat.fog_sixteenths}u;
+    uint3 total = (16u-fog)*surface+(255u*fog)*uint3(16,32,64);
+    return float4(float3(ToUNorm8(total.x),ToUNorm8(total.y),ToUNorm8(total.z))/255.0,1);
 }}
 """
 

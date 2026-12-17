@@ -1074,11 +1074,24 @@ class EditableFrameColorSourceTests(unittest.TestCase):
 
             zero = source.replace("param tint_r 255", "param tint_r 0", 1).replace(
                 "param tint_g 209", "param tint_g 0", 1).replace("param tint_b 127", "param tint_b 0", 1)
-            for invalid in (zero, source.replace("param fog_sixteenths 4", "param fog_sixteenths 16", 1)):
+            constant = zero.replace("param fog_sixteenths 4", "param fog_sixteenths 15", 1)
+            for invalid in (zero, source.replace("param fog_sixteenths 4", "param fog_sixteenths 16", 1),
+                            constant.replace("param tint_r 0", "param tint_r 1", 1),
+                            constant.replace("param tint_g 0", "param tint_g 8", 1),
+                            constant.replace("param fog_sixteenths 15", "param fog_sixteenths 14", 1)
+                            .replace("param tint_r 0", "param tint_r 4", 1)):
                 _, diagnostics = compiler.parse_graph_text(invalid)
                 self.assertIn("invalid_frame_color_source", {d["code"] for d in diagnostics})
                 result = digest(invalid)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            # Exact half: odd code 15 rounds up; even code 14 requires more than half.
+            for valid in (constant.replace("param tint_r 0", "param tint_r 8", 1),
+                          constant.replace("param fog_sixteenths 15", "param fog_sixteenths 14", 1)
+                          .replace("param tint_r 0", "param tint_r 5", 1)):
+                _, diagnostics = compiler.parse_graph_text(valid)
+                self.assertFalse(diagnostics)
+                result = digest(valid)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
             legacy = "\n".join(source.splitlines()[:2]) + "\n" + (
                 "node nw06.frame_color_resolve.bank nw.math.scalar_const@1.0.0 frequency=frame residency=cpu\n"
@@ -1162,7 +1175,20 @@ class EditableFrameColorSourceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "ordinary.nwgraph"
             path.write_text("\n".join(initial) + "\n")
-            backend = ReferencePreviewBackend()
+            class RecordedBudgetBackend(ReferencePreviewBackend):
+                changes = ()
+                _budget = 512 * 1024**2
+
+                @property
+                def memory_budget_bytes(self):
+                    return self._budget
+
+                @memory_budget_bytes.setter
+                def memory_budget_bytes(self, value):
+                    self._budget = value
+                    self.changes += (value,)
+
+            backend = RecordedBudgetBackend()
             adapter = AdapterDeviceIdentity.unavailable()
             toolchain = ToolchainIdentity(compiler_id="test-fixture", os_build="fixture-os")
             with patch.object(studio, "create_preview_backend", side_effect=AssertionError("factory ran")):
@@ -1173,8 +1199,15 @@ class EditableFrameColorSourceTests(unittest.TestCase):
                 self.assertNotEqual(neutral.pipeline.toolchain, toolchain)
                 with self.assertRaisesRegex(PreviewError, "authoring-only"):
                     neutral.preview()
-                reopened = neutral.reopen(_editable_source()).reopen(path)
+                new_budget = 16 * 1024**2
+                neutral.configure_gpu_cache_budget(new_budget)
+                self.assertEqual(backend.changes, ())
+                second_neutral = neutral.reopen(_editable_source())
+                self.assertEqual(backend.changes, ())
+                reopened = second_neutral.reopen(path)
             self.assertIs(reopened.pipeline.backend, backend)
+            self.assertEqual(reopened.gpu_cache_budget_bytes, new_budget)
+            self.assertEqual(backend.changes, (new_budget,))
             self.assertEqual(reopened.pipeline.device.generation.adapter, adapter)
             self.assertEqual(reopened.pipeline.device.generation.driver_version, "fixture-driver")
             self.assertEqual(reopened.pipeline.device.generation.os_build, "fixture-os")
@@ -1232,17 +1265,61 @@ class EditableFrameColorSourceTests(unittest.TestCase):
         with self.assertRaises((AssertionError, TypeError)):
             producer(roles[35].replace("uintshift=8u-(", "uintshift=0u*("))
 
+        def resolve_math(role, source_extent, dest_extent):
+            _, marker, body = role.partition("Texture2D<float4>Source:register(t0);")
+            self.assertTrue(marker)
+            rule, stage, body = body.partition("float4ResolvePS(VertexOuti):SV_Target{")
+            self.assertTrue(stage)
+            self.assertEqual(rule, "uintRoundUp(uintq,uintr,uintcount){"
+                                 "returnuint(r>count||(r==count&&(q&1u)!=0u));}")
+            flow = ("uint4q=total/count;uint4r=(total%count)*2u;q+=uint4(" +
+                    ",".join(f"RoundUp(q.{c},r.{c},count)" for c in "xyzw") +
+                    ");returnfloat4(q)/255.0;}")
+            match = re.fullmatch(
+                r"uint2first=uint2\(i\.pos\.xy\)\*uint2\((\d+),(\d+)\)\+uint2\((\d+),(\d+)\);"
+                r"uint4total=0;(.*?)uintcount=(\d+)u;" + re.escape(flow), body)
+            self.assertIsNotNone(match, "resolve must accumulate the exact owned taps, round, and return q")
+            sx, sy, ox, oy = map(int, match.groups()[:4])
+            raw, count = match[5], int(match[6])
+            fetch = re.compile(r"total\+=uint4\(round\(Source\.Load\(int3\(first\+uint2\((\d+),(\d+)\),0\)\)\*255\.0\)\);")
+            matches = list(fetch.finditer(raw))
+            self.assertEqual("".join(item[0] for item in matches), raw)
+            taps = tuple(tuple(map(int, item.groups())) for item in matches)
+            expected_steps = tuple(i // o for i, o in zip(source_extent, dest_extent, strict=True))
+            self.assertEqual((sx, sy), expected_steps)
+            self.assertEqual((ox, oy), tuple(step//2-1 if step > 1 else 0 for step in expected_steps))
+            self.assertEqual(taps, tuple((x,y) for y in range(min(sy,2)) for x in range(min(sx,2))))
+            self.assertEqual(count, len(taps))
+            return sx, sy, ox, oy, taps, count
+
+        by_view = {col: resolve_math(roles[ps], extents[read], extents[col])
+                   for ps, (col, read) in binds.items() if ps in (31, 33)}
+        for ps in (31, 33):
+            col, read = binds[ps]
+            for broken in (
+                re.sub(r"Source\.Load\(int3\(first\+uint2\(\d+,\d+\),0\)\)", "float4(0.2,0.3,0.4,1)", roles[ps]),
+                roles[ps].replace("returnuint(r>count||(r==count&&(q&1u)!=0u));", "return0u;"),
+                roles[ps].replace("Source.Load(int3(first+uint2(0,0),0))", "Source.Load(int3(first+uint2(1,0),0))"),
+                roles[ps].replace("returnfloat4(q)/255.0;", "returnfloat4(total)/255.0;"),
+            ):
+                self.assertNotEqual(broken, roles[ps])
+                with self.assertRaises(AssertionError):
+                    resolve_math(broken, extents[read], extents[col])
+
         def material(role):
             self.assertNotIn("register(b", role)
             self.assertIn("Texture2D<float4>View:register(t0);", role)
             self.assertIn("uint2pixel=min(uint2(uv*float2(w,h)),uint2(w-1u,h-1u));"
-                          "float3sampleColor=View.Load(int3(pixel,0)).rgb;", role)
-            self.assertIn("(uv.x>=0.25&&uv.y>=0.5)", role)
+                          "uint3sampleCode=uint3(round(View.Load(int3(pixel,0)).rgb*255.0));", role)
+            self.assertIn("uintToUNorm8(uintn){uintq=n/4080u,r=n%4080u;"
+                          "returnq+uint(r>2040u||(r==2040u&&(q&1u)!=0u));}", role)
+            self.assertIn("uint3total=(16u-fog)*surface+(255u*fog)*uint3(16,32,64);"
+                          "returnfloat4(float3(ToUNorm8(total.x),ToUNorm8(total.y),ToUNorm8(total.z))/255.0,1);", role)
             pairs = (
                 r"frac\(i\.uv\+float2\((-?\d+),(-?\d+)\)\*0\.25\)",
-                r"\?\((\d+)\.0/255\.0\):0\.0",
-                r"saturate\(sampleColor-m\)\*float3\((\d+),(\d+),(\d+)\)/255\.0",
-                r"lerp\(surface,float3\(16,32,64\)/255\.0,(\d+)\.0/16\.0\)",
+                r"uintmaskCode=\(uv\.x>=0\.25&&uv\.y>=0\.5\)\?(\d+)u:0u;",
+                r"uint3surface=uint3\(max\(int3\(sampleCode\)-int\(maskCode\),int3\(0,0,0\)\)\)\*uint3\((\d+),(\d+),(\d+)\);",
+                r"uintfog=(\d+)u;",
             )
             groups = [tuple(map(int, re.search(pattern, role).groups())) for pattern in pairs]
             return groups[0], groups[1][0], groups[2], groups[3][0]
@@ -1261,18 +1338,15 @@ class EditableFrameColorSourceTests(unittest.TestCase):
             (du, dv), mask, tint, fog = params[arm]
             u = (Fraction(2 * (x - arm * 80) + 1, 160) + Fraction(0 if ignore_uv else du, 4)) % 1
             v = (Fraction(2 * y + 1, 180) + Fraction(0 if ignore_uv else dv, 4)) % 1
-            sx, sy = 512 // width, 256 // height
-            ox, oy = (sx // 2 - 1 if sx >= 2 else 0), (sy // 2 - 1 if sy >= 2 else 0)
-            last_ps = next(ps for ps, (col, read) in binds.items() if col == view)
-            self.assertIn(f"uint2(i.pos.xy)*uint2({sx},{sy})+uint2({ox},{oy})", roles[last_ps])
+            sx, sy, ox, oy, taps, count = by_view[view]
             ix, iy = int(u * width) * sx + ox, int(v * height) * sy + oy
             codes = []
-            for py in range(iy, iy + min(sy, 2)):
-                for px in range(ix, ix + min(sx, 2)):
-                    shift = 8 - sum(duration - tick >= t for t in thresholds)
-                    codes.append((255 if px == shift else 0, 32 + ((3*px+5*py+11*shift) % 127),
-                                  48 + ((px//8+2*(py//8)+7*shift) & 31)) if tick < duration else (0, 0, 0))
-            texel = [round(Fraction(sum(channel), len(codes))) for channel in zip(*codes)]
+            for dx, dy in taps:
+                px, py = ix + dx, iy + dy
+                shift = 8 - sum(duration - tick >= t for t in thresholds)
+                codes.append((255 if px == shift else 0, 32 + ((3*px+5*py+11*shift) % 127),
+                              48 + ((px//8+2*(py//8)+7*shift) & 31)) if tick < duration else (0, 0, 0))
+            texel = [round(Fraction(sum(channel), count)) for channel in zip(*codes)]
             mask = mask if not ignore_mask and u >= Fraction(1, 4) and v >= Fraction(1, 2) else 0
             colors = []
             for c, tint_value, fog_color in zip(texel, tint, (16, 32, 64)):
