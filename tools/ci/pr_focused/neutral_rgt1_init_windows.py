@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -21,6 +22,12 @@ import runner_budget
 import neutral_rgt1_init as witness
 
 SELECTOR = "tests/pr_focused/nw299_rgt1_init_windows.py::test_neutral_rgt1_init"
+# Only the reviewed source base is locally admitted. A carry changes this
+# disposable pin through review; exact head/run dispatch release is external.
+REVIEWED_BASE = "7a67db77343a35adfe749f7ad0645f3328800a09"
+SOURCE_REF = "refs/heads/dot/nw295-rdl12-typed-geometry-tables"
+BYTE_CONTROL_SECONDS = 15
+ENGINE_BUDGET = 128 * 1024**2
 ROLE = "neutral-renderer16-rgt1-init-v1"
 MAX_LOG = 64 * 1024
 MAX_EVIDENCE = 16 * 1024**2
@@ -178,6 +185,82 @@ def owned(family, label, argv, hard_end, cleanup, *, stdout, stderr):
     print(f"END {label} process-tree and output retired", flush=True)
 
 
+def authorize_selector():
+    try:
+        requested = json.loads(os.environ.get("FOCUSED_TESTS_JSON", ""))
+    except ValueError as error:
+        raise ValueError("neutral RGT1 INIT: exact singleton selector required") from error
+    need(requested == [SELECTOR], "exact singleton selector required")
+    context = focused.focused_context(SELECTOR)
+    need(context["pr_number"] == 299 and context["repository"] == "Bateriusz/nodewerk"
+         and context["source_ref"] == SOURCE_REF and context["selector"] == SELECTOR,
+         "focused authority differs")
+    need(context["base_sha"] == REVIEWED_BASE, "reviewed source base differs")
+    return context
+
+
+def preview_arguments(reader, package_path, capture, sha256):
+    return [
+        str(reader), "--package", str(package_path), "--width", "64", "--height", "64",
+        "--allow-software-adapter", "--validation", "--memory-budget", str(ENGINE_BUDGET),
+        "--capture-dir", str(capture), "--observe-typed-retained-init", sha256,
+    ]
+
+
+def byte_control(family, output, scratch, reader, arm, phase_end):
+    hard_end = family.clock() + BYTE_CONTROL_SECONDS
+    need(hard_end <= phase_end, "no-device byte-control retirement reservation unavailable")
+    capture = scratch / "byte-control"
+    capture.mkdir()
+    out, err = output / "byte-control.stdout", output / "byte-control.stderr"
+    argv = preview_arguments(reader, output / "arm-9.nwp", capture, arm["sha256"])
+    owned(family, "actual authoring byte handoff without device", [
+        *argv, "--typed-retained-byte-control",
+    ], hard_end, 5, stdout=out, stderr=err)
+    events = [json.loads(line) for line in bounded_read(out, MAX_LOG).splitlines()]
+    need(events == [{
+        "event": "typed-retained-byte-control", "wrong_before_initialize_calls": 0,
+        "replaced_after_read_initialize_calls": 1, "device_opens": 0,
+        "consumed_bytes": arm["bytes"], "consumed_sha256": arm["sha256"],
+    }], "actual byte admission control differs")
+    return events[0]
+
+
+def copy_allocation(value, copied_bytes):
+    names = {"resources", "upload", "descriptor_bytes", "swapchain", "readback", "projected"}
+    need(type(value) is dict and set(value) == names
+         and all(type(n) is int and n >= 0 for n in value.values())
+         and value["resources"] > 0 and value["descriptor_bytes"] % 64 == 0
+         and value["swapchain"] == 0 and value["readback"] >= copied_bytes
+         and value["projected"] == sum(value[k] for k in names - {"projected"})
+         and value["projected"] <= ENGINE_BUDGET, "wrong readback-inclusive native allocation")
+    return value
+
+
+def promote_evidence(staged, output, receipt, context, clock, end):
+    """Only an already closed packet can enter the stock upload tree."""
+    need(staged.parent == output.parent.parent and not output.exists(),
+         "unexpected private evidence promotion path")
+    need(sum(p.stat().st_size for p in staged.rglob("*") if p.is_file()) < MAX_EVIDENCE - MAX_LOG,
+         "evidence exceeds capped retention")
+    status = staged / "receipt.json"
+    try:
+        guard.seal(status, {**receipt, "status": "passed"}, end)
+        focused.seal(staged, ROLE, context, end)
+        need(clock.now() < end.expires, "terminal evidence reservation expired")
+    except BaseException:
+        # Even an incomplete staged packet is not an eligible success marker.
+        # If removal itself fails, the directory is still outside the upload.
+        try:
+            status.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    # No post-publication failing operations: check the clock and seal first.
+    # The independent receiver also checks actual stock validation/upload time.
+    os.replace(staged, output)
+
+
 def observe(clock, family, output, reader, flags, arm, later_seconds):
     package_path = output / f"arm-{flags}.nwp"
     raw = bounded_read(package_path, witness.MAX_PACKAGE)
@@ -189,20 +272,17 @@ def observe(clock, family, output, reader, flags, arm, later_seconds):
     hard_end = start + 60
     need(hard_end + later_seconds <= clock.end(680), "reserve for WARP arm and retirement unavailable")
     own_log, own_err = (output / f"arm-{flags}.{suffix}" for suffix in ("stdout", "stderr"))
-    owned(family, f"renderer16 INIT arm {flags}", [
-        str(reader), "--package", str(package_path), "--width", "64", "--height", "64",
-        "--allow-software-adapter", "--validation", "--memory-budget", str(128 * 1024**2),
-        "--capture-dir", str(capture), "--observe-typed-retained-init", arm["sha256"],
-    ], hard_end, 10, stdout=own_log, stderr=own_err)
+    owned(family, f"renderer16 INIT arm {flags}",
+          preview_arguments(reader, package_path, capture, arm["sha256"]),
+          hard_end, 10, stdout=own_log, stderr=own_err)
     events = [json.loads(line) for line in bounded_read(own_log, MAX_LOG).splitlines()]
     need(len(events) == 2, "unexpected INIT/shutdown transcript")
     event = events[1]
-    allocation = event.pop("allocation", None)
-    names = {"resources", "upload", "descriptors", "plan"}
-    need(event == NATIVE_EVENT and type(allocation) is dict and set(allocation) == names
-         and all(type(n) is int and n >= 0 for n in allocation.values())
-         and 0 < allocation["resources"] + allocation["upload"] + 64 * allocation["descriptors"] <= 128 * 1024**2,
-         "wrong measured native allocation or lifecycle")
+    allocation = {
+        "vertices": copy_allocation(event.pop("vertices_copy", None), witness.VERTEX_BYTES),
+        "indices": copy_allocation(event.pop("indices_copy", None), witness.INDEX_BYTES),
+    }
+    need(event == NATIVE_EVENT, "wrong native capture lifecycle")
     adapter = guard.adapter_identity(events[0], arm["sha256"], "ready")
     need({p.name for p in capture.iterdir()} == RAW_FILES.keys(), "unexpected raw capture members")
     captured = {name: bounded_read(capture / name, size) for name, size in RAW_FILES.items()}
@@ -210,16 +290,17 @@ def observe(clock, family, output, reader, flags, arm, later_seconds):
     return adapter, captured, allocation
 
 
-def run(output):
+def run(destination):
     clock = Clock.enter()
-    context = focused.focused_context(SELECTOR)
-    need(context["pr_number"] == 299, "focused proof belongs to the scoped PR only")
+    context = authorize_selector()
     head_workflow = (ROOT / ".github/workflows/pr-focused-tests.yml").read_bytes()
     stock_workflow = development.git(ROOT, "rev-parse", context["base_sha"] + ":.github/workflows/pr-focused-tests.yml")
     head_blob = development.git(ROOT, "hash-object", str(ROOT / ".github/workflows/pr-focused-tests.yml"))
     need(head_blob == stock_workflow and len(head_workflow) < MAX_LOG, "nonstock focused workflow")
-    need(output.resolve() == output and not output.exists(), "evidence root must be new and private")
-    output.mkdir(parents=True)
+    need(destination.resolve() == destination and not destination.exists(), "evidence path must be new and private")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    # This staging sibling is not under the stock evidence upload selector.
+    output = Path(tempfile.mkdtemp(prefix="nw299-evidence-", dir=destination.parent.parent))
     family = bounded_build.BuildFamily(clock=clock.now)
     starts = {"before_setup": clock.now()}
     receipt = {"identity": context, "status": "failed", "auth_started_ms": clock.start_ms,
@@ -241,12 +322,15 @@ def run(output):
         }))
         owned(family, "typed INIT source, compile and actual writer closure",
               [sys.executable, str(Path(__file__).resolve()), "--prepare", str(request_path)],
-              preparation_end, 10, stdout=output/"prepare.stdout", stderr=output/"prepare.stderr")
+              preparation_end - BYTE_CONTROL_SECONDS - 5, 10, stdout=output/"prepare.stdout", stderr=output/"prepare.stderr")
         starts["after_preparation"] = clock.now()
         preflight = json.loads(bounded_read(output / "pre-device.json", MAX_LOG))
         need(preflight["nonexecuted_wrong_peer"] == 604, "missing pre-device wrong peer negative")
         tool_hashes(tools)
         reader = Path(tools["reader"]["path"])
+        admission_control = byte_control(family, output, scratch, reader,
+                                         preflight["packages"]["9"], preparation_end)
+        starts["after_byte_control"] = clock.now()
         captures = {}
         adapters, allocations = {}, {}
         for flags, later in ((9, 60), (11, 0)):
@@ -258,6 +342,7 @@ def run(output):
                                    for label in ("vertices.bin", "indices.bin")))
         tool_hashes(tools)
         receipt.update(adapter=adapters[9], allocations=allocations, package_manifest=preflight,
+                       byte_admission_control=admission_control,
                        captures={str(arm): {k: witness.digest(v) for k, v in files.items()}
                                  for arm, files in captures.items()},
                        normal_startup="NOT_RUN", physical="NOT_RUN", frames_rendered=0, frames_presented=0)
@@ -267,23 +352,16 @@ def run(output):
         # A failed / unretired owned child is never released as success. The
         # stock runner owns final cleanup if this path cannot retire safely.
         if failure is None and family.first_fault is None:
-            import shutil
             shutil.rmtree(scratch)
         receipt["phase_offsets_from_authorization_s"] = {
             key: round(value - clock.end(0), 6) for key, value in starts.items()}
         end = guard.Deadline(clock.end(700), "typed INIT terminal evidence")
-        need(clock.now() < end.expires, "terminal evidence reservation expired")
-        if failure is None:
-            need(sum(p.stat().st_size for p in output.rglob("*") if p.is_file()) < MAX_EVIDENCE - MAX_LOG,
-                 "evidence exceeds capped retention")
-            receipt["status"] = "passed"
-            guard.seal(output / "receipt.json", receipt, end)
-            focused.seal(output, ROLE, context, end)
-        else:
+        if failure is not None:
             receipt["failure"] = str(failure)[:MAX_LOG // 4]
             guard.seal(output / "receipt.json", receipt, end)
     if failure is not None:
         raise failure
+    promote_evidence(output, destination, receipt, context, clock, end)
 
 
 if __name__ == "__main__":

@@ -565,11 +565,18 @@ def add_typed_retained_init_observation(header: str, cpp: str) -> tuple[str, str
         "    bool observe_retained_geometry = false;\n    bool observe_typed_retained_init = false;\n",
         "typed retained INIT authoring config")
     header = replace_once(header, "    const package::Package& package() const noexcept",
-        """    ExitCode readbackTypedRetainedInit(bool indices, std::vector<std::uint8_t>* bytes);
+        """    struct TypedInitCopyAllocation {
+        std::uint64_t resources = 0u, upload = 0u, descriptor_bytes = 0u;
+        std::uint64_t swapchain = 0u, readback = 0u, projected = 0u;
+    };
+    ExitCode readbackTypedRetainedInit(bool indices, std::vector<std::uint8_t>* bytes,
+                                      TypedInitCopyAllocation* allocation);
 
     const package::Package& package() const noexcept""", "typed retained INIT observation API")
     header = replace_once(header, "    ExitCode ReadbackOutputBuffer(",
-        "    bool PrepareTypedRetainedInit() const;\n    ExitCode ReadbackOutputBuffer(",
+        "    bool PrepareTypedRetainedInit() const;\n"
+        "    TypedInitCopyAllocation typed_init_copy_allocation_{};\n"
+        "    ExitCode ReadbackOutputBuffer(",
         "typed retained INIT admission API")
     cpp = replace_once(cpp, "    ExitCode code = OpenDeviceAndWindow();\n",
         """    if (config_.observe_typed_retained_init && !PrepareTypedRetainedInit()) {
@@ -656,12 +663,35 @@ def add_typed_retained_init_observation(header: str, cpp: str) -> tuple[str, str
     return std::all_of(seen.begin(), seen.end(), [](bool matched) { return matched; });
 }
 
-ExitCode PackagePlayer::readbackTypedRetainedInit(bool indices, std::vector<std::uint8_t>* bytes) {
-    if (!config_.observe_typed_retained_init || frames_rendered_ != 0u) return ExitCode::InvalidArguments;
-    return ReadbackOutputBuffer(indices ? 13u : 12u, 0u, indices ? 60u * 4u : 60u * 32u, bytes);
+ExitCode PackagePlayer::readbackTypedRetainedInit(bool indices, std::vector<std::uint8_t>* bytes,
+                                                  TypedInitCopyAllocation* allocation) {
+    if (!config_.observe_typed_retained_init || frames_rendered_ != 0u || allocation == nullptr)
+        return ExitCode::InvalidArguments;
+    *allocation = {};
+    typed_init_copy_allocation_ = {};
+    const auto status = ReadbackOutputBuffer(indices ? 13u : 12u, 0u,
+                                             indices ? 60u * 4u : 60u * 32u, bytes);
+    if (status != ExitCode::Success) return status;
+    if (typed_init_copy_allocation_.readback == 0u) return ExitCode::ResourceAllocationFailed;
+    *allocation = typed_init_copy_allocation_;
+    return ExitCode::Success;
 }
 
 ExitCode PackagePlayer::readbackPresentedOutput(""", "fixed typed retained INIT output")
+    cpp = replace_once(cpp, r"""            readback_allocation.SizeInBytes;
+        if (projected > config_.memory_budget_bytes) {
+""",
+        r"""            readback_allocation.SizeInBytes;
+        if (config_.observe_typed_retained_init && (id == 12u || id == 13u)) {
+            // This is the stock concurrent allocation accounting immediately
+            // before creating this specific staging allocation. A receipt is
+            // returned only if the subsequent allocation, copy and wait pass.
+            typed_init_copy_allocation_ = {
+                stats_.engine_resource_bytes, stats_.engine_upload_bytes,
+                descriptor_bytes, backbuffer_bytes, readback_allocation.SizeInBytes, projected};
+        }
+        if (projected > config_.memory_budget_bytes) {
+""", "typed retained INIT concurrent readback budget observation")
     return header, cpp
 
 

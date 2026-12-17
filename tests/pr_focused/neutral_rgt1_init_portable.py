@@ -114,3 +114,75 @@ def test_owner_refuses_insufficient_retirement_reservation(tmp_path, monkeypatch
         owned.owned(family, "fixture", ["must-not-launch"], 15.0, 10.0,
                     stdout=tmp_path / "out", stderr=tmp_path / "err")
     assert calls == [] and list(tmp_path.iterdir()) == []
+
+
+
+@pytest.mark.parametrize("rejection", ["mixed", "moved-base", "wrong-ref"])
+def test_reviewed_focus_authority_rejects_before_private_setup(tmp_path, monkeypatch, rejection):
+    import json
+    import neutral_rgt1_init_windows as owned
+
+    destination = tmp_path / "run/evidence/neutral-rgt1-init"
+    requested = [owned.SELECTOR]
+    context = {
+        "pr_number": 299, "repository": "Bateriusz/nodewerk",
+        "source_ref": owned.SOURCE_REF, "selector": owned.SELECTOR,
+        "base_sha": owned.REVIEWED_BASE,
+    }
+    expected = {"mixed": "singleton", "moved-base": "reviewed source base", "wrong-ref": "authority"}[rejection]
+    if rejection == "mixed":
+        requested.append("tests/sibling.py::test_other")
+    if rejection == "moved-base":
+        context["base_sha"] = "a" * 40
+    if rejection == "wrong-ref":
+        context["source_ref"] = "refs/heads/unrelated"
+    monkeypatch.setenv("FOCUSED_TESTS_JSON", json.dumps(requested))
+    monkeypatch.setattr(owned.Clock, "enter", lambda: object())
+    calls = []
+    monkeypatch.setattr(owned.focused, "focused_context", lambda *_: context)
+    monkeypatch.setattr(owned.focused, "build_reader", lambda *a, **k: calls.append("setup"))
+    monkeypatch.setattr(owned, "owned", lambda *a, **k: calls.append("preview"))
+    with pytest.raises(ValueError, match=expected):
+        owned.run(destination)
+    assert calls == [] and not destination.parent.parent.exists()
+
+
+def test_both_readback_allocations_need_the_concurrent_staging_resource():
+    import neutral_rgt1_init_windows as owned
+
+    active = {"resources": 12 * 1024**2, "upload": 64 * 1024,
+              "descriptor_bytes": 64, "swapchain": 0, "readback": 64 * 1024}
+    valid = {**active, "projected": sum(active.values())}
+    assert owned.copy_allocation(valid, 1920) == valid
+    assert owned.copy_allocation(valid, 240) == valid
+    for untrusted in (
+            {**valid, "projected": valid["projected"] - valid["readback"]},
+            {**valid, "readback": 0, "projected": valid["projected"] - valid["readback"]},
+            {**valid, "resources": owned.ENGINE_BUDGET,
+             "projected": owned.ENGINE_BUDGET + sum(active.values()) - valid["resources"]}):
+        with pytest.raises(ValueError, match="readback-inclusive"):
+            owned.copy_allocation(untrusted, 1920)
+
+
+def test_seal_failure_cannot_leave_pass_in_stock_upload_tree(tmp_path, monkeypatch):
+    import json
+    from time import monotonic
+    from types import SimpleNamespace
+    import neutral_rgt1_init_windows as owned
+
+    staging = tmp_path / "private-not-uploaded"
+    staging.mkdir()
+    output = tmp_path / "evidence/neutral-rgt1-init"
+    output.parent.mkdir()
+    end = owned.guard.Deadline(monotonic() + 20, "test sealing")
+
+    def fail_after_partial_enclosing_seal(path, *_):
+        assert json.loads((path / "receipt.json").read_bytes())["status"] == "passed"
+        (path / "payload.json").write_text("partial")
+        raise ValueError("injected enclosing seal failure")
+
+    monkeypatch.setattr(owned.focused, "seal", fail_after_partial_enclosing_seal)
+    with pytest.raises(ValueError, match="injected enclosing seal failure"):
+        owned.promote_evidence(staging, output, {"status": "failed"}, {}, SimpleNamespace(now=monotonic), end)
+    assert list(output.parent.iterdir()) == [] and not output.exists()
+    assert not (staging / "receipt.json").exists()
