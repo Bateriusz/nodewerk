@@ -1,0 +1,936 @@
+"""Portable record and integer-code controls; no compiled/rendered witness."""
+from dataclasses import replace
+import hashlib
+from pathlib import Path
+import struct
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+
+import nwp_frame_color_resolve as resolve
+import nwp_package as nwp
+
+
+def instruction(name, *args):
+    return nwp.Instruction(name, tuple(nwp.InstructionOperand(k, v) for k, v in args))
+
+
+def texture(identity, w, h, color, family="graphics.nw06.raster_surface", slot=0):
+    return nwp.ResourceDescriptor(identity, f"attachment_{identity}", "texture2d",
+                                  resolve.RGBA8 if color else resolve.D32,
+                                  "rtv_srv" if color else "dsv", family, slot,
+                                  width=w, height=h, size_bytes=w * h * 4)
+
+
+def fixture(*, offset=0, frame_offset=0):
+    """Use actual stock records, abstract shaders and explicit outer owner joins."""
+    a = resolve.ResolveRow(0, 10 + offset, 512, 256, 20 + offset, 21 + offset,
+                           256, 256, 30 + offset, 31 + offset, 40 + offset,
+                           50 + offset, 60 + offset, 61 + offset)
+    b = replace(a, ordinal=1, color=22 + offset, depth=23 + offset,
+                dst_w=128, dst_h=128, vs=32 + offset, ps=33 + offset, args=51 + offset)
+    p = nwp.NwpPackage()
+    clock_id = 1 + offset
+    p.parameters = [nwp.ParameterRecord(clock_id, "time", "uint", "frame", 1, bytes(4)),
+                    resolve.selector_parameter(99 + offset, (a, b))]
+    p.resources = [
+        texture(a.producer, 512, 256, True), texture(11 + offset, 512, 256, False),
+        texture(12 + offset, 160, 90, True), texture(13 + offset, 160, 90, False),
+        nwp.ResourceDescriptor(a.vertices, "resolve_vertices", "buffer", resolve.FLOAT4,
+                               "uav", "compute.nw06.raster_init", size_bytes=96),
+        nwp.ResourceDescriptor(a.indices, "resolve_indices", "buffer", resolve.UINT,
+                               "uav", "compute.nw06.raster_init", size_bytes=12),
+    ]
+    args_binds = []
+    binding = (nwp.RootBinding("source_color", "srv", 0, 0, 0),)
+    p.root_signatures = [
+        nwp.RootSignatureRecord(a.root, resolve.FAMILY, resolve.CONVENTION,
+                                1, nwp.make_root_signature_blob(resolve.FAMILY, binding, flags=1),
+                                binding)]
+    p.initialization = [instruction("init.create_root_signature", ("root_signature_ref", a.root))]
+    p.frame = [instruction("frame.set_timeline", ("u32", clock_id), ("u64", 0)),
+               instruction("frame.execute_indirect", ("resource_ref", 88 + offset), ("u32", 1)),
+               instruction("frame.barrier", ("u32", 8), ("resource_ref", a.producer))]
+    for row in (a, b):
+        p.resources += [
+            texture(row.color, row.dst_w, row.dst_h, True, resolve.FAMILY, row.ordinal),
+            texture(row.depth, row.dst_w, row.dst_h, False, resolve.FAMILY, row.ordinal),
+            nwp.ResourceDescriptor(row.args, "args", "buffer", resolve.UINT, "uav",
+                                   "compute.nw06.raster_init", size_bytes=20)]
+        p.shaders += [
+            nwp.ShaderRecord(row.vs, "ResolveVS", "vs_6_0", b"abstract stage record",
+                             row.root, resolve.FAMILY, 1, 1, 1),
+            nwp.ShaderRecord(row.ps, "ResolvePS", "ps_6_0", b"abstract stage record",
+                             row.root, resolve.FAMILY, 1, 1, 1),
+        ]
+        for rid in (row.color, row.depth, row.args):
+            p.initialization.append(instruction("init.create_resource", ("resource_ref", rid)))
+        args_binds.append(len(p.initialization))
+        p.initialization.append(instruction("init.set_descriptor_table", ("u32", row.ordinal),
+                                            ("string", "cbv_srv_uav"), ("resource_ref", row.args)))
+        p.initialization.append(instruction(
+            "init.create_graphics_pipeline_state", ("shader_ref", row.vs), ("shader_ref", row.ps),
+            ("root_signature_ref", row.root), ("resource_ref", row.color),
+            ("resource_ref", row.depth), ("u32", 0x20)))
+        p.frame += [
+            instruction("frame.set_render_targets", ("resource_ref", row.color), ("resource_ref", row.depth)),
+            instruction("frame.set_viewport_scissor", ("u32", 0), ("u32", 0),
+                        ("u32", row.dst_w), ("u32", row.dst_h)),
+            instruction("frame.set_indexed_mesh", ("resource_ref", row.vertices), ("resource_ref", row.indices)),
+            instruction("frame.set_graphics_root_signature", ("root_signature_ref", row.root)),
+            instruction("frame.set_graphics_descriptor_table", ("u32", 0), ("string", "cbv_srv_uav"),
+                        ("resource_ref", a.producer)),
+            instruction("frame.set_graphics_pipeline", ("shader_ref", row.vs)),
+            instruction("frame.execute_indirect", ("resource_ref", row.args), ("u32", 1)),
+            instruction("frame.barrier", ("u32", 8), ("resource_ref", row.color)),
+        ]
+    p.frame.append(instruction("frame.set_render_targets", ("resource_ref", 12 + offset), ("resource_ref", 13 + offset)))
+    reads = []
+    for row in (a, b):
+        reads.append(len(p.frame))
+        p.frame += [
+            instruction("frame.set_graphics_descriptor_table", ("u32", 1),
+                        ("string", "cbv_srv_uav"), ("resource_ref", row.color)),
+            instruction("frame.execute_indirect", ("resource_ref", 89 + offset + row.ordinal), ("u32", 1)),
+        ]
+    route = resolve.FrameRoute(2 + frame_offset, reads[0] + frame_offset,
+                               reads[1] + frame_offset, 1, 1)
+    scope = resolve.BankScope(99 + offset, a.producer, 11 + offset,
+                              12 + offset, 13 + offset, (route,), *args_binds)
+    return p, scope, a, b
+
+
+def mutate_operand(rows, index, operand, new):
+    row = rows[index]
+    items = list(row.operands)
+    items[operand] = replace(items[operand], value=new)
+    rows[index] = replace(row, operands=tuple(items))
+
+
+class SelectorTests(unittest.TestCase):
+    def test_exact_canonical_bytes(self):
+        _, _, a, b = fixture()
+        frozen = (b"FCR1" + struct.pack("<3I", 1, 2, 56) +
+                  struct.pack("<28I", 0, 10, 512, 256, 20, 21, 256, 256, 30, 31, 40, 50, 60, 61,
+                              1, 10, 512, 256, 22, 23, 128, 128, 32, 33, 40, 51, 60, 61))
+        self.assertEqual(len(frozen), 128)
+        self.assertEqual(resolve.encode_selector((a, b)), frozen)
+        self.assertEqual(resolve.decode_selector(frozen), (a, b))
+
+    def test_reject_duplicate_binding_and_invalid_domains(self):
+        _, _, a, b = fixture()
+        for bad in (replace(b, vs=a.vs), replace(b, ps=a.ps), replace(b, depth=a.depth),
+                    replace(b, producer=a.color), replace(b, root=99), replace(b, vertices=80),
+                    replace(b, ordinal=0), replace(b, dst_w=0), replace(b, dst_h=127),
+                    replace(b, dst_h=512), replace(b, src_w=2048), replace(b, ps=-1),
+                    replace(b, ps=True)):
+            with self.subTest(row=bad), self.assertRaises(resolve.ResolveError):
+                resolve.encode_selector((a, bad))
+
+    def test_reject_noncanonical_lengths_header_and_order(self):
+        _, _, a, b = fixture()
+        frozen = resolve.encode_selector((a, b))
+        bad = [frozen + b"\0", frozen[:-1], frozen[:16] + frozen[72:] + frozen[16:72]]
+        for k, n in ((0, 0), (4, 2), (8, 3), (12, 4)):
+            bad.append(frozen[:k] + struct.pack("<I", n) + frozen[k + 4:])
+        for blob in bad:
+            with self.subTest(blob=blob[:16]), self.assertRaises(resolve.ResolveError):
+                resolve.decode_selector(blob)
+
+
+class OwnershipTests(unittest.TestCase):
+    def test_direct_and_legacy_no_overlap(self):
+        p, scope, a, b = fixture()
+        proof = resolve.verify_ownership(p, (scope,))
+        self.assertEqual(proof.roots, {40})
+        self.assertEqual(proof.shaders, {30, 31, 32, 33})
+        self.assertEqual(proof.resources, {a.color, a.depth, b.color, b.depth, a.args, b.args})
+        self.assertEqual(len(proof.frame_indices), 19)
+        self.assertEqual(len(proof.init_indices), 11)
+        legacy = nwp.NwpPackage()
+        legacy.resources.append(texture(10, 512, 256, True, "graphics.nw06.retained_surface.v12"))
+        self.assertFalse(resolve.verify_ownership(legacy, ()).resources)
+
+    def test_relocated_two_banks_and_reentry_and_foreign_discrimination(self):
+        p, sa, a, b = fixture()
+        q, sb, x, _ = fixture(offset=200, frame_offset=len(p.frame))
+        original_length = len(p.frame)
+        init_offset = len(p.initialization)
+        sb = replace(sb, argument_bind0=sb.argument_bind0 + init_offset,
+                     argument_bind1=sb.argument_bind1 + init_offset)
+        for field in ("resources", "parameters", "shaders", "root_signatures", "initialization", "frame"):
+            getattr(p, field).extend(getattr(q, field))
+        again = sa.routes[0]
+        delta = len(p.frame)
+        sa = replace(sa, routes=(again, replace(again, resolve_start=again.resolve_start + delta,
+                                               material0=again.material0 + delta,
+                                               material1=again.material1 + delta)))
+        p.frame += p.frame[:original_length]
+        self.assertEqual(len(resolve.verify_ownership(p, (sa, sb)).frame_indices), 57)
+        mutate_operand(p.frame, sb.routes[0].material0, 2, a.color)
+        with self.assertRaisesRegex(resolve.ResolveError, "own ordered view"):
+            resolve.verify_ownership(p, (sa, sb))
+
+    def test_reciprocal_family_state_role_controls(self):
+        for kind in ("legacy-dsv", "foreign-rtv", "foreign-bank-dsv",
+                     "valid-raster-depth-state", "legacy-retained-state", "duplicate-vs-ref",
+                     "duplicate-ps-ref", "duplicate-definition", "swapped-psos", "wrong-shader-stage",
+                     "shader-root", "serialized-root", "orphan-selector", "missing-selector",
+                     "orphan-tagged-object", "second-source", "alias", "extra-foreign-view-read",
+                     "wrong-receiver", "wrong-slot", "wrong-size", "foreign-args", "extra-init",
+                     "mixed-legacy-root", "shader-flags", "late-bind"):
+            p, scope, a, b = fixture()
+            target = next(i for i, op in enumerate(p.initialization)
+                          if op.opcode == "init.create_graphics_pipeline_state")
+            scopes = (scope,)
+            by_id = {r.resource_id: i for i, r in enumerate(p.resources)}
+            if kind == "legacy-dsv":
+                i = by_id[a.depth]
+                p.resources[i] = replace(p.resources[i], pass_family="graphics.nw06.retained_surface.v12")
+            elif kind == "foreign-rtv":
+                i = by_id[a.color]
+                p.resources[i] = replace(p.resources[i], pass_family="graphics.nw06.raster_surface")
+            elif kind == "foreign-bank-dsv":
+                p.resources.append(texture(71, 256, 256, False, resolve.FAMILY))
+                mutate_operand(p.initialization, target, 4, 71)
+            elif kind == "valid-raster-depth-state":
+                mutate_operand(p.initialization, target, 5, 0x2c)
+            elif kind == "legacy-retained-state":
+                mutate_operand(p.initialization, target, 5, 0x180)
+            elif kind == "duplicate-vs-ref":
+                mutate_operand(p.initialization, target, 0, b.vs)
+            elif kind == "duplicate-ps-ref":
+                mutate_operand(p.initialization, target, 1, b.ps)
+            elif kind == "duplicate-definition":
+                p.shaders.append(p.shaders[0])
+            elif kind == "swapped-psos":
+                mutate_operand(p.frame, scope.routes[0].resolve_start + 6, 0, b.vs)
+            elif kind == "wrong-shader-stage":
+                p.shaders[1] = replace(p.shaders[1], target="vs_6_0")
+            elif kind == "shader-root":
+                p.shaders[0] = replace(p.shaders[0], root_signature_id=99)
+            elif kind == "serialized-root":
+                p.root_signatures[0] = replace(p.root_signatures[0],
+                                               blob=nwp.make_root_signature_blob(
+                                                   resolve.FAMILY, p.root_signatures[0].bindings, flags=0))
+                self.assertNotEqual(p.root_signatures[0].blob, fixture()[0].root_signatures[0].blob)
+            elif kind == "orphan-selector":
+                scopes = ()
+            elif kind == "missing-selector":
+                p.parameters.clear()
+            elif kind == "orphan-tagged-object":
+                p.resources.append(texture(70, 256, 256, True, resolve.FAMILY))
+            elif kind == "second-source":
+                mutate_operand(p.frame, scope.routes[0].resolve_start + 13, 2, a.color)
+            elif kind == "alias":
+                mutate_operand(p.frame, scope.routes[0].material1, 2, a.color)
+            elif kind == "extra-foreign-view-read":
+                p.frame.append(instruction("frame.set_descriptor_table", ("u32", 0),
+                                           ("string", "cbv_srv_uav"), ("resource_ref", a.color)))
+            elif kind == "wrong-receiver":
+                mutate_operand(p.frame, scope.routes[0].resolve_start + 17, 0, a.color)
+            elif kind == "wrong-slot":
+                i = by_id[b.color]
+                p.resources[i] = replace(p.resources[i], binding_slot=0)
+            elif kind == "wrong-size":
+                i = by_id[b.depth]
+                p.resources[i] = replace(p.resources[i], height=256)
+            elif kind == "foreign-args":
+                mutate_operand(p.initialization, scope.argument_bind0, 2, b.args)
+            elif kind == "extra-init":
+                p.initialization.append(p.initialization[scope.argument_bind0])
+            elif kind == "mixed-legacy-root":
+                p.root_signatures[0] = replace(p.root_signatures[0], family="graphics.nw06.raster_surface")
+            elif kind == "shader-flags":
+                p.shaders[0] = replace(p.shaders[0], flags=1)
+            else:
+                p.frame[scope.routes[0].material0] = instruction("frame.draw", ("u32", 3), ("u32", 0))
+            with self.subTest(kind=kind), self.assertRaises(resolve.ResolveError):
+                resolve.verify_ownership(p, scopes)
+
+    def test_metadata_selector_is_not_a_timeline_parameter(self):
+        p, scope, _, _ = fixture()
+        positive = resolve.verify_ownership(p, (scope,))
+        self.assertIn(scope.selector_id, {x.parameter_id for x in p.parameters})
+        mutate_operand(p.frame, 0, 0, scope.selector_id)
+        with self.assertRaisesRegex(resolve.ResolveError, "selects metadata-only"):
+            resolve.verify_ownership(p, (scope,))
+        # Restore the actual parameter identity. A numerically equal tick is
+        # not a reference: its value and all unrelated operations may remain.
+        mutate_operand(p.frame, 0, 0, 1)
+        mutate_operand(p.frame, 0, 1, scope.selector_id)
+        self.assertEqual(resolve.verify_ownership(p, (scope,)), positive)
+
+    def test_legacy_or_reader_default_never_silently_adopts_resolve_family(self):
+        p, scope, _, _ = fixture()
+        with self.assertRaisesRegex(resolve.ResolveError, "unowned resolve selector"):
+            resolve.verify_ownership(p, ())
+
+
+class ByteResolveTests(unittest.TestCase):
+    def test_one_two_four_sample_rgba_and_alpha(self):
+        unchanged = bytes(range(16))
+        self.assertEqual(resolve.resolve_rgba8(unchanged, 2, 2, 2, 2), unchanged)
+        left = bytes((0, 1, 4, 7))
+        right = bytes((1, 2, 9, 8))
+        expected = bytes((0, 2, 6, 8))
+        self.assertEqual(resolve.resolve_rgba8((left + right) * 4, 4, 2, 2, 2), expected * 4)
+        self.assertEqual(resolve.resolve_rgba8((left * 2 + right * 2) * 2, 2, 4, 2, 2), expected * 4)
+        separate = (bytes((0, 1, 4, 7, 0, 1, 4, 8)) * 2 +
+                    bytes((1, 2, 9, 7, 1, 2, 9, 8)) * 2) * 2
+        self.assertEqual(resolve.resolve_rgba8(separate, 4, 4, 2, 2), expected * 4)
+
+    def test_no_cascade_or_double_round(self):
+        source = (bytes((255, 0, 0, 255)) + bytes((0, 0, 0, 255)) * 511) * 2
+        view_256 = resolve.resolve_rgba8(source, 512, 2, 256, 2)
+        view_128 = resolve.resolve_rgba8(source, 512, 2, 128, 2)
+        cascaded = resolve.resolve_rgba8(view_256, 256, 2, 128, 2)
+        self.assertEqual((view_256[0], view_128[0], cascaded[0]), (128, 0, 64))
+        tile = bytes([0] * 4 + [1] * 4) * 2 + bytes([0] * 4 + [2] * 4) * 2
+        packed = tile * 2
+        self.assertEqual(resolve.resolve_rgba8(packed, 4, 4, 2, 2)[0], 1)
+        intermediate = resolve.resolve_rgba8(packed, 4, 4, 2, 4)
+        self.assertEqual(resolve.resolve_rgba8(intermediate, 2, 4, 2, 2)[0], 0)
+
+    def test_no_invalid_buffer_or_destination(self):
+        for raw, extents in ((b"x", (2, 2, 2, 2)), (b"\0" * 16, (2, 2, 4, 2)),
+                             (bytearray(16), (2, 2, 2, 2)), (b"\0" * 16, (2, 2, 1, 2))):
+            with self.subTest(extents=extents), self.assertRaises(resolve.ResolveError):
+                resolve.resolve_rgba8(raw, *extents)
+
+    def test_ceil_clock_edges_and_reverse_phase(self):
+        intervals = [(288, 292), (296, 300), (304, 308), (312, 316), (318, 320)]
+        observed = [(resolve.beat_boundary_tick(a, 480000, 23),
+                     resolve.beat_boundary_tick(b, 480000, 23)) for a, b in intervals]
+        self.assertEqual(observed, [(6010435, 6093914), (6177392, 6260870),
+                                     (6344348, 6427827), (6511305, 6594783),
+                                     (6636522, 6678261)])
+        for a, b in observed:
+            self.assertEqual([a <= t < b for t in (a-1, a, a+1)], [False, True, True])
+            self.assertEqual([a <= t < b for t in (b-1, b, b+1)], [True, False, False])
+        start, stop = 6010435, 6678261
+        self.assertEqual(resolve.phase_pair(start, start, stop), (0, 0.5))
+        self.assertEqual(resolve.phase_pair(start + 333913, start, stop), (0.5, 0.25))
+        p, q = resolve.phase_pair(stop - 1, start, stop)
+        self.assertEqual(p + 2*q, 1)
+        self.assertGreater(q, 0)
+        self.assertEqual(resolve.phase_pair(start, start, stop), (0, 0.5))
+        for t in (-1, start - 1, stop, stop + 1):
+            with self.assertRaises(resolve.ResolveError):
+                resolve.phase_pair(t, start, stop)
+
+    def test_neutral_reserve_counts_eight_attachments(self):
+        self.assertEqual(resolve.neutral_trial_budget(),
+                         resolve.TrialBudget(2049536, 2621440, 4980736, 9175040))
+
+
+def _structural_dxil(stage):
+    """Recognized synthetic stage test container, never compiled or executable."""
+    kind = {"ps_6_0": 0, "vs_6_0": 1, "cs_6_0": 5}[stage]
+    info = bytearray(36)
+    struct.pack_into("<III", info, 12, 1, 1, 1)
+    bits = b"BC\xc0\xde" + struct.pack("<20I", 0x21, 2, 0x21, 0xc, *([0] * 16))
+    payloads = (struct.pack("<Q", 0),
+                struct.pack("<I", len(info)) + info + struct.pack("<II", 0, 1),
+                struct.pack("<II4sIII", (kind << 16) | 0x60, (24 + len(bits)) // 4,
+                            b"DXIL", 0x10100, 16, len(bits)) + bits)
+    chunks = [key + struct.pack("<I", len(val)) + val
+              for key, val in zip((b"SFI0", b"PSV0", b"DXIL"), payloads)]
+    offs = (44, 44 + len(chunks[0]), 44 + len(chunks[0]) + len(chunks[1]))
+    data = b"".join(chunks)
+    return (b"DXBC" + hashlib.blake2s(b"dxc-retail-sig:" + data, digest_size=16).digest()
+            + struct.pack("<HHII3I", 1, 0, 44 + len(data), 3, *offs) + data)
+
+
+def shader_structure_cases(blob):
+    """Rebuild the recognized synthetic container with one controlled PSV0/DXIL difference."""
+    def variant(psv_size=None, psv_len=None, duplicate=False):
+        count, = struct.unpack_from("<I", blob, 28)
+        chunks = []
+        for offset in struct.unpack_from(f"<{count}I", blob, 32):
+            kind, size = struct.unpack_from("<4sI", blob, offset)
+            data = blob[offset + 8:offset + 8 + size]
+            if kind == b"PSV0" and psv_size is not None:
+                if psv_len is not None:
+                    data = data[:psv_len]
+                data = struct.pack("<I", psv_size) + data[4:]
+            record = struct.pack("<4sI", kind, len(data)) + data
+            chunks.append(record)
+            if kind == b"DXIL" and duplicate:
+                chunks.append(record)
+        at = 32 + 4 * len(chunks)
+        offsets = []
+        for chunk in chunks:
+            offsets.append(at)
+            at += len(chunk)
+        data = b"".join(chunks)
+        return (b"DXBC" + hashlib.blake2s(b"dxc-retail-sig:" + data, digest_size=16).digest()
+                + struct.pack(f"<HHII{len(chunks)}I", 1, 0, at, len(chunks), *offsets) + data)
+
+    # The fixture PSV0 chunk has 48 payload bytes, of which four are its size.
+    return {
+        "shader-psv-exact-minimum": (True, variant(psv_size=24, psv_len=28)),
+        "shader-psv-exact-remaining": (True, variant(psv_size=44)),
+        "shader-psv-zero": (False, variant(psv_size=0)),
+        "shader-psv-23-bytes": (False, variant(psv_size=23)),
+        "shader-psv-overrun-by-one": (False, variant(psv_size=45)),
+        "shader-psv-u32-overrun": (False, variant(psv_size=0xffffffff)),
+        "shader-duplicate-dxil": (False, variant(duplicate=True)),
+    }
+
+
+def shader_plain_digest_cases(blob):
+    """Two plain digest decoys and exact same-chunk table/range controls."""
+    count, = struct.unpack_from("<I", blob, 28)
+    offsets = struct.unpack_from(f"<{count}I", blob, 32)
+    raw = []
+    for offset in offsets:
+        size, = struct.unpack_from("<I", blob, offset + 4)
+        raw.append(blob[offset:offset+8+size])
+    joined = b"".join(raw)
+    native_order = list(reversed(range(count)))
+    body = bytearray()
+    gapped_offsets = []
+    header_size = 32 + 4*count
+    for i, record in enumerate(raw):
+        body.extend(b"gap" * (i + 1))
+        gapped_offsets.append(header_size + len(body))
+        body.extend(record)
+    body.extend(b"trailer")
+    reordered = b"".join(raw[i] for i in native_order)
+    assert joined != reordered and reordered != body
+    header = struct.pack(f"<HHII{count}I", 1, 0, header_size + len(body), count,
+                         *(gapped_offsets[i] for i in native_order))
+    layout = b"DXBC" + bytes(16) + header + body
+
+    def sign(raw_blob, digest):
+        return raw_blob[:4] + digest + raw_blob[20:]
+
+    return {
+        "shader-plain-md5": (False, sign(blob, hashlib.md5(joined).digest())),
+        "shader-plain-sha256-prefix": (False, sign(blob, hashlib.sha256(joined).digest()[:16])),
+        "shader-reordered-gapped-md5": (False, sign(layout, hashlib.md5(reordered).digest())),
+        "shader-reordered-gapped-sha256": (False, sign(layout, hashlib.sha256(reordered).digest()[:16])),
+        "shader-reordered-gapped-test-container": (True, sign(
+            layout, hashlib.blake2s(b"dxc-retail-sig:" + reordered, digest_size=16).digest())),
+        # Not a real retail signature; deliberately hash the wrong bytes to
+        # verify exact stream semantics, not an overbroad signature policy.
+        "shader-physical-body-not-the-chunk-stream": (True, sign(layout, hashlib.sha256(body).digest()[:16])),
+    }
+
+
+def shader_range_cases(blob):
+    """Individually valid part headers with repeated or truly partial physical overlap."""
+    count, = struct.unpack_from("<I", blob, 28)
+    raw = []
+    for offset in struct.unpack_from(f"<{count}I", blob, 32):
+        size, = struct.unpack_from("<I", blob, offset + 4)
+        raw.append(blob[offset:offset+8+size])
+    assert raw[0][:4] == b"SFI0"
+
+    def rebuild(extra_count, tail=b"", directory=lambda at, extra: [*at, at[0]]):
+        start = 32 + 4*(count + extra_count)
+        offsets = []
+        body = bytearray()
+        for part in raw:
+            offsets.append(start + len(body))
+            body.extend(part)
+        extra = start + len(body)
+        body.extend(tail)
+        indexed = directory(offsets, extra)
+        assert len(indexed) == count + extra_count
+        joined = b"".join(body[at-start:at-start+8+struct.unpack_from("<I", body, at-start+4)[0]]
+                          for at in indexed)
+        digest = hashlib.blake2s(b"dxc-retail-sig:" + joined, digest_size=16).digest()
+        return (b"DXBC" + digest + struct.pack(f"<HHII{len(indexed)}I",
+                1, 0, start + len(body), len(indexed), *indexed) + body)
+
+    # Outer occupies [0,24), inner [12,32): neither equals nor contains the other.
+    outer = struct.pack("<4sI", b"XTRA", 16) + b"head"
+    inner = struct.pack("<4sI", b"MORE", 12) + b"payload-data"
+    assert 0 < len(outer) < 24 < len(outer) + len(inner)
+    return {
+        "shader-repeated-sfi0-range": rebuild(1),
+        "shader-partially-overlapping-ranges": rebuild(
+            2, outer + inner, lambda offsets, tail: [tail + len(outer), *offsets, tail]),
+    }
+
+
+def neutral_package():
+    import nwp_raster as raster
+
+    p, scope, a, b = fixture()
+    O = instruction
+    R, U, S, G = "resource_ref", "u32", "shader_ref", "root_signature_ref"
+    generate = "compute.nw06.generate"
+
+    def buffer(rid, name, size, fmt, usage, family, slot):
+        return nwp.ResourceDescriptor(rid, name, "buffer", fmt, usage, family, slot, size_bytes=size)
+    p.resources = [
+        buffer(1, "params", 64, resolve.FLOAT4, "cbv", "compute.math_noise", 0),
+        buffer(2, "output", 160*90*16, resolve.UINT, "uav", "compute.math_noise", 0),
+        buffer(a.vertices, "vertices", 96, resolve.FLOAT4, "uav", generate, 1),
+        buffer(a.indices, "indices", 12, resolve.UINT, "uav", generate, 2),
+        *[replace(x, name=("color" if x.usage == "rtv_srv" else "depth"))
+          for x in p.resources if x.kind == "texture2d"],
+        *[buffer(rid, "args", 20, resolve.UINT, "uav", generate, 4)
+          for rid in (70, a.args, b.args, 71, 72)],
+    ]
+    p.shaders = [replace(s, blob=_structural_dxil(s.target)) for s in p.shaders]
+    def make_shader(sid, rid, family, entry, stage, threads=(1, 1, 1)):
+        p.shaders.append(nwp.ShaderRecord(sid, entry, stage, _structural_dxil(stage), rid, family, *threads))
+    def make_root(rid, family, spec):
+        binding = tuple(nwp.RootBinding(n, u, s, 0, i) for i, (n, u, s) in enumerate(spec))
+        p.root_signatures.append(nwp.RootSignatureRecord(rid, family, family + ".v1", len(binding),
+            nwp.make_root_signature_blob(family, binding, {"time": 1}, flags=int(family.startswith("graphics."))),
+            binding))
+    make_root(41, raster.SURFACE, (("time", "cbv", 0),))
+    make_root(42, raster.SURFACE, (("image0", "srv", 0),))
+    make_root(43, raster.OUTPUT, (("time", "cbv", 0), ("color", "srv", 0), ("output", "uav", 0)))
+    make_root(44, generate, (("vertices", "uav", 1), ("indices", "uav", 2)))
+    make_root(45, generate, (("args", "uav", 4),))
+    make_shader(46, 44, generate, "FrameColorMeshCS", "cs_6_0")
+    make_shader(47, 45, generate, "FrameColorArgsCS", "cs_6_0")
+    make_shader(48, 43, raster.OUTPUT, "RasterOutputCS", "cs_6_0", (8, 8, 1))
+    for vs, ps, root, name in ((34, 35, 41, "FrameColorProducer"),
+                                (36, 37, 42, "FrameColorMaterial"),
+                                (38, 39, 42, "FrameColorMaterial")):
+        make_shader(vs, root, raster.SURFACE, name + "VS", "vs_6_0")
+        make_shader(ps, root, raster.SURFACE, name + "PS", "ps_6_0")
+    def targets(color, depth, width, height):
+        return [O("frame.set_render_targets", (R,color), (R,depth)),
+                O("frame.set_viewport_scissor", (U,0), (U,0), (U,width), (U,height)),
+                O("frame.set_indexed_mesh", (R,a.vertices), (R,a.indices))]
+    def draw(vs, args):
+        return [O("frame.set_graphics_pipeline", (S,vs)),
+                O("frame.execute_indirect", (R,args), (U,1))]
+    def table(phase, parameter, rid):
+        return O(phase + ".set_descriptor_table", (U,parameter), ("string","cbv_srv_uav"), (R,rid))
+    old = p.frame
+    start = scope.routes[0].resolve_start
+    resolves = old[start:start+17]
+    p.frame = [O("frame.set_timeline",(U,1),("u64",0)), *targets(10,11,512,256),
+               O("frame.set_graphics_root_signature",(G,41)),
+               O("frame.set_graphics_root_constants",(U,0),(R,1),(U,1)), *draw(34,70),
+               *resolves, *targets(12,13,160,90), O("frame.set_graphics_root_signature",(G,42)),
+               O("frame.set_graphics_descriptor_table",(U,0),("string","cbv_srv_uav"),(R,20))]
+    p.frame += [*draw(36,71), O("frame.set_graphics_descriptor_table",(U,0),("string","cbv_srv_uav"),(R,22)),
+                *draw(38,72), O("frame.barrier",(U,7),(R,12)), O("frame.set_root_signature",(G,43)),
+                O("frame.set_root_constants",(U,0),(R,1),(U,1)), table("frame",1,12), table("frame",2,2),
+                O("frame.barrier",(U,4),(R,2)), O("frame.dispatch",(U,20),(U,12),(U,1),(S,48)),
+                O("frame.present",(R,2))]
+    p.initialization = [O("init.create_resource",(R,r.resource_id))
+                        for r in sorted(p.resources, key=lambda x:x.resource_id)]
+    p.initialization += [O("init.create_root_signature",(G,r.root_signature_id))
+                         for r in sorted(p.root_signatures, key=lambda x:x.root_signature_id)]
+    p.initialization += [O("init.create_pipeline",(S,s),(G,r)) for s,r in ((46,44),(47,45),(48,43))]
+    p.initialization += [O("init.create_graphics_pipeline_state",(S,v),(S,ps),(G,r),(R,c),(R,d),(U,state))
+                         for v,ps,r,c,d,state in ((34,35,41,10,11,0x2c),(30,31,40,20,21,0x20),
+                             (32,33,40,22,23,0x20),(36,37,42,12,13,0x2c),(38,39,42,12,13,0x2c))]
+    p.initialization += [O("init.set_root_signature",(G,44)), table("init",0,a.vertices),
+                         table("init",1,a.indices), O("init.dispatch",(U,1),(U,1),(U,1),(S,46))]
+    for rid in (70,a.args,b.args,71,72):
+        p.initialization += [O("init.set_root_signature",(G,45)), table("init",0,rid),
+                             O("init.dispatch",(U,1),(U,1),(U,1),(S,47))]
+    p.flags = 0
+    p.capability = replace(p.capability, **nwp.derive_capability_requirements(
+        p.resources, p.initialization, p.frame, p.shaders, p.root_signatures),
+        emitted_shader_targets=tuple(sorted({item.target for item in p.shaders})),
+        required_init_instructions=tuple(sorted({op.opcode for op in p.initialization})),
+        required_frame_instructions=tuple(sorted({op.opcode for op in p.frame})),
+        compiler_fingerprint="sha256:v1:" + "0" * 64)
+    return p
+
+
+def changed_section(blob, name, payload):
+    """Replace one section, repairing directory offsets, header and checksum only."""
+    section_count, entry_size = struct.unpack_from("<II", blob, 40)
+    first = nwp.HEADER_SIZE + section_count * entry_size
+    out = bytearray(blob[:first])
+    found = False
+    for at in range(nwp.HEADER_SIZE, first, entry_size):
+        key, _, _, offset, length, _ = struct.unpack_from("<4sIIQQI", blob, at)
+        found |= key == name
+        section = payload if key == name else blob[offset:offset+length]
+        struct.pack_into("<QQ", out, at+12, len(out), len(section))
+        out.extend(section)
+    assert found, "missing section"
+    struct.pack_into("<Q", out, 32, len(out) + nwp.CHECKSUM_SIZE)
+    struct.pack_into("<Q", out, 48, len(out))
+    out.extend(hashlib.sha256(out).digest())
+    return bytes(out)
+
+
+def blob_inventory_wire_controls(package, include_counts=True):
+    """Same bytes with correct directory counts and illegal embedded ownership."""
+    def put_count(payload, offset, count):
+        changed = bytearray(payload)
+        struct.pack_into("<I", changed, offset, count)
+        return bytes(changed)
+
+    if include_counts:
+        for section, stream in ((b"INIT", package.initialization), (b"FRAM", package.frame)):
+            raw = nwp._encode_instructions(stream)
+            for label, count in (("too-many", 4096), ("too-few", len(stream) - 1)):
+                yield f"{section.decode().lower()}-{label}-actual-records", section, put_count(raw, 2, count), "wire-inst"
+
+    root_blob = nwp.make_root_signature_blob("compute.math_noise", (nwp.RootBinding("control", "cbv", 6, 0, 0),))
+    _, stage_blob = shader_structure_cases(package.shaders[0].blob)["shader-psv-exact-minimum"]
+    tables = (
+        (b"RSIG", package.root_signatures, nwp._encode_root_signatures, root_blob),
+        (b"SHDR", package.shaders, nwp._encode_shaders, stage_blob),
+    )
+    for section, records, serialize, orphan in tables:
+        name = section.decode().lower()
+        raw = serialize(records)
+        slots, = struct.unpack_from("<I", raw, 2)
+        end = 6
+        for _ in range(slots):
+            length, = struct.unpack_from("<I", raw, end)
+            assert raw[end+4:end+4+length] != orphan
+            end += 4 + length
+        assert slots < len(records) or not include_counts
+        orphan_wire = put_count(raw[:end], 2, slots + 1) + struct.pack("<I", len(orphan)) + orphan + raw[end:]
+        yield f"{name}-unreferenced-valid-blob", section, orphan_wire, "wire-orphan"
+        if include_counts:
+            yield f"{name}-too-many-blob-slots", section, put_count(raw, 2, len(records) + 1), "wire-slots"
+            for label, count in (("too-many", 4096), ("too-few", len(records) - 1)):
+                yield f"{name}-{label}-actual-records", section, put_count(raw, end, count), "wire-records"
+            # Locate the first owner slot after ID, two string fields and
+            # (RSIG only) cost. Leave all other wire bytes and outer counts fixed.
+            offset = end + 8
+            for _ in range(2):
+                size, = struct.unpack_from("<H", raw, offset)
+                offset += 2 + size
+            if section == b"RSIG":
+                offset += 4
+            yield f"{name}-first-owner-missing-slot", section, put_count(raw, offset, slots), "wire-index"
+            peer_id = records[1].root_signature_id if section == b"RSIG" else records[1].shader_id
+            yield f"{name}-duplicate-owner-id", section, put_count(raw, end + 4, peer_id), "wire-id"
+            if section == b"RSIG":
+                yield "rsig-oversized-embedded-bindings", section, put_count(raw, offset + 4, 4096), "wire-bindings"
+
+
+def legacy_same_names(capability=None):
+    legacy = nwp.make_test_package(shader_blob=_structural_dxil("cs_6_0"), capability=capability)
+    legacy.parameters[0] = replace(legacy.parameters[0], name=resolve.SELECTOR)
+    legacy.shaders[0] = replace(legacy.shaders[0], entry_point="ResolveVS")
+    return legacy
+
+
+def typed_marker_wire_controls():
+    """Valid legacy envelope with exactly one newly typed metadata field."""
+    legacy = legacy_same_names()
+    data = nwp.encode_package(legacy)
+    for name, section, payload, evidence in (
+        ("selector-only", b"PARM", nwp._encode_parameters(
+            [replace(legacy.parameters[0], type=resolve.SELECTOR)]), "selectors=1"),
+        ("attachment-only", b"RES ", nwp._encode_resources(
+            [replace(legacy.resources[0], pass_family=resolve.FAMILY), *legacy.resources[1:]]), "attachments=1"),
+        ("root-family-only", b"RSIG", nwp._encode_root_signatures(
+            [replace(legacy.root_signatures[0], family=resolve.FAMILY)]), "roots=1, paired_roots=0"),
+        ("root-convention-only", b"RSIG", nwp._encode_root_signatures(
+            [replace(legacy.root_signatures[0], convention=resolve.CONVENTION)]), "roots=1, paired_roots=0"),
+        ("root-pair-only", b"RSIG", nwp._encode_root_signatures(
+            [replace(legacy.root_signatures[0], family=resolve.FAMILY, convention=resolve.CONVENTION)]),
+         "roots=1, paired_roots=1"),
+        ("shader-family-only", b"SHDR", nwp._encode_shaders(
+            [replace(legacy.shaders[0], family=resolve.FAMILY)]), "shaders=1"),
+    ):
+        yield name, changed_section(data, section, payload), evidence
+
+
+def reprofile(capability, **changes):
+    updated = replace(capability, **changes)
+    return replace(updated, profile_fingerprint=updated.computed_profile_fingerprint())
+
+
+class SerializedNeutralTests(unittest.TestCase):
+    def test_roundtrip_via_stock_writer_and_reader(self):
+        blob = nwp.encode_package(neutral_package())
+        model = nwp.decode_package(blob)
+        proof = resolve.parse_neutral_package(model)
+        self.assertEqual(len(proof.resource_ids), 17)
+        self.assertEqual(len(proof.shader_ids), 13)
+        self.assertEqual(nwp.encode_package(model), blob)
+
+    def assert_rejected(self, data, code, message=None):
+        with self.assertRaises(nwp.PackageValidationError) as found:
+            nwp.decode_package(data)
+        items = [d for d in found.exception.diagnostics if d["code"] == code]
+        self.assertTrue(items, found.exception.diagnostics)
+        if message is not None:
+            self.assertTrue(any(message in d["message"] for d in items), items)
+
+    def test_legacy_names_are_not_abi_markers(self):
+        legacy = legacy_same_names()
+        blob = nwp.encode_package(legacy)
+        model = nwp.decode_package(blob)
+        self.assertFalse(resolve.present(model))
+        self.assertEqual(model.parameters, legacy.parameters)
+        self.assertEqual(model.shaders, legacy.shaders)
+        self.assertEqual(nwp.encode_package(model), blob)
+
+    def test_each_closed_marker_is_reciprocal_not_a_bare_name(self):
+        legacy = legacy_same_names()
+        changes = (
+            {"parameters": [replace(legacy.parameters[0], type=resolve.SELECTOR)]},
+            {"resources": [replace(legacy.resources[0], pass_family=resolve.FAMILY)]},
+            {"shaders": [replace(legacy.shaders[0], family=resolve.FAMILY)]},
+            {"root_signatures": [replace(legacy.root_signatures[0], family=resolve.FAMILY)]},
+            {"root_signatures": [replace(legacy.root_signatures[0], convention=resolve.CONVENTION)]},
+        )
+        for mutation in changes:
+            with self.subTest(mutation=mutation):
+                self.assertTrue(resolve.present(replace(legacy, **mutation)))
+
+    def test_all_typed_wire_markers_gate_stock_decode_workers(self):
+        for name, data, evidence in typed_marker_wire_controls():
+            with self.subTest(name=name), patch.object(nwp, "_decode_root_signatures") as rsig, \
+                    patch.object(nwp, "_decode_shaders") as shdr, patch.object(nwp, "_decode_instructions") as ins, \
+                    patch.object(nwp, "_decode_parameters") as parm:
+                self.assert_rejected(data, "package_frame_color_resolve_wire", evidence)
+                for worker in (ins, parm, rsig, shdr):
+                    worker.assert_not_called()
+
+    def test_exact_tokens_in_untyped_legacy_fields_do_not_select_neutral(self):
+        for name in (resolve.SELECTOR, resolve.FAMILY, resolve.CONVENTION):
+            with self.subTest(untyped=name):
+                legacy = legacy_same_names()
+                legacy.parameters[0] = replace(legacy.parameters[0], name=name)
+                legacy.shaders[0] = replace(legacy.shaders[0], entry_point=resolve.SELECTOR)
+                data = nwp.encode_package(legacy)
+                model = nwp.decode_package(data)
+                self.assertFalse(resolve.present(model))
+                self.assertEqual(nwp.encode_package(model), data)
+
+    def test_reader_rejects_missing_or_malformed_abi_markers(self):
+        neutral = neutral_package()
+        data = nwp.encode_package(neutral)
+        parm = neutral.parameters
+        changes = (
+            (b"PARM", nwp._encode_parameters([parm[0], replace(parm[1], type="uint")]),
+             "package_frame_color_resolve_wire", "selectors=0"),
+            (b"PARM", nwp._encode_parameters([parm[0], replace(parm[1], name="legacy_label")]),
+             "package_frame_color_resolve", "resolve parameter flags or encoding are not canonical"),
+            (b"RES ", nwp._encode_resources([replace(r, pass_family="graphics.nw06.raster_surface")
+               if r.resource_id == 20 else r for r in neutral.resources]),
+             "package_frame_color_resolve_wire", "attachments=3"),
+            (b"SHDR", nwp._encode_shaders([replace(s, family="graphics.nw06.raster_surface")
+               if s.shader_id == 30 else s for s in neutral.shaders]),
+             "package_frame_color_resolve_wire", "shaders=3"),
+            (b"RSIG", nwp._encode_root_signatures([replace(r, convention="graphics.nw06.raster_surface.v1")
+               if r.root_signature_id == 40 else r for r in neutral.root_signatures]),
+             "package_frame_color_resolve_wire", "roots=1, paired_roots=0"),
+        )
+        for section, payload, code, message in changes:
+            with self.subTest(section=section, message=message):
+                self.assert_rejected(changed_section(data, section, payload), code, message)
+
+    def test_neutral_requires_exact_primary_common_and_no_optional_profile(self):
+        data = nwp.encode_package(neutral_package())
+        common = nwp.decode_package(data).capability
+        wave = nwp.OPTIONAL_PROFILE_WAVE_OPS
+        digest = nwp.OPTIONAL_PROFILE_WAVE_OPS_DIGEST
+        self.assertEqual((common.profile_id, common.requirements_digest, common.optional_profile_id,
+                          common.optional_requirements_digest, common.profile_fingerprint),
+                         (nwp.COMMON_PROFILE_ID, nwp.COMMON_REQUIREMENTS_DIGEST, "", "",
+                          common.computed_profile_fingerprint()))
+        for kind, change in (
+                ("optional-primary", dict(profile_id=wave, requirements_digest=digest)),
+                ("optional-secondary", dict(optional_profile_id=wave, optional_requirements_digest=digest)),
+                ("invalid-common-digest", dict(requirements_digest=digest)),
+        ):
+            with self.subTest(kind=kind):
+                cap = reprofile(common, **change)
+                if kind != "invalid-common-digest":
+                    # Stock accepts this recognized capability identity and its matching digest.
+                    legacy = legacy_same_names(nwp.CapabilityRecord(
+                        compiler_fingerprint=common.compiler_fingerprint, **change))
+                    legacy_bytes = nwp.encode_package(legacy)
+                    self.assertEqual(nwp.encode_package(nwp.decode_package(legacy_bytes)), legacy_bytes)
+                    identity_errors = []
+                    nwp._validate_capability_identity(cap, identity_errors)
+                    self.assertEqual(identity_errors, [])
+                mutated = changed_section(data, b"CAP ", nwp._encode_capability(cap))
+                if kind == "invalid-common-digest":
+                    self.assert_rejected(mutated, "package_profile_digest_mismatch")
+                else:
+                    self.assert_rejected(mutated, "package_frame_color_resolve",
+                                         "exact Common capability profile")
+        bad_fingerprint = replace(common, profile_fingerprint="sha256:v1:" + "0" * 64)
+        self.assert_rejected(changed_section(data, b"CAP ", nwp._encode_capability(bad_fingerprint)),
+                             "package_profile_fingerprint_mismatch")
+
+    def test_missing_dxil_validator_rejects_neutral_but_not_legacy(self):
+        from offline_shader_pack import validate_dxil_container
+
+        neutral = neutral_package()
+        self.assertIs(nwp.validate_dxil_container, validate_dxil_container)
+        with patch.object(nwp, "validate_dxil_container", wraps=validate_dxil_container) as validator:
+            data = nwp.encode_package(neutral)
+            model = nwp.decode_package(data)
+            self.assertEqual(validator.call_count, 2 * len(model.shaders))
+        self.assertTrue(all(validate_dxil_container(s.blob)["is_test_container"]
+                            for s in model.shaders))
+        legacy = legacy_same_names()
+        legacy_data = nwp.encode_package(legacy)
+        with patch.object(nwp, "validate_dxil_container", None):
+            self.assert_rejected(data, "package_dxil_validator_unavailable")
+            with self.assertRaises(nwp.PackageValidationError) as found:
+                nwp.encode_package(neutral)
+            self.assertIn("package_dxil_validator_unavailable", {d["code"] for d in found.exception.diagnostics})
+            self.assertEqual(nwp.encode_package(nwp.decode_package(legacy_data)), legacy_data)
+
+    def test_available_dxil_validator_rejects_bad_container_and_wrong_stage(self):
+        neutral = neutral_package()
+        data = nwp.encode_package(neutral)
+        vs = next(s for s in neutral.shaders if s.shader_id == 30)
+        for payload, code in ((b"XXXX" + vs.blob[4:], "package_shader_payload_invalid"),
+                              (_structural_dxil("ps_6_0"), "package_shader_target_mismatch")):
+            with self.subTest(code=code):
+                shaders = [replace(s, blob=payload) if s.shader_id == 30 else s for s in neutral.shaders]
+                self.assert_rejected(changed_section(data, b"SHDR", nwp._encode_shaders(shaders)), code)
+
+    def test_neutral_shader_structure_is_reciprocal_and_legacy_unchanged(self):
+        from offline_shader_pack import validate_dxil_container
+
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        shader = next(s for s in package.shaders if s.shader_id == 30)
+        for label, (valid, payload) in shader_structure_cases(shader.blob).items():
+            with self.subTest(label=label):
+                shaders = [replace(s, blob=payload) if s.shader_id == 30 else s for s in package.shaders]
+                edited = changed_section(data, b"SHDR", nwp._encode_shaders(shaders))
+                if valid:
+                    self.assertEqual(nwp.encode_package(nwp.decode_package(edited)), edited)
+                else:
+                    message = "exactly one DXIL chunk" if label.endswith("duplicate-dxil") else "PSV0 runtime info size"
+                    self.assert_rejected(edited, "package_frame_color_resolve", message)
+        legacy = legacy_same_names()
+        original = legacy.shaders[0]
+        _, duplicate = shader_structure_cases(original.blob)["shader-duplicate-dxil"]
+        self.assertEqual(validate_dxil_container(duplicate)["shader_model"], original.target)
+        legacy.shaders[0] = replace(original, blob=duplicate)
+        legacy_data = nwp.encode_package(legacy)
+        self.assertEqual(nwp.encode_package(nwp.decode_package(legacy_data)), legacy_data)
+
+    def test_neutral_plain_digest_rejection_uses_exact_chunk_table_stream(self):
+        from offline_shader_pack import validate_dxil_container
+
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        shader = next(s for s in package.shaders if s.shader_id == 30)
+        for label, (valid, payload) in shader_plain_digest_cases(shader.blob).items():
+            with self.subTest(label=label):
+                shaders = [replace(s, blob=payload) if s.shader_id == 30 else s for s in package.shaders]
+                edited = changed_section(data, b"SHDR", nwp._encode_shaders(shaders))
+                if valid:
+                    self.assertEqual(nwp.encode_package(nwp.decode_package(edited)), edited)
+                else:
+                    self.assert_rejected(edited, "package_shader_payload_invalid", "pseudo-DXBC")
+        self.assertTrue(validate_dxil_container(shader.blob)["is_test_container"])
+        with self.assertRaisesRegex(ValueError, "unit-test synthetic"):
+            validate_dxil_container(shader.blob, allow_test_container=False)
+
+    def test_neutral_aliases_never_reach_the_stock_payload_validator(self):
+        from offline_shader_pack import validate_dxil_container
+
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        shader = next(s for s in package.shaders if s.shader_id == 30)
+        for label, payload in shader_range_cases(shader.blob).items():
+            with self.subTest(label=label):
+                # Before the neutral preflight these boxes satisfy the actual
+                # stock validator, including its recognized synthetic digest.
+                self.assertTrue(validate_dxil_container(payload)["is_test_container"])
+                shaders = [replace(s, blob=payload) if s.shader_id == shader.shader_id else s
+                           for s in package.shaders]
+                edited = changed_section(data, b"SHDR", nwp._encode_shaders(shaders))
+                with patch.object(nwp, "validate_dxil_container", wraps=validate_dxil_container) as worker:
+                    self.assert_rejected(edited, "package_shader_payload_invalid", "overlapping neutral DXIL")
+                    with self.assertRaises(nwp.PackageValidationError):
+                        nwp.encode_package(replace(package, shaders=shaders))
+                    self.assertEqual(worker.call_count, 2 * (len(shaders) - 1))
+                    self.assertFalse(any(call.args[0] == payload for call in worker.call_args_list))
+        legacy = legacy_same_names()
+        original = legacy.shaders[0]
+        for label, payload in shader_range_cases(original.blob).items():
+            with self.subTest(legacy=label):
+                legacy.shaders[0] = replace(original, blob=payload)
+                wire = nwp.encode_package(legacy)
+                self.assertEqual(nwp.encode_package(nwp.decode_package(wire)), wire)
+
+    def test_neutral_raw_owners_rejected_before_stock_blob_or_instruction_workers(self):
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        messages = {
+            "wire-inst": "embedded instruction count",
+            "wire-slots": "blob table count",
+            "wire-records": "embedded blob-owner record count",
+            "wire-orphan": "unreferenced neutral blob slot",
+            "wire-index": "blob owner references a missing slot",
+            "wire-id": "blob owner ID is zero or repeated",
+            "wire-bindings": "root binding count outside its closed contract",
+        }
+        for name, section, payload, kind in blob_inventory_wire_controls(package):
+            with self.subTest(name=name), patch.object(nwp, "_decode_root_signatures") as rsig, \
+                    patch.object(nwp, "_decode_shaders") as shdr, patch.object(nwp, "_decode_instructions") as ins:
+                self.assert_rejected(changed_section(data, section, payload),
+                                     "package_frame_color_resolve_wire", messages[kind])
+                for worker in (ins, rsig, shdr):
+                    worker.assert_not_called()
+        legacy = legacy_same_names()
+        original = nwp.encode_package(legacy)
+        for name, section, payload, _ in blob_inventory_wire_controls(legacy, include_counts=False):
+            with self.subTest(legacy=name):
+                edited = changed_section(original, section, payload)
+                self.assertNotEqual(edited, original)
+                self.assertEqual(nwp.encode_package(nwp.decode_package(edited)), original)
+
+    def test_reader_rejects_checksummed_single_field_mutations(self):
+        valid = neutral_package()
+        data = nwp.encode_package(valid)
+        frame = valid.frame
+        resolve_buffers = [i for i, op in enumerate(frame)
+                           if op.opcode == "frame.set_graphics_descriptor_table"]
+        for name, pos, which, value in (
+            ("selector timeline", 0, 0, 99),
+            ("foreign producer", resolve_buffers[0], 2, 12),
+            ("cascade", resolve_buffers[1], 2, 20),
+            ("wrong material view", resolve_buffers[3], 2, 20),
+            ("bad retirement", len(frame)-1, 0, 10),
+        ):
+            with self.subTest(name=name):
+                changed = list(frame)
+                mutate_operand(changed, pos, which, value)
+                raw = changed_section(data, b"FRAM", nwp._encode_instructions(changed))
+                with self.assertRaises(nwp.PackageValidationError) as found:
+                    nwp.decode_package(raw)
+                self.assertIn("package_frame_color_resolve", {d["code"] for d in found.exception.diagnostics})
+        init = list(valid.initialization)
+        at = next(i for i, op in enumerate(init)
+                  if op.opcode == "init.create_graphics_pipeline_state" and op.operands[0].value == 30)
+        mutate_operand(init, at, 5, 0x2c)
+        raw = changed_section(data,b"INIT",nwp._encode_instructions(init))
+        with self.assertRaises(nwp.PackageValidationError) as found:
+            nwp.decode_package(raw)
+        self.assertIn("package_frame_color_resolve", {d["code"] for d in found.exception.diagnostics})
+
+    def test_writer_refuses_release_or_second_bank_or_cue(self):
+        for kind in ("release", "bank", "cue"):
+            candidate = neutral_package()
+            if kind == "release":
+                candidate.flags = 1
+            if kind == "bank":
+                candidate.resources += [texture(95, 256, 256, True, resolve.FAMILY)]
+            if kind == "cue":
+                candidate.frame.insert(0,instruction("frame.select_cue",("u32",0),("u32",16),("u32",0)))
+            with self.subTest(kind=kind), self.assertRaises(nwp.PackageValidationError):
+                nwp.encode_package(candidate)
+
+
+if __name__ == "__main__":
+    unittest.main()
