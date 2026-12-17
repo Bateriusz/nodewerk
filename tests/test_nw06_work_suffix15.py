@@ -15,7 +15,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from nw03_compiler import GraphNode, parse_graph_text
+from nw03_compiler import GraphNode, emit_semantic_graph_text, parse_graph_text
 from nw06_retained_contract import ADD15, GLOW15, PERLIN15, RAMP15, TONE15
 from nw06_work_chain15 import owned_source, owned_suffix_source, work_stage
 
@@ -90,6 +90,31 @@ def fade(a, b, weight):
                  for u, v in zip(a, b, strict=True))
 
 
+def glow_texel(line, coverage, before, x, y):
+    glow = re.fullmatch(r"c=GlowWork\(c,uint4\(([^)]+)\),pixel,"
+                        r"asfloat\(uint2\(([^)]+)\)\),asfloat\(uint2\(([^)]+)\)\),"
+                        r"asfloat\(uint2\(([^)]+)\)\),(\d+)u\);", line)
+    assert glow, line
+    color, center, half, inverse = integers(glow[1]), numbers(glow[2]), numbers(glow[3]), numbers(glow[4])
+    offset = int(glow[5])
+
+    def f32(v):
+        return struct.unpack(">f", struct.pack(">f", v))[0]
+
+    dx, dy = [max(0, f32(abs(f32(i - c)) - h)) for i, c, h in zip((x, y), center, half, strict=True)]
+    d = f32(f32(f32(dx * dx) * inverse[0]) + f32(dy * f32(dy * inverse[1])))
+    if d >= 1 - 2**-15:
+        return before, None, None
+    index = round(f32(d * 32768))
+    if index < 32:
+        fade_value = coverage[offset + index]
+    else:
+        j, fraction = divmod(index, 32)
+        a, b = coverage[offset + 32 + j:offset + 34 + j]
+        fade_value = a + (b - a) * fraction // 32
+    return fade(before, color, fade_value // 2), index, fade_value
+
+
 def work_at_neutral_origin(source):
     """Match only the emitted neutral operations; an unknown operation fails."""
     head, body = source.split("[numthreads", 1)
@@ -152,24 +177,7 @@ def work_at_neutral_origin(source):
             stage = 1
         else:
             assert stage == 1 and (joined or not prefix_glow)
-            glow = re.fullmatch(r"c=GlowWork\(c,uint4\(([^)]+)\),pixel,"
-                                r"asfloat\(uint2\(([^)]+)\)\),asfloat\(uint2\(([^)]+)\)\),"
-                                r"asfloat\(uint2\(([^)]+)\)\),(\d+)u\);", line)
-            assert glow, line
-            color, center, half, inverse = integers(glow[1]), numbers(glow[2]), numbers(glow[3]), numbers(glow[4])
-            n = int(glow[5])
-
-            def f32(v):
-                return struct.unpack(">f", struct.pack(">f", v))[0]
-
-            dx, dy = [max(0, f32(abs(c) - h)) for c, h in zip(center, half, strict=True)]
-            d = f32(f32(f32(dx * dx) * inverse[0]) + f32(dy * f32(dy * inverse[1])))
-            assert d < 1 - 2**-15
-            distance_index = round(f32(d * 32768))
-            j, fraction = divmod(distance_index, 32)
-            a, b = coverage[n + 32 + j:n + 34 + j]
-            assert distance_index >= 32
-            current = fade(current, color, (a + (b - a) * fraction // 32) // 2)
+            current, distance_index, _ = glow_texel(line, coverage, current, 0, 0)
             if joined:
                 stage = 2
             else:
@@ -269,6 +277,54 @@ class AddSuffixTest(unittest.TestCase):
         doc.nodes["noise"].params["width"] = ["8"]
         with self.assertRaisesRegex(ValueError, "equal packed-15 extents"):
             owned_suffix_source(doc)
+
+    def test_source_suffix_cull_zero_gain_and_low_index_discriminators(self):
+        def probe(alpha, point, before):
+            d = graph(size=512)
+            d.nodes["glow"].params["alpha"] = [str(alpha)]
+            work = work_stage(owned_source(d)).source
+            call, = re.findall(r"^\s*(c=GlowWork\(.*?\);)$", work, re.MULTILINE)
+            coverage = tuple(v for w in table(work, "Coverage") for v in (w & 65535, w >> 16))
+            rgba = before[2], before[1], before[0], before[3]
+            out, index, amount = glow_texel(call, coverage, rgba, *point)
+            return bgra(out), index, amount
+
+        join = (2468, 1682, 800, 32767)
+        self.assertEqual(probe(1, (0, 0), join), ((2328, 1670, 772, 32766), 3673, 58190))
+        self.assertEqual(probe(0, (0, 0), join), ((2466, 1680, 798, 32766), 3673, 0))
+        self.assertEqual(probe(1, (256, 256), (8666, 5486, 3148, 32767)),
+                         ((8666, 5486, 3148, 32767), None, None))
+        self.assertEqual(probe(1, (384, 2), join), ((2312, 1668, 770, 32766), 0, 65534))
+
+    def test_public_parser_and_static_roles_use_the_same_owner(self):
+        from nw06_retained import lower_program
+
+        stock = graph(version="1.0.0")
+        edited = graph()
+        for source in (stock, edited):
+            text = emit_semantic_graph_text(source)
+            for deferred in (False, True):
+                document, diagnostics = parse_graph_text(text, _defer_source_admission=deferred)
+                self.assertIsNotNone(document)
+                self.assertEqual(diagnostics, [])
+        before, after = lower_program(stock), lower_program(edited)
+        self.assertEqual(before, replace(after, shaders=before.shaders))
+        for old_role, new_role in zip(before.shaders, after.shaders, strict=True):
+            old, new = old_role.generated, new_role.generated
+            self.assertEqual(set(new.root_node_ids) - set(old.root_node_ids), {"glow", "post"})
+            self.assertEqual(old_role, replace(new_role, generated=old))
+            if old.entry_point == "RetainedImageWorkCS":
+                new = replace(new, hlsl=old.hlsl)
+            self.assertEqual(old, replace(new, root_node_ids=old.root_node_ids))
+        after = [role.generated for role in after.shaders
+                 if role.generated.entry_point.startswith("RetainedImage")]
+        self.assertEqual([r.entry_point for r in after],
+                         ["RetainedImageWorkCS", "RetainedImageStore15CS"] + ["RetainedImageMip15CS"] * 4)
+        self.assertEqual(bgra(work_at_neutral_origin(after[0].hlsl)[0]), (3932, 3472, 2005, 32766))
+        self.assertEqual((sum((127, 127, 127, 129)) + 2) // 4 >> 7, 1)
+        self.assertEqual((sum(v >> 7 for v in (127, 127, 127, 129)) + 2) // 4, 0)
+        self.assertIn("uint4 c=(sum+2u)>>2;", after[2].hlsl)
+        self.assertIn("Pack8(c>>7)", after[2].hlsl)
 
     def test_old_work_text_is_byte_identical(self):
         m4 = owned_source(graph(version="1.0.0"))

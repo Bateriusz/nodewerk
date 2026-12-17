@@ -67,7 +67,7 @@ def read_node(node):
     if node.operator_id == PERLIN15:
         return noise.read(node)
     if node.operator_id == ADD15:
-        return _read_add(node, "1.0.0")
+        return _read_add(node, "2.0.0" if node.version == "2.0.0" else "1.0.0")
     if (node.operator_id, node.version) == (RAMP15, "2.0.0"):
         return ramps.read(node, version="2.0.0")
     if (node.operator_id not in FILTER15_FIELDS or node.version != "1.0.0" or
@@ -105,7 +105,9 @@ def read_node(node):
 
 
 def owned_source(document):
-    return _owned_source(document, with_suffix=False)
+    with_suffix = any((node.operator_id, node.version) == (ADD15, "2.0.0")
+                      for node in document.nodes.values())
+    return _owned_source(document, with_suffix=with_suffix)
 
 
 def owned_suffix_source(document):

@@ -379,3 +379,31 @@ def test_version_and_parameter_catalog_parity():
                                          for r in contract["operators"]]}
         with pytest.raises(SchemaValidationError,match="operator_version"):
             validate_instance(changed,definition)
+
+def test_add15_suffix_native_and_python_agree_at_both_admission_paths(cli, tmp_path):
+    from test_nw06_work_suffix15 import graph
+
+    direct = graph()
+    direct.nodes["render"].inputs["texture"] = ("join", "out")
+    old_in_suffix = graph()
+    old_in_suffix.nodes["join"].version = "1.0.0"
+    foreign_port = graph()
+    foreign_port.nodes["glow"].inputs["source"] = ("join", "other")
+    unequal = graph()
+    unequal.nodes["noise"].params["width"] = ["8"]
+    for title, document, allowed in (
+            ("v1-terminal", graph(version="1.0.0"), True),
+            ("v2-exact-suffix", graph(), True),
+            ("v2-sixteen-glows", graph(glows=15), True),
+            ("v2-seventeen-glows", graph(glows=16), False),
+            ("v2-no-prefix", graph(pre=None), False),
+            ("v2-direct", direct, False), ("v1-suffix", old_in_suffix, False),
+            ("v2-foreign-port", foreign_port, False), ("v2-unequal-extents", unequal, False)):
+        text = compiler.emit_semantic_graph_text(document)
+        path = tmp_path / (title + ".nwgraph")
+        path.write_text(text, encoding="utf-8")
+        for deferred in (False, True):
+            parsed, diagnostics = compiler.parse_graph_text(text, _defer_source_admission=deferred)
+            assert bool(parsed and not diagnostics) == allowed, (title, deferred, diagnostics)
+        native = cli_call(cli, "validate", path)
+        assert (native.returncode == 0) == allowed, (title, native.stdout, native.stderr)
