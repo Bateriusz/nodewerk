@@ -43,10 +43,11 @@ def advertised(capability):
 def present(package, other=None):
     from nwp_raster_cage import TYPES
     from nwp_raster_grouped import STENCIL_TYPE
+    from nwp_raster_mesh_topology import TYPE as TOPOLOGY_TYPE
     from nwp_raster_source import TYPE as SOURCE_TYPE
     from nwp_raster_hierarchy import TYPE as HIERARCHY_TYPE
 
-    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, HIERARCHY_TYPE, STENCIL_TYPE, *TYPES} for p in package.parameters)
+    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, HIERARCHY_TYPE, STENCIL_TYPE, TOPOLOGY_TYPE, *TYPES} for p in package.parameters)
            or any(r.pass_family in FAMILIES for r in package.resources)
            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
     if own:
@@ -104,8 +105,9 @@ def descriptor_shape(resource):
     from nwp_raster_hierarchy import descriptor_shape as hierarchy_shape
 
     from nwp_raster_grouped import stencil_shape
+    from nwp_raster_mesh_topology import descriptor_shape as topology_shape
     r = resource
-    return (stencil_shape(r) or _v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or hierarchy_shape(r) or
+    return (stencil_shape(r) or topology_shape(r) or _v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or hierarchy_shape(r) or
             (r.pass_family == INIT and r.kind == "buffer" and not (r.width or r.height or r.depth)
              and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and
              (storage_shape(r) or grouped_shape(r) or generated_shape(r))))
@@ -209,6 +211,7 @@ def parse_ownership(package, other=None):
     """Return a proof for every supplied new record, or raise RasterError."""
     import nwp_raster_multipart as multipart
     import nwp_raster_grouped as grouped
+    import nwp_raster_mesh_topology as topology
     import nwp_raster_cage as cage
     import nwp_raster_source as source
     import nwp_raster_hierarchy as hierarchy
@@ -260,7 +263,20 @@ def parse_ownership(package, other=None):
             stencil_payloads[rid] = parameter
     require(set(stencil_payloads) == {rid for rid, r in resources.items() if grouped.stencil_shape(r)},
             "unpaired subdivision stencil descriptor")
-    upload_ids = part_tables.keys() | group_tables.keys() | cage_payloads.keys() | stencil_payloads.keys()
+    topology_payloads = {}
+    for parameter in package.parameters:
+        if parameter.type == topology.TYPE:
+            rid = parameter.parameter_id
+            topology.parameter_shape(parameter, resources.get(rid))
+            require(rid not in topology_payloads and sum(p.name == parameter.name for p in package.parameters) == 1,
+                    "duplicate mesh topology payload")
+            topology_payloads[rid] = parameter
+    require(topology_payloads.keys() == {rid for rid, r in resources.items() if topology.descriptor_shape(r)},
+            "unpaired mesh topology descriptor")
+    upload_ids = part_tables.keys() | group_tables.keys() | cage_payloads.keys() | stencil_payloads.keys() | topology_payloads.keys()
+    require(not (topology_payloads.keys() & (part_tables.keys() | group_tables.keys() |
+                                             cage_payloads.keys() | stencil_payloads.keys())),
+            "overlapping mesh topology payload IDs")
     require(not (cage_payloads.keys() & (part_tables.keys() | group_tables.keys())), "overlapping cage payload IDs")
     require(not (part_tables.keys() & group_tables.keys() or table_by_root.keys() & group_by_root.keys()),
             "raster table versions overlap ownership")
@@ -600,7 +616,7 @@ def parse_ownership(package, other=None):
                 if table in hierarchy_tables else grouped.prove_initialization(
                 table, uploads.get(table), draws, init_blocks, resources, roots, shaders, binding_views,
                 cage_uploads=cage_uploads, generated=table in generated_tables, ordered=table in source_tables,
-                stencil_payloads=stencil_payloads, uploads=uploads))
+                stencil_payloads=stencil_payloads, topology_payloads=topology_payloads, uploads=uploads))
             used_group_tables.add(table)
             bank_resources.update(group_owned)
             bank_roots.update({*group_roots, *(draw.root for draw in draws)})

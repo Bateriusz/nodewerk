@@ -163,11 +163,13 @@ def _buffer_limit(resource, extended, native_uhd=False):
     return MAX_BUFFER_BYTES
 
 import nwp_raster
+import nwp_frame_color_resolve as frame_color
 import nwp_raster_cage
 import nwp_raster_grouped
+import nwp_raster_mesh_topology
 import nwp_retained
 
-_CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
+_CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES | {frame_color.FAMILY}
 
 SWAP_CHAIN_BUFFER_COUNT = 2
 
@@ -185,7 +187,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", frame_color.SELECTOR, "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -266,6 +268,7 @@ PASS_FAMILY_BINDINGS.update({
     nwp_raster.OUTPUT: {"time": ("cbv", 0, 0), "color": ("srv", 0, 0), "output": ("uav", 0, 0)},
     nwp_raster.SPATIAL: {"source": ("srv", 0, 0), "destination": ("uav", 0, 0)},
     **{family: {} for family in nwp_retained.FAMILIES},
+    frame_color.FAMILY: {"source_color": ("srv", 0, 0)},
 })
 
 # Bounded decode limits.  A reader rejects a package before allocating a buffer
@@ -1736,10 +1739,10 @@ def check_cage_parameter_budget(parameters, *, linked_film=False):
 
 
 def check_stencil_parameter_budget(parameters, *, linked_film=False):
-    if any(p.type == nwp_raster_grouped.STENCIL_TYPE for p in parameters):
+    if any(p.type in (nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE) for p in parameters):
         bound = MAX_LINKED_FILM_PARAMETER_BYTES if linked_film else MAX_SECTION_BYTES
         if len(parameters) > MAX_RECORD_COUNT or parameter_section_bytes(parameters) > bound:
-            raise ValueError("subdivision stencils exceed the ordinary package parameter budget")
+            raise ValueError("immutable raster tables exceed the ordinary package parameter budget")
 
 
 def _decode_parameters(
@@ -1787,6 +1790,8 @@ def _decode_parameters(
             value=reader.bytes(160*1024 if ptype=='retained_subdivided_shell_v1' else 64)
         elif ptype == nwp_raster_grouped.STENCIL_TYPE:
             value = reader.bytes(nwp_raster_grouped.STENCIL_MAX_BYTES)
+        elif ptype == nwp_raster_mesh_topology.TYPE:
+            value = reader.bytes(nwp_raster_mesh_topology.MAX_BYTES)
         elif limit is None:
             value = reader.bytes()
         else:
@@ -1869,6 +1874,170 @@ def _encode_root_signatures(
             writer.u32(binding.space)
             writer.u32(binding.root_parameter)
     return bytes(writer.buffer)
+
+
+def _scan_resolve_wire_markers(payload, section, family, convention, selector):
+    """Count typed markers at v1 field boundaries without decoding any blobs.
+
+    Malformed legacy metadata is still diagnosed by the stock reader. Preserve
+    any marker seen before a broken row so a typed prefix cannot fall through.
+    All skips are bounded by the section view and the stock wire limits.
+    """
+    reader = _Reader(payload, [], section)
+    tagged = paired = 0
+
+    def require(value):
+        if value is None:
+            raise ValueError
+        return value
+
+    def skip(size):
+        require(reader._take(size))
+
+    def string():
+        size = require(reader.u16())
+        if size > MAX_STRING_BYTES:
+            raise ValueError
+        return require(reader._take(size))
+
+    def count():
+        size = require(reader.u32())
+        if size > MAX_RECORD_COUNT:
+            raise ValueError
+        return size
+
+    def skip_blob():
+        size = require(reader.u32())
+        if size > MAX_BLOB_BYTES:
+            raise ValueError
+        skip(size)
+
+    try:
+        if reader.u16() != 1:
+            return 0, 0, False
+        if section != SECTION_PARAMETERS:
+            for _ in range(count()):
+                skip_blob()
+        for _ in range(count()):
+            skip(4)  # record ID
+            if section == SECTION_PARAMETERS:
+                string()  # name is not a type
+                tagged += string() == selector
+                string()  # phase
+                skip(4)  # component count
+                skip_blob()
+                skip(20)  # start u64, end u64, step u32
+                string()  # interpolation
+            elif section == SECTION_ROOT_SIGNATURES:
+                has_family = string() == family
+                tagged += has_family
+                has_convention = string() == convention
+                tagged += has_convention and not has_family
+                paired += has_family and has_convention
+                skip(8)  # DWORD cost, blob index
+                for _ in range(count()):
+                    string()  # binding name
+                    string()  # binding usage
+                    skip(12)  # binding slot, space, root parameter
+            else:
+                string()  # shader entry point is not a family
+                string()  # target
+                skip(12)  # blob index, root ID, flags
+                tagged += string() == family
+                skip(12)  # three thread group dimensions
+    except ValueError:
+        return tagged, paired, False
+    return tagged, paired, reader.at_end()
+
+
+def _preflight_neutral_wire(payloads, resources) -> None:
+    # RES already passed the bounded metadata-only reader (no payload blobs).
+    # All other marker fields must be discovered before generic workers run.
+    attachments = sum(r.pass_family == frame_color.FAMILY for r in resources)
+    if attachments == 4:
+        # Keep the more specific raw count/owner diagnosis for the established
+        # attachment route, even if a damaged blob table obscures its markers.
+        _preflight_neutral_instruction_wire(payloads[SECTION_INITIALIZATION], SECTION_INITIALIZATION, 50)
+        _preflight_neutral_instruction_wire(payloads[SECTION_FRAME], SECTION_FRAME, 43)
+        _preflight_neutral_blob_wires(payloads)
+    family, convention, selector = (word.encode("ascii") for word in
+                                   (frame_color.FAMILY, frame_color.CONVENTION, frame_color.SELECTOR))
+    parm, roots, shaders = (_scan_resolve_wire_markers(payloads[section], section, family, convention, selector)
+                            for section in (SECTION_PARAMETERS, SECTION_ROOT_SIGNATURES, SECTION_SHADERS))
+    selectors, marked_roots, marked_shaders = parm[0], roots[0], shaders[0]
+    if not any((attachments, selectors, marked_roots, marked_shaders)):
+        return
+    if ((attachments, selectors, marked_roots, roots[1], marked_shaders) != (4, 1, 1, 1, 4)
+            or not all(row[2] for row in (parm, roots, shaders))
+            or len(resources) != 17
+            or struct.unpack_from("<I", payloads[SECTION_PARAMETERS], 2)[0] != 2):
+        raise PackageValidationError(package_diagnostic(
+            "package_frame_color_resolve_wire",
+            "incomplete neutral typed metadata before record decode "
+            f"(attachments={attachments}, selectors={selectors}, roots={marked_roots}, "
+            f"paired_roots={roots[1]}, shaders={marked_shaders})"))
+
+
+def _preflight_neutral_blob_wires(payloads) -> None:
+    """Check neutral wire ownership without materializing either blob table."""
+    for section, owners in ((SECTION_ROOT_SIGNATURES, 6), (SECTION_SHADERS, 13)):
+        reader = _Reader(payloads[section], [], section)
+        roots = section == SECTION_ROOT_SIGNATURES
+
+        def fail(reason):
+            raise PackageValidationError(package_diagnostic(
+                "package_frame_color_resolve_wire", reason, section=section))
+
+        def skip(size):
+            return reader._take(size) is not None
+
+        def skip_label():
+            size = reader.u16()
+            return size is not None and size <= MAX_STRING_BYTES and skip(size)
+
+        version, slots = reader.u16(), reader.u32()
+        if version != 1 or slots is None or not 1 <= slots <= owners:
+            fail("neutral blob table count exceeds its owning record inventory")
+        for _ in range(slots):
+            size = reader.u32()
+            if size is None or not 1 <= size <= MAX_BLOB_BYTES or not skip(size):
+                fail("neutral blob length outside bounds before payload decode")
+        count = reader.u32()
+        if count != owners:
+            fail("wrong neutral embedded blob-owner record count")
+        ids, used = set(), set()
+        for _ in range(count):
+            identity = reader.u32()
+            if identity is None or not skip_label() or not skip_label() or (roots and not skip(4)):
+                fail("malformed neutral blob owner before payload decode")
+            if not identity or identity in ids:
+                fail("neutral blob owner ID is zero or repeated")
+            ids.add(identity)
+            slot = reader.u32()
+            if slot is None or not 0 <= slot < slots:
+                fail("neutral blob owner references a missing slot")
+            used.add(slot)
+            if roots:
+                bindings = reader.u32()
+                if bindings is None or not 1 <= bindings <= 3:
+                    fail("neutral root binding count outside its closed contract")
+                for _ in range(bindings):
+                    if not skip_label() or not skip_label() or not skip(12):
+                        fail("malformed neutral root binding before payload decode")
+            elif not skip(8) or not skip_label() or not skip(12):
+                fail("malformed neutral shader record before payload decode")
+        if not reader.at_end():
+            fail("trailing bytes in neutral blob table")
+        if len(used) != slots:
+            fail("unreferenced neutral blob slot before payload decode")
+
+
+def _preflight_neutral_instruction_wire(payload, section, expected) -> None:
+    reader = _Reader(payload, [], section)
+    if reader.u16() != 1 or reader.u32() != expected:
+        raise PackageValidationError(package_diagnostic(
+            "package_frame_color_resolve_wire",
+            "wrong neutral embedded instruction count before record decode", section=section))
 
 
 def _decode_root_signatures(
@@ -2659,7 +2828,11 @@ def _validate_resources(
             # established compute.math_noise signature without a second pass
             # family.
             if resource.pass_family in _CLOSED_RASTER_FAMILIES:
-                descriptor_shape = nwp_retained.descriptor_shape if resource.pass_family in nwp_retained.FAMILIES else nwp_raster.descriptor_shape
+                descriptor_shape = (
+                    frame_color.descriptor_shape if resource.pass_family == frame_color.FAMILY
+                    else nwp_retained.descriptor_shape if resource.pass_family in nwp_retained.FAMILIES
+                    else nwp_raster.descriptor_shape
+                )
                 permitted = (descriptor_shape(resource) and
                     (defer_raster_bindings or ({resource.resource_id} | seen_binding_ids[binding_key]) <= raster_owned))
             else:
@@ -2672,6 +2845,12 @@ def _validate_resources(
                 )
         seen_bindings.add(binding_key)
         seen_binding_ids.setdefault(binding_key, set()).add(resource.resource_id)
+        if resource.pass_family == frame_color.FAMILY:
+            if not frame_color.descriptor_shape(resource):
+                error("package_resource_binding_contract", "resolve descriptor has no declared role shape")
+            elif not defer_raster_bindings and resource.resource_id not in raster_owned:
+                error("package_frame_color_resolve", "resolve descriptor has no verified owner")
+            continue
         if resource.pass_family in nwp_retained.FAMILIES:
             if not nwp_retained.descriptor_shape(resource):
                 error("package_resource_binding_contract", "retained descriptor has no declared role shape")
@@ -3224,7 +3403,7 @@ def _validate_instructions(
 
 
 def _validate_parameters(
-    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False, raster_ownership=None, retained_ownership=None
+    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False, raster_ownership=None, retained_ownership=None, resolve_owned=False
 ) -> None:
     seen: set[int] = set()
     for parameter in parameters:
@@ -3259,13 +3438,17 @@ def _validate_parameters(
             "uint": 1,
             "int": 1,
         }.get(parameter.type, 0)
+        if parameter.type == frame_color.SELECTOR:
+            expected_components = frame_color.SELECTOR_BYTES // 4
+            if not resolve_owned:
+                error("package_frame_color_resolve", "resolve selector requires its complete neutral owner")
         if parameter.type == "film_scene_v1":
             import film_scene_table as fst
             expected_components = len(parameter.value)//4
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES}:
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -3752,7 +3935,16 @@ def _validate_shaders(
     shaders: Sequence[ShaderRecord],
     root_signatures: Sequence[RootSignatureRecord],
     diagnostics: list[dict[str, Any]],
+    *,
+    require_dxil_validator: bool = False,
+    neutral_chunk_ranges_verified: bool = False,
 ) -> None:
+    if require_dxil_validator and validate_dxil_container is None:
+        diagnostics.append(package_diagnostic(
+            "package_dxil_validator_unavailable",
+            "neutral frame color resolve requires the DXIL structure/stage validator",
+            section=SECTION_SHADERS,
+        ))
     seen_ids: set[int] = set()
     root_ids = {record.root_signature_id for record in root_signatures}
     root_families = {
@@ -3836,6 +4028,16 @@ def _validate_shaders(
                 f"exceeding {MAX_BLOB_BYTES}",
             )
             continue
+        if require_dxil_validator and not neutral_chunk_ranges_verified:
+            # Successful neutral ownership already checked every shader. If
+            # ownership failed, do not hand an unproved part stream to the
+            # stock helper, which copies each listed part and joins them.
+            try:
+                frame_color.neutral_shader_chunk_ranges(shader.blob)
+            except frame_color.ResolveError as exc:
+                error("package_shader_payload_invalid",
+                      f"shader {shader.shader_id} DXIL payload is invalid: {exc}")
+                continue
         if validate_dxil_container is not None:
             try:
                 info = validate_dxil_container(shader.blob, allow_test_container=True)
@@ -4084,7 +4286,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return
@@ -4472,17 +4674,27 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         diagnostics.append(package_diagnostic("package_audio_invalid", "audio flag without payload", section=SECTION_AUDIO))
     cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
     raster_ownership = retained_ownership = None
-    if nwp_retained.present(package):
+    resolve_owned = False
+    resolve_family = frame_color.present(package)
+    if resolve_family:
         try:
-            retained_ownership = nwp_retained.parse_ownership(package)
-        except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
-            diagnostics.append(package_diagnostic("package_retained_schedule", str(exc), section=SECTION_FRAME))
-    if nwp_raster.present(package, retained_ownership):
-        try:
-            raster_ownership = nwp_raster.parse_ownership(package, retained_ownership)
-        except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
-            diagnostics.append(package_diagnostic("package_raster_schedule", str(exc), section=SECTION_FRAME))
-    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film, raster_ownership=raster_ownership, retained_ownership=retained_ownership)
+            raster_ownership = frame_color.parse_neutral_package(package)
+            resolve_owned = True
+        except (frame_color.ResolveError, IndexError, KeyError, TypeError, ValueError) as exc:
+            diagnostics.append(package_diagnostic("package_frame_color_resolve", str(exc), section=SECTION_FRAME))
+    else:
+        if nwp_retained.present(package):
+            try:
+                retained_ownership = nwp_retained.parse_ownership(package)
+            except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
+                diagnostics.append(package_diagnostic("package_retained_schedule", str(exc), section=SECTION_FRAME))
+        if nwp_raster.present(package, retained_ownership):
+            try:
+                raster_ownership = nwp_raster.parse_ownership(package, retained_ownership)
+            except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
+                diagnostics.append(package_diagnostic("package_raster_schedule", str(exc), section=SECTION_FRAME))
+    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film, raster_ownership=raster_ownership,
+                         retained_ownership=retained_ownership, resolve_owned=resolve_owned)
     raster_ownership = nwp_raster.combine_ownership(raster_ownership, retained_ownership)
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
     before_cue = len(diagnostics)
@@ -4527,7 +4739,8 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         _validate_prepared_scene(package,scene_tables,diagnostics)
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics,
                               raster_ownership=raster_ownership, dormant_film_prepared=dormant_film_prepared)
-    _validate_shaders(package.shaders, package.root_signatures, diagnostics)
+    _validate_shaders(package.shaders, package.root_signatures, diagnostics,
+                      require_dxil_validator=resolve_family, neutral_chunk_ranges_verified=resolve_owned)
     _check_decoded_blob_budget(
         (
             (package.root_signatures, SECTION_ROOT_SIGNATURES),
@@ -5761,6 +5974,7 @@ def decode_package(
     if diagnostics:
         raise PackageValidationError(diagnostics)
     assert resources is not None
+    _preflight_neutral_wire(payloads, resources)
     resource_diagnostics: list[dict[str, Any]] = []
     _validate_resources(resources, resource_diagnostics, extended_cue_buffers=_advertises_cue_buffers(capability),
                         native_uhd_buffers=_advertises_native_uhd_buffers(capability),

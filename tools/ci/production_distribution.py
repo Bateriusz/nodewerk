@@ -1233,9 +1233,11 @@ def _source_typed_peer_slots(document, film, model, lowered, extent):
 
 def _match_typed_peer_slots(roles, model, extent, *, demanded, source_digest, source_shaders):
     from raster_subdivision_verify import ROLE as STENCIL
-    if STENCIL not in roles:
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY
+    typed = {STENCIL, TOPOLOGY}
+    if not (roles.keys() & typed):
         return
-    peers = {role:_validate_typed_peer(role,proof) for role,proof in roles.items() if role != STENCIL}
+    peers = {role:_validate_typed_peer(role,proof) for role,proof in roles.items() if role not in typed}
     need(set(peers) == {role for role,slots in demanded.items() if slots},
          "typed peer proof roles differ from independent source demand")
     for role,rows in peers.items():
@@ -1254,20 +1256,28 @@ def _match_typed_peer_slots(roles, model, extent, *, demanded, source_digest, so
 def program_replay_roles(proof):
     """Normalize legacy receipts and the closed, versioned multi-role extension."""
     from raster_subdivision_verify import FORMAT as STENCIL_FORMAT, ROLE as STENCIL, validate_receipt
+    from raster_mesh_topology_verify import FORMAT as TOPOLOGY_FORMAT, ROLE as TOPOLOGY, validate_receipt as validate_topology
     legacy = {POINT_SHADOW_PROGRAMS, QUAD_FRACTURE_PROGRAMS, RETAINED_SAMPLING_PROGRAMS}
     if proof is None:
         return {}
     need(type(proof) is dict and bool(proof), "empty or invalid program replay proof")
     if proof.get("format") == "nodewerk.linked-program-replays":
-        need(set(proof) == {"format","version","roles"} and type(proof["version"]) is int and proof["version"] == 1
-             and type(proof["roles"]) is dict and STENCIL in proof["roles"]
-             and proof["roles"].keys() <= legacy | {STENCIL}, "unknown typed replay envelope")
+        need(set(proof) == {"format","version","roles"} and type(proof["version"]) is int
+             and type(proof["roles"]) is dict, "unknown typed replay envelope")
         by_role = proof["roles"]
-        validate_receipt(by_role[STENCIL],mode="linked")
-        for role in by_role.keys() - {STENCIL}:
+        version = proof["version"]
+        need((version == 1 and STENCIL in by_role and by_role.keys() <= legacy | {STENCIL}) or
+             (version == 2 and TOPOLOGY in by_role and by_role.keys() <= legacy | {STENCIL,TOPOLOGY}),
+             "unknown typed replay envelope")
+        if STENCIL in by_role:
+            validate_receipt(by_role[STENCIL],mode="linked")
+        if TOPOLOGY in by_role:
+            validate_topology(by_role[TOPOLOGY],mode="linked")
+        for role in by_role.keys() - {STENCIL,TOPOLOGY}:
             _validate_typed_peer(role,by_role[role])
         return by_role
-    need(STENCIL not in proof and proof.get("format") != STENCIL_FORMAT, "unversioned subdivision replay result")
+    need(not proof.keys() & {STENCIL,TOPOLOGY} and proof.get("format") not in {STENCIL_FORMAT,TOPOLOGY_FORMAT},
+         "unversioned raster replay result")
     if proof.get("format") == "nodewerk.point-shadow-program-replay":
         return {POINT_SHADOW_PROGRAMS: proof}
     if proof.keys() <= legacy and all(type(value) is dict and value for value in proof.values()):
@@ -1297,22 +1307,23 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
         fracture = verify_quad_fracture(film, lowered[3], lowered[5], model, extent, archive=archive,
                                         expires=expires,shared=shared)
         from raster_subdivision_verify import ROLE as STENCIL, verify_programs as verify_stencils
+        from raster_mesh_topology_verify import ROLE as TOPOLOGY, verify_programs as verify_topology
         import nw20_whole_film as whole
-        stencil = verify_stencils(model, resources=lowered[0], parameters=lowered[1], roots=whole.program_roots(lowered[4]),
+        typed_inputs = dict(resources=lowered[0], parameters=lowered[1], roots=whole.program_roots(lowered[4]),
             initialization=lowered[2], shaders=dict(enumerate(lowered[5],1)), extent=extent, mode="linked",
             binding=stencil_binding, tooling=replay, expires=expires)
+        stencil = verify_stencils(model, **typed_inputs)
+        topology = verify_topology(model, **typed_inputs)
     if expires is not None:
         sampled_remaining = min(sampled_remaining, expires - time.monotonic())
         need(sampled_remaining > 0, "film replay exceeded its verification deadline")
     sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
                                        remaining=sampled_remaining)
-    if stencil is not None:
-        programs = {STENCIL: stencil}
-        for role, value in ((POINT_SHADOW_PROGRAMS, point), (QUAD_FRACTURE_PROGRAMS, fracture),
-                            (RETAINED_SAMPLING_PROGRAMS, sampled)):
-            if value is not None:
-                programs[role] = value
-        return {"format": "nodewerk.linked-program-replays", "version": 1, "roles": programs}
+    if stencil is not None or topology is not None:
+        programs = {role:value for role,value in (
+            (STENCIL,stencil), (TOPOLOGY,topology), (POINT_SHADOW_PROGRAMS,point),
+            (QUAD_FRACTURE_PROGRAMS,fracture), (RETAINED_SAMPLING_PROGRAMS,sampled)) if value is not None}
+        return {"format": "nodewerk.linked-program-replays", "version": 2 if topology is not None else 1, "roles": programs}
     if fracture is not None:
         return {QUAD_FRACTURE_PROGRAMS: fracture,
                 **({POINT_SHADOW_PROGRAMS: point} if point is not None else {}),
@@ -1365,6 +1376,10 @@ def _reopen_film_structure(target, root, profile, row):
     stencils = stencil_wire.stencil_fingerprints(params, whole.program_roots(signature), init)
     if stencils:
         fingerprint[stencil_wire.STENCIL_FINGERPRINT] = stencils
+    import nwp_raster_mesh_topology as topology_wire
+    topology = topology_wire.fingerprints(params, whole.program_roots(signature), init)
+    if topology:
+        fingerprint[topology_wire.FINGERPRINT] = topology
     if whole.uses_reference_lowering(document) and profile["render_profile"] == "2160p":
         import nw21_whole_uhd_promotion as promotion
         shaders, promoted = promotion.specialize(shaders, fingerprint, frame, resources, params)
@@ -1397,22 +1412,22 @@ def _reopen_film_structure(target, root, profile, row):
     need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
     lowered = resources, params, init, frame, signature, shaders, maximum
-    return document, film, model, extent, lowered, stencils, raw, image, directory
+    return document, film, model, extent, lowered, stencils, topology, raw, image, directory
 
 
 def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None,
                 replay_authority=None, sealed_receipt=None):
-    document,film,model,extent,lowered,stencils,raw,image,directory = _reopen_film_structure(target,root,profile,row)
+    document,film,model,extent,lowered,stencils,topology,raw,image,directory = _reopen_film_structure(target,root,profile,row)
     frame,shaders = lowered[3],lowered[5]
     # Descriptors and a source fingerprint do not authenticate actual.blob.
     identity = None
-    if stencils:
+    if stencils or topology:
         needed = {"repository","source","tree","run","attempt","target","profile","receipt_sha256","artifact"}
         need(type(replay_authority) is dict and replay_authority.keys() >= needed and
              replay_authority["target"] == target["id"] and replay_authority["profile"] == profile["name"] and
              re.fullmatch(r"[a-f0-9]{64}", replay_authority["receipt_sha256"]) is not None and
              members.sha(sealed_receipt if sealed_receipt is not None else members.member(root, RECEIPT)) == replay_authority["receipt_sha256"],
-             "missing exact sealed subdivision artifact authority")
+             "missing exact sealed raster artifact authority")
         from raster_subdivision_verify import artifact_identity
         artifact_identity(replay_authority["artifact"])
         identity = {**replay_authority, "graph_sha256": rs.sha(film_source(target,root).read_bytes()),
@@ -1423,11 +1438,14 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
     proof = verify_linked_programs(document, film, model, lowered, extent, archive=archive,
                                    sampled_remaining=sampled_remaining, expires=expires, stencil_binding=identity)
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY, validate_receipt as validate_topology
     roles = program_replay_roles(proof)
-    observed = roles.get(STENCIL)
-    need(bool(stencils) == (observed is not None), "missing or unexpected subdivision proof")
-    if observed is not None:
-        validate_receipt(observed, mode="linked", extent=extent, binding=identity)
+    for role, expected, validator in ((STENCIL,stencils,validate_receipt), (TOPOLOGY,topology,validate_topology)):
+        observed = roles.get(role)
+        need(bool(expected) == (observed is not None), "missing or unexpected sealed " + role + " proof")
+        if observed is not None:
+            validator(observed, mode="linked", extent=extent, binding=identity)
+    if stencils or topology:
         _match_typed_peer_slots(roles,model,extent,source_digest=film.digest,source_shaders=shaders,
                                 demanded=_source_typed_peer_slots(document,film,model,lowered,extent))
     return proof
@@ -1680,16 +1698,18 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
     import nw20_whole_film as whole
     import nwp_package as nwp
     import nwp_raster_grouped as wire
+    import nwp_raster_mesh_topology as topology
     from raster_subdivision_verify import artifact_identity
 
     directory = root / profile["name"]
     raw = members.member(directory,"film.nwp").read_bytes()
     model = nwp.decode_package(raw, allow_dev=False)
     expected = wire.stencil_fingerprints(model.parameters,model.root_signatures,model.initialization)
+    expected_topology = topology.fingerprints(model.parameters,model.root_signatures,model.initialization)
     result = {"authority":authority,"extent":profile["extent"],"demand":None}
     # This proves only absence in the independently inspected package. The
     # actual verifier must still compare the package to authenticated source.
-    if not expected and not candidate:
+    if not expected and not expected_topology and not candidate:
         return result
 
     artifact_identity(authority.get("artifact"))
@@ -1705,6 +1725,7 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
         need((list(model.resources),list(model.parameters),list(model.initialization),list(model.frame),
               list(model.root_signatures),model.audio_song) == (resources,params,init,frame,source_roots,film.score)
              and wire.stencil_fingerprints(params,source_roots,init) == expected
+             and topology.fingerprints(params,source_roots,init) == expected_topology
              and len(sources) == len(model.shaders), "sealed verifier join source/program differs")
         peers = _source_typed_peer_slots(document,film,model,lowered,extent)
     shaders = {row.shader_id:row for row in model.shaders}
@@ -1714,6 +1735,8 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
         stencils=[{**entry,**hashes(entry["shader"])} for entry in expected],
         peers={role:[dict(slot=slot,entry=entry,**hashes(slot)) for slot,entry in sorted(slots)]
                for role,slots in peers.items() if slots})
+    if expected_topology:
+        result["demand"]["topology"] = [{**entry,**hashes(entry["shader"])} for entry in expected_topology]
     return result
 
 
@@ -1741,30 +1764,31 @@ def receive_profile_stencil_demand(scratch, request_raw, authority, profile):
 def join_profile_stencil_proof(prepared, proof, *, candidate=False):
     """Check exact receipt parts using only the retired independent demand result."""
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY, validate_receipt as validate_topology
     demand = prepared["demand"]
     roles = program_replay_roles(proof)
-    observed = roles.get(STENCIL)
     if candidate:
         need(demand is not None, "missing candidate source demand")
-        expected_stencils = demand["stencils"]
-        need(bool(expected_stencils) == (observed is not None),
+    elif demand is not None:
+        need(demand["stencils"] or demand.get("topology"),
              "missing or unexpected sealed stencil proof at verifier join")
-    else:
-        need((demand is not None) == (observed is not None),
-             "missing or unexpected sealed stencil proof at verifier join")
-        if observed is None:
-            return
-        expected_stencils = demand["stencils"]
 
     def projected(row, template):
         return {key:row.get(key) for key in template}
 
-    if observed is not None:
-        validate_receipt(observed,mode="linked",extent=prepared["extent"],binding=demand["binding"])
-        need(len(observed["records"]) == len(expected_stencils) and all(projected(row,expected) == expected
-             for row,expected in zip(observed["records"],expected_stencils,strict=True)),
-             "sealed stencil owner/slot coverage or actual byte digest differs at verifier join")
-    need(set(roles)-{STENCIL} == set(demand["peers"]), "typed peer proof roles differ from independent source demand")
+    for role,key,label,validator in ((STENCIL,"stencils","stencil",validate_receipt),
+                                     (TOPOLOGY,"topology","mesh topology",validate_topology)):
+        rows = (demand or {}).get(key, [])
+        observed = roles.get(role)
+        need(bool(rows) == (observed is not None), f"missing or unexpected sealed {label} proof at verifier join")
+        if observed is not None:
+            validator(observed,mode="linked",extent=prepared["extent"],binding=demand["binding"])
+            need(len(observed["records"]) == len(rows) and all(projected(row,expected) == expected
+                 for row,expected in zip(observed["records"],rows,strict=True)),
+                 f"sealed {label} owner/slot coverage or actual byte digest differs at verifier join")
+    if demand is None:
+        return
+    need(set(roles)-{STENCIL,TOPOLOGY} == set(demand["peers"]), "typed peer proof roles differ from independent source demand")
     for role,expected in demand["peers"].items():
         peer = roles[role]
         rows = _validate_typed_peer(role,peer) if candidate else peer.get("programs", peer.get("records"))
@@ -1854,9 +1878,11 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
         need(set(program_replays[QUAD_FRACTURE_PROGRAMS]) == {p["name"] for p in delivery_profiles(plan)},
              "incomplete quad fracture profile inventory")
     from raster_subdivision_verify import ROLE as STENCIL
-    if STENCIL in program_replays:
-        need(set(program_replays[STENCIL]) == {p["name"] for p in delivery_profiles(plan)},
-             "incomplete subdivision stencil profile inventory")
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY
+    for role in (STENCIL,TOPOLOGY):
+        if role in program_replays:
+            need(set(program_replays[role]) == {p["name"] for p in delivery_profiles(plan)},
+                 "incomplete " + role + " profile inventory")
     result.update(program_replays)
     return result
 

@@ -322,7 +322,9 @@ endif()
 add_library(nw_package STATIC ${NW_NATIVE_TOOL_EXCLUDE_FROM_ALL}
     ${NW_COMPACT_PACKAGE_SOURCES}
     src/package/nwp_format.cpp
+    src/package/nwp_frame_color_resolve.cpp
 )
+target_compile_definitions(nw_package PRIVATE NW_PACKAGE_FRAME_RESOLVE_TOOLS=1)
 target_include_directories(nw_package PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/package"
 )
