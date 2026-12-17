@@ -942,3 +942,204 @@ except r.Rejected:
     assert evidence["cleanup_failure"] == ("subreaper-restore" if restore_fails else None)
     assert len(set_subreaper) == 2
     assert 0 < evidence["first"]["offset"] < evidence["owner"]["offset"]
+
+
+class RehearsalClock:
+    def __init__(self):
+        self.base = datetime(2026, 12, 17, 5, 1, tzinfo=timezone.utc).timestamp()
+        self.elapsed = self.drift = 0
+        self.error = .05
+
+    def __call__(self):
+        return r.ClockReading(1000+self.elapsed, self.base+self.elapsed+self.drift, self.error)
+
+    def host(self, *, offset=.3, error=.05):
+        return r.ClockReading(9000+self.elapsed, self.base+self.elapsed+offset, error)
+
+
+def acquisition_fixture(Clock=RehearsalClock):
+    leaves = tuple(r.GitLeaf(p, "100644", r.git_object(b"blob", p.encode()), len(p))
+                   for p in (r.WORKFLOW, r.BOOTSTRAP_ACTION, r.BOOTSTRAP_SOURCE))
+    # Build the miniature Git tree independently using literal expected names.
+    w, a, b = leaves
+    tree = lambda entries: r.git_object(b"tree", b"".join(
+        mode+b" "+name+b"\0"+bytes.fromhex(sha) for mode, name, sha in entries))
+    workflows = tree(((b"100644", b"pr-focused-tests.yml", w.oid),))
+    windows_action = tree(((b"100644", b"action.yml", a.oid),))
+    actions = tree(((b"40000", b"windows-build", windows_action),))
+    github = tree(((b"40000", b"actions", actions), (b"40000", b"workflows", workflows)))
+    nw01 = tree(((b"100644", b"bootstrap-windows.ps1", b.oid),))
+    tools = tree(((b"40000", b"nw01", nw01),))
+    root = tree(((b"40000", b".github", github), (b"40000", b"tools", tools)))
+    attempt = replace(A, tree=root)
+    clock = Clock()
+    run, job, row, now = provider(make_zip(packet()))
+    pull = {"number": r.PR, "state": "open",
+            "head": {"sha": A.head, "ref": r.REF.removeprefix("refs/heads/"),
+                     "repo": {"full_name": r.REPOSITORY}},
+            "base": {"sha": A.base, "ref": "main"}}
+    meta = {"pull": pull, "current_main": A.base, "head_commit": {"sha": A.head, "tree": root},
+            "base_commit": {"sha": A.base, "tree": root}, "head_leaves": leaves, "base_leaves": leaves,
+            "run": run, "job": job, "artifact": row, "job_log_sha256": "e"*64,
+            "source_archive_size": 1234, "source_archive_sha256": "d"*64}
+    ref = r.OriginalReference(A.artifact, row["size_in_bytes"], row["digest"][7:],
+                              clock.base+600, object())
+    return r.Acquisitions(attempt, clock), clock, meta, ref
+
+
+def close_fixture(gate, clock, meta, ref):
+    first = gate.next_effect()
+    assert first.kind == "authenticated-metadata"
+    assert ("producer-job-log", A.job) in first.reads()
+    assert gate.next_effect() is None
+    assert gate.complete(first, meta)
+    second = gate.next_effect()
+    assert second.reads() == (("original-artifact-reference", A.artifact),)
+    assert gate.complete(second, ref)
+    final = gate.next_effect()
+    assert final.reads() == (("open-pr", 299), ("main-ref", "main"))
+    clock.elapsed += 1
+    assert gate.complete(final, {"pull": meta["pull"], "current_main": A.base})
+    assert gate.state == "ACCEPTED"
+
+
+def test_two_phase_rehearsal_charges_acquisition_then_refuses_worker_launch():
+    gate, clock, meta, ref = acquisition_fixture()
+    clock.elapsed = 12
+    close_fixture(gate, clock, meta, ref)
+    host = clock.host()
+    budget = gate.consume_rehearsal(host, minimum_work=150)
+    assert budget.rehearsal and budget.work_end-host.monotonic == pytest.approx(166.6, abs=.00001)
+    assert budget.hard_end-budget.work_end == pytest.approx(20)
+    assert r.hex_id(budget.handoff_sha256, 64) and gate.state == "CONSUMED"
+    assert gate.consume_rehearsal(host, minimum_work=150) is None
+    with pytest.raises(r.Rejected, match="no-admitted-deadline-controlled-transport"):
+        gate.launch()
+    called = []
+    with pytest.raises(r.Rejected, match="no-admitted-deadline-controlled-transport"):
+        r.run_detached(gate.attempt, None, None, lambda *_: called.append(True), None,
+                       clock=clock, handoff=budget)
+    assert not called and "<private>" in repr(ref)
+
+
+def test_atomic_single_use_on_two_concurrent_consumers():
+    from concurrent.futures import ThreadPoolExecutor
+
+    gate, clock, meta, ref = acquisition_fixture()
+    close_fixture(gate, clock, meta, ref)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: gate.consume_rehearsal(clock.host(), minimum_work=150), range(2)))
+    assert sum(row is not None for row in results) == 1 and gate.state == "CONSUMED"
+
+
+@pytest.mark.parametrize("failed", [False, True])
+@pytest.mark.parametrize("late", [30, 31])
+def test_late_readonly_callback_is_terminal_without_inspecting_response(failed, late):
+    gate, clock, _, _ = acquisition_fixture()
+    request = gate.next_effect()
+    clock.elapsed = late
+    assert not gate.complete(request, object(), failed=failed)
+    assert gate.state == "TERMINAL" and gate.terminal_cause == "acquisition-deadline"
+    assert gate.next_effect() is None and gate.consume_rehearsal(clock.host(), minimum_work=150) is None
+
+
+def test_app_failure_and_unknown_or_duplicate_callback_cannot_reopen():
+    gate, _, meta, _ = acquisition_fixture()
+    request = gate.next_effect()
+    assert not gate.complete(request, failed=True)
+    assert gate.terminal_cause == "acquisition-app-failed"
+    assert not gate.complete(request, meta) and gate.next_effect() is None
+
+    gate, _, meta, ref = acquisition_fixture()
+    first = gate.next_effect()
+    assert gate.complete(first, meta)
+    current = gate.next_effect()
+    assert not gate.complete(replace(current), ref)
+    assert gate.terminal_cause == "foreign-or-duplicate-acquisition"
+    assert not gate.complete(current, ref)
+
+    gate, _, meta, ref = acquisition_fixture()
+    first = gate.next_effect()
+    assert gate.complete(first, meta)
+    gate.next_effect()
+    assert not gate.complete(first, ref) and gate.next_effect() is None
+
+
+@pytest.mark.parametrize("field,value", [
+    ("artifact", A.artifact+1), ("digest", "0"*64), ("size", 1), ("valid_until_utc", 1),
+])
+def test_foreign_or_expired_original_reference_cannot_issue_fresh_handoff(field, value):
+    gate, _, meta, ref = acquisition_fixture()
+    assert gate.complete(gate.next_effect(), meta)
+    assert not gate.complete(gate.next_effect(), replace(ref, **{field: value}))
+    assert gate.terminal_cause == "wrong-or-expired-original-reference"
+    assert gate.next_effect() is None
+
+
+def test_cross_attempt_provider_and_head_move_reject_acquisition():
+    gate, _, meta, _ = acquisition_fixture()
+    meta["run"]["run_attempt"] = A.number+1
+    assert not gate.complete(gate.next_effect(), meta)
+    assert gate.terminal_cause == "foreign-run-attempt"
+    gate, _, meta, ref = acquisition_fixture()
+    assert gate.complete(gate.next_effect(), meta)
+    assert gate.complete(gate.next_effect(), ref)
+    assert not gate.complete(gate.next_effect(), {"pull": meta["pull"], "current_main": "a"*40})
+    assert gate.terminal_cause == "stale-or-foreign-candidate"
+
+
+@pytest.mark.parametrize(("scenario", "reason"), [
+    ("rollback", "acquisition-clock-discontinuity"),
+    ("drift", "acquisition-clock-discontinuity"),
+    ("host-before", "host-before-acquisition-close"),
+    ("host-expired", "expired-acquisition-handoff"),
+    ("short-budget", "insufficient-owned-work-budget"),
+])
+def test_conservative_clock_and_budget_admission(scenario, reason):
+    gate, clock, meta, ref = acquisition_fixture()
+    clock.elapsed = 21
+    close_fixture(gate, clock, meta, ref)
+    host, minimum = clock.host(), 150
+    if scenario == "rollback":
+        clock.elapsed = 1
+    if scenario == "drift":
+        clock.drift = 2
+    if scenario == "host-before":
+        host = clock.host(offset=-.2)
+    if scenario == "host-expired":
+        host = clock.host(offset=9)
+    if scenario == "short-budget":
+        minimum = 170
+    assert gate.consume_rehearsal(host, minimum_work=minimum) is None
+    assert gate.state == "TERMINAL" and gate.terminal_cause == reason
+
+
+def test_opaque_reference_expiry_cannot_gain_work_and_bad_roster_cannot_block():
+    gate, clock, meta, ref = acquisition_fixture()
+    ref = replace(ref, valid_until_utc=clock.base+60)
+    close_fixture(gate, clock, meta, ref)
+    assert gate.consume_rehearsal(clock.host(), minimum_work=80) is None
+    assert gate.terminal_cause == "insufficient-owned-work-budget"
+
+    gate, _, meta, _ = acquisition_fixture()
+    def not_an_admitted_roster():
+        pytest.fail("unbounded iterator must not be traversed")
+        yield
+    meta["head_leaves"] = not_an_admitted_roster()
+    assert not gate.complete(gate.next_effect(), meta)
+    assert gate.terminal_cause == "wrong-acquired-tree-bound"
+
+
+def test_blocked_platform_bridge_before_and_after_acquisition_has_no_effects():
+    gate, clock, meta, ref = acquisition_fixture()
+    request = gate.next_effect()
+    gate.abandon("acquisition-timeout")
+    assert not gate.complete(request, meta)
+    assert gate.terminal_cause == "acquisition-timeout" and gate.next_effect() is None
+    assert gate.consume_rehearsal(clock.host(), minimum_work=150) is None
+
+    gate, clock, meta, ref = acquisition_fixture()
+    close_fixture(gate, clock, meta, ref)
+    with pytest.raises(r.Rejected, match="no-admitted-deadline-controlled-transport"):
+        gate.launch()
+    assert gate.state == "TERMINAL" and gate.consume_rehearsal(clock.host(), minimum_work=150) is None

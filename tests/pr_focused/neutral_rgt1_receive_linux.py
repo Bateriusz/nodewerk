@@ -1257,19 +1257,14 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
         return observed
 
 
-def run_detached(attempt, private, linux_owned, command_builder, promote, *, clock):
-    """Own the already approved bootstrap before it performs any input preparation.
+def run_detached(attempt, private, linux_owned, command_builder, promote, *, clock, handoff=None):
+    """No standalone R3 fresh budget and no rehearsal launch authority.
 
-    command_builder is receiver-local and constructs only its preapproved
-    isolated process, without IO; there is deliberately no configurable
-    transport or command-line executable in this module.
+    A real caller needs a separately admitted existing-app clock/reference
+    bridge. Until supplied and authorized, do not invoke command_builder,
+    create an owner, or open any file/stream from these arguments.
     """
-    started = clock()
-    owner = linux_owned.LinuxOwner(180, 20, hard_end=started+200)
-    command = command_builder(started, owner.work_end)
-    need(command.deadline == owner.work_end and command.finish is None,
-         "unbound-receiver-command")
-    return owned_result(attempt, private, owner, command, promote, started=started, clock=clock)
+    return unavailable_transport()
 
 
 def seal_detached_attempt(record, stop, guard, controller, destination):
@@ -1300,3 +1295,253 @@ def seal_detached_attempt(record, stop, guard, controller, destination):
             except OSError:
                 pass  # The trusted controller still returns no eligible receipt.
         raise
+
+
+@dataclass(frozen=True)
+class ClockReading:
+    """Trusted local monotonic/UTC sample with a conservative UTC error bound."""
+    monotonic: float
+    utc: float
+    error: float
+
+    def __post_init__(self):
+        need(all(type(value) in (int, float) and math.isfinite(value)
+                 for value in (self.monotonic, self.utc, self.error))
+             and self.monotonic >= 0 and self.utc > 0 and 0 <= self.error < 30,
+             "unbounded-controller-clock")
+
+
+@dataclass(frozen=True)
+class ReadEffect:
+    """Descriptor for the existing authorized app; never a URL or executable."""
+    generation: str
+    kind: str
+    attempt: Attempt
+
+    def reads(self):
+        """Fixed scope for the existing app bridge, not a dispatcher."""
+        a = self.attempt
+        if self.kind == "authenticated-metadata":
+            return (("open-pr", PR), ("main-ref", "main"), ("commit-and-tree", a.head),
+                    ("commit-and-tree", a.base), ("workflow-id", a.workflow_id),
+                    ("run-attempt", (a.run, a.number)), ("producer-job", a.job),
+                    ("producer-job-log", a.job), ("original-artifact-metadata", a.artifact),
+                    ("exact-source-archive-metadata", a.head))
+        if self.kind == "original-artifact-reference":
+            return (("original-artifact-reference", a.artifact),)
+        if self.kind == "fresh-candidate":
+            return (("open-pr", PR), ("main-ref", "main"))
+        raise Rejected("unsupported-read-effect")
+
+
+@dataclass(frozen=True)
+class OriginalReference:
+    artifact: int
+    size: int
+    digest: str
+    valid_until_utc: float
+    handle: object
+
+    def __repr__(self):
+        return f"OriginalReference(artifact={self.artifact}, size={self.size}, handle=<private>)"
+
+
+@dataclass(frozen=True)
+class LinuxBudget:
+    handoff_sha256: str
+    work_end: float
+    hard_end: float
+    rehearsal: bool
+
+
+APP_EFFECTS = ("authenticated-metadata", "original-artifact-reference", "fresh-candidate")
+ACQUISITION_SECONDS = 30
+WORK_SECONDS = 180
+RETIRE_SECONDS = 20
+
+
+def seal_read_facts(attempt, payload, sample):
+    """Validate candidate, source and provider facts before requesting a reference."""
+    from datetime import timezone
+
+    fields = {"pull", "current_main", "head_commit", "base_commit", "head_leaves", "base_leaves",
+              "run", "job", "artifact", "job_log_sha256", "source_archive_size",
+              "source_archive_sha256"}
+    need(type(payload) is dict and payload.keys() == fields, "wrong-acquisition-facts")
+    head, base = payload["head_commit"], payload["base_commit"]
+    need(type(head) is dict and head == {"sha": attempt.head, "tree": attempt.tree}
+         and type(base) is dict and base.keys() == {"sha", "tree"} and base["sha"] == attempt.base
+         and hex_id(base["tree"]), "wrong-acquired-commit")
+    for key in ("head_leaves", "base_leaves"):
+        need(type(payload[key]) in (list, tuple) and 0 < len(payload[key]) <= SOURCE_FILES_LIMIT,
+             "wrong-acquired-tree-bound")
+    need(all(type(payload[key]) is dict for key in ("pull", "run", "job", "artifact"))
+         and type(payload["job"].get("steps")) is list and len(payload["job"]["steps"]) <= 128,
+         "wrong-acquired-provider-bound")
+    head_rows = source_tree(tuple(payload["head_leaves"]), attempt.tree)
+    base_rows = source_tree(tuple(payload["base_leaves"]), base["tree"])
+    bind_candidate(attempt, payload["pull"], payload["current_main"], head_rows, base_rows)
+    pin, steps = bind_original(attempt, payload["run"], payload["job"], payload["artifact"],
+                               now=datetime.fromtimestamp(sample.utc + sample.error, timezone.utc))
+    source_pin = BytePin(payload["source_archive_size"], payload["source_archive_sha256"])
+    need(source_pin.size <= SOURCE_ZIP_LIMIT and hex_id(payload["job_log_sha256"], 64),
+         "wrong-acquired-source-or-log")
+    expiry = date(payload["artifact"]["expires_at"]).timestamp()
+    compact = {
+        "source": {**attempt.context, "base_tree": base["tree"]},
+        "original": {"id": attempt.artifact, "job": attempt.job, "workflow": attempt.workflow_id,
+                     "size": pin.size, "sha256": pin.digest, "expires_at": expiry},
+        "stock": {path: head_rows[path].oid for path in (WORKFLOW, BOOTSTRAP_ACTION, BOOTSTRAP_SOURCE)},
+        "job_log_sha256": payload["job_log_sha256"],
+        "source_archive": {"size": source_pin.size, "sha256": source_pin.digest},
+        "steps": [[start.isoformat(), end.isoformat()] for start, end in steps],
+    }
+    return compact, head_rows, base_rows, pin, expiry
+
+
+class Acquisitions:
+    """Serialized acceptance only. Existing app callbacks execute outside it.
+
+    This source-only controller cannot yield a production launch capability.
+    The existing app-to-managed-host bridge and trusted clock transport have
+    not been admitted. A successful rehearsal returns an inert budget only.
+    """
+    def __init__(self, attempt, clock):
+        from threading import Lock
+        from uuid import uuid4
+
+        need(type(attempt) is Attempt, "wrong-acquisition-attempt")
+        self.attempt, self.clock = attempt, clock
+        self._lock = Lock()
+        self._generation = uuid4().hex
+        self._start = self._last = clock()
+        need(type(self._start) is ClockReading, "unbounded-controller-clock")
+        self.state = "OPEN"
+        self.terminal_cause = None
+        self._step = 0
+        self._pending = None
+        self._facts = self._private_ref = self._handoff = None
+
+    def _terminate(self, cause):
+        # This quarantines eligibility only. It cannot cancel a remote GET.
+        self.state, self.terminal_cause = "TERMINAL", cause
+        self._pending = self._facts = self._private_ref = self._handoff = None
+
+    def _read_clock(self):
+        sample = self.clock()
+        need(type(sample) is ClockReading, "unbounded-controller-clock")
+        delta = sample.monotonic-self._start.monotonic
+        need(sample.monotonic >= self._last.monotonic and sample.utc >= self._last.utc
+             and abs((sample.utc-self._start.utc)-delta) <= sample.error+self._start.error+1e-6,
+             "acquisition-clock-discontinuity")
+        self._last = sample
+        need(delta < ACQUISITION_SECONDS, "acquisition-deadline")
+        return sample
+
+    def _check_clock(self):
+        try:
+            return self._read_clock()
+        except Exception as error:
+            self._terminate(error.code if type(error) is Rejected else "unbounded-controller-clock")
+            return None
+
+    def next_effect(self):
+        with self._lock:
+            if self.state != "OPEN" or self._pending is not None or self._check_clock() is None:
+                return None
+            self._pending = ReadEffect(self._generation, APP_EFFECTS[self._step], self.attempt)
+            return self._pending
+
+    def abandon(self, cause="acquisition-revoked"):
+        need(cause in {"acquisition-revoked", "acquisition-timeout"}, "unknown-acquisition-terminal")
+        with self._lock:
+            if self.state in {"OPEN", "ACCEPTED"}:
+                self._terminate(cause)
+
+    def complete(self, effect, response=None, *, failed=False):
+        """Apply one callback only if still timely. Late replies are inert."""
+        with self._lock:
+            if self.state != "OPEN" or self._check_clock() is None:
+                return False
+            if effect is not self._pending or effect is None:
+                self._terminate("foreign-or-duplicate-acquisition")
+                return False
+            if failed:
+                self._terminate("acquisition-app-failed")
+                return False
+            self._pending = None
+            try:
+                if effect.kind == APP_EFFECTS[0]:
+                    self._facts = seal_read_facts(self.attempt, response, self._last)
+                elif effect.kind == APP_EFFECTS[1]:
+                    _, _, _, pin, expiry = self._facts
+                    need(type(response) is OriginalReference and response.artifact == self.attempt.artifact
+                         and (response.size, response.digest) == (pin.size, pin.digest)
+                         and response.handle is not None and type(response.valid_until_utc) in (int, float)
+                         and math.isfinite(response.valid_until_utc)
+                         and self._last.utc+self._last.error < min(expiry, response.valid_until_utc),
+                         "wrong-or-expired-original-reference")
+                    self._private_ref = response
+                else:
+                    compact, head, base, _, expiry = self._facts
+                    need(type(response) is dict and response.keys() == {"pull", "current_main"},
+                         "wrong-fresh-candidate")
+                    bind_candidate(self.attempt, response["pull"], response["current_main"], head, base)
+                    closed = self._read_clock()
+                    valid_until = min(expiry, self._private_ref.valid_until_utc)
+                    need(closed.utc+closed.error < valid_until, "expired-acquisition-handoff")
+                    self._handoff = json.dumps({
+                        **compact, "generation": self._generation,
+                        "closed_utc_upper": closed.utc+closed.error,
+                        "acquisition_utc_cutoff": self._start.utc-self._start.error+ACQUISITION_SECONDS,
+                        "work_utc_cutoff": self._start.utc-self._start.error+WORK_SECONDS,
+                        "hard_utc_cutoff": self._start.utc-self._start.error+WORK_SECONDS+RETIRE_SECONDS,
+                        "reference_valid_until": valid_until,
+                    }, sort_keys=True, allow_nan=False).encode()
+                    self.state = "ACCEPTED"
+                if self.state == "OPEN":
+                    self._read_clock()  # charge validation to the same acquisition window
+            except Exception as error:
+                self._terminate(error.code if type(error) is Rejected else "malformed-acquisition")
+                return False
+            self._step += 1
+            return True
+
+    def consume_rehearsal(self, host, *, minimum_work):
+        """Atomic synthetic consumption. It never returns a handle or launch grant."""
+        with self._lock:
+            if self.state != "ACCEPTED" or self._check_clock() is None:
+                return None
+            packet = self._handoff
+            try:
+                facts = object_json(packet)
+                need(type(host) is ClockReading and type(minimum_work) in (int, float)
+                     and math.isfinite(minimum_work) and minimum_work > 0,
+                     "unbounded-handoff-clock")
+                # The lower host sample must not precede trusted closure.
+                # Its upper sample debits all uncertainty from remaining time.
+                low, high = host.utc-host.error, host.utc+host.error
+                need(low >= facts["closed_utc_upper"], "host-before-acquisition-close")
+                need(high < min(facts["acquisition_utc_cutoff"], facts["reference_valid_until"]),
+                     "expired-acquisition-handoff")
+                # The original reference must also be live while source
+                # preparation is performed; it cannot become usable after
+                # its trust/expiry bound. Keep the same absolute outer cap.
+                expire = facts["reference_valid_until"]
+                work_utc = min(facts["work_utc_cutoff"], expire)
+                remain = work_utc-high
+                terminal = min(facts["hard_utc_cutoff"], work_utc+RETIRE_SECONDS)-high
+                need(minimum_work <= remain <= WORK_SECONDS and terminal-remain <= RETIRE_SECONDS,
+                     "insufficient-owned-work-budget")
+                result = LinuxBudget(sha(packet), host.monotonic+remain, host.monotonic+terminal, True)
+            except Exception as error:
+                self._terminate(error.code if type(error) is Rejected else "malformed-handoff")
+                return None
+            self.state = "CONSUMED"
+            self._facts = self._private_ref = self._handoff = None
+            return result
+
+    def launch(self):
+        """The source-only change deliberately has no installed app bridge."""
+        self.abandon()
+        raise Rejected("no-admitted-deadline-controlled-transport")
