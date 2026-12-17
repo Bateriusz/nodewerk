@@ -3,9 +3,16 @@
 This is the portable owner used by future package admission, not a package
 entry point. The enclosing raster/film owner must independently prove the
 producer, the two material draw rows and each cue body before projecting
-their boundaries here. The ordinary package reader must still check actual
-DXIL payloads/capability flags; this module validates graphics record roles,
-root bytes, attachment identities and the closed resolve command sequence.
+their boundaries here. BankScope is a projection of that proof, not an
+authority for it. Future admission must derive producer writes, immutable
+indirect arguments, UV0 material reads and disjoint cue boundaries from
+actual packaged records before invoking this owner.
+
+The selector is metadata only. The future native and portable readers must
+exclude it from scalar/timeline parameter selection, all bounded constant
+packing (including the unprefixed fallback), and resource uploads. Any use
+as frame.set_timeline's parameter ID is rejected here. The ordinary package
+reader must still check actual DXIL payloads and capability flags.
 """
 from __future__ import annotations
 
@@ -248,6 +255,16 @@ def _touches(instruction, resources, roots, shaders):
                for operand in instruction.operands)
 
 
+def _timeline_parameter(instruction):
+    # NWP encodes the parameter reference as the first u32 of this opcode,
+    # not as a resource_ref (nor as the second, u64 tick value).
+    operands = instruction.operands
+    if (instruction.opcode == "frame.set_timeline" and len(operands) == 2
+            and operands[0].type == "u32" and operands[1].type == "u64"):
+        return operands[0].value
+    return None
+
+
 def verify_ownership(package: NwpPackage, scopes: tuple[BankScope, ...]) -> Ownership:
     """Verify all resolve-family objects, or return an empty proof for legacy.
 
@@ -282,6 +299,8 @@ def verify_ownership(package: NwpPackage, scopes: tuple[BankScope, ...]) -> Owne
                    and _uint(o.value))
                for stream in (init, frame) for op in stream for o in op.operands),
            "noncanonical scalar instruction operand")
+    _check(not tagged_params or not any(_timeline_parameter(op) in tagged_params for op in frame),
+           "frame.set_timeline selects metadata-only resolve parameter")
     # Index exact creation rows once: a linked package can contain many cues.
     creatable = {}
     for index, instruction in enumerate(init):

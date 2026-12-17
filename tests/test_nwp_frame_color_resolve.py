@@ -30,7 +30,9 @@ def fixture(*, offset=0, frame_offset=0):
     b = replace(a, ordinal=1, color=22 + offset, depth=23 + offset,
                 dst_w=128, dst_h=128, vs=32 + offset, ps=33 + offset, args=51 + offset)
     p = nwp.NwpPackage()
-    p.parameters = [resolve.selector_parameter(99 + offset, (a, b))]
+    clock_id = 1 + offset
+    p.parameters = [nwp.ParameterRecord(clock_id, "time", "uint", "frame", 1, bytes(4)),
+                    resolve.selector_parameter(99 + offset, (a, b))]
     p.resources = [
         texture(a.producer, 512, 256, True), texture(11 + offset, 512, 256, False),
         texture(12 + offset, 160, 90, True), texture(13 + offset, 160, 90, False),
@@ -46,7 +48,8 @@ def fixture(*, offset=0, frame_offset=0):
                                 1, nwp.make_root_signature_blob(resolve.FAMILY, binding, flags=1),
                                 binding)]
     p.initialization = [instruction("init.create_root_signature", ("root_signature_ref", a.root))]
-    p.frame = [instruction("frame.execute_indirect", ("resource_ref", 88 + offset), ("u32", 1)),
+    p.frame = [instruction("frame.set_timeline", ("u32", clock_id), ("u64", 0)),
+               instruction("frame.execute_indirect", ("resource_ref", 88 + offset), ("u32", 1)),
                instruction("frame.barrier", ("u32", 8), ("resource_ref", a.producer))]
     for row in (a, b):
         p.resources += [
@@ -90,7 +93,7 @@ def fixture(*, offset=0, frame_offset=0):
                         ("string", "cbv_srv_uav"), ("resource_ref", row.color)),
             instruction("frame.execute_indirect", ("resource_ref", 89 + offset + row.ordinal), ("u32", 1)),
         ]
-    route = resolve.FrameRoute(1 + frame_offset, reads[0] + frame_offset,
+    route = resolve.FrameRoute(2 + frame_offset, reads[0] + frame_offset,
                                reads[1] + frame_offset, 1, 1)
     scope = resolve.BankScope(99 + offset, a.producer, 11 + offset,
                               12 + offset, 13 + offset, (route,), *args_binds)
@@ -244,6 +247,19 @@ class OwnershipTests(unittest.TestCase):
                 p.frame[scope.routes[0].material0] = instruction("frame.draw", ("u32", 3), ("u32", 0))
             with self.subTest(kind=kind), self.assertRaises(resolve.ResolveError):
                 resolve.verify_ownership(p, scopes)
+
+    def test_metadata_selector_is_not_a_timeline_parameter(self):
+        p, scope, _, _ = fixture()
+        positive = resolve.verify_ownership(p, (scope,))
+        self.assertIn(scope.selector_id, {x.parameter_id for x in p.parameters})
+        mutate_operand(p.frame, 0, 0, scope.selector_id)
+        with self.assertRaisesRegex(resolve.ResolveError, "selects metadata-only"):
+            resolve.verify_ownership(p, (scope,))
+        # Restore the actual parameter identity. A numerically equal tick is
+        # not a reference: its value and all unrelated operations may remain.
+        mutate_operand(p.frame, 0, 0, 1)
+        mutate_operand(p.frame, 0, 1, scope.selector_id)
+        self.assertEqual(resolve.verify_ownership(p, (scope,)), positive)
 
     def test_legacy_or_reader_default_never_silently_adopts_resolve_family(self):
         p, scope, _, _ = fixture()
