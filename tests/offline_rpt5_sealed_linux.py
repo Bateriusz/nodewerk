@@ -65,15 +65,56 @@ def reopen(data, anchor, shader_id, source):
     return model, shader
 
 
-def run(archive):
-    src = ROOT / "fixtures/nw06/raster-generated/repeated-box.nwgraph"
-    source = src.read_bytes()
-    document = compiler.load_graph(src)
+SOURCE = ROOT / "fixtures/nw06/raster-generated/repeated-box.nwgraph"
+
+
+def topology_only_source_text(tessellation=(10,10,7), *, linked=False, master_begin=0):
+    """Real bounded RPT5 zero-normal level-one source; never an L3 stencil."""
+    text = SOURCE.read_text(encoding="utf-8")
+    box, rest = text.split("\nnode room_box ",1)
+    room, rest = rest.split("\nnode room_digits ",1)
+    room = room.replace("  param tessellation 1 2 2\n",
+                        "  param tessellation " + " ".join(map(str,tessellation)) + "\n")
+    room = room.replace("  param uv_layout cube_faces\n", "  param uv_layout position\n")
+    text = box + "\nnode room_box " + room + "\nnode room_digits " + rest
+    before, finish = text.split("\nnode room_surface ",1)
+    finish = finish.replace("  param iterations 3\n", "  param iterations 1\n",1)
+    finish = finish.replace("  param normals smooth_sine\n", "  param normals zero\n",1)
+    text = before + "\nnode room_surface " + finish
+    if linked:
+        text = text.replace("setting nw06_output_height 96\n","setting nw06_output_height 1080\n")
+        text = text.replace("setting nw06_output_width 96\n","setting nw06_output_width 1920\n")
+    if master_begin:
+        # The second independently authored leaf starts at raw local tick 0,
+        # while its projection/affine tracks map that tick to master 4800.
+        assert linked and master_begin == 4800
+        before = r'\"master_begin\":0,\"cut_begin_q16\":0,\"cut_end_q16\":65536'
+        after = r'\"master_begin\":4800,\"cut_begin_q16\":65536,\"cut_end_q16\":131072'
+        assert text.count(before) == 4
+        text = text.replace(before,after)
+    return text
+
+
+def run(archive, *, topology_only=False, topology_zero=False):
+    if topology_zero:
+        topology_only = True
+        text = topology_only_source_text()
+        source = text.encode("utf-8")
+        document, diagnostics = compiler.parse_graph_text(text,source_name=str(SOURCE))
+        assert document is not None and not diagnostics
+    else:
+        source = SOURCE.read_bytes()
+        document = compiler.load_graph(SOURCE)
     leaf = raster.lower_program(document,(96,96))
-    slot, = (row for row in leaf.shaders if row.generated.entry_point == wire.STENCIL_ENTRY)
+    import nwp_raster_mesh_topology as topology
+    entry = topology.ENTRY if topology_only else wire.STENCIL_ENTRY
+    slot, = (row for row in leaf.shaders if row.generated.entry_point == entry)
     code = slot.generated
-    mutated = code.hlsl.replace("asuint(p.x)","asuint(p.z)").replace(
-        "Position[i*3u+2u]=asuint(p.z)","Position[i*3u+2u]=asuint(p.x)")
+    if topology_only:
+        mutated = code.hlsl.replace("Vertices.Store2(i*32u+24u,corner.yz)", "Vertices.Store2(i*32u+24u,corner.zy)")
+    else:
+        mutated = code.hlsl.replace("asuint(p.x)","asuint(p.z)").replace(
+            "Position[i*3u+2u]=asuint(p.z)","Position[i*3u+2u]=asuint(p.x)")
     assert mutated != code.hlsl
     with SolidSurfaceReplay(archive=archive,expires=time.monotonic()+120) as tooling:
         tooling._setup()
@@ -86,9 +127,19 @@ def run(archive):
                                      "-O2","-Qstrip_reflect","-Qstrip_debug","-Fo",dst,src_path])
             return dst.read_bytes()
 
+        shader_bytes = {}
+        if topology_only:
+            # One actual author compilation and one structural filler per stage.
+            # The fillers carry no authored shader correctness claim.
+            shader_bytes[code.target] = compile_fixture(code.hlsl,"author-mesh",code)
+            for row in leaf.shaders:
+                generated = row.generated
+                if generated.target not in shader_bytes:
+                    shader_bytes[generated.target] = compile_fixture(generated.hlsl,"stage-"+generated.target,generated)
         rows = [dict(shader_id=row.shader_id,entry_point=row.generated.entry_point,target=row.generated.target,
                      family=row.generated.family,hlsl_sha256=row.generated.hlsl_sha256,
-                     blob=compile_fixture(row.generated.hlsl,"author-"+str(row.shader_id),row.generated),
+                     blob=(shader_bytes[row.generated.target] if topology_only else
+                           compile_fixture(row.generated.hlsl,"author-"+str(row.shader_id),row.generated)),
                      measured_dxc_version="pinned-linux-fixture-only") for row in leaf.shaders]
         semantic_digest = document.semantic_identity().digest
         model = raster.build_package(document,rows,(96,96),semantic_digest=semantic_digest,allow_test_payloads=True)
@@ -106,9 +157,23 @@ def run(archive):
 
         replay = RasterShaderReplay(tooling)
         kwargs = dict(hlsl=code.hlsl,slot=slot.shader_id,entry_point=code.entry_point,target=code.target,
-                      thread_group=code.thread_group,family=code.family,stencil_count=1026,actual_platform="linux")
+                      thread_group=code.thread_group,family=code.family,
+                      stencil_count=None if topology_only else 1026,actual_platform="linux",
+                      mesh_shape=((1,1922,2136,11520,1) if topology_zero else (7,1026,1184,6144,0))
+                      if topology_only else None)
         match = replay._verify(actual_dxil=correct.blob,**kwargs)
         assert match["actual_dxil_sha256"] == digest(correct.blob) and tooling.compile_count == 1
+        if topology_only and not topology_zero:
+            from raster_shader_verify import mesh_topology_ir
+            ((_, original_ir), _), = replay.compiled.values()
+            imprecise = original_ir.replace(b" = fadd float ", b" = fadd fast float ", 1)
+            assert imprecise != original_ir
+            try:
+                mesh_topology_ir(imprecise, kwargs["mesh_shape"])
+            except ValueError as exc:
+                assert "unexpected fast operations in ordered mesh topology" in str(exc), exc
+            else:
+                raise AssertionError("mesh topology accepted a fast ordered sum")
         try:
             replay._verify(actual_dxil=donor.blob,**kwargs)
         except ValueError as exc:
@@ -116,7 +181,9 @@ def run(archive):
         else:
             raise AssertionError("warm cache accepted same-metadata replacement with re-sealed custody")
         assert tooling.compile_count == 1 and tooling.checked_slots == 1
-        return {"role":"linux-only-stencil-proof", "tool_archive":ARCHIVE_SHA256,
+        return {"role":("linux-only-zero-normal-topology-proof" if topology_zero else
+                        "linux-only-topology-proof" if topology_only else "linux-only-stencil-proof"),
+                "tool_archive":ARCHIVE_SHA256,
                 "source":digest(source),"primary_archive":anchor,"replacement_archive":changed_anchor,
                 "primary_dxil":digest(correct.blob),"replacement_dxil":digest(donor.blob),
                 "expected_compiles":tooling.compile_count,"warm_replacement_rejected":True}
@@ -125,4 +192,8 @@ def run(archive):
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("archive",type=Path)
-    print(json.dumps(run(cli.parse_args().archive),sort_keys=True))
+    roles = cli.add_mutually_exclusive_group()
+    roles.add_argument("--topology",action="store_true",help="exercise the smooth-normal sealed topology role")
+    roles.add_argument("--topology-zero",action="store_true",help="exercise the level-one zero-normal topology role")
+    args = cli.parse_args()
+    print(json.dumps(run(args.archive,topology_only=args.topology,topology_zero=args.topology_zero),sort_keys=True))
