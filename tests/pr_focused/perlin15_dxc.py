@@ -33,7 +33,7 @@ ENVELOPE = "NW_M4_DISPOSABLE_PARENT_RECORD"
 OBSERVED = "COMPILES_OBSERVED_PENDING_STOCK_RECEIPT"
 CONTROL_PREFIX = b"NW_M4_DXC_EXIT "
 REPOSITORY, PR, BRANCH = "Bateriusz/nodewerk", 330, "refs/heads/dot/nw42-perlin15-join"
-BASE = "81ee501308e0a25c966f41a3c2db25991dc01f9e"
+BASE = "a59be7d06051c2f7518690aad82ddc34024566a8"
 PRODUCT = "343ad0c2c233fc65c8458ffdcb20d835048bc2d2"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
 PRODUCT_PATHS = (
@@ -1564,6 +1564,230 @@ def test_portable_owned_writer_blocked_or_late_is_not_qualification(monkeypatch)
     with pytest.raises(ValueError,match="unconfirmed"):
         owned_observation(Owner(),gate,record|{"status":"FAILED"},failed=True)
     assert gate.unknown == {"observation"}
+
+
+def check_archive_candidate_join(candidate, focus, run, job):
+    """Structural join only; caller authenticates the provider ZIP/API separately."""
+    identity = candidate.get("identity",{})
+    require(candidate.get("status") == OBSERVED and candidate.get("role") == ROLE and
+            candidate.get("selector") == SELECTOR, "candidate observation was not completed")
+    require(identity.get("role") == "focused-tests" and identity.get("event") == "workflow_dispatch" and
+            identity.get("repository") == REPOSITORY and identity.get("pr_number") == PR and
+            identity.get("base_sha") == BASE and identity.get("source_ref") == BRANCH and
+            all(type(identity.get(k)) is str and SHA.fullmatch(identity[k])
+                for k in ("head_sha","source_sha","tree")) and
+            identity["head_sha"] == identity["source_sha"], "wrong observation attempt identity")
+    stages = {"setup":"passed","call":"passed","teardown":"passed"}
+    require(focus.get("schema") == "nodewerk-focused-tests-v1" and focus.get("identity") == identity and
+            type(focus.get("exit_code")) is int and focus["exit_code"] == 0 and
+            focus.get("selection_failure",False) is None and focus.get("requested") == [SELECTOR] and
+            focus.get("collected") == [SELECTOR] and focus.get("collection_skips") == [] and
+            focus.get("results") == {SELECTOR:stages}, "matching successful stock singleton receipt required")
+    require(type(run.get("id")) is int and str(run["id"]) == identity.get("run_id") and
+            type(run.get("run_attempt")) is int and str(run["run_attempt"]) == identity.get("run_attempt") and
+            run.get("head_sha") == identity["head_sha"] and run.get("head_branch") == BRANCH.removeprefix("refs/heads/") and
+            run.get("path") == WORKFLOW and run.get("repository",{}).get("full_name") == REPOSITORY and
+            run.get("event") == "workflow_dispatch" and run.get("status") == "completed" and
+            run.get("conclusion") == "success", "matching successful provider run attempt required")
+    require(job.get("run_id") == run["id"] and job.get("run_attempt") == run["run_attempt"] and
+            job.get("head_sha") == run["head_sha"] and job.get("name") == "focused-tests" and
+            job.get("status") == "completed" and job.get("conclusion") == "success",
+            "matching successful provider Focused job required")
+
+
+def test_portable_candidate_archive_cannot_upgrade_failed_or_foreign_receipt():
+    import pytest
+    identity = {"role":"focused-tests","event":"workflow_dispatch","repository":REPOSITORY,
+                "pr_number":PR,"run_id":"7801","run_attempt":"4","base_sha":BASE,"source_ref":BRANCH,
+                "source_sha":"b"*40,"head_sha":"b"*40,"tree":"c"*40}
+    candidate = {"role":ROLE,"selector":SELECTOR,"status":OBSERVED,"identity":identity}
+    focus = {"schema":"nodewerk-focused-tests-v1","identity":identity,
+             "requested":[SELECTOR],"collected":[SELECTOR],"results":{SELECTOR:
+                {"setup":"passed","call":"passed","teardown":"passed"}},
+             "collection_skips":[],"selection_failure":None,"exit_code":0}
+    run = {"id":7801,"run_attempt":4,"head_sha":"b"*40,"path":WORKFLOW,"repository":{"full_name":REPOSITORY},
+           "head_branch":BRANCH.removeprefix("refs/heads/"),"event":"workflow_dispatch",
+           "status":"completed","conclusion":"success"}
+    job = {"name":"focused-tests","run_id":7801,"run_attempt":4,"head_sha":"b"*40,
+           "status":"completed","conclusion":"success"}
+    def join(stock, hosted_run=run, hosted_job=job):
+        # Exercise the actual two JSON archive members and the structural
+        # predicate; this does not authenticate synthetic local ZIP bytes.
+        buf = BytesIO()
+        with ZipFile(buf,"w") as archive:
+            archive.writestr("evidence/perlin15-dxc/observation.json",encoded(candidate))
+            if stock is not None:
+                archive.writestr("focused-receipt.json",encoded(stock))
+        with ZipFile(BytesIO(buf.getvalue())) as archive:
+            observed = unique_json(archive.read("evidence/perlin15-dxc/observation.json"))
+            exists = "focused-receipt.json" in archive.namelist()
+            read = unique_json(archive.read("focused-receipt.json")) if exists else {}
+        check_archive_candidate_join(observed,read,hosted_run,hosted_job)
+    join(focus)
+    for wrong in (None,focus|{"exit_code":1},focus|{"collected":[]},
+                  focus|{"identity":identity|{"base_sha":"d"*40}},
+                  focus|{"identity":identity|{"run_attempt":"3"}}):
+        with pytest.raises(ValueError,match="stock singleton"):
+            join(wrong)
+    with pytest.raises(ValueError,match="provider run attempt"):
+        join(focus,run|{"run_attempt":3})
+    with pytest.raises(ValueError,match="provider Focused job"):
+        join(focus,hosted_job=job|{"conclusion":"failure"})
+
+
+def test_portable_stock_deadline_retires_real_fifo_blocked_observation_writer(tmp_path, monkeypatch):
+    """Real process + real stage write; POSIX only substitutes stock OS handles."""
+    import errno
+    import signal
+    from threading import Event
+    import pytest
+    import bounded_build
+    import runner_budget as budget
+
+    if sys.platform != "linux" or not hasattr(os,"mkfifo") or not Path("/proc/self/status").is_file():
+        pytest.skip("portable FIFO and process-state probe require Linux")
+    target = tmp_path/"observation.json"
+    assert not target.exists()
+    pending = tmp_path/".observation.json.pending"
+    os.mkfifo(pending,0o600)
+    # No reader is ever created; open(O_WRONLY) is deterministically blocked.
+    with pytest.raises(OSError) as no_reader:
+        os.open(pending,os.O_WRONLY|os.O_NONBLOCK)
+    assert no_reader.value.errno == errno.ENXIO
+    inherited = {"role":"focused-tests","base_sha":BASE}
+    payload = {"role":ROLE,"selector":SELECTOR,"status":OBSERVED,"identity":inherited,"source_blobs":{},
+               "qualification_gate":"exact successful stock focused-receipt.json and successful run/job are required"}
+    program = """
+import importlib.util
+import os
+from pathlib import Path
+import sys
+if os.read(0, 1) != b'G':
+    raise SystemExit(125)
+spec = importlib.util.spec_from_file_location('nw_m4_portable_fifo', sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+from debris_retained_geometry import stage_receipt
+import debris_retained_geometry as stock_seal
+folder = Path(sys.argv[2])
+def entered(path, record):
+    if path != folder/".observation.json.pending" or not path.is_fifo():
+        raise RuntimeError("not the exact unconsumed staging FIFO")
+    os.write(2, b"inside stock stage_receipt: FIFO open is next\\n")
+    stage_receipt(path, record)
+    os.write(2, b"unexpected: blocked write returned\\n")
+stock_seal.stage_receipt = entered
+mod.runtime_context = lambda _end: ({"role":"focused-tests","base_sha":mod.BASE},{})
+mod.evidence_dir = lambda: folder
+mod.evidence_child(sys.argv[3])
+"""
+    started_write, observed_block, finished = Event(),Event(),Event()
+    clocks, results, metrics = {},[],{}
+    children = []
+
+    class PosixChild:
+        def __init__(self,argv,cwd,env):
+            self.proc = subprocess.Popen([sys.executable,"-B","-c",program,argv[2],str(tmp_path),argv[-1]],
+                cwd=cwd,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                close_fds=True,bufsize=0,start_new_session=True)
+            self.output,self.error_output = self.proc.stdout,self.proc.stderr
+            self.handle_closed = False
+            children.append(self)
+        def release_gate(self):
+            assert self.proc.stdin.write(b"G") == 1
+        def close_gate(self):
+            self.proc.stdin.close()
+        def poll(self):
+            return self.proc.poll()
+        def kill(self):
+            self.proc.kill()
+        def close_handle(self):
+            assert self.proc.returncode is not None
+            self.handle_closed = True
+
+    class PosixJob:
+        def assign(self,child):
+            assert os.getpgid(child.proc.pid) == child.proc.pid
+            self.child = child
+        def active(self):
+            self.child.poll()
+            try:
+                os.killpg(self.child.proc.pid,0)
+            except ProcessLookupError:
+                return 0
+            return 1
+        def terminate(self):
+            try:
+                os.killpg(self.child.proc.pid,signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        def close(self):
+            pass
+
+    def observe():
+        # The marker is emitted immediately inside stock seal's write
+        # callback. Confirm the unique gated PID is in the Linux FIFO
+        # wait channel, not merely about to call the staged write.
+        if not started_write.wait(2):
+            return
+        proc = Path("/proc")/str(children[0].proc.pid)
+        while not finished.is_set():
+            try:
+                waiting = (proc/"wchan").read_text().strip()
+            except OSError:
+                return
+            if waiting in ("wait_for_partner","fifo_open"):
+                clocks["blocked"] = time.monotonic()
+                observed_block.set()
+                return
+            finished.wait(.005)
+
+    raw_stderr = bytearray()
+    def adapter(name,argv,*,cwd,env,family,window,emit,emit_stderr):
+        assert name == "candidate-observation" and argv[-2] == "--observation"
+        metrics["window"] = window
+        def drain(raw):
+            raw_stderr.extend(raw)
+            if b"inside stock stage_receipt: FIFO open is next" in raw_stderr:
+                clocks.setdefault("announced",time.monotonic())
+                started_write.set()
+            emit_stderr(raw)
+        result = bounded_build._run(name,argv,cwd,env,family,window,emit,
+                          job_factory=PosixJob,child_factory=PosixChild,emit_stderr=drain)
+        results.append(result)
+        return result
+
+    # Exercise production OwnedBuilds.call + stock owner state machine and
+    # the actual disposable writer/stock seal path. Only the host-specific
+    # handles and exact authenticated Windows event are POSIX stand-ins.
+    monkeypatch.setattr(budget.bounded_build,"run_command",adapter)
+    watcher = Thread(target=observe,daemon=True)
+    watcher.start()
+    start = time.monotonic()
+    owner = budget.OwnedBuilds(2.6,1,2.4,.8)
+    gate = Retirement()
+    try:
+        with pytest.raises(budget.BoundedCommandFailure,match="work deadline"):
+            owned_observation(owner,gate,payload)
+        done = time.monotonic()
+    finally:
+        finished.set()
+        watcher.join(1)
+        for child in children:
+            if child.proc.poll() is None:
+                os.killpg(child.proc.pid,signal.SIGKILL)
+                child.proc.wait(timeout=1)
+    assert started_write.is_set() and observed_block.is_set(), (bytes(raw_stderr),clocks)
+    result, window = results[0],metrics["window"]
+    assert start <= clocks["announced"] <= clocks["blocked"] < window.work_end <= result.primary.observed_at
+    assert result.primary.phase == "work-deadline" and done <= window.effective_hard_end
+    assert result.returncode == -signal.SIGKILL and children[0].handle_closed
+    assert result.tree_empty and result.output_retired and result.safe_to_release and not gate.unknown
+    assert not target.exists() and pending.is_fifo()
+    assert b"blocked write returned" not in raw_stderr
+    print("POSIX FIFO owner: work cutoff %.3fs, retired %.3fs; no candidate observation" %
+          (result.primary.observed_at-start,done-start),flush=True)
 
 
 def test_portable_no_tool_for_drifted_counterfactual_or_stock_baseline(tmp_path, monkeypatch):
