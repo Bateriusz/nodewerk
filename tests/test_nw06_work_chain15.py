@@ -343,3 +343,114 @@ def test_catalog_versions_match_native_and_compiler_boundary():
                                     for r in contract["operators"]]}
             with pytest.raises(SchemaValidationError, match="operator_(?:id|version)"):
                 validate_instance(contract | sample, definition)
+
+def test_work_decimal_admission_and_save_reopen_in_comma_locale(cli, tmp_path, record_property):
+    import locale
+    import os
+    from pathlib import Path
+    import subprocess
+
+    root = Path(__file__).resolve().parents[1]
+    core = root / "src/graph/nw_graph.cpp"
+    driver = tmp_path / "work_locale.cpp"
+    driver.write_text("#include " + json.dumps(core.with_suffix(".h").as_posix()) + "\n" + r'''
+#include <clocale>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
+static std::string read(const char* path) {
+    std::ifstream in(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+int main(int argc, char** argv) {
+    if (argc != 4) return 2;
+    using namespace nw::graph;
+    const auto registry = OperatorRegistry::CreateDefault();
+    const auto text = read(argv[1]);
+    std::setlocale(LC_NUMERIC, "C");
+    const auto baseline = AuthoringSession(registry).ApplyEdit(text);
+    if (!baseline.ok()) return 3;
+
+    std::string numeric_locale;
+    for (const char* candidate : {"de_DE.utf8", "de_DE.UTF-8", "de_DE", "German_Germany.1252",
+                                  "German_Germany", "fr_FR.UTF-8"}) {
+        const char* actual = std::setlocale(LC_NUMERIC, candidate);
+        if (actual && std::string_view(std::localeconv()->decimal_point) == ",") {
+            numeric_locale = candidate;
+            break;
+        }
+    }
+    if (numeric_locale.empty()) {
+        std::setlocale(LC_NUMERIC, "C");
+        std::cout << "numeric=UNSUPPORTED point=.\n";
+    } else {
+        std::cout << "numeric=" << numeric_locale << " point=" << std::localeconv()->decimal_point << '\n';
+    }
+
+    auto parsed = ParseGraphText(text, registry);
+    if (!parsed.ok()) return 4;
+    const auto admitted = ValidateGraphDocument(*parsed.document, registry);
+    if (!admitted.ok() || admitted.snapshot->semantic_digest() != baseline.snapshot->semantic_digest() ||
+        admitted.snapshot->canonical_text() != baseline.snapshot->canonical_text()) return 5;
+
+    const auto invalid = ParseGraphText(read(argv[2]), registry);
+    bool rejected_cy = false;
+    for (const auto& diagnostic : invalid.diagnostics) {
+        if (diagnostic.source.port_id == "cy" && diagnostic.source.operator_id == "nw.texture.glow_rect15")
+            rejected_cy = true;
+    }
+    if (invalid.ok() || !rejected_cy) return 6;
+
+    const auto saved = EmitDocumentText(*parsed.document);
+    if (saved.find("  param cy 0.25\n") == std::string::npos) return 7;
+    std::ofstream out(argv[3], std::ios::binary);
+    out << saved;
+    if (!out) return 8;
+    AuthoringSession reopen(registry);
+    const auto reloaded = reopen.ApplyEdit(saved);
+    if (!reloaded.ok() || reloaded.snapshot->semantic_digest() != admitted.snapshot->semantic_digest() ||
+        reloaded.snapshot->canonical_text() != admitted.snapshot->canonical_text()) return 9;
+    std::cout << "digest=" << reloaded.snapshot->semantic_digest() << '\n';
+}
+''', encoding="utf-8")
+    cl = compiler._active_windows_digest_tools() if os.name == "nt" else None
+    cxx = str(cl[0]) if cl else compiler._nw02_digest_compiler() if os.name != "nt" else None
+    binary = tmp_path / ("work_locale.exe" if os.name == "nt" else "work_locale")
+    # The ordinary CLI does not activate a process locale; this private driver
+    # links the same graph implementation once and owns all locale test arms.
+    assert cxx and compiler._compile_nw02_digest_binary(cxx,[core,driver],binary,cwd=tmp_path)
+    good, bad, saved = (tmp_path / f"{n}.nwgraph" for n in ("dot", "comma", "native-saved"))
+    source = graph().replace("  param cy 0.25\n", "  param cy +2.5e-1\n", 1)
+    good.write_text(source, encoding="utf-8")
+    bad.write_text(source.replace("+2.5e-1","0,25",1), encoding="utf-8")
+    result = subprocess.run([binary,good,bad,saved], capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+    observation, digest = result.stdout.splitlines()
+    matched = re.fullmatch(r"numeric=(.+) point=([.,])", observation)
+    assert matched
+    name, point = matched.groups()
+    assert (name == "UNSUPPORTED") == (point == ".")
+    record_property("work15_numeric_locale", observation)
+    print(observation, flush=True)
+
+    original = locale.setlocale(locale.LC_NUMERIC)
+    try:
+        locale.setlocale(locale.LC_NUMERIC, "C" if name == "UNSUPPORTED" else name)
+        assert locale.localeconv()["decimal_point"] == point
+        for defer in (False, True):
+            document, errors = compiler.parse_graph_text(source, _defer_source_admission=defer)
+            assert document is not None and not errors
+            _, errors = compiler.parse_graph_text(bad.read_text(encoding="utf-8"),
+                                                  _defer_source_admission=defer)
+            assert any("cy" in d["message"] for d in errors)
+        with compiler._verified_nw02_executable(cli, cli.parent):
+            session = editor.GraphEditorSession.open(good)
+            edited = session.save(tmp_path / "python-saved.nwgraph")
+            assert editor.GraphEditorSession.open(edited).semantic_digest == session.semantic_digest
+            assert digest == "digest=" + session.semantic_digest
+    finally:
+        locale.setlocale(locale.LC_NUMERIC, original)

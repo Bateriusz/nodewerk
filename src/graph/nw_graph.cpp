@@ -1,6 +1,7 @@
 #include "nw_graph.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -150,15 +151,24 @@ bool IsWork15Filter(std::string_view id) {
     return id == "nw.texture.glow_rect15" || id == "nw.texture.tone15";
 }
 
-bool Work15Decimal(std::string_view token) {
-    double value = 0.0;
-    if (token.find_first_not_of("0123456789eE+-.") != std::string_view::npos ||
-        !ParseDouble(token, value) || !std::isfinite(value)) return false;
-    const auto mantissa = token.substr(0, token.find_first_of("eE"));
-    if (value == 0.0) return mantissa.find_first_of("123456789") == std::string_view::npos;
+bool ParseWork15Decimal(std::string_view token, double& value) {
+    if (token.empty() || token.find_first_not_of("0123456789eE+-.") != std::string_view::npos)
+        return false;
+    // floating-point from_chars omits an initial +, unlike the authored grammar.
+    if (token.front() == '+') {
+        token.remove_prefix(1u);
+        if (token.empty() || token.front() == '-' || token.front() == '+') return false;
+    }
+    const auto parsed = std::from_chars(token.data(), token.data() + token.size(), value,
+                                        std::chars_format::general);
+    if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() ||
+        !std::isfinite(value)) return false;
+    if (value == 0.0) {
+        const auto mantissa = token.substr(0, token.find_first_of("eE"));
+        return mantissa.find_first_of("123456789") == std::string_view::npos;
+    }
     if (std::fabs(value) > std::numeric_limits<float>::max()) return false;
-    const float narrow = static_cast<float>(value);
-    return std::isfinite(narrow) && std::fabs(narrow) >= std::numeric_limits<float>::min();
+    return std::fabs(static_cast<float>(value)) >= std::numeric_limits<float>::min();
 }
 
 double NormalizeZero(double value) {
@@ -3063,6 +3073,22 @@ std::string ParamCanonicalText(const ParamValue& value) {
     return {};
 }
 
+namespace {
+
+std::string NodeParamText(const NodeDefinition& node, const ParamValue& value) {
+    if (!IsWork15Filter(node.operator_id) || value.type != ParamType::Float)
+        return ParamCanonicalText(value);
+    // New Work fields use the same ASCII decimal contract on native save and
+    // parsing. Keep the legacy hexadecimal canonical forms byte-for-byte.
+    char buffer[64];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer),
+                                      NormalizeZero(value.number), std::chars_format::general,
+                                      std::numeric_limits<double>::max_digits10);
+    return result.ec == std::errc{} ? std::string(buffer, result.ptr) : "nonfinite";
+}
+
+} // namespace
+
 std::map<std::string, std::string> GoldenFieldDigests() {
     std::map<std::string, std::string> result;
 
@@ -3968,7 +3994,7 @@ std::optional<ParamValue> ParseParamTokens(
     const ParamSpec& spec,
     const std::vector<std::string>& shader_operations,
     const std::vector<std::string>& tokens, const DiagnosticSource& source,
-    std::vector<Diagnostic>& diagnostics) {
+    std::vector<Diagnostic>& diagnostics, bool work15_decimal) {
     ParamValue value;
     value.type = spec.type;
     value.authoring_text = Join(tokens, " ");
@@ -3985,10 +4011,11 @@ std::optional<ParamValue> ParseParamTokens(
                                "' expects exactly one floating-point value");
         }
         double parsed = 0.0;
-        if (!ParseDouble(tokens[0], parsed)) {
+        if (!(work15_decimal ? ParseWork15Decimal(tokens[0], parsed) : ParseDouble(tokens[0], parsed))) {
             return failure(DiagnosticCode::InvalidParameterType,
-                           "parameter '" + spec.id +
-                               "' is not a valid floating-point value");
+                           "parameter '" + spec.id + (work15_decimal
+                               ? "' requires one finite normal decimal or zero"
+                               : "' is not a valid floating-point value"));
         }
         value.number = NormalizeZero(parsed);
         ApplyClamp01Normalization(spec, value);
@@ -4525,13 +4552,6 @@ ParseResult ParseGraphText(std::string_view text,
                 if (line_end == std::string_view::npos) break;
                 continue;
             }
-            if (IsWork15Filter(node.operator_id) && spec->type == ParamType::Float &&
-                (values.size() != 1u || !Work15Decimal(values.front()))) {
-                result.diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
-                    "packed-15 filter parameter '" + spec->id + "' requires one finite normal decimal or zero", source));
-                if (line_end == std::string_view::npos) break;
-                continue;
-            }
             if (node.operator_id == "nw.mesh.indexed_cage" &&
                 (values.size() != 1u || values.front().empty() || values.front().size() > 512u * 1024u)) {
                 result.diagnostics.push_back(MakeDiagnostic(
@@ -4572,7 +4592,7 @@ ParseResult ParseGraphText(std::string_view text,
             }
             auto parsed = ParseParamTokens(
                 *spec, schema->shader_operations, values, source,
-                result.diagnostics);
+                result.diagnostics, IsWork15Filter(node.operator_id));
             if (parsed) {
                 node.params[spec->id] = std::move(*parsed);
             }
@@ -5484,7 +5504,7 @@ std::string BuildCanonicalText(
                 << " step-rate " << node->history->step_rate_hz << "\n";
         }
         for (const auto& [name, value] : node->params) {
-            out << "  param " << name << " " << ParamCanonicalText(value)
+            out << "  param " << name << " " << NodeParamText(*node, value)
                 << "\n";
         }
         std::vector<NodeInput> inputs = node->inputs;
@@ -7137,7 +7157,7 @@ std::string EmitDocumentText(const GraphDocument& document) {
                 << " step-rate " << node->history->step_rate_hz << "\n";
         }
         for (const auto& [name, value] : node->params) {
-            out << "  param " << name << " " << ParamCanonicalText(value)
+            out << "  param " << name << " " << NodeParamText(*node, value)
                 << "\n";
         }
         if (node->seed.behavior != SeedBehavior::None ||
