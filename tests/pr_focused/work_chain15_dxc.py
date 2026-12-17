@@ -2,6 +2,7 @@
 from dataclasses import asdict
 from datetime import datetime
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -46,7 +47,7 @@ LOG_TAIL = 2048
 HEX = re.compile(r"[a-f0-9]{64}")
 SHA = re.compile(r"[a-f0-9]{40}")
 NUMBER = re.compile(r"[1-9][0-9]*")
-READ_CHUNK, LINE_LIMIT = 4096, 4096
+READ_CHUNK, LINE_LIMIT, BANNER_LIMIT = 4096, 4096, 512
 
 
 def need(condition, reason):
@@ -150,11 +151,15 @@ def prepare_work(arm):
 
 
 def archive_custody(path, pin, hashes):
-    need(type(pin) is str and HEX.fullmatch(pin) and file_hash(path, ARCHIVE_LIMIT) == pin,
+    # A path is not a custody identity: a second open could see a different
+    # archive. Pin and inspect the same bounded immutable byte snapshot.
+    with member(path, ARCHIVE_LIMIT).open("rb") as stream:
+        snapshot = stream.read(ARCHIVE_LIMIT + 1)
+    need(type(pin) is str and HEX.fullmatch(pin) and 0 < len(snapshot) <= ARCHIVE_LIMIT and digest(snapshot) == pin,
          "stock bootstrap DXC archive does not match the reviewed pin")
     wanted = {f"bin/x64/{n}": n for n in TOOLS}
     seen = set()
-    with ZipFile(path) as archive:
+    with ZipFile(BytesIO(snapshot)) as archive:
         need(len(archive.infolist()) <= 1024, "DXC archive has too many members")
         for info in archive.infolist():
             label = wanted.get(info.filename.replace("\\", "/").casefold())
@@ -327,6 +332,54 @@ def tool_hashes(executable):
     return {name: file_hash(executable.with_name(name), ARCHIVE_LIMIT) for name in TOOLS}
 
 
+
+class FullBanner:
+    """One exact bounded version line, not a match against a diagnostic tail."""
+
+    def __init__(self):
+        self.buffers = {lane: b"" for lane in ("stdout", "stderr")}
+        self.counts = {lane: 0 for lane in self.buffers}
+
+    def feed(self, lane, raw):
+        # The two pipes have independent pump threads. Each writes only its
+        # own lane; admission reads after both pipes have retired.
+        self.counts[lane] += len(raw)
+        available = BANNER_LIMIT - len(self.buffers[lane])
+        self.buffers[lane] += raw[:available]
+
+    def summary(self):
+        return {"bytes": dict(self.counts),
+                "truncated": any(self.counts[k] != len(v) for k, v in self.buffers.items())}
+
+    def require(self, expected):
+        need(not self.summary()["truncated"], "truncated pinned DXC version output before compile")
+        stdout, stderr = self.buffers["stdout"], self.buffers["stderr"]
+        line = expected.encode("ascii")
+        lines = (line, line+b"\n", line+b"\r\n")
+        need((stdout in lines and not stderr) or (stderr in lines and not stdout),
+             "unexpected complete pinned DXC/validator banner before compile")
+        return stdout.decode("ascii"), stderr.decode("ascii")
+
+
+def parent_version_probe(owner, name, args, cwd, timeout, expected, evidence):
+    from types import SimpleNamespace
+
+    intake = FullBanner()
+    try:
+        result = owner.call("toolchain/" + name, owner.family(), args, cwd=cwd,
+                            env=child_env(1), phase="source", timeout=timeout,
+                            emit=lambda raw: intake.feed("stdout", raw),
+                            emit_stderr=lambda raw: intake.feed("stderr", raw))
+        evidence["code"] = result.returncode
+        need(result.safe_to_release, "unconfirmed parent toolchain probe retirement")
+        need(result.returncode == 0, f"parent pinned DXC version probe exited {result.returncode} before compile")
+        stdout, stderr = intake.require(expected)
+        need(result.tail == stdout.encode("ascii") and result.stderr_tail == stderr.encode("ascii"),
+             "parent version pipe retirement did not bind the full output")
+        return SimpleNamespace(returncode=result.returncode, stdout=stdout, stderr=stderr)
+    finally:
+        evidence["full_capture"] = intake.summary()
+
 class LiveTail:
     """Bound memory and file size independently of process output volume."""
 
@@ -377,10 +430,13 @@ def run_live(argv, *, cwd, folder, phase, roots):
     for lane in tails.values():
         lane.snapshot()
     errors = []
+    banner = FullBanner() if phase == "dxc-version" else None
 
-    def drain(stream, capture):
+    def drain(stream, lane, capture):
         try:
             while chunk := stream.read1(READ_CHUNK):
+                if banner is not None:
+                    banner.feed(lane, chunk)
                 capture.consume(chunk)
             capture.close()
         except Exception as exc:
@@ -390,7 +446,7 @@ def run_live(argv, *, cwd, folder, phase, roots):
 
     with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
-        threads = [Thread(target=drain, args=(getattr(proc, k), lane)) for k, lane in tails.items()]
+        threads = [Thread(target=drain, args=(getattr(proc, k), k, lane)) for k, lane in tails.items()]
         for thread in threads:
             thread.start()
         code = proc.wait()
@@ -398,13 +454,17 @@ def run_live(argv, *, cwd, folder, phase, roots):
             thread.join()
     if errors:
         raise RuntimeError("live compiler log sink failed") from errors[0]
-    return subprocess.CompletedProcess(argv, code, stdout=tails["stdout"].text, stderr=tails["stderr"].text)
+    result = subprocess.CompletedProcess(argv, code, stdout=tails["stdout"].text, stderr=tails["stderr"].text)
+    if banner is not None:
+        result.banner_capture = banner
+    return result
 
 
 def require_arm_probe(result, expected):
     need(result.returncode == 0, f"pinned DXC version probe exited {result.returncode} before compile")
-    need((result.stdout + "\n" + result.stderr).strip() == expected,
-         "unexpected pinned DXC/validator banner before compile")
+    intake = getattr(result, "banner_capture", None)
+    need(isinstance(intake, FullBanner), "missing full per-arm version capture")
+    return intake.require(expected)
 
 
 class ObservedCommands:
@@ -426,13 +486,17 @@ class ObservedCommands:
         store_json(self.phase_path, record)
         result = self.runner(argv, cwd=cwd, folder=self.folder, phase=phase, roots=self.roots)
         record.update(code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        if not index and getattr(result, "banner_capture", None) is not None:
+            record["full_capture"] = result.banner_capture.summary()
         store_json(self.phase_path, record)
         self.calls.append({"receipt": record, "result": result})
         if not index:
             # The stock parser tolerates a nonzero exit if it can match a
-            # version token. Require success here before it returns control
-            # to the ordinary lowering/compile path.
-            require_arm_probe(result, self.custody["dxc_banner"])
+            # version token. Admit only complete raw output and a zero exit
+            # before it returns control to the ordinary compile path.
+            result.stdout, result.stderr = require_arm_probe(result, self.custody["dxc_banner"])
+            record.update(stdout=result.stdout, stderr=result.stderr)
+            store_json(self.phase_path, record)
         elif result.returncode == 0:
             try:
                 member(self.folder / "work.dxil", DXIL_LIMIT)
@@ -500,8 +564,13 @@ def verify_result(folder, arm, request):
          and receipt.get("validation") == "stock signed SM6.0 container accepted" and
          receipt.get("command",{}).get("code") == 0, "missing or changed validated DXIL evidence")
     version = receipt["version_probe"]
-    require_arm_probe(subprocess.CompletedProcess([], version["code"], version["stdout"], version["stderr"]),
-                      request["toolchain"]["dxc_banner"])
+    version_result = subprocess.CompletedProcess([], version["code"], version["stdout"], version["stderr"])
+    version_result.banner_capture = FullBanner()
+    for lane in ("stdout", "stderr"):
+        version_result.banner_capture.feed(lane, version[lane].encode("ascii"))
+    need(version.get("full_capture") == version_result.banner_capture.summary(),
+         "per-arm receipt does not bind the complete version capture")
+    require_arm_probe(version_result, request["toolchain"]["dxc_banner"])
     return receipt
 
 
@@ -600,7 +669,6 @@ def child_env(slots):
 
 
 def test_two_neutral_work_arms_with_pinned_dxc():
-    from types import SimpleNamespace
     import bunt_raster_native as stock_native
     from debris_retained_geometry import Deadline, save_failure, seal
     import runner_budget as budget
@@ -623,12 +691,10 @@ def test_two_neutral_work_arms_with_pinned_dxc():
         need(time.monotonic() < owner.work_end, f"M3 work deadline: {stage}")
 
     def probe(name, args, *, cwd, timeout):
-        result = owner.call("toolchain/" + name, owner.family(), args, cwd=cwd,
-                            env=child_env(1), phase="source", timeout=timeout,
-                            emit=lambda _: None, emit_stderr=lambda _: None)
-        need(result.safe_to_release, "unconfirmed parent toolchain probe retirement")
-        return SimpleNamespace(returncode=result.returncode, stdout=result.tail.decode(errors="replace"),
-                               stderr=result.stderr_tail.decode(errors="replace"))
+        proofs = record.setdefault("parent_version_probes", {})
+        need(current_phase not in proofs, "repeated parent toolchain version probe")
+        row = proofs[current_phase] = {}
+        return parent_version_probe(owner, name, args, cwd, timeout, custody["dxc_banner"], row)
 
     current_phase, base = "job-budget", None
     gate = RetirementGate()
@@ -992,6 +1058,87 @@ def test_portable_retirement_gate_preserves_first_failure_and_parallelism(tmp_pa
     healthy.require_success()
     assert sorted(issued) == ["max/worker","small/worker"]
     assert gate.releasable() and all(row["retirement"]["tree_empty"] for row in stages.values())
+
+
+def test_portable_pinned_archive_path_swap_does_not_change_bound_members(tmp_path):
+    import pytest
+    pinned, replacement = tmp_path / "DXC.zip", tmp_path / "replacement.zip"
+    original_zip = ZipFile
+    good_members = {name: ("only replacement matches " + name).encode() for name in TOOLS}
+    for path, prefix in ((pinned, b"wrong pinned member/"), (replacement, b"")):
+        with original_zip(path, "w") as archive:
+            for name, value in good_members.items():
+                archive.writestr("bin/x64/" + name, prefix + value)
+    hashes = {name: digest(raw) for name, raw in good_members.items()}
+    pin, replaced_pin = (file_hash(p, ARCHIVE_LIMIT) for p in (pinned, replacement))
+    parsed = []
+
+    def swap_before_members(snapshot):
+        replacement.replace(pinned)
+        parsed.append(True)
+        return original_zip(snapshot)
+
+    with patch.dict(globals(), {"ZipFile": swap_before_members}):
+        with pytest.raises(ValueError, match="active .* differs from pinned archive"):
+            archive_custody(pinned, pin, hashes)
+    assert parsed == [True] and file_hash(pinned, ARCHIVE_LIMIT) == replaced_pin != pin
+    archive_custody(pinned, replaced_pin, hashes)
+
+
+def test_portable_zero_version_exit_rejects_correct_suffix_after_dropped_bytes(tmp_path):
+    import pytest
+    from types import SimpleNamespace
+
+    expected = "Pinned synthetic complete compiler and validator banner"
+    line = expected.encode("ascii") + b"\r\n"
+    huge = b"x"*(LINE_LIMIT+1) + b"\n" + line
+
+    class ProbeOwner:
+        def __init__(self, stdout, stderr=b""):
+            self.stdout, self.stderr = stdout, stderr
+
+        def family(self):
+            return object()
+
+        def call(self, *args, emit, emit_stderr, **kwargs):
+            for raw, deliver in ((self.stdout, emit), (self.stderr, emit_stderr)):
+                for offset in range(0, len(raw), READ_CHUNK):
+                    deliver(raw[offset:offset+READ_CHUNK])
+            return SimpleNamespace(returncode=0, safe_to_release=True,
+                                   tail=self.stdout[-LOG_TAIL:], stderr_tail=self.stderr[-LOG_TAIL:])
+
+    proof = {}
+    ok = parent_version_probe(ProbeOwner(line), "dxc-version", [], tmp_path, 2, expected, proof)
+    assert ok.stdout.encode("ascii") == line and not ok.stderr
+    assert proof["full_capture"] == {"bytes":{"stdout":len(line),"stderr":0},"truncated":False}
+    proof = {}
+    with pytest.raises(ValueError, match="truncated"):
+        parent_version_probe(ProbeOwner(huge), "dxc-version", [], tmp_path, 2, expected, proof)
+    assert proof == {"code": 0,"full_capture":{"bytes":{"stdout":len(huge),"stderr":0},"truncated":True}}
+    for stdout, stderr in ((b" "+line,b""), (line,b"extra"), (b"\xff"+line,b""),
+                           (b"\n"+line,b""), (line+b"\n",b"")):
+        with pytest.raises(ValueError, match="unexpected complete"):
+            parent_version_probe(ProbeOwner(stdout,stderr), "dxc-version", [], tmp_path, 2, expected, {})
+
+    exe = str(tmp_path / "dxc.exe")
+    seen = []
+
+    def runner(argv, **kwargs):
+        seen.append(kwargs["phase"])
+        return run_live([sys.executable, "-I", "-B", "-c",
+                         f"import sys; sys.stdout.buffer.write({huge!r})"], **kwargs)
+
+    from nw03_compiler import compile_generated_shader
+    shader, _, _ = prepare_work("small")
+    observer = ObservedCommands(tmp_path, {"executable":exe,"dxc_banner":expected}, {}, (), runner=runner)
+    with patch("nw03_compiler.subprocess.run", observer):
+        with pytest.raises(ValueError, match="truncated"):
+            compile_generated_shader(shader, tmp_path / "work.dxil", dxc_executable=exe)
+    assert seen == ["dxc-version"] and not (tmp_path / "work.hlsl").exists()
+    phase = retain_first_command(tmp_path)
+    assert phase["phase"] == "dxc-version" and phase["code"] == 0
+    assert phase["stdout"].strip() == expected and phase["full_capture"]["truncated"]
+    assert phase["live_tail"]["stdout"]["overlong_lines"] == 1
 
 if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] != "--work15-worker" or sys.argv[2] not in ARM:
