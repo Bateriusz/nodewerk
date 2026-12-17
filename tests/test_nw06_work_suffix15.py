@@ -32,7 +32,7 @@ def channel_fields(low, high):
             for channel, value in zip("rgba", channels, strict=True)}
 
 
-def graph(*, pre=.5, post=1.25, glows=0, version="2.0.0", size=16, perlin=None):
+def graph(*, pre=.5, post=1.25, glows=0, version="2.0.0", size=16, perlin=None, prefix_glow=GLOW):
     doc, diagnostics = parse_graph_text(DONOR.read_text(encoding="utf-8"))
     assert not diagnostics, diagnostics
     assert doc is not None
@@ -53,7 +53,7 @@ def graph(*, pre=.5, post=1.25, glows=0, version="2.0.0", size=16, perlin=None):
         previous = "pre"
     for j in range(glows):
         name = f"prefix_{j}"
-        add(name, GLOW15, GLOW, [("source", (previous, "out"))])
+        add(name, GLOW15, prefix_glow, [("source", (previous, "out"))])
         previous = name
     add("noise", PERLIN15, {**extent, **(PERLIN if perlin is None else perlin),
                             **channel_fields((16, 32, 8, 255), (32, 48, 24, 255))})
@@ -130,6 +130,7 @@ def work_at_neutral_origin(source):
     current = fade(integers(match[1]), integers(match[2]), 0)
     stage, distance_index = 0, None
     joined = False
+    prefix_glow = False
 
     for line in match[3].strip().splitlines():
         line = line.strip()
@@ -150,7 +151,7 @@ def work_at_neutral_origin(source):
             current = tuple(min(32767, v + r) for v, r in zip(current, right, strict=True))
             stage = 1
         else:
-            assert stage == 1 and joined
+            assert stage == 1 and (joined or not prefix_glow)
             glow = re.fullmatch(r"c=GlowWork\(c,uint4\(([^)]+)\),pixel,"
                                 r"asfloat\(uint2\(([^)]+)\)\),asfloat\(uint2\(([^)]+)\)\),"
                                 r"asfloat\(uint2\(([^)]+)\)\),(\d+)u\);", line)
@@ -169,7 +170,10 @@ def work_at_neutral_origin(source):
             a, b = coverage[n + 32 + j:n + 34 + j]
             assert distance_index >= 32
             current = fade(current, color, (a + (b - a) * fraction // 32) // 2)
-            stage = 2
+            if joined:
+                stage = 2
+            else:
+                prefix_glow = True
     assert stage >= 2
     return current, distance_index
 
@@ -205,6 +209,25 @@ class AddSuffixTest(unittest.TestCase):
             with self.subTest(expected=expected):
                 self.assertEqual(base.count(old), 1)
                 self.assertEqual(bgra(work_at_neutral_origin(base.replace(old, new))[0]), expected)
+
+    def test_emitted_glow_offsets_are_not_interchangeable(self):
+        # Both Glows affect the same texel, but use distinct color and
+        # coverage. Substituting either emitted offset must change that texel.
+        prefix = GLOW | dict(cx=.5, cy=.5, rx=1, ry=1, r=200, g=32, b=64, a=192, alpha=.5)
+        shader = self.shader(glows=1, prefix_glow=prefix)
+        coverage = table(shader, "Coverage")
+        self.assertEqual(len(coverage), 1058)
+        self.assertNotEqual(coverage[:529], coverage[529:])
+        self.assertEqual(bgra(work_at_neutral_origin(shader)[0]), (3950, 3390, 2725, 32766))
+        prefix_call, suffix_call = re.findall(r"^\s*(c=GlowWork\(.*?\);)$", shader, re.MULTILINE)
+        self.assertTrue(prefix_call.endswith(",0u);"))
+        self.assertTrue(suffix_call.endswith(",1058u);"))
+        for original, wrong, expected in (
+                (prefix_call, prefix_call.removesuffix(",0u);") + ",1058u);", (3967, 3310, 3445, 32766)),
+                (suffix_call, suffix_call.removesuffix(",1058u);") + ",0u);", (8157, 8560, 9715, 32766))):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(shader.count(original), 1)
+                self.assertEqual(bgra(work_at_neutral_origin(shader.replace(original, wrong))[0]), expected)
 
     def test_optional_prefix_tone_and_exact_maximum_table_budget(self):
         one = self.shader(pre=None, glows=1)
