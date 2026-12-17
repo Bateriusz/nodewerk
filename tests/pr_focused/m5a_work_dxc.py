@@ -22,7 +22,20 @@ SELECTOR = REL + "::test_m5a_emitted_work_with_pinned_dxc"
 REPO = "Bateriusz/nodewerk"
 BRANCH = "refs/heads/dot/nw42-m5a-ordered-work-suffix"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
-BASE = "8f4b95b86264544ed593be6d8882a49977288744"
+BASE = "bb7edcd6e2dfb41fdc521dd2cbfe1858e7c14453"
+CARRY = "4bcceb32629c163de46d90a6e00c9944811ce392"
+REPAIRED_HELPER = "0120a65977fc17bb4e7623880e5e0282c3d79ce8"
+# Immutable reviewed product objects; this disposable helper is not a product path.
+REVIEWED_PRODUCT = {
+    "docs/nw06-retained-images.md": "b7c0a8fc31d48481db07a8baf741e4fefff4d54a",
+    "schemas/nw06-operator-contracts.schema.json": "3601e95c974aca869378d57a2d3b4570ec2dd0dd",
+    "schemas/nw06-operator-contracts.v1.json": "3fb5eb1aa7c535a310a83beebed886c3c402c0c1",
+    "src/graph/nw_graph.cpp": "c1d90c1329f0ee7269bfeb785f1c624074a78203",
+    "tests/test_nw06_perlin15.py": "0cfe362ccaede2c293ebe63b0d803eecd27fbc5c",
+    "tests/test_nw06_work_suffix15.py": "872b9e3d9c50e4e7ca4dca86f5a96c0af3f022e3",
+    "tools/nw06_retained_contract.py": "2129f3ce5dc832ac6fba5f60bf6e81765201dfba",
+    "tools/nw06_work_chain15.py": "6a5770cb78c2872f7091580b58ef1c8b4131a7e2",
+}
 PRODUCT = "5c6ffe5bc2cbdf96e013bcb49b7ad7f4e8294cdf"
 FIRST_HELPER = "d5df75337d406974afa12362ca134b6886f3b79e"
 FAILED_HELPER = "1544b16b2286432f299035b3c7e0a06417eeb259"
@@ -162,23 +175,67 @@ def stock_context(deadline):
             SHA.fullmatch(identity["tree"]) and selectors == [SELECTOR] and
             event["inputs"] == {"pr": "332", "source": source, "runner": "windows",
                                 "tests": os.environ["FOCUSED_TESTS_JSON"]}, "unexpected Focused identity or input")
-    require(git(ROOT, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD" and
-            git(ROOT, "show", "-s", "--format=%P", source) == FAILED_HELPER and
-            git(ROOT, "show", "-s", "--format=%P", FAILED_HELPER) == FIRST_HELPER and
-            git(ROOT, "show", "-s", "--format=%P", FIRST_HELPER) == PRODUCT and
-            git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", FAILED_HELPER, source) == "M\t" + REL and
-            git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", PRODUCT, source) == "A\t" + REL and
-            git(ROOT, "ls-tree", source, "--", REL).startswith("100644 blob "), "wrong detached disposable-only commit")
-    require(git(ROOT, "remote", "get-url", "origin") in (f"https://github.com/{REPO}", f"https://github.com/{REPO}.git"),
+    require(git(ROOT, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD",
+            "expected detached Focused checkout")
+    check_history_and_inventory(git, source)
+    check_remote_refs(git_output, source)
+    return {**identity, "selector": SELECTOR}
+
+
+def check_history_and_inventory(git, source):
+    def parents(commit):
+        return git(ROOT, "show", "-s", "--format=%P", commit)
+
+    def changes(before, after):
+        return git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", before, after)
+
+    require(parents(source) == CARRY and parents(CARRY) == f"{REPAIRED_HELPER} {BASE}",
+            "wrong exact Focused successor or ordered carry parents")
+    require(parents(REPAIRED_HELPER) == FAILED_HELPER and parents(FAILED_HELPER) == FIRST_HELPER and
+            parents(FIRST_HELPER) == PRODUCT, "wrong historical helper parents")
+    carried = changes(REPAIRED_HELPER, CARRY)
+    require(changes(CARRY, source) == "M\t" + REL and carried and
+            all(row.split("\t")[-1] != REL for row in carried.splitlines()) and
+            changes(FAILED_HELPER, REPAIRED_HELPER) == "M\t" + REL and
+            changes(FIRST_HELPER, FAILED_HELPER) == "M\t" + REL and
+            changes(PRODUCT, FIRST_HELPER) == "A\t" + REL and
+            changes(PRODUCT, REPAIRED_HELPER) == "A\t" + REL, "wrong disposable-only commit history")
+
+    def nul_rows(raw):
+        require(raw.endswith("\0"), "truncated Git roster")
+        return raw[:-1].split("\0")
+
+    paths = (REL, *REVIEWED_PRODUCT)
+    changed = nul_rows(git(ROOT, "diff", "--name-only", "--no-renames", "-z", BASE, source))
+    require(len(changed) == len(paths) and set(changed) == set(paths), "wrong current-main product roster")
+    rows = nul_rows(git(ROOT, "ls-tree", "-r", "-z", source, "--", *paths))
+    roster = {}
+    for row in rows:
+        meta, sep, path = row.partition("\t")
+        require(sep and path in paths and path not in roster and
+                re.fullmatch(r"100644 blob [a-f0-9]{40}", meta), "wrong regular Git blob mode or path")
+        roster[path] = meta.removeprefix("100644 blob ")
+    require(len(roster) == len(paths) and all(roster.get(path) == blob for path, blob in REVIEWED_PRODUCT.items()),
+            "wrong reviewed product blob or missing path")
+
+
+def check_remote_refs(git_output, source):
+    require(git_output(ROOT, "remote", "get-url", "origin").strip() in
+            (f"https://github.com/{REPO}", f"https://github.com/{REPO}.git"),
             "unexpected authoritative remote")
     rows = git_output(ROOT, "ls-remote", "--exit-code", "--refs", "origin", MAIN_REF, BRANCH)
-    # Check the whole two-row snapshot (not a dict that collapses
-    # duplicates), allowing Git to return either ref order only.
+    # Compare both authoritative refs in a single bounded snapshot.
     expected = [BASE + "\t" + MAIN_REF, source + "\t" + BRANCH]
     require(sorted(rows.removesuffix("\n").split("\n")) == sorted(expected),
             "authoritative main or source ref moved, missing or ambiguous")
-    return {**identity, "selector": SELECTOR}
 
+
+def check_precompile_refs(deadline, source):
+    def git_output(root, *args):
+        return subprocess.check_output(["git", *args], cwd=root, text=True,
+                                       timeout=min(20, deadline.remaining("precompile " + args[0])))
+
+    check_remote_refs(git_output, source)
 
 def executable_custody(identity):
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -211,7 +268,7 @@ def active_tools(exe):
     return {name: digest(read(exe.with_name(name), 32 << 20)) for name in TOOLS}
 
 
-def ordinary_compile(shader, folder, executable, banner, deadline, run=subprocess.run):
+def ordinary_compile(shader, folder, executable, banner, deadline, run=subprocess.run, *, before_compile=None):
     import nw03_compiler as compiler
     import offline_shader_pack as stock_pack
 
@@ -228,6 +285,8 @@ def ordinary_compile(shader, folder, executable, banner, deadline, run=subproces
         if not version:
             require(digest(read(folder / "work.hlsl", HLSL_CAP)) == CRLF_SHA and
                     not (folder / "work.dxil").exists(), "staged Work changed or stale DXIL")
+            if before_compile is not None:
+                before_compile()
         phase = "version" if version else "compile"
         start = time.monotonic()
         print(f"START M5a DXC {phase}", flush=True)
@@ -282,7 +341,8 @@ def worker(expiry):
     staged.mkdir(parents=True, exist_ok=False)
     shader, graph, facts = source_work()
     exe, banner, tool = executable_custody(identity)
-    commands = ordinary_compile(shader, staged, exe, banner, deadline)
+    commands = ordinary_compile(shader, staged, exe, banner, deadline,
+                                before_compile=lambda: check_precompile_refs(deadline, identity["source_sha"]))
     require(active_tools(exe) == tool["members"], "compiler distribution moved after compile")
     require(digest(read(staged / "work.hlsl", HLSL_CAP)) == CRLF_SHA, "staged Work changed after compile")
     dxil = read(staged / "work.dxil", DXIL_CAP)
@@ -330,8 +390,6 @@ def test_m5a_emitted_work_with_pinned_dxc():
 
 def check_ref_guards(shader, graph, facts):
     import focused_native_setup
-    from debris_retained_geometry import Deadline
-
     source, tree = "a" * 40, "b" * 40
     base_row, head_row = BASE + "\t" + MAIN_REF, source + "\t" + BRANCH
     exact = head_row + "\n" + base_row + "\n"
@@ -341,14 +399,54 @@ def check_ref_guards(shader, graph, facts):
                  ("rev-parse", "--abbrev-ref", "HEAD"): "HEAD",
                  ("status", "--porcelain", "--untracked-files=no"): "",
                  ("show", "HEAD:ci/focused-workloads.v1.json"): registry,
-                 ("diff", "--name-only", "--no-renames", "-z", BASE, "HEAD"): REL + "\0",
-                 ("show", "-s", "--format=%P", source): FAILED_HELPER,
+                 ("diff", "--name-only", "--no-renames", "-z", BASE, source):
+                     "\0".join((REL, *REVIEWED_PRODUCT)) + "\0",
+                 ("diff", "--name-only", "--no-renames", "-z", BASE, "HEAD"):
+                     "\0".join((REL, *REVIEWED_PRODUCT)) + "\0",
+                 ("show", "-s", "--format=%P", source): CARRY,
+                 ("show", "-s", "--format=%P", CARRY): f"{REPAIRED_HELPER} {BASE}",
+                 ("show", "-s", "--format=%P", REPAIRED_HELPER): FAILED_HELPER,
                  ("show", "-s", "--format=%P", FAILED_HELPER): FIRST_HELPER,
                  ("show", "-s", "--format=%P", FIRST_HELPER): PRODUCT,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", FAILED_HELPER, source): "M\t" + REL,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", PRODUCT, source): "A\t" + REL,
-                 ("ls-tree", source, "--", REL): "100644 blob " + "d" * 40 + "\t" + REL,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", CARRY, source): "M\t" + REL,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", REPAIRED_HELPER, CARRY):
+                     "M\tsamples/theta/long_runway.nwgraph",
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", FAILED_HELPER,
+                  REPAIRED_HELPER): "M\t" + REL,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", FIRST_HELPER,
+                  FAILED_HELPER): "M\t" + REL,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", PRODUCT,
+                  FIRST_HELPER): "A\t" + REL,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", PRODUCT,
+                  REPAIRED_HELPER): "A\t" + REL,
+                 ("ls-tree", "-r", "-z", source, "--", REL, *REVIEWED_PRODUCT):
+                     "\0".join((f"100644 blob {'d' * 40}\t{REL}", *(
+                         f"100644 blob {blob}\t{path}" for path, blob in REVIEWED_PRODUCT.items()))) + "\0",
                  ("remote", "get-url", "origin"): f"https://github.com/{REPO}.git"}
+    direct = ("show", "-s", "--format=%P", source)
+    carry = ("show", "-s", "--format=%P", CARRY)
+    historic = ("show", "-s", "--format=%P", REPAIRED_HELPER)
+    delta = ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", CARRY, source)
+    reviewed_delta = ("diff", "--name-only", "--no-renames", "-z", BASE, source)
+    inventory = ("ls-tree", "-r", "-z", source, "--", REL, *REVIEWED_PRODUCT)
+    original_history = ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", FIRST_HELPER,
+                        FAILED_HELPER)
+    product_blob = REVIEWED_PRODUCT["src/graph/nw_graph.cpp"]
+    overrides = {
+        "wrong-parent": (direct, REPAIRED_HELPER, "wrong exact Focused successor"),
+        "extra-parent": (direct, f"{CARRY} {BASE}", "wrong exact Focused successor"),
+        "reverse-carry": (carry, f"{BASE} {REPAIRED_HELPER}", "ordered carry parents"),
+        "extra-carry": (carry, f"{REPAIRED_HELPER} {BASE} {PRODUCT}", "ordered carry parents"),
+        "wrong-history": (historic, FIRST_HELPER, "wrong historical helper parents"),
+        "extra-successor-path": (delta, "M\t" + REL + "\nM\tother", "wrong disposable-only"),
+        "extra-historical-path": (original_history, "M\t" + REL + "\nM\tother", "wrong disposable-only"),
+        "extra-current-main-path": (reviewed_delta, fixed_git[reviewed_delta] + "other\0", "wrong current-main"),
+        "helper-mode": (inventory, fixed_git[inventory].replace("100644", "100755", 1), "wrong regular Git blob"),
+        "product-mode": (inventory, fixed_git[inventory].replace(f"100644 blob {product_blob}",
+                                                                 f"100755 blob {product_blob}"),
+                         "wrong regular Git blob"),
+        "product-blob": (inventory, fixed_git[inventory].replace(product_blob, "f" * 40), "wrong reviewed product"),
+    }
     with tempfile.TemporaryDirectory(prefix="m5a-portable-refs-") as raw_dir:
         folder = Path(raw_dir).resolve()
         event = folder / "event.json"
@@ -364,30 +462,41 @@ def check_ref_guards(shader, graph, facts):
                "NW_CI_CONTEXT": json.dumps({"source_sha": source, "head_sha": source, "base_sha": BASE,
                    "source_ref": BRANCH, "repository": REPO, "pr_number": 332, "run_id": "1",
                    "run_attempt": "1", "role": "focused-tests"})}
-        for index, (case, snapshots) in enumerate((
-                ("exact", (exact,)), ("wrong-parent", ()), ("stale-head", (moved,)),
-                ("missing-branch", (base_row + "\n",)), ("missing-main", (head_row + "\n",)),
-                ("duplicate", (exact + head_row + "\n",)),
-                ("extra", (exact + "e" * 40 + "\trefs/heads/extra\n",)),
-                ("stale-main", (head_row + "\n" + "e" * 40 + "\t" + MAIN_REF + "\n",)),
-                ("stale-preseal", (exact, moved)))):
+        bad_main = head_row + "\n" + "e" * 40 + "\t" + MAIN_REF + "\n"
+        cases = (
+            ("exact", (exact, exact, exact)),
+            *((case, ()) for case in overrides),
+            ("stale-head", (moved,)),
+            ("missing-branch", (base_row + "\n",)), ("missing-main", (head_row + "\n",)),
+            ("duplicate", (exact + head_row + "\n",)),
+            ("extra", (exact + "e" * 40 + "\trefs/heads/extra\n",)),
+            ("stale-main", (bad_main,)),
+            ("stale-precompile-head", (exact, moved)),
+            ("stale-precompile-main", (exact, bad_main)),
+            ("stale-preseal-head", (exact, exact, moved)),
+            ("stale-preseal-main", (exact, exact, bad_main)),
+        )
+        for index, (case, snapshots) in enumerate(cases):
             staged, destination = folder / f"pending-{index}", folder / f"evidence-{index}"
-            observed = []
+            observed, compile_calls = [], []
 
             def git(argv, *, cwd, text, timeout):
                 require(argv[0] == "git" and cwd == ROOT and text and 0 < timeout <= 20,
                         "unbounded or foreign git command")
                 args = tuple(argv[1:])
-                if case == "wrong-parent" and args == ("show", "-s", "--format=%P", source):
-                    return FIRST_HELPER + "\n"
+                if case in overrides and args == overrides[case][0]:
+                    return overrides[case][1]
                 if args[0] != "ls-remote":
-                    return fixed_git[args] + "\n"
+                    return fixed_git[args]
                 require(args == ("ls-remote", "--exit-code", "--refs", "origin", MAIN_REF, BRANCH),
                         "main and source must share one authoritative lookup")
                 observed.append(args)
                 return snapshots[len(observed)-1]
 
-            def compile_fixture(_shader, output, *_args):
+            def compile_fixture(_shader, output, *_args, before_compile):
+                before_compile()
+                compile_calls.append(output)
+                require(len(observed) == 2, "compile without immediate ref recheck")
                 (output / "work.hlsl").write_bytes(shader.hlsl.replace("\n", "\r\n").encode())
                 (output / "work.dxil").write_bytes(b"fixture bytes, not a DXIL observation")
                 return []
@@ -401,33 +510,33 @@ def check_ref_guards(shader, graph, facts):
                              executable_custody=lambda _: (folder / "test-double", "fixture", {"members": {}}),
                              active_tools=lambda _: {}),
                   patch(__name__ + ".ordinary_compile", side_effect=compile_fixture) as compile_observed):
-                # The substitute never invokes Git or a tool, and its deliberately
+                # The substitute never invokes Git or a tool and its deliberately
                 # non-DXIL files can never become success evidence.
                 if case == "exact":
-                    require(stock_context(Deadline(expiry, "portable refs"))["source_sha"] == source,
-                            "exact authoritative pair did not qualify")
+                    worker(expiry)
                 else:
                     try:
                         worker(expiry)
                     except ValueError as exc:
-                        reason = ("wrong detached disposable-only commit" if case == "wrong-parent"
-                                  else "authoritative main or source ref")
+                        reason = overrides[case][2] if case in overrides else "authoritative main or source ref"
                         require(reason in str(exc), "wrong ref failure boundary")
                     else:
                         raise AssertionError(f"{case} reported a success")
-                preseal = case == "stale-preseal"
                 require(len(observed) == len(snapshots) and
-                        compile_observed.call_count == int(preseal) and staged.exists() == preseal and
-                        not seal_observed.called and not (staged / "ci-payload.json").exists() and
-                        not destination.exists(), f"{case} crossed the wrong proof boundary")
-
+                        compile_observed.call_count == int(case == "exact" or case.startswith("stale-pre")) and
+                        len(compile_calls) == int(case == "exact" or case.startswith("stale-preseal-")) and
+                        staged.exists() == (case == "exact" or case.startswith(("stale-precompile-", "stale-preseal-"))) and
+                        seal_observed.call_count == int(case == "exact") and
+                        not (staged / "ci-payload.json").exists() and not destination.exists(),
+                        f"{case} crossed the wrong proof boundary")
+        return len(cases)
 
 def check_portable():
     shader, graph, facts = source_work()
     require(digest(shader.hlsl.replace("\n", "\r\n").encode()) == CRLF_SHA and
             digest(graph.encode()) == GRAPH_SHA and facts["tone_words"] == [1025, 1025],
             "normalized/staged source identity differs")
-    check_ref_guards(shader, graph, facts)
+    ref_controls = check_ref_guards(shader, graph, facts)
     # Small sealed archive and custody mutation; this never reaches DXC.
     mem = BytesIO()
     contents = {name: name.encode() for name in TOOLS}
@@ -462,27 +571,32 @@ def check_portable():
                 kwargs["newline"] = "\r\n"
             return write_text(path, data, *args, **kwargs)
 
-        for wrong_banner in (True, False):
+        for case in ("wrong-banner", "moved-after-version", "compile-failure"):
             observed = []
 
             def fail_compile(argv, *, stdout, **kwargs):
                 observed.append(argv[1:])
                 if argv[-1] == "--version":
-                    stdout.write(("wrong" if wrong_banner else expected_banner).encode())
+                    stdout.write(("wrong" if case == "wrong-banner" else expected_banner).encode())
                     return subprocess.CompletedProcess(argv, 0)
                 return subprocess.CompletedProcess(argv, 41)
+
+            def check_before_process():
+                require(case != "moved-after-version", "authoritative ref moved after staged Work and version")
 
             try:
                 with patch.object(Path, "write_text", windows_stage):
                     ordinary_compile(shader, folder, tool, expected_banner,
-                                     Deadline(time.monotonic()+10, "portable adapter"), run=fail_compile)
+                                     Deadline(time.monotonic()+10, "portable adapter"), run=fail_compile,
+                                     before_compile=check_before_process)
             except ValueError as exc:
-                requirement = "banner differs" if wrong_banner else "exit 41"
+                requirement = {"wrong-banner": "banner differs", "moved-after-version": "ref moved",
+                               "compile-failure": "exit 41"}[case]
                 require(requirement in str(exc), "wrong command rejection")
             else:
                 raise AssertionError("incorrect compile reported a success")
             expect = [["--version"]]
-            if not wrong_banner:
+            if case == "compile-failure":
                 expect.append([*FLAGS, "-Fo", "work.dxil", "work.hlsl"])
             require(observed == expect and not (folder / "work.dxil").exists(), "unexpected tool call")
         # A zero exit must reach the real baseline validator. The test-only
@@ -513,7 +627,7 @@ def check_portable():
             validate.assert_called_once_with(fixture, allow_test_container=False, reject_debug_reflection=True)
     print(json.dumps({"profile": PROFILE, "entry": ENTRY, "target": TARGET, "flags": FLAGS,
                       "graph_sha256": GRAPH_SHA, "hlsl_sha256": WORK_SHA,
-                      "staged_hlsl_sha256": CRLF_SHA, "facts": facts}, sort_keys=True))
+                      "staged_hlsl_sha256": CRLF_SHA, "facts": facts, "ref_controls": ref_controls}, sort_keys=True))
 
 
 if __name__ == "__main__":
