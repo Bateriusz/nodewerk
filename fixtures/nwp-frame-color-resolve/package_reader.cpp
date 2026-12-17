@@ -1,5 +1,6 @@
 // An unregistered CPU-only cross-reader harness. Do not execute package code.
 #include "nwp_frame_color_resolve.h"
+#include "nwp_frame_color_digest.h"
 
 #include <algorithm>
 #include <fstream>
@@ -14,8 +15,40 @@ bool DecodeResolveFixtureRecords(const std::uint8_t*, std::size_t, Package&,
     std::vector<Diagnostic>&, bool, std::size_t, std::size_t, bool);
 }
 
+namespace {
+
+bool PublishedDigestVectors() {
+    namespace digest = nwpk::frame_color_resolve::detail;
+    auto bytes = [](std::string_view value) {
+        return digest::Bytes(reinterpret_cast<const std::uint8_t*>(value.data()), value.size());
+    };
+    auto hex = [](const digest::Digest& value) {
+        return nwpk::BytesToHex(value.data(), value.size());
+    };
+    // RFC 1321 A.5; SHA-256 standard empty/abc/56-byte message examples.
+    const std::array empty{bytes("")};
+    const std::array abc{bytes("a"), bytes(""), bytes("bc")};
+    const std::array md5_80{bytes("1234567890123456789012345678901234567890"),
+                           bytes("1234567890123456789012345678901234567890")};
+    const std::array sha_56{bytes("abcdbcdecdefdefgefghfghighij"),
+                            bytes("hijkijkljklmklmnlmnomnopnopq")};
+    return hex(digest::PlainDigest<digest::Md5>(empty)) == "d41d8cd98f00b204e9800998ecf8427e" &&
+        hex(digest::PlainDigest<digest::Md5>(abc)) == "900150983cd24fb0d6963f7d28e17f72" &&
+        hex(digest::PlainDigest<digest::Md5>(md5_80)) == "57edf4a22be3c955ac49da2e2107b67a" &&
+        hex(digest::PlainDigest<digest::Sha256>(empty)) == "e3b0c44298fc1c149afbf4c8996fb924" &&
+        hex(digest::PlainDigest<digest::Sha256>(abc)) == "ba7816bf8f01cfea414140de5dae2223" &&
+        hex(digest::PlainDigest<digest::Sha256>(sha_56)) == "248d6a61d20638b8e5c026930c3e6039";
+}
+
+} // namespace
+
 int main(int argc, char** argv) {
     if (argc < 3 || argc % 2 == 0) return 2;
+    if (!PublishedDigestVectors()) {
+        std::cerr << "Published MD5/SHA-256 check vectors failed\n";
+        return 1;
+    }
+    std::cout << "Published MD5/SHA-256 check vectors: 6 passed\n";
     for (int i = 1; i < argc; i += 2) {
         const std::string_view expected = argv[i];
         if (expected != "neutral" && expected != "legacy" && expected != "invalid" && expected != "checksum" &&

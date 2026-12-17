@@ -1,4 +1,5 @@
 #include "nwp_frame_color_resolve.h"
+#include "nwp_frame_color_digest.h"
 
 #include <algorithm>
 #include <initializer_list>
@@ -168,23 +169,30 @@ bool ShaderStage(const ShaderRecord& s) {
     // record and exactly one DXIL chunk with the declared stage.
     auto data = s.blob.data();
     const auto count = ReadU32(data + 28);
+    std::array<detail::Bytes, 64> chunks{}; // actual stock-validated part-table limit
+    if (count > chunks.size()) return false;
     unsigned found = 0;
     bool psv = false;
     const Ref expected = s.target == "vs_6_0" ? 0x10060u : s.target == "ps_6_0" ? 0x60u : 0x50060u;
     for (Ref i = 0; i < count; ++i) {
         const auto* chunk = data + ReadU32(data + 32u + 4u * i);
         const std::string_view kind(reinterpret_cast<const char*>(chunk), 4);
+        const Ref size = ReadU32(chunk + 4u);
+        // Python joins each complete chunk in directory order, not file
+        // order. Do not hash the container header, inter-part gaps or trailer.
+        chunks[i] = detail::Bytes(chunk, static_cast<std::size_t>(size) + 8u);
         if (kind == "DXIL") {
             if (++found != 1 || (ReadU32(chunk + 8u) & 0xffff00ffu) != expected) return false;
         } else if (kind == "PSV0") {
-            const Ref size = ReadU32(chunk + 4u);
             if (size < 28u) return false;
             const Ref declared = ReadU32(chunk + 8u);
             if (declared < 24u || declared > size - 4u) return false;
             psv = true;
         }
     }
-    return found == 1 && psv;
+    return found == 1 && psv &&
+        !detail::IsPlainPlaceholder(std::span<const std::uint8_t, 16>(data + 4, 16),
+                                    std::span(chunks).first(count));
 }
 
 struct DrawData {

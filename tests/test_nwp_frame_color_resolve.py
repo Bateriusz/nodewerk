@@ -381,6 +381,46 @@ def shader_structure_cases(blob):
     }
 
 
+def shader_plain_digest_cases(blob):
+    """Two plain digest decoys and exact same-chunk table/range controls."""
+    count, = struct.unpack_from("<I", blob, 28)
+    offsets = struct.unpack_from(f"<{count}I", blob, 32)
+    raw = []
+    for offset in offsets:
+        size, = struct.unpack_from("<I", blob, offset + 4)
+        raw.append(blob[offset:offset+8+size])
+    joined = b"".join(raw)
+    native_order = list(reversed(range(count)))
+    body = bytearray()
+    gapped_offsets = []
+    header_size = 32 + 4*count
+    for i, record in enumerate(raw):
+        body.extend(b"gap" * (i + 1))
+        gapped_offsets.append(header_size + len(body))
+        body.extend(record)
+    body.extend(b"trailer")
+    reordered = b"".join(raw[i] for i in native_order)
+    assert joined != reordered and reordered != body
+    header = struct.pack(f"<HHII{count}I", 1, 0, header_size + len(body), count,
+                         *(gapped_offsets[i] for i in native_order))
+    layout = b"DXBC" + bytes(16) + header + body
+
+    def sign(raw_blob, digest):
+        return raw_blob[:4] + digest + raw_blob[20:]
+
+    return {
+        "shader-plain-md5": (False, sign(blob, hashlib.md5(joined).digest())),
+        "shader-plain-sha256-prefix": (False, sign(blob, hashlib.sha256(joined).digest()[:16])),
+        "shader-reordered-gapped-md5": (False, sign(layout, hashlib.md5(reordered).digest())),
+        "shader-reordered-gapped-sha256": (False, sign(layout, hashlib.sha256(reordered).digest()[:16])),
+        "shader-reordered-gapped-test-container": (True, sign(
+            layout, hashlib.blake2s(b"dxc-retail-sig:" + reordered, digest_size=16).digest())),
+        # Not a real retail signature; deliberately hash the wrong bytes to
+        # verify exact stream semantics, not an overbroad signature policy.
+        "shader-physical-body-not-the-chunk-stream": (True, sign(layout, hashlib.sha256(body).digest()[:16])),
+    }
+
+
 def neutral_package():
     import nwp_raster as raster
 
@@ -645,6 +685,24 @@ class SerializedNeutralTests(unittest.TestCase):
         legacy.shaders[0] = replace(original, blob=duplicate)
         legacy_data = nwp.encode_package(legacy)
         self.assertEqual(nwp.encode_package(nwp.decode_package(legacy_data)), legacy_data)
+
+    def test_neutral_plain_digest_rejection_uses_exact_chunk_table_stream(self):
+        from offline_shader_pack import validate_dxil_container
+
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        shader = next(s for s in package.shaders if s.shader_id == 30)
+        for label, (valid, payload) in shader_plain_digest_cases(shader.blob).items():
+            with self.subTest(label=label):
+                shaders = [replace(s, blob=payload) if s.shader_id == 30 else s for s in package.shaders]
+                edited = changed_section(data, b"SHDR", nwp._encode_shaders(shaders))
+                if valid:
+                    self.assertEqual(nwp.encode_package(nwp.decode_package(edited)), edited)
+                else:
+                    self.assert_rejected(edited, "package_shader_payload_invalid", "pseudo-DXBC")
+        self.assertTrue(validate_dxil_container(shader.blob)["is_test_container"])
+        with self.assertRaisesRegex(ValueError, "unit-test synthetic"):
+            validate_dxil_container(shader.blob, allow_test_container=False)
 
     def test_reader_rejects_checksummed_single_field_mutations(self):
         valid = neutral_package()

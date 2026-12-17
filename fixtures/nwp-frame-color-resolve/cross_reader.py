@@ -108,6 +108,8 @@ def cases():
     verified.update({name: ("invalid", data) for name, data in negatives.items()})
     for name, (valid, payload) in fixture["shader_structure_cases"](vs.blob).items():
         verified[name] = ("neutral" if valid else "invalid", shader(first.vs, blob=payload))
+    for name, (valid, payload) in fixture["shader_plain_digest_cases"](vs.blob).items():
+        verified[name] = ("neutral" if valid else "invalid", shader(first.vs, blob=payload))
     legacy_duplicate = fixture["legacy_same_names"]()
     stock_cs = legacy_duplicate.shaders[0]
     _, duplicate = fixture["shader_structure_cases"](stock_cs.blob)["shader-duplicate-dxil"]
