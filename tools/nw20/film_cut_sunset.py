@@ -14,7 +14,7 @@ import hashlib
 import math
 import struct
 
-from experiments import film_cut_certificate as cert
+from nw20 import film_cut_certificate as cert
 import film_camera_envelope as env
 import film_camera_layered as lay
 import film_quad_radial_math as num
@@ -320,7 +320,7 @@ def envelopes(front,pivot,release,rank,eye):
     inner,outer = box(.5),box(1.)
     if not outer.contains(inner):
         raise ValueError("portable static leaf failed containment")
-    return inner,relative(outer),relative(inner),hi
+    return inner,relative(outer),relative(inner),relative(box(2.)),hi
 
 
 class ControlError(ValueError):
@@ -341,6 +341,8 @@ class Receipt:
     max_elapsed: float
     immutable_input: int
     logical_interval_scratch: int
+    forty_eight_strip_control: cert.Charge
+    two_unit_reserve_control: cert.Charge
 
 
 def run(raw: bytes, *, reflected=True, extra=0) -> Receipt:
@@ -357,7 +359,7 @@ def run(raw: bytes, *, reflected=True, extra=0) -> Receipt:
     ray = unit(rt.vadd(forward,rt.scale(up_direction,rt.mul(.55,cam.vertical_tangent))))
     projection = rt.dot(forward,ray)
     begin,end = rt.div(cam.near,projection),rt.div(cam.far,projection)
-    static,swept,found = [],[],[[],[]]
+    static,swept,wider,found = [],[],[],[[],[]]
     high = 0.
     for rank,(header,I) in enumerate(ranks):
         F = tuple(tab[v] for v in I)
@@ -370,10 +372,11 @@ def run(raw: bytes, *, reflected=True, extra=0) -> Receipt:
         release = cert.release_cell(q,cert.release_word(q))
         back = num.back_points(F,tuple(fan[v] for v in I),ctr,REF)
         pts = tuple(num.plus(v,(0.,.5,0.)) for v in F+back)
-        inner,A,B,elapsed = envelopes(F,ctr,release,rank,optic.eye)
+        inner,A,B,C,elapsed = envelopes(F,ctr,release,rank,optic.eye)
         high = max(high,elapsed)
         static.append(A)
         swept.append(B)
+        wider.append(C)
         c = len(I)
         order = (*range(2*c),*(j for i in range(c)
                     for j in (c+i,c+(i+1)%c,(i+1)%c,i)))
@@ -389,9 +392,18 @@ def run(raw: bytes, *, reflected=True, extra=0) -> Receipt:
     if (not moving or not frozen or moving[0][1:4] != (4056,2712,5)
             or frozen[0][1:4] != (4061,2717,3)):
         raise ControlError("original moving/frozen or reflected winding discriminator disagrees")
-    cost = cert.charge(tuple(static),tuple(swept),extra=extra)
+    static,swept,wider = tuple(static),tuple(swept),tuple(wider)
+    cost = cert.charge(static,swept,extra=extra)
+    # Negative controls deliberately leave the production-facing guard alone.
+    # All three runs reuse the same authenticated mesh and unchanged motion.
+    coarse = cert.charge(static,swept,strips=48)
+    broad = cert.charge(wider,swept)
+    if coarse.remaining >= 0 or broad.remaining >= 0:
+        raise ControlError("source overload rejection control no longer discriminates")
+    # Logical FP64 interval components and the largest signed counter array,
+    # not object RSS, product scene bytes or native storage.
     return Receipt(cost,moving,frozen,optic.cone,optic.far,high,len(raw),
-                   2*len(ranks)*6*8+(cert.STRIPS+1)*4)
+                   3*len(ranks)*6*8+(cert.STRIPS+1)*4,coarse,broad)
 
 
 if __name__ == "__main__":

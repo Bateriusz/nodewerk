@@ -1,4 +1,8 @@
-"""Source cut evidence only: no export, shader build, or hardware."""
+"""Explicit local source-cut checks; intentionally outside default pytest discovery.
+
+Run from the repository root: python tools/nw20/verify_film_cut_certificate.py
+This is source evidence only: no export, shader build, or hardware.
+"""
 import hashlib
 import math
 import sys
@@ -8,12 +12,11 @@ import unittest
 
 checks = unittest.TestCase()
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT))
-sys.path.insert(0,str(ROOT/"tools"))
+TOOLS = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(TOOLS))
 
-from experiments import film_cut_certificate as cert
-from experiments import film_cut_sunset as sunset
+from nw20 import film_cut_certificate as cert
+from nw20 import film_cut_sunset as sunset
 
 
 def test_exact_source_clock_and_half_open_cut():
@@ -98,7 +101,14 @@ def test_source_envelopes_and_moving_frozen_control():
     g = r.charge
     assert len(g.histogram) == 64 and max(g.histogram) == 608
     assert (g.horizons,g.behind,g.modeled,g.remaining) == (128,512,4114961,79343)
-    assert r.immutable_input == 352 and r.logical_interval_scratch == 270596
+    assert r.immutable_input == 352 and r.logical_interval_scratch == 405764
+    for control,maximum,work,remaining in (
+        (r.forty_eight_strip_control,669,4364817,-170513),
+        (r.two_unit_reserve_control,643,4258321,-64017),
+    ):
+        assert max(control.histogram) == maximum
+        assert (control.modeled,control.remaining) == (work,remaining)
+        assert control.remaining < 0
     assert .83317 < r.max_elapsed < .83318
     assert r.cone[0] > .373120 and r.cone[1] > .0412707 and r.cone[2] < -.0278399
     assert math.isclose(r.reach,192.10719831077,rel_tol=0,abs_tol=1e-10)
@@ -115,3 +125,20 @@ def test_source_envelopes_and_moving_frozen_control():
 def test_opposite_reflection_must_not_qualify_the_source_hit():
     with checks.assertRaisesRegex(sunset.ControlError,"winding"):
         sunset.run(sunset.canonical_capsule(),reflected=False)
+
+
+if __name__ == "__main__":
+    import time
+    source_checks = (
+        test_exact_source_clock_and_half_open_cut,
+        test_release_rounding_cell_normal_zero_wrong_words_and_ties,
+        test_all_63_closed_boundaries_charge_both_and_adjacent_strips,
+        test_canonical_capsule_rejects_bad_size_clock_and_camera,
+        test_source_envelopes_and_moving_frozen_control,
+        test_opposite_reflection_must_not_qualify_the_source_hit,
+    )
+    started = time.monotonic()
+    for check in source_checks:
+        check()
+        print(f"PASS {check.__name__}",flush=True)
+    print(f"{len(source_checks)} explicit source-cut checks passed ({time.monotonic()-started:.2f} s)")
