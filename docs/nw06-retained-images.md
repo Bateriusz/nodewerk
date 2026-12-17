@@ -420,6 +420,37 @@ Stage B captures within its unchanged shared deadline. Portable registry,
 source, export, wire and scalar controls do not establish native pixels;
 qualification and any later physical/fidelity acceptance retain their own evidence.
 
+### Editable packed-15 ramp for the static consumer
+
+The static renderer also accepts `nw.texture.ramp15@1.0.0` on its sole
+`texture` input. The ramp is an initialization/logical source, without inputs
+or history. Its exact owner is the closed four-node graph consisting of this
+ramp, `nw.mesh.assembly@2.0.0`, `nw.render.retained_passes@3.0.0` and
+`nw.render.present@1.0.0`. It cannot be shared with a second consumer or used
+by a legacy or sampled producer. The ordinary authoring evaluator exposes its
+logical recipe identity; the exported player generates the pixels during INIT.
+
+All fields are required integer parameters: `width` and `height` are powers
+of two from 2 through 1024; the four `low_r/g/b/a` and four `high_r/g/b/a`
+fields are channel codes from 0 through 255. `origin_q15`, `step_x_q15`
+and `step_y_q15` are signed coefficients bounded by ±2²⁰. At integer texel
+coordinates from the top-left, clamp `origin + step_x*x + step_y*y` to
+[0,32767]. Expand each input byte with `(value<<7)|(value>>1)`. If the
+clamped weight is t, the channel is twice the sum of the independently
+truncated high products of the low endpoint with min(32768−t,32767) and
+the high endpoint with t. Alpha uses the same operation. The [Farbrausch
+source gradient and Fade64](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genbitmap.cpp#L3035-L3084)
+motivate this arithmetic; this node neither decodes a legacy operator nor
+converts authoring angle, length, or alternate waveform modes.
+
+A single ordinary `RetainedImageWorkCS` fills the entire first work bank.
+The unchanged source15 Store and mip tail reduce 15-bit lanes before packing
+and stop at the first unit axis. There are no extra frame operations, resources,
+package commands or sampler changes. The neutral engine tests generate an
+ordinary editable graph from the existing nonshipping static receiver; the
+original Debris source comparison is separate from those tests. This does
+not claim native fidelity of the complete original sky material.
+
 ## Finite affine motion for the source15 consumer (v5)
 
 [Support #193](https://github.com/Bateriusz/nodewerk/issues/193) binds the
