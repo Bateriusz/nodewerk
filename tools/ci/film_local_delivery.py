@@ -1256,19 +1256,40 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     production.verify_sources(ROOT, target, folder)
     production.verify_build_facts(record["build_facts"], ctx, ROOT)
     need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
-    options={}
-    verifier=production.verify_film
-    if qualification_request is not None:
-        verifier=production._verify_film
-        options["_film_local"]=qualification_request
-    options["replay_authority"]=_candidate_profile_authority(ctx,target["id"],
-        worker_record_sha(folder,production.RECEIPT),artifact)
-    proof = verifier(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
-                                   sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline,
-                                   **options)
+    authority=_candidate_profile_authority(ctx,target["id"],worker_record_sha(folder,production.RECEIPT),artifact)
+    profile, profile_record=production.PROFILES[0], record["profiles"]["FHD"]
+    if qualification_request is None:
+        proof=production.verify_film(target,folder,profile,profile_record,
+            sampled_remaining=min(sampled_allowance,remaining(deadline)),expires=deadline,replay_authority=authority)
+    else:
+        proof=_verify_campaign_fhd(target,folder,profile,profile_record,authority,qualification_request,
+                                   deadline,sampled_allowance)
     demo = demo_row(folder, target["slug"], target)
     stop("independent FHD " + target["slug"], started, deadline)
     return demo, proof
+
+
+def _verify_campaign_fhd(target,folder,profile,profile_record,authority,request,deadline,sampled_allowance):
+    """One structural reopen in a private owned group, with a separate actual-program replay."""
+    started=phase("source demand "+target["slug"])
+    raw=worker_record_bytes(request.parent,request.name)
+    opened=production._reopen_film_structure(target,folder,profile,profile_record,
+        replay_authority=authority,expires=deadline,_film_local=request)
+    demand=production._campaign_profile_demand(target,folder,profile,profile_record,authority,opened,deadline,request)
+    packet=folder.parent.parent
+    need(shared.digest(local._bounded_packet_member(packet,local.INDEX,16<<20,deadline))==
+         authority["artifact"]["index_sha256"] and
+         worker_record_sha(folder,production.RECEIPT)==authority["receipt_sha256"] and
+         worker_record_bytes(request.parent,request.name)==raw,"sealed demand inputs changed")
+    worker_deadline(deadline)
+    production.seal_profile_stencil_demand(request.parent,raw,demand)
+    del demand
+    stop("source demand "+target["slug"],started,deadline)
+    started=phase("actual replay "+target["slug"])
+    proof=production._verify_reopened_film(target,folder,profile,opened,
+        sampled_remaining=min(sampled_allowance,remaining(deadline)),expires=deadline,replay_authority=authority)
+    stop("actual replay "+target["slug"],started,deadline)
+    return proof
 
 
 def verify_candidate_films(ctx, candidate, root, deadline, *, authenticated_artifact=None):
@@ -1738,7 +1759,7 @@ def verify_candidate_worker(request, *, prepare=False):
     helper = production.members.member(folder, "nw_graph_cli")
     artifact = {"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]}
     if prepare:
-        need(row["role"] == "FHD", "only a candidate film has a source demand")
+        need(not qualification and row["role"] == "FHD", "only a noncampaign FHD arm has a separate source demand")
         slug = row["target"]
         target, = candidate_targets(ctx,(slug,),deadline=deadline)
         out = production.ordinary_root(packet / "production" / slug)
@@ -1746,10 +1767,8 @@ def verify_candidate_worker(request, *, prepare=False):
         need(sha(receipt) == row["input"], "changed candidate demand receipt")
         production.verify_sources(ROOT,target,out)
         authority = _candidate_profile_authority(ctx,target["id"],row["input"],artifact)
-        campaign={"_film_local":request,"expires":deadline} if qualification else {}
         prepared = production._profile_stencil_demand(target,out,production.PROFILES[0],authority,
-            helper_scope=lambda:compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]),
-            **campaign)
+            helper_scope=lambda:compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]))
         need(index_hash()==row["index"] and worker_record_sha(out,production.RECEIPT)==row["input"],
              "sealed demand inputs changed")
         worker_deadline(deadline)
@@ -1768,7 +1787,7 @@ def verify_candidate_worker(request, *, prepare=False):
             demo = None
         else:
             slug = row["target"]
-            target, = candidate_targets(ctx, (slug,))
+            target, = candidate_targets(ctx,(slug,),deadline=deadline if qualification else None)
             out = production.ordinary_root(packet / "production" / slug)
             receipt = production.members.member(out, production.RECEIPT)
             need(sha(receipt) == row["input"], "changed candidate receipt")
@@ -1816,6 +1835,14 @@ def check_worker_result(folder, row, accounts, *, prepared=None,qualification=Fa
             return demo,stencil,roles.get(RGT1)
         return demo,stencil
     return None
+
+
+def _receive_campaign_fhd(folder,row,accounts,request_raw,authority):
+    # The caller is the LinuxOwner finish callback after confirmed group retirement.
+    need(row["role"] == "FHD","campaign source demand is only for a film")
+    prepared=production.receive_profile_stencil_demand(folder,request_raw,authority,production.PROFILES[0],
+                                                       qualification=True)
+    return check_worker_result(folder,row,accounts,prepared=prepared,qualification=True)
 
 
 def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
@@ -1882,22 +1909,24 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         request_raw = production.encode(row)
         production.write_new(folder,request.name,request_raw)
 
-        if not gallery:
-            authority = _candidate_profile_authority(ctx,"sample."+slug,input_hash,
-                {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]})
+        authority = None if gallery else _candidate_profile_authority(ctx,"sample."+slug,input_hash,
+            {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]})
+        if not gallery and not qualification:
             def capture_demand(slug=slug, folder=folder, request_raw=request_raw, authority=authority):
-                demands[slug]=production.receive_profile_stencil_demand(folder,request_raw,authority,production.PROFILES[0],
-                                                                        qualification=qualification)
+                demands[slug]=production.receive_profile_stencil_demand(folder,request_raw,authority,production.PROFILES[0])
             preflight.append(Command("film-local/demand-" + slug,worker_command("prepare-candidate-demand",request),
                                      ROOT,env,remaining(deadline),capture_demand,deadline))
 
-        def finish(folder=folder, row=row, slug=slug):
+        def finish(folder=folder,row=row,slug=slug,request_raw=request_raw,authority=authority):
+            if qualification and authority is not None:
+                return _receive_campaign_fhd(folder,row,accounts,request_raw,authority)
             return check_worker_result(folder,row,accounts,prepared=demands.get(slug),qualification=qualification)
 
         tasks.append(Command("film-local/verify-" + slug, worker_command("verify-candidate", request),
                              ROOT, env, remaining(deadline), finish, deadline))
-    owner.run(preflight,workers=workers)
-    need(set(demands) == set(local.SLUGS), "incomplete owned film-local source demand")
+    if not qualification:
+        owner.run(preflight,workers=workers)
+        need(set(demands) == set(local.SLUGS), "incomplete owned film-local source demand")
     results = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts, allowance=sampled_allowance))
     need(len(results) == len(tasks) and results[-1] is None and all(row is not None for row in results[:-1])
          and sha(helper) == helper_hash, "incomplete verifier join")

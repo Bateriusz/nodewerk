@@ -1190,6 +1190,121 @@ else:
     assert len(constructors) == 1
 
 
+def test_film_local_campaign_seals_before_replaying_one_reopen(monkeypatch):
+    import time
+    import ci.film_local_delivery as local
+    from hashlib import sha256
+    from types import SimpleNamespace
+
+    folder=Path("/candidate/24/production/neutral")
+    request=Path("/candidate/candidate-verifier/neutral/request.json")
+    raw=b"owner-authored request"
+    index=b"authenticated packet index"
+    opened=object()
+    demand=object()
+    replay=object()
+    target={"slug":"neutral"}
+    profile=shipping.PROFILES[0]
+    profile_record={}
+    receipt="1"*64
+    authority={"artifact":{"index_sha256":sha256(index).hexdigest()},"receipt_sha256":receipt}
+    deadline=time.monotonic()+10
+    touched=[]
+    observed=[index,receipt,raw]
+
+    def reopen(*args,**kwargs):
+        assert args == (target,folder,profile,profile_record)
+        assert kwargs == dict(replay_authority=authority,expires=deadline,_film_local=request)
+        touched.append("open")
+        return opened
+
+    def project(*args):
+        assert args == (target,folder,profile,profile_record,authority,opened,deadline,request)
+        assert touched == ["open"]
+        touched.append("project")
+        return demand
+
+    def seal(*args):
+        assert args == (request.parent,raw,demand)
+        assert touched == ["open","project"]
+        touched.append("seal")
+
+    def compare(*args,**kwargs):
+        assert args == (target,folder,profile,opened)
+        assert kwargs["expires"] == deadline and kwargs["replay_authority"] is authority
+        assert 0 < kwargs["sampled_remaining"] <= 1
+        assert touched == ["open","project","seal"]
+        touched.append("actual")
+        return replay
+
+    monkeypatch.setattr(local,"production",SimpleNamespace(RECEIPT=shipping.RECEIPT,_reopen_film_structure=reopen,
+        _campaign_profile_demand=project,seal_profile_stencil_demand=seal,_verify_reopened_film=compare))
+    def request_bytes(*_):
+        return raw if len(touched) == 0 else observed[2]
+
+    monkeypatch.setattr(local,"worker_record_bytes",request_bytes)
+    monkeypatch.setattr(local,"worker_record_sha",lambda *_:observed[1])
+    monkeypatch.setattr(local.local,"_bounded_packet_member",lambda *_:observed[0])
+    args=(target,folder,profile,profile_record,authority,request,deadline,1)
+    assert local._verify_campaign_fhd(*args) is replay
+    assert touched == ["open","project","seal","actual"]
+    for i in range(len(observed)):
+        touched.clear()
+        old,observed[i]=observed[i],None if i == 1 else b"foreign"
+        with pytest.raises(ValueError,match="sealed demand inputs changed"):
+            local._verify_campaign_fhd(*args)
+        observed[i]=old
+        assert touched == ["open","project"]
+
+
+def test_film_local_campaign_parent_joins_both_retired_records(tmp_path):
+    import time
+    import ci.film_local_delivery as local
+    from ci.linux_owned import Command, LinuxOwner
+
+    if sys.platform != "linux":
+        return
+    folder=tmp_path/"neutral"
+    folder.mkdir()
+    receipt="1"*64
+    artifact={"id":"24","sha256":"2"*64,"index_sha256":"3"*64}
+    ctx={"source":"4"*40,"tree":"5"*40,"run":"12","attempt":"1",
+         "plan_id":"6"*64,"repository":"Bateriusz/nodewerk"}
+    deadline=time.monotonic()+10
+    row=dict(context=ctx,target="neutral",role="FHD",artifact=artifact["id"],archive=artifact["sha256"],
+             index=artifact["index_sha256"],input=receipt,deadline=deadline)
+    raw=shipping.encode(row)
+    authority=local._candidate_profile_authority(ctx,"sample.neutral",receipt,artifact)
+    extent=shipping.PROFILES[0]["extent"]
+    demand=dict(authority=authority,extent=extent,demand=None,
+                rgt1=dict(authority=authority,binding=None,source="sha256:v1:"+"7"*64,
+                          extent=extent,sampled=[],typed=[],common={}))
+    result=dict(row,demo={"target":"sample.neutral","receipt":receipt},proof=None)
+    records={
+        shipping.DEMAND_RECORD:shipping.encode(dict(request_sha256=rs.sha(raw),prepared=demand)),
+        "result.json":shipping.encode(result)}
+    # The tests isolate the ordinary bounded owner and real parent parser/join;
+    # these tiny subprocesses are stand-ins for native shader replay.
+    def run(items):
+        code="from pathlib import Path\n"
+        for name,data in items.items():
+            code+=f"Path({name!r}).write_bytes({data!r})\n"
+        code+="print('neutral worker retired')"
+        cmd=Command("candidate-neutral",[sys.executable,"-B","-c",code],folder,os.environ.copy(),3,
+            lambda:local._receive_campaign_fhd(folder,row,[folder/"sampled-clock.json"],raw,authority),deadline)
+        return LinuxOwner(4,1).run([cmd],workers=1)
+
+    assert run(records) == [(result["demo"],None,None)]
+    for bad in ({shipping.DEMAND_RECORD:b"{}", "result.json":records["result.json"]},
+                {shipping.DEMAND_RECORD:records[shipping.DEMAND_RECORD]},
+                {"result.json":records["result.json"]},
+                dict(records, **{"result.json":shipping.encode(dict(result,proof={"foreign":True}))})):
+        for name in records:
+            (folder/name).unlink(missing_ok=True)
+        with pytest.raises((OSError,ValueError)):
+            run(bad)
+
+
 def test_owned_zero_stencil_demand_never_invokes_helper_or_lowers_source(tmp_path, monkeypatch):
     from types import SimpleNamespace
     import nwp_raster_grouped as wire

@@ -1409,11 +1409,19 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
 
 def _verify_film(target,root,profile,row,*,archive=None,sampled_remaining=900,expires=None,
                  replay_authority=None,sealed_receipt=None,_film_local=None):
+    opened=_reopen_film_structure(target,root,profile,row,
+        replay_authority=replay_authority,expires=expires,_film_local=_film_local)
+    return _verify_reopened_film(target,root,profile,opened,archive=archive,sampled_remaining=sampled_remaining,
+        expires=expires,replay_authority=replay_authority,sealed_receipt=sealed_receipt)
+
+
+def _verify_reopened_film(target,root,profile,opened,*,archive=None,sampled_remaining=900,expires=None,
+                          replay_authority=None,sealed_receipt=None):
+    """Replay actual programs against a single, receiver-owned structural reopen."""
     import nw20_whole_film as whole
     import nwp_raster_grouped as wire
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
-    document,film,model,lowered,extent,rgt1=_reopen_film_structure(target,root,profile,row,
-        replay_authority=replay_authority,expires=expires,_film_local=_film_local)
+    document,film,model,lowered,extent,rgt1=opened
     stencils=wire.stencil_fingerprints(lowered[1],whole.program_roots(lowered[4]),lowered[2])
     identity=None
     if stencils:
@@ -1744,16 +1752,7 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
             row=object_json(members.member(root,RECEIPT).read_bytes())["profiles"][profile["name"]]
             opened=_reopen_film_structure(target,root,profile,row,replay_authority=authority,
                                           expires=expires,_film_local=_film_local)
-            document,film,model,lowered,extent,rgt1=opened
-            result["rgt1"]=prepare_profile_rgt1_demand(target,root,profile,row,authority,expires,
-                                                        _film_local=_film_local,_reopened=opened)
-            expected=wire.stencil_fingerprints(lowered[1],whole.program_roots(lowered[4]),lowered[2])
-            if expected:
-                binding=_stencil_binding(target,root,profile,authority)
-                slots=_source_typed_peer_slots(document,film,model,lowered,extent,rgt1_active=rgt1 is not None)
-                result["demand"]=_seal_stencil_source(expected,binding,film,model,lowered[5],slots)
-            need(time.monotonic()<expires,"campaign source demand expired")
-        return result
+            return _campaign_profile_demand(target,root,profile,row,authority,opened,expires,_film_local)
 
     directory = root / profile["name"]
     raw = members.member(directory,"film.nwp").read_bytes()
@@ -1780,6 +1779,24 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
              and len(sources) == len(model.shaders), "sealed verifier join source/program differs")
         peers = _source_typed_peer_slots(document,film,model,lowered,extent)
     result["demand"]=_seal_stencil_source(expected,binding,film,model,sources,peers)
+    return result
+
+
+def _campaign_profile_demand(target,root,profile,row,authority,opened,expires,request):
+    """Project demand before actual replay; retain only the bounded sealed record."""
+    import nw20_whole_film as whole
+    import nwp_raster_grouped as wire
+
+    document,film,model,lowered,extent,rgt1=opened
+    result={"authority":authority,"extent":profile["extent"],"demand":None,
+            "rgt1":prepare_profile_rgt1_demand(target,root,profile,row,authority,expires,
+                                               _film_local=request,_reopened=opened)}
+    expected=wire.stencil_fingerprints(lowered[1],whole.program_roots(lowered[4]),lowered[2])
+    if expected:
+        binding=_stencil_binding(target,root,profile,authority)
+        slots=_source_typed_peer_slots(document,film,model,lowered,extent,rgt1_active=rgt1 is not None)
+        result["demand"]=_seal_stencil_source(expected,binding,film,model,lowered[5],slots)
+    need(time.monotonic()<expires,"campaign source demand expired")
     return result
 
 
