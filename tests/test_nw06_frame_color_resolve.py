@@ -1416,8 +1416,14 @@ class EditableFrameColorSourceTests(unittest.TestCase):
                 self.assertEqual(backend.prepare(app.session.document, width=160, height=90), before)
                 self.assertEqual(len(runs), 1)
                 self.assertEqual(runs[0][1][-2:], ["--memory-budget", str(original)])
+                # A warm ordinary host can already have a pending requested
+                # budget that was not applied to its original startup argv.
+                app.configure_gpu_cache_budget(changed)
+                self.assertEqual(backend.memory_budget_bytes, changed)
+                self.assertEqual(len(runs), 1)
                 neutral = app.reopen(_editable_source())
                 self.assertIsNone(neutral.pipeline.backend)
+                neutral.configure_gpu_cache_budget(2 * changed)
                 neutral.configure_gpu_cache_budget(changed)
                 with self.assertRaisesRegex(PreviewError, "authoring-only"):
                     neutral.preview()

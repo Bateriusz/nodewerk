@@ -951,6 +951,7 @@ class AuthoringRuntimeSession:
         self.execution_kind = execution_kind
         self.allow_software_adapter = bool(allow_software_adapter)
         self._process: subprocess.Popen[str] | None = None
+        self._startup_memory_budget_bytes: int | None = None
         self._stdout: queue.Queue[str | None] = queue.Queue()
         self._stderr_lines: list[str] = []
         self._epoch = -1
@@ -1153,6 +1154,7 @@ class AuthoringRuntimeSession:
                     height=height,
                     memory_budget_bytes=memory_budget_bytes,
                 )
+                self._startup_memory_budget_bytes = int(memory_budget_bytes) if memory_budget_bytes else None
                 self._audio_voice_budget = bundle.audio_voice_budget
                 self._device_running = True
                 self._just_reinitialized = False
@@ -1550,9 +1552,16 @@ class AuthoringRuntimeSession:
                 "authoring runtime session input closed"
             ) from exc
 
+    def uses_different_startup_memory_budget(self, budget_bytes: int) -> bool:
+        with self._lock:
+            requested = int(budget_bytes) if budget_bytes else None
+            return (self._persistent and not self._lost and self._process is not None
+                    and self._process.poll() is None and self._startup_memory_budget_bytes != requested)
+
     def _stop_process(self) -> None:
         process = self._process
         self._process = None
+        self._startup_memory_budget_bytes = None
         self._device_running = False
         self._audio_voice_budget = None
         if process is None:
@@ -1725,12 +1734,11 @@ class WindowsRuntimePreviewBackend:
         # The persistent host consumes this budget at process start only.
         # Cached exports are still valid, but the live device/prepare key is not.
         with self._lock:
-            if self.memory_budget_bytes == budget_bytes:
-                return
-            self._session.close()
-            self.reinitialize_device()
             self.memory_budget_bytes = budget_bytes
-            self._prepared_export_duration_ms = None
+            if self._session.uses_different_startup_memory_budget(budget_bytes):
+                self._session.close()
+                self.reinitialize_device()
+                self._prepared_export_duration_ms = None
 
     def handle_device_loss(self) -> int:
         with self._lock:
