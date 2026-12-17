@@ -707,6 +707,23 @@ ExitCode PackagePlayer::readbackPresentedOutput(""", "fixed typed retained INIT 
         }
         if (projected > config_.memory_budget_bytes) {
 """, "typed retained INIT concurrent readback budget observation")
+    # These stock branches release or transfer the staging allocation before
+    # calling Fail(). Latch at detection for this observer alone; keep the
+    # stock cleanup and return ordering, and let the latch ignore the later Fail.
+    for diagnostic, cleanup, exit_name in (
+        ("readback_command_list_unavailable", "release_now", "CommandListRecordingFailed"),
+        ("readback_reset_failed", "release_now", "CommandListRecordingFailed"),
+        ("readback_close_failed", "release_now", "CommandListRecordingFailed"),
+        ("readback_signal_failed", "defer_release", "GpuSubmissionFailed"),
+        ("readback_map_failed", "release_now", "ResourceAllocationFailed"),
+    ):
+        anchor = (f'        {cleanup}();\n'
+                  f'        return Fail(ExitCode::{exit_name}, "readback",\n'
+                  f'                    "{diagnostic}",')
+        cpp = replace_once(cpp, anchor,
+            "        if (config_.observe_typed_retained_init && config_.typed_init_failure != nullptr)\n"
+            f'            config_.typed_init_failure(config_.typed_init_failure_context, "{diagnostic}");\n'
+            + anchor, "typed retained INIT readback failure before staging cleanup: " + diagnostic)
     return header, cpp
 
 

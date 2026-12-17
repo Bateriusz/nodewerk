@@ -310,7 +310,7 @@ def test_first_owned_cause_logged_without_capture_or_raw_stderr(tmp_path, monkey
         # Use the actual C++ wire format, split across writes. A raw lookalike
         # and a later cleanup marker must not replace the first valid marker.
         emit_stderr(b"memory_budget_exceeded: C:\\Users\\private_actor\\secret.txt\r\n")
-        marker = wire % (b"vertices-readback", b"readback_allocation_failed")
+        marker = wire % (b"vertices-readback", b"readback_map_failed")
         emit_stderr(marker[:21])
         emit_stderr(marker[21:])
         emit_stderr(wire % (b"shutdown", b"fence_wait_failed"))
@@ -329,7 +329,7 @@ def test_first_owned_cause_logged_without_capture_or_raw_stderr(tmp_path, monkey
                 "owner_phase": first_phase, **context}
     if first_phase == "exit":
         expected.update(exit_code=42, native_boundary="vertices-readback",
-                        native_code="readback_allocation_failed")
+                        native_code="readback_map_failed")
     assert row == expected and spawned == ["renderer16 INIT arm 9"]
     assert all(word not in stdout for word in ("private_actor", "private_capture_marker", "token_private_marker",
                                                 "late cleanup", "private fault", "private cleanup"))
@@ -369,3 +369,86 @@ def test_enclosing_seal_failure_retains_first_cause_without_success_or_raw_bytes
     assert "private disk path" not in stdout and "passed" not in stdout
     assert len(staged) == 1 and not (staged[0] / "receipt.json").exists()
     assert not target.exists() and list(target.parent.iterdir()) == []
+
+
+
+def stock_typed_readback_codes():
+    """Derive the native, positive-length readback closure from the stock source."""
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    player = (root / "src/player/package_player.cpp").read_text(encoding="utf-8")
+    _host, overlay, _wire, _stages, _codes = native_failure_source()
+    assert re.search(r"ReadbackOutputBuffer\(indices \? 13u : 12u, 0u,\s*"
+                     r"indices \? 60u \* 4u : 60u \* 32u, bytes\)", overlay)
+    body = player.split("ExitCode PackagePlayer::ReadbackOutputBuffer(", 1)[1].split(
+        "ExitCode PackagePlayer::readbackDisplayOutput(", 1)[0]
+    # Fixed nonzero lengths and a Windows-only preview make these two
+    # unrelated feature/host bodies unreachable. Keep all other Fail() guards.
+    body, non_windows = body.split("#else\n    static_cast<void>(offset);", 1)
+    assert '"readback_requires_native_device"' in non_windows
+    before, vendor = body.split("#if NW_PLAYER_DLSS\n    if (length == 0u", 1)
+    vendor, after = vendor.split("#endif", 1)
+    assert '"reconstructed_image_not_ready"' in vendor
+    closed = before + after
+    fail = r'\bFail\(\s*(?:ExitCode::[A-Za-z_]+|wait)\s*,\s*"[^"]+"\s*,\s*"([a-z0-9_]+)"'
+    codes = {name.encode("ascii") for name in re.findall(fail, closed)}
+    assert b"memory_budget_allocation_query_failed" in codes
+    assert "WaitForAllFrames(\"readback_image\")" in closed
+    drain = player.split("ExitCode PackagePlayer::WaitForAllFrames(", 1)[1].split(
+        "bool PackagePlayer::CheckDeviceRemoved(", 1)[0]
+    assert re.findall(fail, drain) == ["fence_wait_failed"]
+    codes.add(b"fence_wait_failed")
+    # The post-submit fence wait returns its actual status, not a stock
+    # diagnostic. Do not claim a message from a branch that has none.
+    assert re.search(r"if \(wait != ExitCode::Success\) \{\s*defer_release\(\);\s*return wait;", closed)
+
+    cleanup = re.findall(r'(\w+)\(\);\s*return Fail\(\s*ExitCode::[A-Za-z_]+,\s*"readback",'
+                         r'\s*"([a-z0-9_]+)"', closed)
+    assert set(cleanup) == {
+        ("release_now", "readback_command_list_unavailable"),
+        ("release_now", "readback_reset_failed"), ("release_now", "readback_close_failed"),
+        ("defer_release", "readback_signal_failed"), ("release_now", "readback_map_failed"),
+    }
+    for cleanup_operation, name in cleanup:
+        assert f'("{name}", "{cleanup_operation}", ' in overlay
+    assert 'config_.typed_init_failure(config_.typed_init_failure_context, "{diagnostic}");' in overlay
+    assert "+ anchor, \"typed retained INIT readback failure before staging cleanup: \" + diagnostic" in overlay
+    return codes
+
+
+def assert_readback_retention(stock, authored_codes, selector_codes):
+    missing = stock - (authored_codes & selector_codes)
+    assert not missing, "downgraded stock readback codes: " + ", ".join(
+        token.decode("ascii") for token in sorted(missing))
+
+
+def test_all_stock_typed_readback_codes_survive_cpp_and_selector():
+    import neutral_rgt1_init_windows as owned
+
+    _host, _overlay, wire, _stages, authored = native_failure_source()
+    stock = stock_typed_readback_codes()
+    assert_readback_retention(stock, authored, owned.NATIVE_CODES)
+    for boundary in (b"vertices-readback", b"indices-readback"):
+        observed = {owned.first_native_failure(wire % (boundary, code)) for code in stock}
+        assert observed == {(boundary.decode("ascii"), code.decode("ascii")) for code in stock}
+
+
+@pytest.mark.parametrize("code", [b"readback_reset_failed", b"readback_close_failed",
+                                 b"readback_signal_failed", b"readback_map_failed"])
+def test_downgraded_and_unstructured_readback_diagnostics_are_rejected(code, monkeypatch):
+    import neutral_rgt1_init_windows as owned
+
+    _host, _overlay, wire, _stages, authored = native_failure_source()
+    stock, parser = stock_typed_readback_codes(), owned.NATIVE_CODES
+    for a, b in ((authored - {code}, parser), (authored, parser - {code})):
+        with pytest.raises(AssertionError, match=code.decode("ascii")):
+            assert_readback_retention(stock, a, b)
+    assert owned.first_native_failure(code + b": stale unmarked stderr\n") is None
+    assert owned.first_native_failure(wire % (b"old-readback-stage", code)) is None
+    assert owned.first_native_failure(wire % (b"vertices-readback", b"raw:private-data")) is None
+    # Retention is tied to the first causal exit, not a late cleanup message.
+    marked = owned.first_native_failure(wire % (b"vertices-readback", code))
+    assert owned.OwnedFailure("work-deadline", 42, marked).diagnostic is None
+    monkeypatch.setattr(owned, "NATIVE_CODES", parser - {code})
+    assert owned.first_native_failure(wire % (b"vertices-readback", code)) is None

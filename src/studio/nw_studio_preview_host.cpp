@@ -522,7 +522,10 @@ constexpr const char* kTypedInitDiagnosticCodes[] = {
     "package_release_flag_required", "memory_budget_exceeded", "compute_pso_failed", "device_unavailable",
     "d3d12_validation_error", "device_removed", "queue_signal_failed", "fence_wait_failed",
     "upload_resource_missing", "invalid_immutable_payload", "init_dispatch_unavailable",
-    "readback_allocation_failed", "readback_allocation_query_failed", "readback_source_missing",
+    "readback_buffer_missing", "readback_before_initialize", "readback_platform_unavailable",
+    "readback_source_missing", "readback_allocation_query_failed", "memory_budget_allocation_query_failed",
+    "readback_allocation_failed", "readback_command_list_unavailable", "readback_reset_failed",
+    "readback_close_failed", "readback_signal_failed", "readback_map_failed",
     "capture-file-create", "capture-file-write", "capture-file-close", "none",
 };
 

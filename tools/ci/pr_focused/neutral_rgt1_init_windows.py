@@ -45,7 +45,10 @@ NATIVE_CODES = frozenset((
     b"package_release_flag_required", b"memory_budget_exceeded", b"compute_pso_failed", b"device_unavailable",
     b"d3d12_validation_error", b"device_removed", b"queue_signal_failed", b"fence_wait_failed",
     b"upload_resource_missing", b"invalid_immutable_payload", b"init_dispatch_unavailable",
-    b"readback_allocation_failed", b"readback_allocation_query_failed", b"readback_source_missing",
+    b"readback_buffer_missing", b"readback_before_initialize", b"readback_platform_unavailable",
+    b"readback_source_missing", b"readback_allocation_query_failed", b"memory_budget_allocation_query_failed",
+    b"readback_allocation_failed", b"readback_command_list_unavailable", b"readback_reset_failed",
+    b"readback_close_failed", b"readback_signal_failed", b"readback_map_failed",
     b"capture-file-create", b"capture-file-write", b"capture-file-close", b"none",
 ))
 NATIVE_OWNERS = frozenset(("actual authoring byte handoff without device",
