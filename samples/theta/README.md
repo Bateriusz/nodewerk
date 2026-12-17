@@ -343,10 +343,22 @@ The shared `gate_hinge` moves the core by (0, 0.5, −0.5) before X rotation
 as in 1560/1561. Its face children use the same local offset. The hinge
 positions combine 1572/1573 (Y −0.5 and Z word `beffffff`) with 1579/1580
 (Y −1 and Z −1 or −2). Multiply 1610 adds (0, 0.005, −2) per copy in the
-parent frame. This preserves the local pivot and placement pattern. The
-existing X-angle study, contrasting tiles, rails and lighting remain
-substitutes. Source cp2rot, cp2jump, common echo2, the other geometry,
-original materials, particles and post chain remain open.
+parent frame. This preserves the local pivot and placement pattern.
+
+The same 20 editable gate owners now use the reached X-rotation stores in
+mesh transforms 1565 and 1566 rather than the eased study angles. Events
+55–70 each supply a one-beat phase `p`. The connected animation adds 1 to
+`p`, applies the fractional RAMP, divides by −4 and adds 0.25 turns before
+storing X. The disconnected `cp2rot` spline node does not feed those stores.
+On each existing active beat the first and last playable ticks use the
+source integer-phase angles. The stock linear track interpolates between
+those two values and resets at the next beat. This preserves the swing and
+reset, not the original per-tick phase quantization; outside the half-open
+cue the terminal key holds the last sampled angle.
+
+The contrasting tiles, rails and lighting remain substitutes. Source
+`cp2jump`, common `echo2`, the other geometry, original materials, particles
+and post chain remain open.
 
 Viewport 1622 drives the camera. Local sample `t` uses the phase
 `min(1, (2 + floor((5888 × t + 346) / 1875)) / 1048576)`.

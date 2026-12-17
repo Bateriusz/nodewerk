@@ -22,19 +22,28 @@ SELECTOR = REL + "::test_m5a_emitted_work_with_pinned_dxc"
 REPO = "Bateriusz/nodewerk"
 BRANCH = "refs/heads/dot/nw42-m5a-ordered-work-suffix"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
-BASE = "bb7edcd6e2dfb41fdc521dd2cbfe1858e7c14453"
+BASE = "34de937cfa89534d8719828bd0e69a573189fa0b"
+OLD_BASE = "bb7edcd6e2dfb41fdc521dd2cbfe1858e7c14453"
+OLD_HEAD = "352404f0c04fec7a9a4a6d5ec69b07e5d3c3f3f9"
+OLD_SELECTOR = "443f1c7571dae69607ff118e1de09a932dc6eac1"
+ZERO_BLOB = "0" * 40
 CARRY = "4bcceb32629c163de46d90a6e00c9944811ce392"
 REPAIRED_HELPER = "0120a65977fc17bb4e7623880e5e0282c3d79ce8"
-# Immutable reviewed product objects; this disposable helper is not a product path.
+# Exact old/new Git blob IDs, not filesystem hashes or path-only admission.
 REVIEWED_PRODUCT = {
-    "docs/nw06-retained-images.md": "b7c0a8fc31d48481db07a8baf741e4fefff4d54a",
-    "schemas/nw06-operator-contracts.schema.json": "3601e95c974aca869378d57a2d3b4570ec2dd0dd",
-    "schemas/nw06-operator-contracts.v1.json": "3fb5eb1aa7c535a310a83beebed886c3c402c0c1",
-    "src/graph/nw_graph.cpp": "c1d90c1329f0ee7269bfeb785f1c624074a78203",
-    "tests/test_nw06_perlin15.py": "0cfe362ccaede2c293ebe63b0d803eecd27fbc5c",
-    "tests/test_nw06_work_suffix15.py": "872b9e3d9c50e4e7ca4dca86f5a96c0af3f022e3",
-    "tools/nw06_retained_contract.py": "2129f3ce5dc832ac6fba5f60bf6e81765201dfba",
-    "tools/nw06_work_chain15.py": "6a5770cb78c2872f7091580b58ef1c8b4131a7e2",
+    "docs/nw06-retained-images.md": ("ae8cd76c2014dcf699e74c57c4a21d0afebbac72", "b7c0a8fc31d48481db07a8baf741e4fefff4d54a"),
+    "schemas/nw06-operator-contracts.schema.json": ("350399663f09d7cf4cbf203e3eadec2b57f84c52", "3601e95c974aca869378d57a2d3b4570ec2dd0dd"),
+    "schemas/nw06-operator-contracts.v1.json": ("4b0971efc63e05b0a260f844e4c1361abf165f44", "3fb5eb1aa7c535a310a83beebed886c3c402c0c1"),
+    "src/graph/nw_graph.cpp": ("fd117455a817ff5ea5281ffdde4891f49551fd0d", "c1d90c1329f0ee7269bfeb785f1c624074a78203"),
+    "tests/test_nw06_perlin15.py": ("4d652419e34bb9feb89d870be7a3e2d07b00d99d", "0cfe362ccaede2c293ebe63b0d803eecd27fbc5c"),
+    "tests/test_nw06_work_suffix15.py": ("0000000000000000000000000000000000000000", "872b9e3d9c50e4e7ca4dca86f5a96c0af3f022e3"),
+    "tools/nw06_retained_contract.py": ("724c5bdfde5b6a62533c218ab68b543990dba963", "2129f3ce5dc832ac6fba5f60bf6e81765201dfba"),
+    "tools/nw06_work_chain15.py": ("dbc0ac36cc75d4b5b4046e1f1a9b928456c1f5df", "6a5770cb78c2872f7091580b58ef1c8b4131a7e2"),
+}
+INCOMING_THETA = {
+    "samples/theta/README.md": ("827773ad3c07780b97eb981be624b8f3940aa872", "620670aca9796ff74b31588340c2742822410383"),
+    "samples/theta/interlock.nwgraph": ("83aa16ce646b2bcbf68ace87a59f2fea192187b9", "34de2ff43b2246b90ac6f76edd5a052d002c3cc7"),
+    "samples/theta/timeline.json": ("fa8b0307fb31c342fea31444cfe2b4c0dbbc4315", "72d884d1f8a249c5ecd45102f3438000927b085e"),
 }
 PRODUCT = "5c6ffe5bc2cbdf96e013bcb49b7ad7f4e8294cdf"
 FIRST_HELPER = "d5df75337d406974afa12362ca134b6886f3b79e"
@@ -182,6 +191,39 @@ def stock_context(deadline):
     return {**identity, "selector": SELECTOR}
 
 
+def nul_rows(raw):
+    require(raw.endswith("\0"), "truncated Git roster")
+    return raw[:-1].split("\0")
+
+
+def raw_git_delta(git, before, after):
+    raw = git(ROOT, "diff-tree", "--no-commit-id", "--raw", "--full-index", "--no-abbrev",
+              "-r", "--no-renames", "-z", before, after)
+    rows = nul_rows(raw)
+    require(len(rows) % 2 == 0, "malformed raw Git delta")
+    entries = {}
+    for header, path in zip(rows[::2], rows[1::2]):
+        match = re.fullmatch(r":([0-7]{6}) ([0-7]{6}) ([a-f0-9]{40}) ([a-f0-9]{40}) ([AM])", header)
+        require(match and path and path not in entries, "invalid, renamed or duplicate raw Git delta row")
+        entries[path] = match.groups()
+    return entries
+
+
+def regular_delta(old, new):
+    return ("000000" if old == ZERO_BLOB else "100644", "100644",
+            old, new, "A" if old == ZERO_BLOB else "M")
+
+
+def check_raw_roster(delta, expected, helper_before, label):
+    require(set(delta) == {REL, *expected}, f"wrong {label} raw path roster")
+    require(all(delta[path] == regular_delta(old, new) for path, (old, new) in expected.items()),
+            f"wrong {label} raw mode, object or status")
+    helper_after = delta[REL][3]
+    require(helper_after not in (ZERO_BLOB, OLD_SELECTOR) and
+            delta[REL] == regular_delta(helper_before, helper_after), f"wrong {label} regular helper delta")
+    return helper_after
+
+
 def check_history_and_inventory(git, source):
     def parents(commit):
         return git(ROOT, "show", "-s", "--format=%P", commit)
@@ -189,35 +231,35 @@ def check_history_and_inventory(git, source):
     def changes(before, after):
         return git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", before, after)
 
-    require(parents(source) == CARRY and parents(CARRY) == f"{REPAIRED_HELPER} {BASE}",
-            "wrong exact Focused successor or ordered carry parents")
-    require(parents(REPAIRED_HELPER) == FAILED_HELPER and parents(FAILED_HELPER) == FIRST_HELPER and
+    require(parents(source) == f"{OLD_HEAD} {BASE}", "wrong exact Focused successor parents")
+    require(parents(OLD_HEAD) == CARRY and parents(CARRY) == f"{REPAIRED_HELPER} {OLD_BASE}" and
+            parents(REPAIRED_HELPER) == FAILED_HELPER and parents(FAILED_HELPER) == FIRST_HELPER and
             parents(FIRST_HELPER) == PRODUCT, "wrong historical helper parents")
     carried = changes(REPAIRED_HELPER, CARRY)
-    require(changes(CARRY, source) == "M\t" + REL and carried and
+    require(changes(CARRY, OLD_HEAD) == "M\t" + REL and carried and
             all(row.split("\t")[-1] != REL for row in carried.splitlines()) and
             changes(FAILED_HELPER, REPAIRED_HELPER) == "M\t" + REL and
             changes(FIRST_HELPER, FAILED_HELPER) == "M\t" + REL and
             changes(PRODUCT, FIRST_HELPER) == "A\t" + REL and
             changes(PRODUCT, REPAIRED_HELPER) == "A\t" + REL, "wrong disposable-only commit history")
 
-    def nul_rows(raw):
-        require(raw.endswith("\0"), "truncated Git roster")
-        return raw[:-1].split("\0")
+    # The two raw comparisons have different preimages and independent closed
+    # rosters. Both must identify the same new regular selector object.
+    carry_helper = check_raw_roster(raw_git_delta(git, OLD_HEAD, source), INCOMING_THETA, OLD_SELECTOR, "carry")
+    base_helper = check_raw_roster(raw_git_delta(git, BASE, source), REVIEWED_PRODUCT, ZERO_BLOB, "current-main")
+    require(carry_helper == base_helper, "raw comparisons disagree on helper identity")
 
-    paths = (REL, *REVIEWED_PRODUCT)
-    changed = nul_rows(git(ROOT, "diff", "--name-only", "--no-renames", "-z", BASE, source))
-    require(len(changed) == len(paths) and set(changed) == set(paths), "wrong current-main product roster")
-    rows = nul_rows(git(ROOT, "ls-tree", "-r", "-z", source, "--", *paths))
+    expected = {REL: base_helper,
+                **{path: pair[1] for path, pair in REVIEWED_PRODUCT.items()},
+                **{path: pair[1] for path, pair in INCOMING_THETA.items()}}
+    rows = nul_rows(git(ROOT, "ls-tree", "-r", "-z", source, "--", *expected))
     roster = {}
     for row in rows:
         meta, sep, path = row.partition("\t")
-        require(sep and path in paths and path not in roster and
-                re.fullmatch(r"100644 blob [a-f0-9]{40}", meta), "wrong regular Git blob mode or path")
+        require(sep and path in expected and path not in roster and
+                re.fullmatch(r"100644 blob [a-f0-9]{40}", meta), "wrong regular Git blob type, mode or path")
         roster[path] = meta.removeprefix("100644 blob ")
-    require(len(roster) == len(paths) and all(roster.get(path) == blob for path, blob in REVIEWED_PRODUCT.items()),
-            "wrong reviewed product blob or missing path")
-
+    require(roster == expected, "wrong retained object identity or missing path")
 
 def check_remote_refs(git_output, source):
     require(git_output(ROOT, "remote", "get-url", "origin").strip() in
@@ -395,57 +437,81 @@ def check_ref_guards(shader, graph, facts):
     exact = head_row + "\n" + base_row + "\n"
     moved = "c" * 40 + "\t" + BRANCH + "\n" + base_row + "\n"
     registry = json.dumps({"schema": "nodewerk-focused-workloads-v1", "workloads": []})
+    helper = "d" * 40
+    history_cmd = ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames")
+    raw_cmd = ("diff-tree", "--no-commit-id", "--raw", "--full-index", "--no-abbrev", "-r", "--no-renames", "-z")
+    carry_delta, base_delta = (*raw_cmd, OLD_HEAD, source), (*raw_cmd, BASE, source)
+    inventory = ("ls-tree", "-r", "-z", source, "--", REL, *REVIEWED_PRODUCT, *INCOMING_THETA)
+
+    def fake_delta_row(path, before, after):
+        if before == ZERO_BLOB:
+            return f":000000 100644 {before} {after} A\0{path}\0"
+        return f":100644 100644 {before} {after} M\0{path}\0"
+
+    carry_helper = fake_delta_row(REL, OLD_SELECTOR, helper)
+    base_helper = fake_delta_row(REL, ZERO_BLOB, helper)
+    carry_rows = carry_helper + "".join(fake_delta_row(path, *pair) for path, pair in INCOMING_THETA.items())
+    base_rows = base_helper + "".join(fake_delta_row(path, *pair) for path, pair in REVIEWED_PRODUCT.items())
+    tree_rows = (
+        f"100644 blob {helper}\t{REL}\0"
+        + "".join(f"100644 blob {pair[1]}\t{path}\0"
+                  for path, pair in {**REVIEWED_PRODUCT, **INCOMING_THETA}.items())
+    )
     fixed_git = {("rev-parse", "HEAD"): source, ("rev-parse", "HEAD^{tree}"): tree,
                  ("rev-parse", "--abbrev-ref", "HEAD"): "HEAD",
                  ("status", "--porcelain", "--untracked-files=no"): "",
                  ("show", "HEAD:ci/focused-workloads.v1.json"): registry,
-                 ("diff", "--name-only", "--no-renames", "-z", BASE, source):
-                     "\0".join((REL, *REVIEWED_PRODUCT)) + "\0",
                  ("diff", "--name-only", "--no-renames", "-z", BASE, "HEAD"):
                      "\0".join((REL, *REVIEWED_PRODUCT)) + "\0",
-                 ("show", "-s", "--format=%P", source): CARRY,
-                 ("show", "-s", "--format=%P", CARRY): f"{REPAIRED_HELPER} {BASE}",
+                 ("show", "-s", "--format=%P", source): f"{OLD_HEAD} {BASE}",
+                 ("show", "-s", "--format=%P", OLD_HEAD): CARRY,
+                 ("show", "-s", "--format=%P", CARRY): f"{REPAIRED_HELPER} {OLD_BASE}",
                  ("show", "-s", "--format=%P", REPAIRED_HELPER): FAILED_HELPER,
                  ("show", "-s", "--format=%P", FAILED_HELPER): FIRST_HELPER,
                  ("show", "-s", "--format=%P", FIRST_HELPER): PRODUCT,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", CARRY, source): "M\t" + REL,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", REPAIRED_HELPER, CARRY):
-                     "M\tsamples/theta/long_runway.nwgraph",
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", FAILED_HELPER,
-                  REPAIRED_HELPER): "M\t" + REL,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", FIRST_HELPER,
-                  FAILED_HELPER): "M\t" + REL,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", PRODUCT,
-                  FIRST_HELPER): "A\t" + REL,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", PRODUCT,
-                  REPAIRED_HELPER): "A\t" + REL,
-                 ("ls-tree", "-r", "-z", source, "--", REL, *REVIEWED_PRODUCT):
-                     "\0".join((f"100644 blob {'d' * 40}\t{REL}", *(
-                         f"100644 blob {blob}\t{path}" for path, blob in REVIEWED_PRODUCT.items()))) + "\0",
+                 (*history_cmd, CARRY, OLD_HEAD): "M\t" + REL,
+                 (*history_cmd, REPAIRED_HELPER, CARRY): "M\tsamples/theta/long_runway.nwgraph",
+                 (*history_cmd, FAILED_HELPER, REPAIRED_HELPER): "M\t" + REL,
+                 (*history_cmd, FIRST_HELPER, FAILED_HELPER): "M\t" + REL,
+                 (*history_cmd, PRODUCT, FIRST_HELPER): "A\t" + REL,
+                 (*history_cmd, PRODUCT, REPAIRED_HELPER): "A\t" + REL,
+                 carry_delta: carry_rows, base_delta: base_rows, inventory: tree_rows,
                  ("remote", "get-url", "origin"): f"https://github.com/{REPO}.git"}
     direct = ("show", "-s", "--format=%P", source)
     carry = ("show", "-s", "--format=%P", CARRY)
     historic = ("show", "-s", "--format=%P", REPAIRED_HELPER)
-    delta = ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", CARRY, source)
-    reviewed_delta = ("diff", "--name-only", "--no-renames", "-z", BASE, source)
-    inventory = ("ls-tree", "-r", "-z", source, "--", REL, *REVIEWED_PRODUCT)
-    original_history = ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", FIRST_HELPER,
-                        FAILED_HELPER)
-    product_blob = REVIEWED_PRODUCT["src/graph/nw_graph.cpp"]
+    theta_old, theta_new = INCOMING_THETA["samples/theta/interlock.nwgraph"]
+    _, product_blob = REVIEWED_PRODUCT["src/graph/nw_graph.cpp"]
     overrides = {
-        "wrong-parent": (direct, REPAIRED_HELPER, "wrong exact Focused successor"),
-        "extra-parent": (direct, f"{CARRY} {BASE}", "wrong exact Focused successor"),
-        "reverse-carry": (carry, f"{BASE} {REPAIRED_HELPER}", "ordered carry parents"),
-        "extra-carry": (carry, f"{REPAIRED_HELPER} {BASE} {PRODUCT}", "ordered carry parents"),
+        "wrong-parent": (direct, f"{REPAIRED_HELPER} {BASE}", "wrong exact Focused successor"),
+        "reverse-parent": (direct, f"{BASE} {OLD_HEAD}", "wrong exact Focused successor"),
+        "extra-parent": (direct, f"{OLD_HEAD} {BASE} {PRODUCT}", "wrong exact Focused successor"),
+        "reverse-carry": (carry, f"{OLD_BASE} {REPAIRED_HELPER}", "wrong historical helper parents"),
+        "wrong-carry-base": (carry, f"{REPAIRED_HELPER} {BASE}", "wrong historical helper parents"),
         "wrong-history": (historic, FIRST_HELPER, "wrong historical helper parents"),
-        "extra-successor-path": (delta, "M\t" + REL + "\nM\tother", "wrong disposable-only"),
-        "extra-historical-path": (original_history, "M\t" + REL + "\nM\tother", "wrong disposable-only"),
-        "extra-current-main-path": (reviewed_delta, fixed_git[reviewed_delta] + "other\0", "wrong current-main"),
-        "helper-mode": (inventory, fixed_git[inventory].replace("100644", "100755", 1), "wrong regular Git blob"),
-        "product-mode": (inventory, fixed_git[inventory].replace(f"100644 blob {product_blob}",
-                                                                 f"100755 blob {product_blob}"),
-                         "wrong regular Git blob"),
-        "product-blob": (inventory, fixed_git[inventory].replace(product_blob, "f" * 40), "wrong reviewed product"),
+        "extra-historical-path": ((*history_cmd, FIRST_HELPER, FAILED_HELPER),
+                                  "M\t" + REL + "\nM\tother", "wrong disposable-only"),
+        "extra-carry-path": (carry_delta, carry_rows + fake_delta_row("other", ZERO_BLOB, helper),
+                             "wrong carry raw path roster"),
+        "renamed-carry-path": (carry_delta, carry_rows.replace(" M\0", " R100\0", 1), "renamed or duplicate"),
+        "duplicate-carry-path": (carry_delta, carry_rows + carry_helper, "renamed or duplicate"),
+        "forged-incoming-preimage": (carry_delta, carry_rows.replace(theta_old, "e" * 40), "wrong carry raw mode"),
+        "forged-incoming-blob": (carry_delta, carry_rows.replace(theta_new, "f" * 40), "wrong carry raw mode"),
+        "forged-prior-helper": (carry_delta, carry_rows.replace(OLD_SELECTOR, "f" * 40), "wrong carry regular helper"),
+        "nonregular-incoming": (carry_delta, carry_rows.replace(f"100644 {theta_old}", f"120000 {theta_old}"),
+                                "wrong carry raw mode"),
+        "truncated-base-roster": (base_delta, base_rows[:-1], "truncated Git roster"),
+        "extra-current-main-path": (base_delta, base_rows + fake_delta_row("other", ZERO_BLOB, helper),
+                                    "wrong current-main raw path roster"),
+        "wrong-independent-helper": (base_delta, base_rows.replace(helper, "e" * 40),
+                                     "raw comparisons disagree on helper identity"),
+        "helper-mode": (base_delta, base_rows.replace(":000000 100644", ":000000 100755", 1),
+                        "wrong current-main regular helper"),
+        "product-status": (base_delta, base_rows.replace(f"{product_blob} M", f"{product_blob} A"),
+                           "wrong current-main raw mode"),
+        "product-blob": (base_delta, base_rows.replace(product_blob, "f" * 40), "wrong current-main raw mode"),
+        "helper-type": (inventory, tree_rows.replace("100644 blob", "100644 tree", 1), "wrong regular Git blob"),
+        "tree-product-hash": (inventory, tree_rows.replace(product_blob, "f" * 40), "wrong retained object identity"),
     }
     with tempfile.TemporaryDirectory(prefix="m5a-portable-refs-") as raw_dir:
         folder = Path(raw_dir).resolve()
