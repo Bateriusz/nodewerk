@@ -1347,6 +1347,12 @@ class OriginalReference:
 
 
 @dataclass(frozen=True)
+class ExpirySignal:
+    generation: str
+    monotonic_deadline: float
+
+
+@dataclass(frozen=True)
 class LinuxBudget:
     handoff_sha256: str
     work_end: float
@@ -1358,6 +1364,110 @@ APP_EFFECTS = ("authenticated-metadata", "original-artifact-reference", "fresh-c
 ACQUISITION_SECONDS = 30
 WORK_SECONDS = 180
 RETIRE_SECONDS = 20
+MAX_HOST_SAMPLE_AGE = 2.0  # portable admission bound, not a host readiness claim
+
+
+SELECTOR_FILE = "tests/pr_focused/nw299_rgt1_init_windows.py"
+SELECTOR_GIT_BLOB = "770b02ff3c5a773ce4b450e82e3646e96314b66c"
+PRE_REFERENCE_WORKFLOW_BLOB = "76eef151cec35071e09d79fc0e2083a0c3e3d35d"
+PRE_REFERENCE_LOG_LIMIT = 1024**2
+FOCUSED_GROUP = ('##[group]Run python tools/ci/development.py focused --tests-json '
+                 '"$env:FOCUSED_TESTS_JSON" --output build/pr-focused')
+PRODUCER_PHASES = (
+    ("typed INIT source, compile and actual writer closure", 120),
+    ("actual authoring byte handoff without device", 15),
+    ("renderer16 INIT arm 9", 60),
+    ("renderer16 INIT arm 11", 60),
+)
+
+
+def pre_reference_log(attempt, record, times):
+    """Parse only authority and clock lines in the authentic producer transcript."""
+    need(type(record) is dict and record.keys() == {"job", "run", "attempt", "body"}
+         and all(type(record[key]) is int for key in ("job", "run", "attempt"))
+         and (record["job"], record["run"], record["attempt"]) ==
+             (attempt.job, attempt.run, attempt.number), "wrong-pre-reference-log-identity")
+    raw = record["body"]
+    need(type(raw) is bytes and 0 < len(raw) <= PRE_REFERENCE_LOG_LIMIT, "missing-or-unbounded-producer-log")
+    try:
+        rows = raw.decode("utf-8").splitlines()
+    except UnicodeError:
+        raise Rejected("wrong-producer-log-format") from None
+    need(0 < len(rows) <= 8192 and all(len(row) <= 16384 for row in rows), "missing-or-unbounded-producer-log")
+    auth, _, selected, validate, upload = times
+
+    def stamp(value):
+        # GitHub log timestamps may carry seven fractional digits. Retain
+        # strict UTC and let the stock datetime parser truncate to microseconds.
+        need(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z", value) is not None,
+             "wrong-producer-log-clock")
+        return date(value).timestamp()
+
+    fields = set(("FOCUSED_TESTS_JSON", "NW_CI_CONTEXT", "NW_CI_FOCUSED_STARTED_MS"))
+    env, marks = {}, []
+    group = None
+    close = None
+    bad = False
+    highlights = tuple((event+" "+label, index, event)
+                       for index, (label, _) in enumerate(PRODUCER_PHASES) for event in ("START", "END"))
+    for row in rows:
+        timestamp, sep, value = row.partition(" ")
+        if not sep:
+            continue
+        if value == FOCUSED_GROUP:
+            need(group is None, "duplicate-producer-request")
+            group = stamp(timestamp)
+            continue
+        if group is not None and close is None:
+            if value == "##[endgroup]":
+                close = stamp(timestamp)
+                continue
+            key, colon, val = value.strip().partition(": ")
+            if colon and key in fields:
+                need(key not in env, "duplicate-producer-log-authority")
+                env[key] = val
+        for prefix, index, event in highlights:
+            if value.startswith(prefix):
+                tail = value[len(prefix):]
+                if event == "START":
+                    need(re.fullmatch(r" remaining=[0-9]{1,3}\.[0-9]{3}s", tail) is not None,
+                         "wrong-producer-work-reservation")
+                    remaining = float(tail.removeprefix(" remaining=").removesuffix("s"))
+                    need(0 < remaining <= PRODUCER_PHASES[index][1], "wrong-producer-work-reservation")
+                else:
+                    need(tail == " process-tree and output retired", "wrong-producer-retirement-marker")
+                marks.append((index, event, stamp(timestamp)))
+                break
+        if "NW299_RGT1_FAILURE=" in value:
+            bad = True
+    need(group is not None and close is not None and env.keys() == fields and not bad,
+         "missing-producer-log-authority")
+    try:
+        selector = json.loads(env["FOCUSED_TESTS_JSON"])
+    except (ValueError, RecursionError):
+        raise Rejected("wrong-producer-log-selector") from None
+    need(selector == [SELECTOR], "wrong-producer-log-selector")
+    expected = {key: value for key, value in attempt.context.items() if key not in {"tree", "event"}}
+    need(object_json(env["NW_CI_CONTEXT"].encode()) == expected, "foreign-producer-log-context")
+    millis = env["NW_CI_FOCUSED_STARTED_MS"]
+    need(re.fullmatch(r"[1-9][0-9]{12}", millis) is not None, "wrong-producer-log-clock")
+    start = int(millis)/1000
+    sec = lambda value: value.timestamp()
+    need(sec(auth[0]) <= start < sec(auth[1])+1 and sec(selected[0]) <= group <= close
+         <= sec(selected[1])+1 <= start+700 and sec(validate[1])+1 <= start+720
+         and sec(upload[1])+1 <= start+900 and sec(upload[1])+1-sec(upload[0]) <= 180,
+         "wrong-producer-log-clock")
+    need([(i, event) for i, event, _ in marks] ==
+         [(i, event) for i in range(4) for event in ("START", "END")], "wrong-producer-marker-roster")
+    last = close
+    for i, (_, limit) in enumerate(PRODUCER_PHASES):
+        opened, retired = marks[2*i][2], marks[2*i+1][2]
+        need(last <= opened <= retired <= min(start+680, sec(selected[1])+1)
+             and retired-opened <= limit, "wrong-producer-retirement-clock")
+        last = retired
+    return {"job": attempt.job, "run": attempt.run, "attempt": attempt.number,
+            "decoded_log_sha256": sha(raw), "auth_started_ms": int(millis),
+            "retired_from_authorization_s": [marks[i][2]-start for i in (1, 3, 5, 7)]}
 
 
 def seal_read_facts(attempt, payload, sample):
@@ -1365,7 +1475,7 @@ def seal_read_facts(attempt, payload, sample):
     from datetime import timezone
 
     fields = {"pull", "current_main", "head_commit", "base_commit", "head_leaves", "base_leaves",
-              "run", "job", "artifact", "job_log_sha256", "source_archive_size",
+              "run", "job", "artifact", "producer_log", "source_archive_size",
               "source_archive_sha256"}
     need(type(payload) is dict and payload.keys() == fields, "wrong-acquisition-facts")
     head, base = payload["head_commit"], payload["base_commit"]
@@ -1381,18 +1491,22 @@ def seal_read_facts(attempt, payload, sample):
     head_rows = source_tree(tuple(payload["head_leaves"]), attempt.tree)
     base_rows = source_tree(tuple(payload["base_leaves"]), base["tree"])
     bind_candidate(attempt, payload["pull"], payload["current_main"], head_rows, base_rows)
+    selector = head_rows.get(SELECTOR_FILE)
+    need(selector is not None and selector.mode == "100644" and selector.oid == SELECTOR_GIT_BLOB
+         and selector.size == 627, "missing-reviewed-source-selector")
+    need(head_rows[WORKFLOW].oid == PRE_REFERENCE_WORKFLOW_BLOB, "unreviewed-producer-log-workflow")
     pin, steps = bind_original(attempt, payload["run"], payload["job"], payload["artifact"],
                                now=datetime.fromtimestamp(sample.utc + sample.error, timezone.utc))
     source_pin = BytePin(payload["source_archive_size"], payload["source_archive_sha256"])
-    need(source_pin.size <= SOURCE_ZIP_LIMIT and hex_id(payload["job_log_sha256"], 64),
-         "wrong-acquired-source-or-log")
+    need(source_pin.size <= SOURCE_ZIP_LIMIT, "wrong-acquired-source")
+    producer = pre_reference_log(attempt, payload["producer_log"], steps)
     expiry = date(payload["artifact"]["expires_at"]).timestamp()
     compact = {
         "source": {**attempt.context, "base_tree": base["tree"]},
         "original": {"id": attempt.artifact, "job": attempt.job, "workflow": attempt.workflow_id,
                      "size": pin.size, "sha256": pin.digest, "expires_at": expiry},
         "stock": {path: head_rows[path].oid for path in (WORKFLOW, BOOTSTRAP_ACTION, BOOTSTRAP_SOURCE)},
-        "job_log_sha256": payload["job_log_sha256"],
+        "producer_log": producer,
         "source_archive": {"size": source_pin.size, "sha256": source_pin.digest},
         "steps": [[start.isoformat(), end.isoformat()] for start, end in steps],
     }
@@ -1406,7 +1520,7 @@ class Acquisitions:
     The existing app-to-managed-host bridge and trusted clock transport have
     not been admitted. A successful rehearsal returns an inert budget only.
     """
-    def __init__(self, attempt, clock):
+    def __init__(self, attempt, clock, arm_expiry):
         from threading import Lock
         from uuid import uuid4
 
@@ -1421,6 +1535,27 @@ class Acquisitions:
         self._step = 0
         self._pending = None
         self._facts = self._private_ref = self._handoff = None
+        self._timer = ExpirySignal(self._generation, self._start.monotonic+ACQUISITION_SECONDS)
+        # The caller's existing scheduler, if admitted, registers this one
+        # local timer. It is not a connector cancel API or a backend deadline.
+        try:
+            need(callable(arm_expiry), "acquisition-timer-unavailable")
+            arm_expiry(self._timer, self.expire)
+        except Exception:
+            with self._lock:
+                if self.state == "OPEN":
+                    self._terminate("acquisition-timer-unavailable")
+
+    def expire(self, timer):
+        """A raised scheduler event can close the gate without any app callback."""
+        with self._lock:
+            if timer is not self._timer or self.state not in {"OPEN", "ACCEPTED"}:
+                return False
+            if self._check_clock() is not None:
+                # A broken scheduler fired its single timer early. Do not
+                # leave an unbounded pending request relying on another event.
+                self._terminate("acquisition-timer-before-cutoff")
+            return True
 
     def _terminate(self, cause):
         # This quarantines eligibility only. It cannot cancel a remote GET.
@@ -1447,7 +1582,7 @@ class Acquisitions:
 
     def next_effect(self):
         with self._lock:
-            if self.state != "OPEN" or self._pending is not None or self._check_clock() is None:
+            if self.state != "OPEN" or self._check_clock() is None or self._pending is not None:
                 return None
             self._pending = ReadEffect(self._generation, APP_EFFECTS[self._step], self.attempt)
             return self._pending
@@ -1522,18 +1657,26 @@ class Acquisitions:
                 # Its upper sample debits all uncertainty from remaining time.
                 low, high = host.utc-host.error, host.utc+host.error
                 need(low >= facts["closed_utc_upper"], "host-before-acquisition-close")
-                need(high < min(facts["acquisition_utc_cutoff"], facts["reference_valid_until"]),
+                current_low = self._last.utc-self._last.error
+                current_high = self._last.utc+self._last.error
+                effective_high = max(high, current_high)
+                need(effective_high < min(facts["acquisition_utc_cutoff"], facts["reference_valid_until"]),
                      "expired-acquisition-handoff")
-                # The original reference must also be live while source
-                # preparation is performed; it cannot become usable after
-                # its trust/expiry bound. Keep the same absolute outer cap.
+                # A host sample may predate consumption. Grade the complete
+                # asymmetric uncertainty bracket and debit intervening time
+                # for eligibility; do not restart its monotonic deadline.
+                need(current_high-low <= MAX_HOST_SAMPLE_AGE and high-current_low <= MAX_HOST_SAMPLE_AGE,
+                     "stale-linux-clock-sample")
                 expire = facts["reference_valid_until"]
                 work_utc = min(facts["work_utc_cutoff"], expire)
-                remain = work_utc-high
-                terminal = min(facts["hard_utc_cutoff"], work_utc+RETIRE_SECONDS)-high
-                need(minimum_work <= remain <= WORK_SECONDS and terminal-remain <= RETIRE_SECONDS,
+                remain_at_sample = work_utc-high
+                owned_at_consume = work_utc-effective_high
+                terminal_at_sample = min(facts["hard_utc_cutoff"], work_utc+RETIRE_SECONDS)-high
+                need(minimum_work <= owned_at_consume <= WORK_SECONDS
+                     and terminal_at_sample-remain_at_sample <= RETIRE_SECONDS,
                      "insufficient-owned-work-budget")
-                result = LinuxBudget(sha(packet), host.monotonic+remain, host.monotonic+terminal, True)
+                result = LinuxBudget(sha(packet), host.monotonic+remain_at_sample,
+                                     host.monotonic+terminal_at_sample, True)
             except Exception as error:
                 self._terminate(error.code if type(error) is Rejected else "malformed-handoff")
                 return None

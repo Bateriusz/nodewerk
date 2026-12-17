@@ -1,6 +1,6 @@
 """Synthetic file-backed receiver intake tests; no CI, real artifact or device."""
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import json
 from pathlib import Path
@@ -949,6 +949,18 @@ class RehearsalClock:
         self.base = datetime(2026, 12, 17, 5, 1, tzinfo=timezone.utc).timestamp()
         self.elapsed = self.drift = 0
         self.error = .05
+        self.armed = []
+
+    def arm_expiry(self, signal, callback):
+        self.armed.append((signal, callback))
+
+    def advance_to(self, elapsed):
+        self.elapsed = elapsed
+        due = [(timer, callback) for timer, callback in self.armed
+               if timer.monotonic_deadline <= self().monotonic]
+        for timer, callback in due:
+            self.armed.remove((timer, callback))
+            callback(timer)
 
     def __call__(self):
         return r.ClockReading(1000+self.elapsed, self.base+self.elapsed+self.drift, self.error)
@@ -957,8 +969,29 @@ class RehearsalClock:
         return r.ClockReading(9000+self.elapsed, self.base+self.elapsed+offset, error)
 
 
-def acquisition_fixture(Clock=RehearsalClock):
-    leaves = tuple(r.GitLeaf(p, "100644", r.git_object(b"blob", p.encode()), len(p))
+def producer_transcript(attempt, *, selector=None, auth_ms=None, late=False):
+    origin = datetime(2026, 12, 17, 5, tzinfo=timezone.utc)
+    entries = [(10.1, r.FOCUSED_GROUP), (10.15, "env:"),
+               (10.16, "  FOCUSED_TESTS_JSON: " + json.dumps([r.SELECTOR] if selector is None else selector)),
+               (10.17, "  NW_CI_CONTEXT: " + json.dumps({k: v for k, v in attempt.context.items()
+                                                       if k not in {"tree", "event"}})),
+               (10.18, "  NW_CI_FOCUSED_STARTED_MS: " + str(
+                   auth_ms if auth_ms is not None else int((origin.timestamp()+1)*1000))),
+               (10.2, "##[endgroup]")]
+    for i, (name, cap) in enumerate(r.PRODUCER_PHASES):
+        start = 10.35+i*.6
+        end = start+.2 if not late or i != 3 else 681
+        entries += [(start, f"START {name} remaining={cap-0.1:.3f}s"),
+                    (end, f"END {name} process-tree and output retired")]
+    log = "".join((origin+timedelta(seconds=when)).isoformat().replace("+00:00", "Z")+" "+line+"\r\n"
+                  for when, line in entries).encode()
+    return {"body": log, "job": attempt.job, "run": attempt.run, "attempt": attempt.number}
+
+
+def acquisition_fixture(Clock=RehearsalClock, *, selector_case="reviewed", workflow_case="reviewed"):
+    leaves = tuple(r.GitLeaf(p, "100644",
+                             r.PRE_REFERENCE_WORKFLOW_BLOB if p == r.WORKFLOW and workflow_case == "reviewed"
+                             else r.git_object(b"blob", p.encode()), len(p))
                    for p in (r.WORKFLOW, r.BOOTSTRAP_ACTION, r.BOOTSTRAP_SOURCE))
     # Build the miniature Git tree independently using literal expected names.
     w, a, b = leaves
@@ -970,7 +1003,17 @@ def acquisition_fixture(Clock=RehearsalClock):
     github = tree(((b"40000", b"actions", actions), (b"40000", b"workflows", workflows)))
     nw01 = tree(((b"100644", b"bootstrap-windows.ps1", b.oid),))
     tools = tree(((b"40000", b"nw01", nw01),))
-    root = tree(((b"40000", b".github", github), (b"40000", b"tools", tools)))
+    main_rows = ((b"40000", b".github", github), (b"40000", b"tools", tools))
+    main_tree = tree(main_rows)
+    head_rows = main_rows
+    head_leaves = leaves
+    if selector_case != "absent":
+        claimed = r.SELECTOR_GIT_BLOB if selector_case == "reviewed" else "a"*40
+        path = tree(((b"100644", b"nw299_rgt1_init_windows.py", claimed),))
+        tests = tree(((b"40000", b"pr_focused", path),))
+        head_rows = (main_rows[0], (b"40000", b"tests", tests), main_rows[1])
+        head_leaves = (*leaves, r.GitLeaf(r.SELECTOR_FILE, "100644", claimed, 627))
+    root = tree(head_rows)
     attempt = replace(A, tree=root)
     clock = Clock()
     run, job, row, now = provider(make_zip(packet()))
@@ -979,12 +1022,12 @@ def acquisition_fixture(Clock=RehearsalClock):
                      "repo": {"full_name": r.REPOSITORY}},
             "base": {"sha": A.base, "ref": "main"}}
     meta = {"pull": pull, "current_main": A.base, "head_commit": {"sha": A.head, "tree": root},
-            "base_commit": {"sha": A.base, "tree": root}, "head_leaves": leaves, "base_leaves": leaves,
-            "run": run, "job": job, "artifact": row, "job_log_sha256": "e"*64,
+            "base_commit": {"sha": A.base, "tree": main_tree}, "head_leaves": head_leaves, "base_leaves": leaves,
+            "run": run, "job": job, "artifact": row, "producer_log": producer_transcript(attempt),
             "source_archive_size": 1234, "source_archive_sha256": "d"*64}
     ref = r.OriginalReference(A.artifact, row["size_in_bytes"], row["digest"][7:],
                               clock.base+600, object())
-    return r.Acquisitions(attempt, clock), clock, meta, ref
+    return r.Acquisitions(attempt, clock, clock.arm_expiry), clock, meta, ref
 
 
 def close_fixture(gate, clock, meta, ref):
@@ -1143,3 +1186,101 @@ def test_blocked_platform_bridge_before_and_after_acquisition_has_no_effects():
     with pytest.raises(r.Rejected, match="no-admitted-deadline-controlled-transport"):
         gate.launch()
     assert gate.state == "TERMINAL" and gate.consume_rehearsal(clock.host(), minimum_work=150) is None
+
+
+@pytest.mark.parametrize("selector_case", ["absent", "different"])
+def test_never_request_original_without_exact_reviewed_source_selector(selector_case):
+    gate, _, meta, _ = acquisition_fixture(selector_case=selector_case)
+    assert not gate.complete(gate.next_effect(), meta)
+    assert gate.terminal_cause == "missing-reviewed-source-selector" and gate.next_effect() is None
+
+
+@pytest.mark.parametrize(("case", "reason"), [
+    ("placeholder", "missing-producer-log-authority"), ("wrong-job", "wrong-pre-reference-log-identity"),
+    ("wrong-run", "wrong-pre-reference-log-identity"), ("wrong-attempt", "wrong-pre-reference-log-identity"),
+    ("wrong-selector", "wrong-producer-log-selector"), ("mixed-selector", "wrong-producer-log-selector"),
+    ("missing-clock", "missing-producer-log-authority"), ("bad-clock", "wrong-producer-log-clock"),
+    ("late-retirement", "wrong-producer-retirement-clock"), ("oversize", "missing-or-unbounded-producer-log"),
+    ("wrong-context", "foreign-producer-log-context"),
+])
+def test_never_request_original_without_actual_bounded_attempt_log(case, reason):
+    gate, _, meta, _ = acquisition_fixture()
+    log = meta["producer_log"]
+    if case == "placeholder":
+        log["body"] = b"0123456789abcdef"*4
+    elif case in ("wrong-job", "wrong-run", "wrong-attempt"):
+        log[case.removeprefix("wrong-")] += 1
+    elif case == "wrong-selector":
+        log = producer_transcript(gate.attempt, selector=["tests/other.py::test_other"])
+    elif case == "mixed-selector":
+        log = producer_transcript(gate.attempt, selector=[r.SELECTOR, "tests/other.py::test_other"])
+    elif case == "missing-clock":
+        log["body"] = b"\r\n".join(line for line in log["body"].splitlines()
+                                  if b"NW_CI_FOCUSED_STARTED_MS:" not in line)
+    elif case == "bad-clock":
+        log = producer_transcript(gate.attempt, auth_ms="***")
+    elif case == "late-retirement":
+        log = producer_transcript(gate.attempt, late=True)
+    elif case == "oversize":
+        log["body"] = b"x"*(r.PRE_REFERENCE_LOG_LIMIT+1)
+    else:
+        log["body"] = log["body"].replace(b'"run_attempt": "2"', b'"run_attempt": "9"')
+    meta["producer_log"] = log
+    assert not gate.complete(gate.next_effect(), meta)
+    assert gate.terminal_cause == reason and gate.next_effect() is None
+
+
+def test_armed_generation_timer_expires_pending_read_without_any_callback():
+    gate, clock, meta, _ = acquisition_fixture()
+    assert len(clock.armed) == 1 and clock.armed[0][0].monotonic_deadline == 1030
+    old_signal, _ = clock.armed[0]
+    pending = gate.next_effect()
+    clock.advance_to(30)
+    assert gate.state == "TERMINAL" and gate.terminal_cause == "acquisition-deadline"
+    assert not gate.complete(pending, meta) and gate.next_effect() is None
+
+    new, next_clock, next_meta, _ = acquisition_fixture()
+    newer = new.next_effect()
+    assert not new.expire(old_signal)
+    assert new.state == "OPEN" and new.complete(newer, next_meta)
+    current = new.next_effect()
+    assert current is not None
+    next_clock.elapsed = 31  # poll must check time even with a callback still pending
+    assert new.next_effect() is None and new.state == "TERMINAL"
+    assert not new.complete(current, None)
+
+
+def test_timer_unavailable_refuses_even_the_first_effect():
+    gate, clock, _, _ = acquisition_fixture()
+    blocked = r.Acquisitions(gate.attempt, clock, None)
+    assert blocked.next_effect() is None and blocked.terminal_cause == "acquisition-timer-unavailable"
+
+
+def test_linux_sample_age_debits_remaining_time_and_stale_sample_refuses():
+    gate, clock, meta, ref = acquisition_fixture()
+    clock.elapsed = 21
+    close_fixture(gate, clock, meta, ref)
+    just_closed = clock.host()
+    assert gate.consume_rehearsal(just_closed, minimum_work=157) is not None
+
+    gate, clock, meta, ref = acquisition_fixture()
+    clock.elapsed = 21
+    close_fixture(gate, clock, meta, ref)
+    early = clock.host()
+    clock.elapsed += 1.4
+    assert gate.consume_rehearsal(early, minimum_work=157) is None
+    assert gate.terminal_cause == "insufficient-owned-work-budget"
+
+    gate, clock, meta, ref = acquisition_fixture()
+    clock.elapsed = 21
+    close_fixture(gate, clock, meta, ref)
+    early = clock.host()
+    clock.elapsed += 3
+    assert gate.consume_rehearsal(early, minimum_work=100) is None
+    assert gate.terminal_cause == "stale-linux-clock-sample"
+
+
+def test_phase_a_does_not_interpret_an_unreviewed_workflow_logs_as_stock_authority():
+    gate, _, meta, _ = acquisition_fixture(workflow_case="changed")
+    assert not gate.complete(gate.next_effect(), meta)
+    assert gate.terminal_cause == "unreviewed-producer-log-workflow" and gate.next_effect() is None
