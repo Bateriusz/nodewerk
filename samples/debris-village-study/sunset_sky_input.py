@@ -4,14 +4,42 @@ Source: farbrausch/fr_public at 8c8f82c2ae01133370e649bbc05916e7aceecadd,
 werkkzeug3/data/debris/debris_9241.k, event 101, job 27. Descriptor offsets
 and scope: https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7790820217
 
-Coordinates are parametric indices, not approximated trig samples. Material,
+Positions use binary32 angles and binary64 host libm per MinMesh_Sphere.
+Unscaled coordinates precede Transform9893. Material,
 normal accumulation, extrusion, motion and native admission remain separate.
 """
 import json
+import math
+import struct
 
 SIZE = 64
 STRIDE = SIZE + 1
 GRID = STRIDE ** 2
+
+
+def f32(value):
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def sphere_positions():
+    """Primitive XYZ. UV1 wraps longitude only, UV0 drives latitude."""
+    positions = []
+    step = f32(SIZE / STRIDE)
+    offset = f32(0.5 / STRIDE)
+    for row in range(STRIDE):
+        v = 1 - row / SIZE
+        fy = f32(f32(offset + f32(v * step)) * f32(math.pi))
+        radius = -0.5 * math.sin(fy)
+        y = f32(0.5 * math.cos(fy))
+        for col in range(STRIDE):
+            u = (col % SIZE) / SIZE
+            fx = f32((1 - u) * f32(math.tau))
+            positions.append((f32(radius * math.sin(fx)), y,
+                              f32(radius * math.cos(fx))))
+    # The two center records have zero X/Z and inherit their border Y.
+    positions.extend(((0.0, positions[0][1], 0.0),
+                      (0.0, positions[-1][1], 0.0)))
+    return positions
 
 
 def selected(vertex):
@@ -64,7 +92,8 @@ def prepare():
             rank = len(faces)
             faces.append(dict(header=header, rank=rank, vertices=vertices,
                               first_draw=4 + 7 * rank))
-    return dict(grid=[SIZE, SIZE], uv0=[uv0(v) for v in range(GRID + 2)],
+    return dict(grid=[SIZE, SIZE], primitive_xyz=sphere_positions(),
+                uv0=[uv0(v) for v in range(GRID + 2)],
                 raw_stitches=stitches, faces=faces, scale=256,
                 seed=1, bind_translation=[0, 0.5, 0])
 
