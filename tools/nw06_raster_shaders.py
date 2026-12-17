@@ -132,6 +132,53 @@ float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1
 """
 
 
+def generated_final_mesh_tables(scene):
+    """The same face order, normal-pair order and mapped UV bits as final_mesh."""
+    offsets, pairs = [0], []
+    for row in scene.levels[-1].normal_pairs():
+        pairs.extend(row)
+        offsets.append(len(pairs))
+    corner = tuple((index, bits(u), bits(v)) for index,u,v in scene.vertices)
+    return offsets, scene.indices, pairs, corner
+
+
+def final_mesh_topology(scene, *, position_slot, layout):
+    level=scene.levels[-1]
+    vertex_count, index_count = len(scene.vertices), len(scene.indices)
+    fan, pairs, corner, _ = layout
+    corner_source = f"uint3 corner=Topology.Load3({corner}u+12u*i);"
+    if scene.normals == "zero":
+        normal_source = "    precise float3 p=LoadPosition(corner.x);\n    float3 normal=0;\n"
+    else:
+        normal_source = f"""    precise float3 p=LoadPosition(corner.x),accum=0;
+    bool valid=all(isfinite(p));
+    for(uint q=Topology.Load(4u*corner.x);q<Topology.Load(4u*(corner.x+1u));++q){{
+        uint2 pair=Topology.Load2({pairs}u+8u*q);precise float3 a=LoadPosition(pair.x)-p,b=LoadPosition(pair.y)-p;
+        precise float aa=dot(a,a),bb=dot(b,b);
+        if(all(isfinite(a))&&all(isfinite(b))&&isfinite(aa)&&isfinite(bb)&&aa>={f(2**-28)}&&bb>={f(2**-28)}){{
+            precise float divisor=aa*bb;
+            accum+=cross(a,b)*rsqrt(divisor);
+        }}else valid=false;
+    }}
+    precise float nn=dot(accum,accum);float3 normal=0;
+    if(valid&&all(isfinite(accum))&&isfinite(nn)&&nn>={f(2**-16)})normal=accum*rsqrt(nn);
+"""
+    return _HEADER+f"""RWBuffer<uint> Position : register(u{position_slot});
+RWByteAddressBuffer Vertices : register(u3);
+RWBuffer<uint> Indices : register(u4);
+ByteAddressBuffer Topology : register(t0);
+float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
+"""+_THREAD+f"""void RasterMeshTopologyCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;
+    if(i<{index_count}u)Indices[i]=Topology.Load({fan}u+4u*i);
+    if(i>={vertex_count}u)return;
+    {corner_source}
+{normal_source}    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
+    Vertices.Store2(i*32u+24u,corner.yz);
+}}
+"""
+
+
 def instance(scene):
     return _HEADER+"""RWBuffer<uint> Instance : register(u5);
 RWBuffer<uint> Args : register(u6);
