@@ -613,11 +613,24 @@ with tension, continuity and roll zero. [Original spline evaluation](https://git
 and the [viewport spline binding](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1070-L1091)
 support that fixed-eye pan and tilt. This child translates to the camera eye,
 reflects X and scales source distances by 0.35. Its edit-ready camera rows
-linearly approximate the base direction with a held row-midpoint up vector;
-the FHD lens preserves the centered 1920×960 comparison canvas without
-letterboxing. **Not represented:** the 8415 mode-0x23 Perlin pitch/yaw
-(0.013/0.009 rad controls) and 10517's independently scheduled Glare 10509
-and Color Correction 10510.
+sample the pan and tilt **with** 8415's local optical shake. The FHD
+lens preserves the centered 1920×960 comparison canvas without letterboxing.
+
+In the [pinned author graph](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k),
+event 34 targets store 8431, not Shaker 8415. No direct event targets 8415.
+The [unlinked-event path](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genblobspline.cpp#L454-L562)
+therefore samples [forward local time](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L697-L708),
+not time remaining. For this child use phase `t = local_tick / 235032`.
+Mode `0x23` applies [seed-1 vector Perlin](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.cpp#L1641-L1719)
+at (8.375t, 9.875t, 0) with unit ramp and pitch/yaw gains of approximately
+0.013/0.009 radians, no translation or roll input. Compose this local
+rotation with the Hermite base before reflecting X. Keep shake off at
+the two endpoints; extra target keys at 1 and 235031 distinguish the
+first and last active ticks from those endpoints. The 128 editable shots
+retain linear target interpolation and a held midpoint up vector per row.
+This is sampled authoring, not a replay of the original floating-point
+implementation, exact audio clock or raster. Independent Glare 10509
+and Color Correction 10510 under 10517 are still absent.
 
 Scene input 8416 applies a −9.375 Y parent translation and reaches
 `whund` 8535. This is a typographic cue, not a dog model: the frontal
@@ -1169,7 +1182,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |
-| [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
+| [1020,1036) | Hund street camera with sampled optical shake and wordmark study added; post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout with base lens, intact translating wordmark and 1,280 tapered pieces with seeded motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, all four ordered radial wall/stair assemblies and 640 tapered ground fragments. Other branches, original materials, post effects and matched captures remain open. |
