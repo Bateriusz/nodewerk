@@ -452,6 +452,44 @@ marker audio are unchanged. Edit the child in Studio and export the
 linked `candytron.nwgraph` master; standalone screen-layer child export
 is not an admitted route.
 
+## Blue-room rotation, beats 136–152: ordered tint and flash
+
+Clip 16 (`blau_raum_fx0.nwgraph`) retains the existing editable room
+study, camera, and light proxies. It restores the two late color layers
+from the [original constructor](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3187-L3197).
+Label 9 (`blender`) multiplies by its animated white-base color; Label 29
+(`blender_white`) then adds its animated black-base color. The
+[callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4302-L4312)
+adds both `Spline_51` and `Spline_52` to the **same** Label 9 color before
+conversion. It adds `Spline_53` to Label 29. The signed Q16 multiply
+factor is `65280 + S51 + S52` with a single final RGB8 clamp, not two
+multiply passes or a clamp on either summand. The additive factor is the
+clamped RGB8 conversion of `S53`. The source
+[keys](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3732-L3755),
+[spline interpolation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L515)
+and [RGB8 conversion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genbitmap.cpp#L40-L46)
+are the reference for these factors.
+
+The linked master owns ticks `[2967206,3316289)` and the editable
+child owns `[0,349083)`. For child tick `t`, compute
+`sample = floor((2967206+t)*147/160)`,
+`beatQ = floor(sample*65536/20045)`, and
+`phaseQ = floor((beatQ-136*65536)/16)`.
+The two stock Common linear tracks use 50 and 31 keys. An all-tick
+comparison to the source spline model gives at most one RGB8 code of
+error per factor channel. Both layers use the original normalized inset
+`[18,18,65536,65536]` in the current study's output viewport. The child
+starts black; at tick 157470 its multiply factors are `(60,163,255)`;
+at tick 182217 its additive factors are `(209,209,145)`. The final
+active tick has multiply factors `(7,7,7)` and zero additive.
+
+This is a linked Common screen-layer study. It does not reproduce the
+earlier original blur and merge, actor motion, legacy framebuffer alpha
+or viewport behavior, or original soundtrack. The master timing and
+marker score are unchanged. Edit this child in Studio and use the
+linked master for ordinary export; standalone screen-layer child
+export is not admitted.
+
 ## Known gaps
 
 - The remaining environment-study children contain bounded environment
