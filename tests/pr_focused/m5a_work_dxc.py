@@ -22,10 +22,13 @@ SELECTOR = REL + "::test_m5a_emitted_work_with_pinned_dxc"
 REPO = "Bateriusz/nodewerk"
 BRANCH = "refs/heads/dot/nw42-m5a-ordered-work-suffix"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
-BASE = "34de937cfa89534d8719828bd0e69a573189fa0b"
+BASE = "616d6c492dc837dddf10fd4381efc2c545b39ed2"
+OLD_HEAD = "79b317376422902097b1933a851cd137aada6b6c"
+OLD_SELECTOR = "11de5b2d300a6a7d7eb1d177dcc5db4db7835f54"
+R3_BASE = "34de937cfa89534d8719828bd0e69a573189fa0b"
 OLD_BASE = "bb7edcd6e2dfb41fdc521dd2cbfe1858e7c14453"
-OLD_HEAD = "352404f0c04fec7a9a4a6d5ec69b07e5d3c3f3f9"
-OLD_SELECTOR = "443f1c7571dae69607ff118e1de09a932dc6eac1"
+R2_HEAD = "352404f0c04fec7a9a4a6d5ec69b07e5d3c3f3f9"
+R2_SELECTOR = "443f1c7571dae69607ff118e1de09a932dc6eac1"
 ZERO_BLOB = "0" * 40
 CARRY = "4bcceb32629c163de46d90a6e00c9944811ce392"
 REPAIRED_HELPER = "0120a65977fc17bb4e7623880e5e0282c3d79ce8"
@@ -39,11 +42,6 @@ REVIEWED_PRODUCT = {
     "tests/test_nw06_work_suffix15.py": ("0000000000000000000000000000000000000000", "872b9e3d9c50e4e7ca4dca86f5a96c0af3f022e3"),
     "tools/nw06_retained_contract.py": ("724c5bdfde5b6a62533c218ab68b543990dba963", "2129f3ce5dc832ac6fba5f60bf6e81765201dfba"),
     "tools/nw06_work_chain15.py": ("dbc0ac36cc75d4b5b4046e1f1a9b928456c1f5df", "6a5770cb78c2872f7091580b58ef1c8b4131a7e2"),
-}
-INCOMING_THETA = {
-    "samples/theta/README.md": ("827773ad3c07780b97eb981be624b8f3940aa872", "620670aca9796ff74b31588340c2742822410383"),
-    "samples/theta/interlock.nwgraph": ("83aa16ce646b2bcbf68ace87a59f2fea192187b9", "34de2ff43b2246b90ac6f76edd5a052d002c3cc7"),
-    "samples/theta/timeline.json": ("fa8b0307fb31c342fea31444cfe2b4c0dbbc4315", "72d884d1f8a249c5ecd45102f3438000927b085e"),
 }
 PRODUCT = "5c6ffe5bc2cbdf96e013bcb49b7ad7f4e8294cdf"
 FIRST_HELPER = "d5df75337d406974afa12362ca134b6886f3b79e"
@@ -63,6 +61,30 @@ HLSL_CAP, DXIL_CAP, ARCHIVE_CAP, LOG_CAP = 256 << 10, 8 << 20, 64 << 20, 8192
 JOB, WORK, RETIRE, FINALIZE, UPLOAD = 1200, 120, 15, 15, 210
 SHA = re.compile(r"[a-f0-9]{40}")
 NUM = re.compile(r"[1-9][0-9]{0,19}")
+
+
+INCOMING = {
+    "CMakeLists.txt": ("345ca72cfc2e0de8cc1db1cb7c94f36aa9b79a8d", "c82cc30e6d6c4a6d8dab29b03bc89b846ffa4618"),
+    "fixtures/nwp-frame-color-resolve/cross_reader.py": ("0000000000000000000000000000000000000000", "6e533282eb27f401be27232d5b6d5a8056adeb25"),
+    "fixtures/nwp-frame-color-resolve/package_reader.cpp": ("0000000000000000000000000000000000000000", "f07adfeb7286518ad4d8bda114fd1ff6747c08ac"),
+    "samples/candytron/README.md": ("58e984bdf03b33c8ba33b433a097d8062dd1f272", "caf55660c981985daf3852eb1f00a55b467cb61a"),
+    "samples/candytron/SOURCE-MAP.md": ("7334bb2b97495b0fc65f4cb570b8b792339c0f69", "d3950643a1e4943b26f0374d16c19b9da6e86f3d"),
+    "samples/candytron/blau_raum_fxs.nwgraph": ("2b6f80b09ee1e23867bdcca2782fd0e42bd46b09", "434c41d751d2699a085f1f6333c1656ab9014116"),
+    "samples/candytron/rotate_josie_fx.nwgraph": ("b3f69a2c6f592ace5be4c878db9600b1c3b63e3e", "8ed7090157272cc80a9587db441fc34c86a64af1"),
+    "samples/debris-village-study/README.md": ("a3a168c49a0bda2b16a7b41f3a3c810492f3ef6c", "c0e885b38e027f24f83944159046810ee4eb279a"),
+    "samples/debris-village-study/greet-04.nwgraph": ("5e1d9d1fa42a3e8ed84b927505d44f9bad66dc39", "e8d9d9522f23564b7917caf76541655f6295431b"),
+    "samples/nw45-stairwell/passage.nwgraph": ("15a8ff4f3af13498f504644b5c6a7e7fd45b0085", "1793eb3b2bdf4b3177d1ed65508cb1c3b473aa45"),
+    "samples/nw45-stairwell/wood-side.nwgraph": ("552cedd681497efb4e67092cb78b395cf01dc7e8", "49502dafb00284ce2be93ad0403915a69777ce52"),
+    "src/package/nwp_format.cpp": ("13c94996b4929580a1d1b023f292e4b0e9aabec1", "bea8c26f6bb6bd74d666759af493d3cc38897535"),
+    "src/package/nwp_frame_color_digest.h": ("0000000000000000000000000000000000000000", "4ec6fa97c88388b9189a1cb63a4c04a178558565"),
+    "src/package/nwp_frame_color_resolve.cpp": ("0000000000000000000000000000000000000000", "1cfca65dd533bdd270eb989ccd4208972d8a9df4"),
+    "src/package/nwp_frame_color_resolve.h": ("0000000000000000000000000000000000000000", "9e456845b2ebeb7f3d2cd07caba0ce347813ef8d"),
+    "tests/test_nw06_frame_color_resolve.py": ("0000000000000000000000000000000000000000", "4fcd8e0c902443c9fa692a4b9bda82d9797e7500"),
+    "tools/nw11_build_bundle.py": ("baf121072cb6a6bdb0988e45d9fc339300770cdf", "cde68859d1b8d7050ef93373d54261cbcd60368c"),
+    "tools/nw13_physical_film.py": ("1fbea808ae310458b233da33b576cf41357aff27", "b99e9841dc816dcc4d7840d240ab6caaa925625d"),
+    "tools/nwp_frame_color_resolve.py": ("0000000000000000000000000000000000000000", "f2ddd59941ca413dced3084005f1718c44814957"),
+    "tools/nwp_package.py": ("70121d1fb5e2d60249bfa9db963073951c3131b6", "aeea6ec7285e91442946e8e07ccba54abbbee158"),
+}
 
 
 def imports():
@@ -219,7 +241,7 @@ def check_raw_roster(delta, expected, helper_before, label):
     require(all(delta[path] == regular_delta(old, new) for path, (old, new) in expected.items()),
             f"wrong {label} raw mode, object or status")
     helper_after = delta[REL][3]
-    require(helper_after not in (ZERO_BLOB, OLD_SELECTOR) and
+    require(helper_after not in (ZERO_BLOB, R2_SELECTOR, OLD_SELECTOR) and
             delta[REL] == regular_delta(helper_before, helper_after), f"wrong {label} regular helper delta")
     return helper_after
 
@@ -232,11 +254,12 @@ def check_history_and_inventory(git, source):
         return git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames", before, after)
 
     require(parents(source) == f"{OLD_HEAD} {BASE}", "wrong exact Focused successor parents")
-    require(parents(OLD_HEAD) == CARRY and parents(CARRY) == f"{REPAIRED_HELPER} {OLD_BASE}" and
+    require(parents(OLD_HEAD) == f"{R2_HEAD} {R3_BASE}", "wrong R3 parents")
+    require(parents(R2_HEAD) == CARRY and parents(CARRY) == f"{REPAIRED_HELPER} {OLD_BASE}" and
             parents(REPAIRED_HELPER) == FAILED_HELPER and parents(FAILED_HELPER) == FIRST_HELPER and
             parents(FIRST_HELPER) == PRODUCT, "wrong historical helper parents")
     carried = changes(REPAIRED_HELPER, CARRY)
-    require(changes(CARRY, OLD_HEAD) == "M\t" + REL and carried and
+    require(changes(CARRY, R2_HEAD) == "M\t" + REL and carried and
             all(row.split("\t")[-1] != REL for row in carried.splitlines()) and
             changes(FAILED_HELPER, REPAIRED_HELPER) == "M\t" + REL and
             changes(FIRST_HELPER, FAILED_HELPER) == "M\t" + REL and
@@ -245,13 +268,13 @@ def check_history_and_inventory(git, source):
 
     # The two raw comparisons have different preimages and independent closed
     # rosters. Both must identify the same new regular selector object.
-    carry_helper = check_raw_roster(raw_git_delta(git, OLD_HEAD, source), INCOMING_THETA, OLD_SELECTOR, "carry")
+    carry_helper = check_raw_roster(raw_git_delta(git, OLD_HEAD, source), INCOMING, OLD_SELECTOR, "carry")
     base_helper = check_raw_roster(raw_git_delta(git, BASE, source), REVIEWED_PRODUCT, ZERO_BLOB, "current-main")
     require(carry_helper == base_helper, "raw comparisons disagree on helper identity")
 
     expected = {REL: base_helper,
                 **{path: pair[1] for path, pair in REVIEWED_PRODUCT.items()},
-                **{path: pair[1] for path, pair in INCOMING_THETA.items()}}
+                **{path: pair[1] for path, pair in INCOMING.items()}}
     rows = nul_rows(git(ROOT, "ls-tree", "-r", "-z", source, "--", *expected))
     roster = {}
     for row in rows:
@@ -441,7 +464,7 @@ def check_ref_guards(shader, graph, facts):
     history_cmd = ("diff-tree", "--no-commit-id", "--name-status", "-r", "--no-renames")
     raw_cmd = ("diff-tree", "--no-commit-id", "--raw", "--full-index", "--no-abbrev", "-r", "--no-renames", "-z")
     carry_delta, base_delta = (*raw_cmd, OLD_HEAD, source), (*raw_cmd, BASE, source)
-    inventory = ("ls-tree", "-r", "-z", source, "--", REL, *REVIEWED_PRODUCT, *INCOMING_THETA)
+    inventory = ("ls-tree", "-r", "-z", source, "--", REL, *REVIEWED_PRODUCT, *INCOMING)
 
     def fake_delta_row(path, before, after):
         if before == ZERO_BLOB:
@@ -450,12 +473,12 @@ def check_ref_guards(shader, graph, facts):
 
     carry_helper = fake_delta_row(REL, OLD_SELECTOR, helper)
     base_helper = fake_delta_row(REL, ZERO_BLOB, helper)
-    carry_rows = carry_helper + "".join(fake_delta_row(path, *pair) for path, pair in INCOMING_THETA.items())
+    carry_rows = carry_helper + "".join(fake_delta_row(path, *pair) for path, pair in INCOMING.items())
     base_rows = base_helper + "".join(fake_delta_row(path, *pair) for path, pair in REVIEWED_PRODUCT.items())
     tree_rows = (
         f"100644 blob {helper}\t{REL}\0"
         + "".join(f"100644 blob {pair[1]}\t{path}\0"
-                  for path, pair in {**REVIEWED_PRODUCT, **INCOMING_THETA}.items())
+                  for path, pair in {**REVIEWED_PRODUCT, **INCOMING}.items())
     )
     fixed_git = {("rev-parse", "HEAD"): source, ("rev-parse", "HEAD^{tree}"): tree,
                  ("rev-parse", "--abbrev-ref", "HEAD"): "HEAD",
@@ -464,12 +487,13 @@ def check_ref_guards(shader, graph, facts):
                  ("diff", "--name-only", "--no-renames", "-z", BASE, "HEAD"):
                      "\0".join((REL, *REVIEWED_PRODUCT)) + "\0",
                  ("show", "-s", "--format=%P", source): f"{OLD_HEAD} {BASE}",
-                 ("show", "-s", "--format=%P", OLD_HEAD): CARRY,
+                 ("show", "-s", "--format=%P", OLD_HEAD): f"{R2_HEAD} {R3_BASE}",
+                 ("show", "-s", "--format=%P", R2_HEAD): CARRY,
                  ("show", "-s", "--format=%P", CARRY): f"{REPAIRED_HELPER} {OLD_BASE}",
                  ("show", "-s", "--format=%P", REPAIRED_HELPER): FAILED_HELPER,
                  ("show", "-s", "--format=%P", FAILED_HELPER): FIRST_HELPER,
                  ("show", "-s", "--format=%P", FIRST_HELPER): PRODUCT,
-                 (*history_cmd, CARRY, OLD_HEAD): "M\t" + REL,
+                 (*history_cmd, CARRY, R2_HEAD): "M\t" + REL,
                  (*history_cmd, REPAIRED_HELPER, CARRY): "M\tsamples/theta/long_runway.nwgraph",
                  (*history_cmd, FAILED_HELPER, REPAIRED_HELPER): "M\t" + REL,
                  (*history_cmd, FIRST_HELPER, FAILED_HELPER): "M\t" + REL,
@@ -480,9 +504,10 @@ def check_ref_guards(shader, graph, facts):
     direct = ("show", "-s", "--format=%P", source)
     carry = ("show", "-s", "--format=%P", CARRY)
     historic = ("show", "-s", "--format=%P", REPAIRED_HELPER)
-    theta_old, theta_new = INCOMING_THETA["samples/theta/interlock.nwgraph"]
+    incoming_old, incoming_new = INCOMING["CMakeLists.txt"]
     _, product_blob = REVIEWED_PRODUCT["src/graph/nw_graph.cpp"]
     overrides = {
+        "wrong-r3-parents": (("show", "-s", "--format=%P", OLD_HEAD), f"{R3_BASE} {R2_HEAD}", "wrong R3 parents"),
         "wrong-parent": (direct, f"{REPAIRED_HELPER} {BASE}", "wrong exact Focused successor"),
         "reverse-parent": (direct, f"{BASE} {OLD_HEAD}", "wrong exact Focused successor"),
         "extra-parent": (direct, f"{OLD_HEAD} {BASE} {PRODUCT}", "wrong exact Focused successor"),
@@ -495,10 +520,10 @@ def check_ref_guards(shader, graph, facts):
                              "wrong carry raw path roster"),
         "renamed-carry-path": (carry_delta, carry_rows.replace(" M\0", " R100\0", 1), "renamed or duplicate"),
         "duplicate-carry-path": (carry_delta, carry_rows + carry_helper, "renamed or duplicate"),
-        "forged-incoming-preimage": (carry_delta, carry_rows.replace(theta_old, "e" * 40), "wrong carry raw mode"),
-        "forged-incoming-blob": (carry_delta, carry_rows.replace(theta_new, "f" * 40), "wrong carry raw mode"),
+        "forged-incoming-preimage": (carry_delta, carry_rows.replace(incoming_old, "e" * 40), "wrong carry raw mode"),
+        "forged-incoming-blob": (carry_delta, carry_rows.replace(incoming_new, "f" * 40), "wrong carry raw mode"),
         "forged-prior-helper": (carry_delta, carry_rows.replace(OLD_SELECTOR, "f" * 40), "wrong carry regular helper"),
-        "nonregular-incoming": (carry_delta, carry_rows.replace(f"100644 {theta_old}", f"120000 {theta_old}"),
+        "nonregular-incoming": (carry_delta, carry_rows.replace(f"100644 {incoming_old}", f"120000 {incoming_old}"),
                                 "wrong carry raw mode"),
         "truncated-base-roster": (base_delta, base_rows[:-1], "truncated Git roster"),
         "extra-current-main-path": (base_delta, base_rows + fake_delta_row("other", ZERO_BLOB, helper),
