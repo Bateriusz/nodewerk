@@ -565,8 +565,19 @@ constexpr bool IsRasterPartsType(std::string_view type) noexcept {
 }
 inline constexpr std::string_view kRasterSubdivisionStencilType = "raster_subdivision_stencils_v1";
 inline constexpr std::uint32_t kMaxRasterSubdivisionStencilBytes = 376u * 1024u + 44u;
+inline constexpr std::string_view kRasterMeshTopologyType = "raster_mesh_topology_v1";
+inline constexpr std::string_view kRasterMeshTopologyName = "mesh_topology";
+inline constexpr std::uint32_t kMaxRasterMeshTopologyBytes = 108u * 4096u + 12u + 24u;
 constexpr bool IsRasterInitializationType(std::string_view type) noexcept {
-    return IsRasterPartsType(type) || IsRasterCagePayload(type) || type == kRasterSubdivisionStencilType;
+    return IsRasterPartsType(type) || IsRasterCagePayload(type) || type == kRasterSubdivisionStencilType ||
+        type == kRasterMeshTopologyType;
+}
+inline bool IsRasterMeshTopologyResource(const ResourceDescriptor& r) noexcept {
+    return r.name == kRasterMeshTopologyName && r.pass_family == "compute.nw06.raster_init" &&
+        r.usage == "srv" && r.kind == "buffer" && r.format == "DXGI_FORMAT_R32_UINT" &&
+        !r.binding_slot && !r.binding_space && !r.width && !r.height && !r.depth && !r.flags &&
+        r.array_size == 1u && r.mip_levels == 1u && r.size_bytes > 65536u + 24u &&
+        r.size_bytes <= kMaxRasterMeshTopologyBytes && !(r.size_bytes % 4u);
 }
 inline bool IsRasterSubdivisionStencilResource(const ResourceDescriptor& r) noexcept {
     return r.name == "subdivision_stencils3" && r.pass_family == "compute.nw06.raster_init" &&

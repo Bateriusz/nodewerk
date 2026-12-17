@@ -1607,7 +1607,7 @@ bool RasterCageDescriptorShape(const ResourceDescriptor& r) {
 }
 
 bool RasterDescriptorShape(const ResourceDescriptor& r) {
-    return IsRasterSubdivisionStencilResource(r) || RasterV1DescriptorShape(r) ||
+    return IsRasterSubdivisionStencilResource(r) || IsRasterMeshTopologyResource(r) || RasterV1DescriptorShape(r) ||
         RasterMultipartDescriptorShape(r) || RasterSpatialDescriptorShape(r) ||
         RasterGroupedDescriptorShape(r) || RasterCageDescriptorShape(r) || RasterGeneratedDescriptorShape(r) ||
         RasterSourceDescriptorShape(r) || RasterHierarchyDescriptorShape(r);
@@ -3100,6 +3100,75 @@ bool RasterRoot(const RootSignatureRecord& root, std::string_view family,
 }
 
 constexpr std::string_view kRasterStencilEntry = "RasterSubdivideStencilsCS";
+constexpr std::string_view kRasterMeshTopologyEntry = "RasterMeshTopologyCS";
+
+bool RasterMeshTopologyRoot(const RootSignatureRecord& root, std::uint32_t position_slot) {
+    std::vector<SerializedRootParameter> params;
+    std::vector<SerializedDescriptorRange> ranges;
+    std::vector<Diagnostic> diagnostics;
+    std::uint32_t flags = 0u, version = 0u;
+    if (!ParseRootSignatureBlob(root.blob, params, ranges, diagnostics, &flags, &version) ||
+        !diagnostics.empty() || flags || version != 1u || params.size() != 4u || ranges.size() != 4u) return false;
+    const std::array<std::uint32_t, 4u> base{position_slot, 3u, 4u, 0u};
+    for (std::size_t i = 0u; i < base.size(); ++i) {
+        const auto& p = params[i]; const auto& r = ranges[i];
+        if (p.type || p.visibility || p.value0 != i || p.value1 != 1u || p.value2 ||
+            r.type != (i == 3u ? 0u : 1u) || r.count != 1u || r.base_register != base[i] ||
+            r.space || r.offset) return false;
+    }
+    return true;
+}
+
+bool RasterMeshTopologyParameter(const ParameterRecord& p, const ResourceDescriptor& r) {
+    return IsRasterMeshTopologyResource(r) &&
+        p.parameter_id == r.resource_id && p.name == "nw.buffer.init." + std::to_string(r.resource_id) &&
+        p.phase == "initialization" && 4ull * p.component_count == r.size_bytes && p.value.size() == r.size_bytes &&
+        !p.timeline_start_frame && !p.timeline_end_frame && !p.timeline_step && p.timeline_interpolation == "none";
+}
+
+bool RasterMeshTopologyBytes(const ParameterRecord& p, const ResourceDescriptor& storage,
+                            const ResourceDescriptor& position, const ResourceDescriptor& vertex,
+                            const ResourceDescriptor& index) {
+    if (!RasterMeshTopologyParameter(p, storage) ||
+        position.size_bytes % 12u || vertex.size_bytes % 32u || index.size_bytes % 24u ||
+        storage.resource_id == position.resource_id || storage.resource_id == vertex.resource_id ||
+        storage.resource_id == index.resource_id || position.resource_id == vertex.resource_id ||
+        position.resource_id == index.resource_id || vertex.resource_id == index.resource_id) return false;
+    const auto faces = index.size_bytes / 24u;
+    const auto positions = position.size_bytes / 12u;
+    const auto vertices = vertex.size_bytes / 32u;
+    if (!faces || faces > 4096u || positions != faces + 2u || positions > vertices || vertices > 4u * faces) return false;
+    const auto* raw = p.value.data();
+    const auto* trailer = raw + p.value.size() - 24u;
+    const auto mode = ReadU32(trailer + 20u);
+    if (ReadU32(trailer) != 0x31544d4eu || ReadU32(trailer + 4u) != storage.resource_id ||
+        ReadU32(trailer + 8u) != position.resource_id || ReadU32(trailer + 12u) != vertex.resource_id ||
+        ReadU32(trailer + 16u) != index.resource_id || mode > 1u) return false;
+    const auto fan = mode ? 0u : (positions + 1u) * 4u;
+    const auto pairs = fan + index.size_bytes;
+    const auto corner = pairs + (mode ? 0u : 32u * faces);
+    const auto end = corner + 12u * vertices;
+    if (end <= 65536u || end + 24u != p.value.size()) return false;
+    if (!mode) {
+        const auto terms = 4u * faces;
+        if (ReadU32(raw) || ReadU32(raw + fan - 4u) != terms) return false;
+        std::uint32_t lo = 0u;
+        for (std::size_t at = 4u; at < fan; at += 4u) {
+            const auto hi = ReadU32(raw + at);
+            if (hi < lo || hi > terms) return false;
+            lo = hi;
+        }
+        for (auto at = pairs; at < corner; at += 8u)
+            if (ReadU32(raw + at) >= positions || ReadU32(raw + at + 4u) >= positions) return false;
+    }
+    for (auto at = fan; at < pairs; at += 4u)
+        if (ReadU32(raw + at) >= vertices) return false;
+    for (auto at = corner; at < end; at += 12u)
+        if (ReadU32(raw + at) >= positions ||
+            (ReadU32(raw + at + 4u) & 0x7f800000u) == 0x7f800000u ||
+            (ReadU32(raw + at + 8u) & 0x7f800000u) == 0x7f800000u) return false;
+    return true;
+}
 
 bool RasterStencilRoot(const RootSignatureRecord& root) {
     std::vector<SerializedRootParameter> params;
@@ -3215,8 +3284,15 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
     std::set<std::uint32_t> group_tables, cage_tables, cage_payloads, generated_tables, source_tables;
     std::map<std::uint32_t, std::uint32_t> table_by_root;
     std::map<std::uint32_t, std::size_t> uploads;
-    std::map<std::uint32_t, const ParameterRecord*> stencil_payloads;
+    std::map<std::uint32_t, const ParameterRecord*> stencil_payloads, topology_payloads;
     for (const auto& parameter : package.parameters) {
+        if (parameter.type == kRasterMeshTopologyType) {
+            const auto r = resources.find(parameter.parameter_id);
+            if (r == resources.end() || !RasterMeshTopologyParameter(parameter, *r->second) ||
+                !topology_payloads.emplace(parameter.parameter_id, &parameter).second ||
+                std::count_if(package.parameters.begin(), package.parameters.end(),
+                              [&](const auto& p) { return p.name == parameter.name; }) != 1) return false;
+        }
         if (parameter.type == kRasterSubdivisionStencilType) {
             const auto r = resources.find(parameter.parameter_id);
             if (r == resources.end() || !RasterStencilParameter(parameter, *r->second) ||
@@ -3251,7 +3327,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
         if (!part_tables.emplace(table, std::move(parts)).second) return false;
     }
     for (const auto& [id, resource] : resources)
-        if (IsRasterSubdivisionStencilResource(*resource) != (stencil_payloads.count(id) != 0u)) return false;
+        if (IsRasterSubdivisionStencilResource(*resource) != (stencil_payloads.count(id) != 0u) ||
+            IsRasterMeshTopologyResource(*resource) != (topology_payloads.count(id) != 0u)) return false;
     std::map<std::uint32_t, RasterPipeline> pipelines;
     std::vector<RasterInitBlock> blocks;
     std::set<std::uint32_t> created_resources, created_roots, created_shaders;
@@ -3264,7 +3341,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 !created_resources.insert(a[0].u32).second) return false;
             if (new_resources.count(a[0].u32)) proof.initialization.insert(i);
         } else if (op.opcode == "init.upload_resource" && a.size() == 1u &&
-                   (part_tables.count(a[0].u32) || cage_payloads.count(a[0].u32) || stencil_payloads.count(a[0].u32))) {
+                   (part_tables.count(a[0].u32) || cage_payloads.count(a[0].u32) || stencil_payloads.count(a[0].u32) ||
+                    topology_payloads.count(a[0].u32))) {
             if (!RasterSignature(op, op.opcode, {T::ResourceRef}) || !created_resources.count(a[0].u32) ||
                 !uploads.emplace(a[0].u32, i).second) return false;
             proof.initialization.insert(i);
@@ -3694,7 +3772,7 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
         const bool ordered = hierarchy || source_tables.count(bank.group_table) != 0u;
         const bool generated = ordered || generated_tables.count(bank.group_table) != 0u;
         std::vector<std::size_t> order;
-        std::vector<std::size_t> stencil_uploads;
+        std::vector<std::size_t> stencil_uploads, topology_uploads;
         bool legacy_l3 = false, immutable_l3 = false;
         auto consume = [&](const RasterInitBlock& block, const std::vector<std::uint32_t>& ids,
                            std::string_view entry, std::uint64_t count) {
@@ -3703,10 +3781,11 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             for (std::size_t i = 0u; i < ids.size(); ++i) {
                 const auto r = resources.at(ids[i]);
                 if (bank.group_table) {
-                    const bool stencil = entry == kRasterStencilEntry && i == 2u && IsRasterSubdivisionStencilResource(*r);
-                    if (!stencil && !(generated ? RasterGeneratedDescriptorShape(*r) : RasterGroupedDescriptorShape(*r)) &&
+                    const bool raw = (entry == kRasterStencilEntry && i == 2u && IsRasterSubdivisionStencilResource(*r)) ||
+                        (entry == kRasterMeshTopologyEntry && i == 3u && IsRasterMeshTopologyResource(*r));
+                    if (!raw && !(generated ? RasterGeneratedDescriptorShape(*r) : RasterGroupedDescriptorShape(*r)) &&
                         !(ordered && RasterSourceDescriptorShape(*r)) && !(hierarchy && RasterHierarchyDescriptorShape(*r))) return false;
-                    expected.emplace_back(r->name, stencil || r->binding_slot == 8u ? "srv" : "uav", r->binding_slot);
+                    expected.emplace_back(r->name, raw || r->binding_slot == 8u ? "srv" : "uav", r->binding_slot);
                 } else {
                     if (r->binding_slot > 8u) return false;
                     expected.emplace_back(kRasterNames[r->binding_slot], "uav", r->binding_slot);
@@ -3714,6 +3793,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 proof.bindings.insert({block.root, static_cast<std::uint32_t>(i), ids[i]});
             }
             if ((entry == kRasterStencilEntry && (bank.roots.count(block.root) || !RasterStencilRoot(*roots.at(block.root)))) ||
+                (entry == kRasterMeshTopologyEntry && (bank.roots.count(block.root) ||
+                    !RasterMeshTopologyRoot(*roots.at(block.root), resources.at(ids.front())->binding_slot))) ||
                 !RasterRoot(*roots.at(block.root), kRasterInit, expected, hierarchy ? 5u : ordered ? 4u : bank.group_table ? 3u : 1u) ||
                 !RasterShader(*shaders.at(block.shader), kRasterInit, block.root, entry, "cs_6_0", 64u, 1u, 1u) ||
                 !bank.shaders.insert(block.shader).second) return false;
@@ -3764,13 +3845,24 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             for (const auto* row : {&carrier, &room}) {
                 const RasterInitBlock* final = nullptr;
                 for (const auto& block : blocks) {
-                    if (block.bound.size() != 3u || block.bound[1] != row->vertex ||
-                        block.bound[2] != row->index || shaders.at(block.shader)->entry_point != "RasterMeshCS") continue;
+                    const auto& entry = shaders.at(block.shader)->entry_point;
+                    if (!((block.bound.size() == 3u && entry == "RasterMeshCS") ||
+                          (block.bound.size() == 4u && entry == kRasterMeshTopologyEntry)) ||
+                        block.bound[1] != row->vertex || block.bound[2] != row->index) continue;
                     if (final) return false;
                     final = &block;
                 }
                 if (!final || row->index_count % 6u) return false;
                 auto position = resources.at(final->bound[0]);
+                const auto& final_role = shaders.at(final->shader)->entry_point;
+                if (final_role == kRasterMeshTopologyEntry) {
+                    const auto id = final->bound[3];
+                    const auto payload = topology_payloads.find(id);
+                    if (ordered || payload == topology_payloads.end() || !uploads.count(id) ||
+                        !RasterMeshTopologyBytes(*payload->second, *resources.at(id), *position,
+                                                 *resources.at(row->vertex), *resources.at(row->index))) return false;
+                    topology_uploads.push_back(uploads.at(id));
+                }
                 const auto level_it = std::find(slots.begin(), slots.end(), position->binding_slot);
                 const auto faces = row->index_count / 6u;
                 if (level_it == slots.end() || position->size_bytes != 12ull*(faces+2u) ||
@@ -3818,7 +3910,7 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                     if (!consume(*sub, sub->bound, shaders.at(sub->shader)->entry_point,
                                  resources.at(sub->bound[1])->size_bytes/12u)) return false;
                 }
-                if (!consume(*final, final->bound, "RasterMeshCS", (std::max)(row->vertex_count, row->index_count))) return false;
+                if (!consume(*final, final->bound, final_role, (std::max)(row->vertex_count, row->index_count))) return false;
             }
             const std::array<const RasterPart*, 3u> instance_owners{&rows.front(), &carrier, &room};
             for (std::size_t i = ordered ? 0u : 1u; i < instance_owners.size(); ++i) {
@@ -3956,12 +4048,14 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 if (!consume(*image_blocks[j], {image}, j ? "RasterMipCS" : "RasterImageCS", counts[j])) return false;
         }
         if (!std::is_sorted(order.begin(), order.end()) || (legacy_l3 && immutable_l3)) return false;
-        if (!stencil_uploads.empty()) {
+        if (!stencil_uploads.empty() || !topology_uploads.empty()) {
             if (!uploads.count(bank.group_table)) return false;
             auto last = uploads.at(bank.group_table);
-            for (const auto upload : stencil_uploads) {
-                if (upload <= last || upload >= order.front()) return false;
-                last = upload;
+            for (const auto* raw_uploads : {&stencil_uploads, &topology_uploads}) {
+                for (const auto upload : *raw_uploads) {
+                    if (upload <= last || upload >= order.front()) return false;
+                    last = upload;
+                }
             }
         }
         if (bank.group_table && (!uploads.count(bank.group_table) || uploads.at(bank.group_table) >= order.front() ||
@@ -3974,12 +4068,13 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 ((bank.cage_vertex || ordered) && RasterCageDescriptorShape(*resources.at(id))) ||
                 (ordered && RasterSourceDescriptorShape(*resources.at(id))) ||
                 (hierarchy && RasterHierarchyDescriptorShape(*resources.at(id))) ||
-                (immutable_l3 && IsRasterSubdivisionStencilResource(*resources.at(id)))) ||
+                (immutable_l3 && IsRasterSubdivisionStencilResource(*resources.at(id))) ||
+                (generated && !ordered && IsRasterMeshTopologyResource(*resources.at(id)))) ||
                 !proof.resources.insert(id).second) return false;
         for (const auto id : bank.roots) if (!proof.roots.insert(id).second) return false;
         for (const auto id : bank.shaders) if (!proof.shaders.insert(id).second) return false;
     }
-    if (multipart_banks.size()+group_tables.size() != part_tables.size() || uploads.size() != part_tables.size()+cage_payloads.size()+stencil_payloads.size() ||
+    if (multipart_banks.size()+group_tables.size() != part_tables.size() || uploads.size() != part_tables.size()+cage_payloads.size()+stencil_payloads.size()+topology_payloads.size() ||
         consumed_group_tables != group_tables) return false;
     for (auto& [table, bank] : multipart_banks) {
         if (!uploads.count(table) || !MultipartInitialization(bank, uploads.at(table), blocks, resources,
@@ -6924,8 +7019,9 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #endif
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             if (parameter.type == kRasterSubdivisionStencilType) value_limit = kMaxRasterSubdivisionStencilBytes;
+            if (parameter.type == kRasterMeshTopologyType) value_limit = kMaxRasterMeshTopologyBytes;
 #else
-            if (parameter.type == kRasterSubdivisionStencilType) return false;
+            if (parameter.type == kRasterSubdivisionStencilType || parameter.type == kRasterMeshTopologyType) return false;
 #endif
 #if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
             if (neutral) {
@@ -7426,14 +7522,16 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     // repeat an offline proof without changing runtime acceptance. Stencil
     // offsets index a newly introduced raw SRV: close this typed INIT/FRAME
     // path at decode before the player can use those bytes, also in a mixed film.
-    const bool stencil_program =
+    const bool raw_raster_program =
         std::any_of(package.parameters.begin(), package.parameters.end(),
-                    [](const auto& p) { return p.type == kRasterSubdivisionStencilType; }) ||
+                    [](const auto& p) { return p.type == kRasterSubdivisionStencilType || p.type == kRasterMeshTopologyType; }) ||
         std::any_of(package.resources.begin(), package.resources.end(),
-                    [](const auto& r) { return r.name == "subdivision_stencils3" && r.pass_family == kRasterInit; }) ||
+                    [](const auto& r) {
+                        return (r.name == "subdivision_stencils3" || r.name == kRasterMeshTopologyName) && r.pass_family == kRasterInit;
+                    }) ||
         std::any_of(package.shaders.begin(), package.shaders.end(),
-                    [](const auto& s) { return s.entry_point == "RasterSubdivideStencilsCS"; });
-    if (stencil_program) {
+                    [](const auto& s) { return s.entry_point == "RasterSubdivideStencilsCS" || s.entry_point == "RasterMeshTopologyCS"; });
+    if (raw_raster_program) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         RasterOwnership raster_proof, retained_proof;
         const RasterOwnership* retained = nullptr;
