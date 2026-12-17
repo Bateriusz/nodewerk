@@ -1205,6 +1205,7 @@ def verify_candidate_films(ctx, candidate, root, deadline, *, authenticated_arti
     """
     need({p.name for p in root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
     from raster_subdivision_verify import ROLE as STENCIL, artifact_identity
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY
     def check_packet():
         if authenticated_artifact is None:
             return
@@ -1221,11 +1222,12 @@ def verify_candidate_films(ctx, candidate, root, deadline, *, authenticated_arti
         demo, proof = verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline,
                                            artifact=authenticated_artifact)
         demos.append(demo)
-        stencil = production.program_replay_roles(proof).get(STENCIL)
-        if stencil is not None:
-            checked[target["id"]] = stencil
+        roles = production.program_replay_roles(proof)
+        for role in (STENCIL,TOPOLOGY):
+            if role in roles:
+                checked.setdefault(role, {})[target["id"]] = roles[role]
     check_packet()
-    return {"production": candidate, "demos": demos, **({STENCIL:checked} if checked else {})}
+    return {"production": candidate, "demos": demos, **checked}
 
 
 def worker_command(mode, request):
@@ -1626,8 +1628,9 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
         need(isinstance(demo, dict) and demo.get("target") == "sample." + row["target"]
              and demo.get("receipt") == row["input"], "wrong FHD verifier result")
         from raster_subdivision_verify import ROLE as STENCIL
+        from raster_mesh_topology_verify import ROLE as TOPOLOGY
         roles = production.program_replay_roles(proof)
-        stencil = roles.get(STENCIL)
+        typed = {role:roles[role] for role in (STENCIL,TOPOLOGY) if role in roles}
         expected = _candidate_profile_authority(row["context"],demo["target"],row["input"],
             {"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]})
         need(prepared is not None and exact(prepared["authority"],expected), "foreign parent-authenticated FHD demand")
@@ -1640,7 +1643,7 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
         else:
             spent, active = sampled_usage([account])
             need(account.is_file() and not active and spent == sampled["seconds"], "unbound candidate replay clock")
-        return demo, stencil
+        return demo, typed
     return None
 
 
@@ -1724,10 +1727,13 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
     binding = {"production": candidate, "demos": [demo for demo, _ in results[:-1]]}
     verify_packet_metadata(packet, ctx, binding, product_root, anchors, packet_deadline)
     from raster_subdivision_verify import ROLE as STENCIL
-    stencils = {demo["target"]:proof for demo,proof in results[:-1] if proof is not None}
-    if stencils:
-        print(production.encode({STENCIL:stencils}).decode().strip(), flush=True)
-    return stencils
+    typed = {}
+    for demo,proofs in results[:-1]:
+        for role,proof in proofs.items():
+            typed.setdefault(role, {})[demo["target"]] = proof
+    if typed:
+        print(production.encode(typed).decode().strip(), flush=True)
+    return typed.get(STENCIL,{}) if typed.keys() <= {STENCIL} else typed
 
 
 def receive(api,ctx,identity,scratch,started,*,selection=None):

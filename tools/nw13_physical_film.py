@@ -53,7 +53,7 @@ HELPERS = (
     "nw11_pe_dependencies.py", "nw11_production_binding.py", "nw13_evidence.py",
     "nw13_physical_film.py", "nw13_work_graph_protocol.py", "nwp_package.py", "nwp_raster.py",
     "nw06_raster_spatial.py",
-    "nw06_multipart_layout.py", "nwp_raster_multipart.py", "nwp_raster_grouped.py",
+    "nw06_multipart_layout.py", "nwp_raster_multipart.py", "nwp_raster_grouped.py", "nwp_raster_mesh_topology.py",
     "nwp_raster_cage.py", "nwp_raster_source.py", "nw06_indexed_cage.py",
     "nw06_exact_float.py", "nw06_source_tcb.py",
     "nw06_raster_motion.py", "nw06_raster_affine.py", "nw06_raster_projection.py",
