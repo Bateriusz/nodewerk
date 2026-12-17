@@ -334,6 +334,7 @@ def test_real_linux_retirement_and_first_later_arm_failure(tmp_path, first):
     source = f"""from pathlib import Path
 import subprocess,sys,time,json
 started=__OWNER_ZERO__
+time.sleep(.08)  # Let the real owner record confirmed admission before this worker fault.
 Path('arm-9-completed').touch()
 p=subprocess.Popen([sys.executable,'-I','-S','-B','-c','import time; time.sleep(30)'])
 Path('descendant').write_text(str(p.pid))
@@ -507,7 +508,8 @@ def test_real_owner_joins_all_sixteen_before_private_promotion(tmp_path):
     receipt = r.accept_completed_receipt(authority, committed[0], A)
     assert receipt["arm_bytes"] == observation["arm_bytes"]
     t = receipt["linux_timing"]
-    assert t["owner_admitted_offset"] <= t["started_offset"] <= t["replay_completed_offset"]
+    assert t["owner_launch_requested_offset"] <= t["started_offset"] <= t["replay_completed_offset"]
+    assert t["owner_launch_requested_offset"] <= t["owner_admitted_offset"] <= t["group_retired_offset"]
     assert t["replay_completed_offset"] <= t["observation_completed_offset"] <= t["group_retired_offset"]
     assert t["group_retired_offset"] <= t["owner_joined_offset"]
     assert t["owner_joined_offset"] < authority.committed_offset < authority.terminal_offset
@@ -526,11 +528,12 @@ def test_real_owner_joins_all_sixteen_before_private_promotion(tmp_path):
 def test_later_worker_record_cannot_rewrite_parent_first_cause(tmp_path):
     from types import SimpleNamespace
 
-    when = iter((20.1, 20.2, 20.3, 20.4, 20.5, 20.6))
+    when = iter((20.1, 20.15, 20.2, 20.3, 20.4, 20.5, 20.6))
     clock = lambda: next(when)
 
-    def run(*_, **__):
+    def run(*_, **kwargs):
         print("START CI neutral fixture work=1.0s", flush=True)
+        kwargs["check"]()
         print("FAIL CI Linux owner: neutral fixture: command exited 7", flush=True)
         r.first_worker_cause(tmp_path, A, "arm-11", "wrong-actual-writer-proof", 20, clock)
         print("RETIRED CI neutral fixture after fault", flush=True)
@@ -658,7 +661,7 @@ def test_windows_api_must_observe_the_exact_stock_bootstrap():
 
 def test_linux_receipt_rejects_wrong_independent_chronology():
     from types import SimpleNamespace
-    tape = SimpleNamespace(entered=101, retired=104, first=None)
+    tape = SimpleNamespace(launch_requested=101, admitted=102, retired=104, first=None)
     def check(start, replay, observation, joined=105):
         return r.linux_owner_timing({"linux_worker": {"started_offset": start,
                                                      "replay_completed_offset": replay}},
@@ -735,6 +738,7 @@ def test_real_failure_mapping_through_owned_channel(tmp_path, case, phase, cause
 from pathlib import Path
 sys.path[:0]= {paths!r}
 import neutral_rgt1_receive_linux_portable as fixture
+time.sleep(.08)  # The owner confirms process admission before the injected worker fault.
 try:
  with fixture.r.worker_failure_boundary(Path.cwd(), fixture.A, lambda: {phase!r},
                                         __OWNER_ZERO__, time.monotonic):
@@ -757,11 +761,12 @@ def test_same_attempt_preadmission_worker_file_cannot_win(tmp_path, owner_event)
     from types import SimpleNamespace
 
     r.first_worker_cause(tmp_path, A, "reader", "wrong-bootstrap-clock", 10, lambda: 10.1)
-    ticks = iter((10.2, 10.3, 10.4))
+    ticks = iter((10.2, 10.25, 10.3, 10.4))
 
-    def run(*_, **__):
+    def run(*_, **kwargs):
         if owner_event:
             print("START CI neutral fixture work=0.8s", flush=True)
+            kwargs["check"]()
         print("FAIL CI Linux owner: Linux verification deadline before admission", flush=True)
         raise RuntimeError("nothing admitted")
 
@@ -791,8 +796,66 @@ def test_owner_separates_replay_from_delayed_or_failed_observation(tmp_path):
     assert measured["observation_completed_offset"] <= measured["group_retired_offset"]
     fault_path = tmp_path/"incomplete"
     fault_path.mkdir()
-    owner, command, start, clock = own(stock, fault_path, record_worker(observation, block_marker=True))
+    owner, command, start, clock = own(stock, fault_path, record_worker(observation, delay=.08, block_marker=True))
     with pytest.raises(r.DetachedFailure, match="owned-seal") as failed:
         r.owned_result(A, fault_path, owner, command, promote, started=start, clock=clock)
     assert failed.value.failure["first"]["cause"] == "io" and len(events) == 1
     assert (fault_path/"observed.json").is_file()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="stock Linux verifier wrapper")
+def test_stock_validator_spawn_failure_and_controlled_process_rejection(tmp_path, monkeypatch):
+    from time import monotonic
+    from types import SimpleNamespace
+    import subprocess
+    import solid_surface_shader_verify as stock
+
+    exact = Path(stock.__file__).read_bytes()
+    from hashlib import sha1
+    assert sha1(b"blob " + str(len(exact)).encode() + b"\0" + exact).hexdigest() == (
+        "24a147d916e5142f59b971233c588f057b422785")
+    capped = stock.SolidSurfaceReplay(archive=tmp_path/"unused", expires=monotonic()+4)
+    capped.root, capped.work = tmp_path, tmp_path
+    pinned_test_process = Path(sys.executable)
+    argv = [pinned_test_process, "-I", "-S", "-B", "-c", "raise SystemExit(7)"]
+
+    def unavailable(*_, **__):
+        raise PermissionError("private failing tool location")
+
+    with monkeypatch.context() as injected:
+        injected.setattr(stock, "subprocess", SimpleNamespace(Popen=unavailable, DEVNULL=subprocess.DEVNULL,
+                          TimeoutExpired=subprocess.TimeoutExpired))
+        with pytest.raises(r.Rejected, match="native-validator-io") as error:
+            r.replay_tool_call(capped._run, argv, validator=pinned_test_process)
+        assert "private failing tool" not in str(error.value)
+    # Actual stock _run starts only this bounded controlled Python substitute,
+    # not the real compiler/validator. Its observed nonzero exit is rejection.
+    with pytest.raises(r.Rejected, match="native-validator-rejected"):
+        r.replay_tool_call(capped._run, argv, validator=pinned_test_process)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="exact stock LinuxOwner lifecycle")
+def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import subprocess
+
+    stock = exact_linux_owner()
+    owner, command, start, clock = own(stock, tmp_path, "raise AssertionError('not launched')")
+    fake_records = []
+
+    def fail_after_start(*_, **__):
+        # Real LinuxOwner has emitted START before invoking this Popen stub.
+        # No process was admitted; a same-attempt file is not launch evidence.
+        r.first_worker_cause(tmp_path, A, "reader", "wrong-bootstrap-clock", start, clock)
+        fake_records.append(r.bounded_private_record(tmp_path/"first.json"))
+        raise PermissionError("private spawn details")
+
+    monkeypatch.setattr(stock, "subprocess", SimpleNamespace(Popen=fail_after_start, DEVNULL=subprocess.DEVNULL))
+    with pytest.raises(r.DetachedFailure) as err:
+        r.owned_result(A, tmp_path, owner, command, lambda *_: pytest.fail("no promotion"),
+                       started=start, clock=clock)
+    observed = err.value.failure
+    assert len(fake_records) == 1 and fake_records[0]["offset"] < observed["owner"]["offset"]
+    assert observed["first"] == observed["owner"]
+    assert observed["owner"]["cause"] == "owner-admission" and not observed["retirement_confirmed"]
+    assert "private spawn details" not in str(observed)

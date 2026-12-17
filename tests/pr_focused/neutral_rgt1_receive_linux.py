@@ -684,6 +684,8 @@ def replay_tool_call(run, arguments, *, validator):
                            "solid surface replay: verification deadline expired during tool invocation")
         ):
             raise Rejected("time-bound") from None
+        if isinstance(error, OSError) or isinstance(error.__cause__, OSError):
+            raise Rejected("native-validator-io") from None
         raise Rejected("native-validator-rejected") from None
     if is_validator:
         need(output == b"", "native-validator-rejected")
@@ -836,7 +838,8 @@ CAUSE_CODES = frozenset((
     "wrong-reader-profile", "wrong-declared-dxc-executable", "wrong-declared-dxc-version",
     "wrong-reader-setup-identity", "wrong-reader-setup-digest", "wrong-bootstrap-clock",
     "wrong-windows-dxc-banner", "wrong-native-byte-handoff", "wrong-native-retirement",
-    "native-validator-rejected", "independent-program-mismatch", "wrong-observation-completion",
+    "native-validator-rejected", "native-validator-io", "independent-program-mismatch",
+    "wrong-observation-completion",
     "missing-pinned-compiler-archive", "wrong-actual-writer-proof", "wrong-replay-source-slot",
     "wrong-actual-init-writer-closure", "wrong-detached-proof-roster", "wrong-linux-owner-chronology",
     "receiver-preparation-deadline", "receiver-replay-deadline", "receiver-observation-deadline",
@@ -871,15 +874,26 @@ class OwnerTrace:
     """Private pure sink for the pinned LinuxOwner's trusted control messages."""
     def __init__(self, name, clock):
         self.name, self.clock = name, clock
-        self.entered = self.retired = self.first = self.fault_retired = None
+        self.launch_requested = self.admitted = self.retired = self.first = self.fault_retired = None
+
+    def check_live(self):
+        # The stock owner's pre-launch checks precede START. A check after
+        # START and before failure or retirement can run only after Popen
+        # returned and the command entered the active table. Pure clock read.
+        if self.launch_requested is not None and self.admitted is None and self.first is None:
+            self.admitted = self.clock()
 
     def write(self, line):
         if line.startswith("START CI " + self.name + " work="):
-            if self.entered is None:
-                self.entered = self.clock()
+            if self.launch_requested is None:
+                self.launch_requested = self.clock()
         elif line.startswith("RETIRED CI " + self.name + " exit=0 "):
             if self.retired is None:
                 self.retired = self.clock()
+                # A short successful command can retire before the first
+                # post-launch check. Retirement itself confirms admission.
+                if self.admitted is None:
+                    self.admitted = self.retired
         elif line == "RETIRED CI " + self.name + " after fault":
             if self.fault_retired is None:
                 self.fault_retired = self.clock()
@@ -974,14 +988,17 @@ def linux_owner_timing(record, completed, tape, *, started, joined, work_end, ha
     need(type(worker) is dict and worker.keys() == {"started_offset", "replay_completed_offset"}
          and all(type(value) in (int, float) and math.isfinite(value)
                  for value in (*worker.values(), completed))
-         and tape.entered is not None and tape.retired is not None and tape.first is None,
-         "wrong-linux-owner-chronology")
-    entered, retired, joined = (tape.entered-started, tape.retired-started, joined-started)
+         and tape.launch_requested is not None and tape.admitted is not None
+         and tape.retired is not None and tape.first is None, "wrong-linux-owner-chronology")
+    requested = tape.launch_requested-started
+    admitted, retired, joined = (tape.admitted-started, tape.retired-started, joined-started)
     limit, cutoff = work_end-started, hard_end-started
-    need(0 <= entered <= worker["started_offset"] <= worker["replay_completed_offset"]
+    need(0 <= requested <= admitted <= retired and
+         requested <= worker["started_offset"] <= worker["replay_completed_offset"]
          <= completed <= retired <= joined < limit <= 180 and limit < cutoff <= 200,
          "wrong-linux-owner-chronology")
-    return {"owner_admitted_offset": entered, **worker, "observation_completed_offset": completed,
+    return {"owner_launch_requested_offset": requested, "owner_admitted_offset": admitted,
+            **worker, "observation_completed_offset": completed,
             "group_retired_offset": retired, "owner_joined_offset": joined,
             "work_deadline_offset": limit, "terminal_offset": cutoff}
 
@@ -996,7 +1013,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
     parent_phase = "owner-exit"
     try:
         with redirect_stdout(tape):
-            owner.run([command], workers=1)
+            owner.run([command], workers=1, check=tape.check_live)
         joined = clock()
         parent_phase = "seal"
         need(joined < owner.hard_end, "receiver-terminal-deadline")
@@ -1045,7 +1062,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
             when, phase, cause = clock(), parent_phase, closed_cause(error)
         first = {"phase": phase, "cause": cause, "offset": max(0, when-started)}
         parent = dict(first)
-        if tape.first is not None and tape.entered is not None:
+        if tape.first is not None and tape.admitted is not None:
             try:
                 failure = bounded_private_record(private / "first.json")
                 offset = failure.get("offset")
@@ -1053,7 +1070,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
                     and failure.get("phase") in PHASES and failure.get("cause") in CAUSE_CODES
                     and type(offset) in (int, float)
                     and 0 <= offset < min(owner.work_end-started, when-started)
-                    and tape.entered-started <= offset):
+                    and tape.admitted-started <= offset):
                     first = {key: failure[key] for key in ("phase", "cause", "offset")}
             except (OSError, Rejected):
                 pass
