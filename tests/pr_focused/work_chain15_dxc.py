@@ -1,5 +1,6 @@
 """Disposable, CPU-only M3 Work shader compilation witness. Never a required test."""
 from dataclasses import asdict
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -10,14 +11,25 @@ import stat
 import subprocess
 import sys
 import tempfile
+from threading import Lock, Thread
 import time
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools/ci"), str(ROOT / "tests"), str(ROOT)]
 SELECTOR = "tests/pr_focused/work_chain15_dxc.py::test_two_neutral_work_arms_with_pinned_dxc"
 ROLE = "nw42-packed15-work-compile.v1"
+REPOSITORY, PR, BRANCH = "Bateriusz/nodewerk", 326, "refs/heads/dot/nw42-work-chain15"
+WORKFLOW = ".github/workflows/pr-focused-tests.yml"
+STOCK_PATHS = (WORKFLOW, ".github/actions/windows-build/action.yml",
+               "tools/ci/development.py", "ci/focused-workloads.v1.json",
+               "tools/ci/runner_budget.py", "tools/ci/bounded_build.py",
+               "tools/ci/bunt_raster_native.py", "tools/ci/windows_provision.py",
+               "benchmarks/toolchain-manifest.v1.json", "tools/nw01/bootstrap-windows.ps1",
+               "tools/nw01/Nw01.Windows.psm1", "tools/nw01/enter-build-env.ps1",
+               "tools/nw01/doctor.ps1", "tools/nw01/toolchain-sources.json",
+               "tools/nw01/tool-version-identities.json")
 ENTRY = "RetainedImageWorkCS"
 TARGET = "cs_6_0"
 FLAGS = ("-T", TARGET, "-E", ENTRY, "-HV", "2021", "-O2", "-Qstrip_reflect", "-Qstrip_debug")
@@ -32,6 +44,9 @@ SOURCE_PATHS = (SELECTOR.split("::")[0], DONOR.relative_to(ROOT).as_posix(),
 HLSL_LIMIT, DXIL_LIMIT, ARCHIVE_LIMIT = 256 << 10, 8 << 20, 64 << 20
 LOG_TAIL = 2048
 HEX = re.compile(r"[a-f0-9]{64}")
+SHA = re.compile(r"[a-f0-9]{40}")
+NUMBER = re.compile(r"[1-9][0-9]*")
+READ_CHUNK, LINE_LIMIT = 4096, 4096
 
 
 def need(condition, reason):
@@ -65,9 +80,16 @@ def store_json(path, value):
     os.replace(scratch, path)
 
 
-def load_json(path, limit):
-    with member(path, limit).open("rb") as stream:
-        answer = json.load(stream)
+def load_json(path, limit, *, encoding="utf-8"):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            need(key not in result, f"ambiguous member in {path.name}")
+            result[key] = value
+        return result
+
+    with member(path, limit).open("r", encoding=encoding) as stream:
+        answer = json.load(stream, object_pairs_hook=unique)
     need(type(answer) is dict, f"expected object in {path.name}")
     return answer
 
@@ -154,6 +176,127 @@ def guard_windows():
          "exact authenticated Windows Focused route required")
 
 
+
+def admitted_context(identity, event, env, workspace, git, workload):
+    source, base, tree = (identity.get(k) for k in ("source_sha", "base_sha", "tree"))
+    need(all(type(v) is str and SHA.fullmatch(v) for v in (source, base, tree)) and
+         identity.get("role") == "focused-tests" and identity.get("event") == "workflow_dispatch" and
+         identity.get("repository") == REPOSITORY == env.get("GITHUB_REPOSITORY") and
+         type(identity.get("pr_number")) is int and identity["pr_number"] == PR and
+         identity.get("source_ref") == BRANCH == env.get("GITHUB_REF") and
+         source == identity.get("head_sha") == env.get("GITHUB_SHA") == env.get("GITHUB_WORKFLOW_SHA") and
+         env.get("GITHUB_WORKFLOW_REF") == f"{REPOSITORY}/{WORKFLOW}@{BRANCH}" and
+         all(type(identity.get(k)) is str and NUMBER.fullmatch(identity[k]) and
+             identity[k] == env.get(v) for k, v in
+             (("run_id", "GITHUB_RUN_ID"), ("run_attempt", "GITHUB_RUN_ATTEMPT"))) and
+         Path(env["GITHUB_WORKSPACE"]).resolve(strict=True) == workspace,
+         "foreign Focused repository, PR, ref, workflow, source or attempt")
+    inputs = event.get("inputs")
+    expected = {"pr": str(PR), "source": source, "runner": "windows"}
+    need(type(inputs) is dict and set(inputs) == {*expected, "tests"} and
+         all(inputs[k] == v for k, v in expected.items()) and
+         inputs["tests"] == env.get("FOCUSED_TESTS_JSON") and json.loads(inputs["tests"]) == [SELECTOR] and
+         workload == "native-serial", "foreign Focused dispatch or non-singleton selector")
+    # Full stock checkout fetches refs/remotes/origin/main. Abort if main moved
+    # after authorization, or if the reviewed candidate has not carried it.
+    need(git("rev-parse", "refs/remotes/origin/main") == base and
+         git("merge-base", source, base) == base and git("rev-parse", "HEAD^{tree}") == tree,
+         "reviewed base moved or is absent from the source checkout")
+    for path in STOCK_PATHS:
+        need(git("rev-parse", f"{source}:{path}") == git("rev-parse", f"{base}:{path}"),
+             f"not the stock workflow/tool custody input: {path}")
+    return identity
+
+
+def context():
+    import development
+
+    guard_windows()
+    identity = development.context()
+    git = lambda *args: development.git(ROOT, *args)
+    selectors = development.selectors(os.environ["FOCUSED_TESTS_JSON"])
+    workload = development.focused_workload(ROOT, identity, selectors, "windows")
+    event = load_json(Path(os.environ["GITHUB_EVENT_PATH"]), 1 << 20)
+    return admitted_context(identity, event, os.environ, ROOT, git, workload)
+
+
+def source_blobs(source):
+    import development
+
+    paths = (*SOURCE_PATHS, *STOCK_PATHS)
+    members = {}
+    for entry in development.git(ROOT, "ls-tree", source, "--", *paths).splitlines():
+        metadata, name = entry.split("\t", 1)
+        mode, kind, oid = metadata.split()
+        need(mode == "100644" and kind == "blob" and name not in members and SHA.fullmatch(oid),
+             "untracked/nonregular Focused source input")
+        members[name] = oid
+    need(set(members) == set(paths), "selector or emitter input not tracked at the authenticated head")
+    return members
+
+
+def ordinary_executable():
+    active = shutil.which("dxc.exe")
+    need(active is not None, "stock Windows DXC unavailable")
+    path = Path(active)
+    need(path.is_absolute() and not path.is_symlink() and path.name.casefold() == "dxc.exe" and
+         path.is_file(), "not the stock Windows DXC executable")
+    return path.resolve(strict=True)
+
+
+def stock_custody(workspace, temp, identity, env, executable):
+    start_ms = env.get("NW_CI_FOCUSED_STARTED_MS")
+    clip_deadline(start_ms, time.time(), time.monotonic())
+    cache = temp / "nw01-download-cache"
+    need(not cache.is_symlink() and not cache.is_junction() and
+         Path(env["NW01_DOWNLOAD_CACHE"]).resolve(strict=True) == cache, "unexpected stock archive cache")
+    archive = cache / "DXC.zip"
+    need(archive.is_file(), "stock pinned DXC archive unavailable; an exact preinstalled banner is insufficient")
+    bootstrap = temp / "nw01-bootstrap-provenance.json"
+    provenance = load_json(bootstrap, 65536, encoding="utf-8-sig")
+    tool = provenance["tools"]["DXC"]
+    declared = Path(tool["executable"])
+    observed = datetime.fromisoformat(provenance["generated_at_utc"])
+    need(provenance.get("schema_version") == "1" and provenance.get("source_commit") == identity["source_sha"] and
+         observed.tzinfo is not None and int(start_ms) / 1000 <= observed.timestamp() <= time.time() and
+         tool["expected_version"] == "1.8.2407" and declared.is_absolute() and
+         not declared.is_symlink() and declared.resolve(strict=True) == executable,
+         "foreign or stale stock bootstrap receipt or inactive DXC")
+    pins = load_json(workspace / "tools/nw01/toolchain-sources.json", 65536)
+    rules = workspace / "tools/nw01/tool-version-identities.json"
+    versions = load_json(rules, 65536)
+    pin = pins["dxc"]["sha256"]
+    hashes = tool_hashes(executable)
+    archive_custody(archive, pin, hashes)
+    return {"focused_started_ms": start_ms, "bootstrap_sha256": file_hash(bootstrap, 65536), "archive_sha256": pin,
+            "bootstrap_source": tool["source"], "executable": str(executable), "tool_hashes": hashes,
+            "identity_rules_sha256": file_hash(rules, 65536),
+            "dxc_banner": versions["dxc"]["1.8.2407"]["reported_banner"] +
+                          " (416fab6b5); dxil.dll: 1.8(101.8.2407.12)"}
+
+
+def active_custody(identity):
+    return stock_custody(ROOT, Path(os.environ["RUNNER_TEMP"]).resolve(strict=True),
+                         identity, os.environ, ordinary_executable())
+
+
+def private_prefix(identity):
+    return f"work15-{identity['run_id']}-{identity['run_attempt']}-"
+
+
+def request_binding(folder, arm, identity, members, custody):
+    temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    need(folder.name == arm and folder.parent.parent == temp and
+         folder.parent.name.startswith(private_prefix(identity)) and
+         not folder.is_symlink() and not folder.is_junction() and
+         not folder.parent.is_symlink() and not folder.parent.is_junction() and
+         folder.resolve(strict=True) == folder,
+         "compile arm scratch is not private to this attempt")
+    expected = {"arm": arm, "identity": identity, "source_blobs": members, "toolchain": custody}
+    need(load_json(folder / "request.json", 32768) == expected,
+         "foreign arm request, checked source, attempt, base, or stock tool custody")
+    return expected
+
 def clip_deadline(start_ms, wall_now, clock_now):
     need(type(start_ms) is str and bool(re.fullmatch(r"[0-9]{13}", start_ms)), "missing authenticated Focused start")
     elapsed = wall_now - int(start_ms) / 1000
@@ -184,54 +327,144 @@ def tool_hashes(executable):
     return {name: file_hash(executable.with_name(name), ARCHIVE_LIMIT) for name in TOOLS}
 
 
-def worker(arm):
-    guard_windows()
-    import nw03_compiler as compiler
+class LiveTail:
+    """Bound memory and file size independently of process output volume."""
 
-    folder = Path.cwd().resolve()
-    request = load_json(folder / "request.json", 16384)
-    need(set(request) == {"arm", "source", "executable", "tool_hashes"} and request["arm"] == arm and
-         request["source"] == os.environ.get("GITHUB_SHA"), "foreign compile arm request")
-    executable = Path(request["executable"])
-    need(executable.is_absolute() and executable.name.casefold() == "dxc.exe" and not executable.is_symlink() and
-         tool_hashes(executable) == request["tool_hashes"], "worker did not receive the verified DXC distribution")
-    start = time.monotonic()
-    stage = {"phase": "ordinary-retained-source"}
-    stage_path = folder / "first-command.json"
-    store_json(stage_path, stage)
-    raw_run = subprocess.run
-    calls = []
+    def __init__(self, path, roots):
+        self.path, self.roots = path, roots
+        self.partial = b""
+        self.text = ""
+        self.dropping = False
+        self.discarded = 0
 
-    def observe(argv, *args, **kwargs):
-        # Observe the real compiler invocation without replacing its source, flags or return value.
-        index = len(calls)
-        command = guard_process(argv, kwargs.get("cwd"), folder, executable, index)
+    def snapshot(self):
+        store_json(self.path, {"text": self.text, "overlong_lines": self.discarded})
+
+    def consume(self, chunk):
+        need(len(chunk) <= READ_CHUNK, "unbounded log read")
+        parts = chunk.split(b"\n")
+        for index, part in enumerate(parts):
+            if not self.dropping:
+                if len(self.partial) + len(part) > LINE_LIMIT:
+                    self.dropping = True
+                    self.partial = b""
+                    self.discarded += 1
+                else:
+                    self.partial += part
+            if index != len(parts)-1:
+                self.line(terminated=True)
+        self.snapshot()
+
+    def line(self, *, terminated=False):
+        if not self.dropping:
+            # Redact a complete line before applying the aggregate tail cap.
+            # An overlong partial line never reaches an evidence file.
+            line = sanitize(self.partial.rstrip(b"\r").decode("utf-8", errors="replace"), self.roots)
+            self.text = (self.text + line + ("\n" if terminated else ""))[-LOG_TAIL:]
+        self.partial = b""
+        self.dropping = False
+
+    def close(self):
+        self.line()
+        self.snapshot()
+
+
+def run_live(argv, *, cwd, folder, phase, roots):
+    # No capture_output/communicate buffer. The already-admitted arm worker
+    # owns this ordinary descendant, inherits the outer Windows Job Object,
+    # and never detaches it or asks it to break away.
+    tails = {k: LiveTail(folder / f"{phase}-{k}.json", roots) for k in ("stdout", "stderr")}
+    for lane in tails.values():
+        lane.snapshot()
+    errors = []
+
+    def drain(stream, capture):
+        try:
+            while chunk := stream.read1(READ_CHUNK):
+                capture.consume(chunk)
+            capture.close()
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            stream.close()
+
+    with subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        threads = [Thread(target=drain, args=(getattr(proc, k), lane)) for k, lane in tails.items()]
+        for thread in threads:
+            thread.start()
+        code = proc.wait()
+        for thread in threads:
+            thread.join()
+    if errors:
+        raise RuntimeError("live compiler log sink failed") from errors[0]
+    return subprocess.CompletedProcess(argv, code, stdout=tails["stdout"].text, stderr=tails["stderr"].text)
+
+
+def require_arm_probe(result, expected):
+    need(result.returncode == 0, f"pinned DXC version probe exited {result.returncode} before compile")
+    need((result.stdout + "\n" + result.stderr).strip() == expected,
+         "unexpected pinned DXC/validator banner before compile")
+
+
+class ObservedCommands:
+    def __init__(self, folder, custody, facts, roots, runner=run_live):
+        self.folder, self.custody, self.facts, self.roots = folder, custody, facts, roots
+        self.executable = Path(custody["executable"])
+        self.runner, self.calls = runner, []
+        self.phase_path = folder / "first-command.json"
+
+    def __call__(self, argv, *, cwd=None, capture_output=False, text=False, check=False):
+        need(capture_output is True and text is True and check is False,
+             "ordinary compile emitted unsupported subprocess options")
+        index = len(self.calls)
+        command = guard_process(argv, cwd, self.folder, self.executable, index)
         phase = "dxc-version" if index == 0 else "dxc-compile"
-        record = {"phase": phase, "argv": ["dxc.exe", *command], "input": facts}
-        store_json(stage_path, record)
-        calls.append(record)
-        result = raw_run(argv, *args, **kwargs)
-        roots = (folder, ROOT, executable.parent, os.environ.get("USERPROFILE", ""))
-        record.update(code=result.returncode, stdout=sanitize(result.stdout or "", roots),
-                      stderr=sanitize(result.stderr or "", roots))
-        store_json(stage_path, record)
-        if phase == "dxc-compile" and result.returncode == 0:
+        record = {"phase": phase, "argv": ["dxc.exe", *command], "input": self.facts}
+        if index:
+            require_arm_probe(self.calls[0]["result"], self.custody["dxc_banner"])
+        store_json(self.phase_path, record)
+        result = self.runner(argv, cwd=cwd, folder=self.folder, phase=phase, roots=self.roots)
+        record.update(code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+        store_json(self.phase_path, record)
+        self.calls.append({"receipt": record, "result": result})
+        if not index:
+            # The stock parser tolerates a nonzero exit if it can match a
+            # version token. Require success here before it returns control
+            # to the ordinary lowering/compile path.
+            require_arm_probe(result, self.custody["dxc_banner"])
+        elif result.returncode == 0:
             try:
-                member(folder / "work.dxil", DXIL_LIMIT)
+                member(self.folder / "work.dxil", DXIL_LIMIT)
             except ValueError as exc:
                 record.update(phase="dxc-output-limit", detail=str(exc))
-                store_json(stage_path, record)
+                store_json(self.phase_path, record)
                 raise
         return result
 
+
+def worker(arm):
+    import nw03_compiler as compiler
+
+    folder = Path.cwd()
+    start = time.monotonic()
+    identity = context()
+    members = source_blobs(identity["source_sha"])
+    custody = active_custody(identity)
+    request = request_binding(folder, arm, identity, members, custody)
+    phase_path = folder / "first-command.json"
+    store_json(phase_path, {"phase": "ordinary-retained-source"})
     shader, raw, facts = prepare_work(arm)
-    stage["identity"] = facts
-    store_json(stage_path, stage)
-    with patch.object(compiler.subprocess, "run", observe):
+    store_json(phase_path, {"phase": "ordinary-retained-source", "identity": facts})
+    executable = Path(custody["executable"])
+    observer = ObservedCommands(folder, custody, facts,
+                                 (folder, ROOT, executable.parent, os.environ.get("USERPROFILE", "")))
+    with patch.object(compiler.subprocess, "run", observer):
         output = compiler.compile_generated_shader(shader, folder / "work.dxil",
                     dxc_executable=str(executable), optimization="O2",
                     allow_unpinned_dxc=False, allow_test_payloads=False)
-    need(len(calls) == 2 and calls[1]["code"] == 0 and
+    calls = [row["receipt"] for row in observer.calls]
+    need(len(calls) == 2 and calls[0]["code"] == calls[1]["code"] == 0 and
          tuple(output["dxc_flags"]) == FLAGS and not output["is_test_container"] and
          output["validation"].get("shader_model") == TARGET and
          output["hlsl_sha256"] == digest(raw), "missing signed exact Work compile")
@@ -240,7 +473,7 @@ def worker(arm):
     blob = output["blob"]
     need(0 < len(blob) <= DXIL_LIMIT and file_hash(folder / "work.dxil", DXIL_LIMIT) == digest(blob),
          "compiled blob exceeds bounds or does not bind to accepted container")
-    store_json(folder / "work-result.json", {**facts, "source": request["source"],
+    store_json(folder / "work-result.json", {**facts, "request_sha256": digest(json_bytes(request)),
                "staged_hlsl_sha256": digest(staged), "staged_hlsl_bytes": len(staged),
                "dxil_sha256": digest(blob), "dxil_bytes": len(blob), "flags": list(FLAGS),
                "validation": "stock signed SM6.0 container accepted",
@@ -248,14 +481,14 @@ def worker(arm):
                "worker_elapsed_seconds": round(time.monotonic()-start,3)})
 
 
-def verify_result(folder, arm, source):
+def verify_result(folder, arm, request):
     receipt = load_json(folder / "work-result.json", 16384)
     size, _, stages = ARM[arm]
-    need(receipt.get("arm") == arm and receipt.get("source") == source and
+    need(receipt.get("arm") == arm and receipt.get("request_sha256") == digest(json_bytes(request)) and
          (receipt.get("extent"), receipt.get("stages")) == (size, stages) and
          receipt.get("graph_sha256") == digest(arm_graph(arm).encode()) and
          receipt.get("donor_sha256") == file_hash(DONOR, HLSL_LIMIT),
-         "arm receipt differs from reviewed graph and source")
+         "arm receipt differs from the admitted attempt, graph and source")
     hlsl = member(folder / "work.hlsl", 2*HLSL_LIMIT).read_bytes()
     need(digest(hlsl) == receipt.get("staged_hlsl_sha256") and len(hlsl) == receipt.get("staged_hlsl_bytes") and
          digest(hlsl.replace(b"\r\n",b"\n")) == receipt.get("hlsl_sha256") and
@@ -266,31 +499,115 @@ def verify_result(folder, arm, source):
          and receipt.get("flags") == list(FLAGS) and receipt.get("entry") == ENTRY and receipt.get("target") == TARGET
          and receipt.get("validation") == "stock signed SM6.0 container accepted" and
          receipt.get("command",{}).get("code") == 0, "missing or changed validated DXIL evidence")
+    version = receipt["version_probe"]
+    require_arm_probe(subprocess.CompletedProcess([], version["code"], version["stdout"], version["stderr"]),
+                      request["toolchain"]["dxc_banner"])
     return receipt
+
+
+def retain_first_command(folder):
+    stage = load_json(folder / "first-command.json", 16384)
+    phase = stage["phase"]
+    if phase == "dxc-output-limit":
+        phase = "dxc-compile"
+    if phase in ("dxc-version", "dxc-compile"):
+        stage["live_tail"] = {}
+        for lane in ("stdout", "stderr"):
+            p = folder / f"{phase}-{lane}.json"
+            if p.is_file():
+                stage["live_tail"][lane] = load_json(p, 16384)
+    return stage
+
+
+class RetirementGate:
+    def __init__(self):
+        self.lock = Lock()
+        self.unknown = None
+
+    def admit(self, arm):
+        with self.lock:
+            need(self.unknown is None, f"{arm} not admitted after unconfirmed retirement of {self.unknown}")
+
+    def retire(self, arm, result):
+        if result is None or not result.safe_to_release:
+            with self.lock:
+                if self.unknown is None:
+                    self.unknown = arm
+            return False
+        return True
+
+    def releasable(self):
+        with self.lock:
+            return self.unknown is None
+
+
+def run_arms(base, request_for, owner, total, stages, gate, roots, needs_time, run_batch):
+    def task(arm):
+        def run(slots, family):
+            # The callback can be invoked after the common scheduler releases
+            # a slot. Admit only if this proof still owns all retired capacity.
+            try:
+                gate.admit(arm)
+            except ValueError as exc:
+                stages[arm] = {"admission": "not-admitted", "reason": str(exc)}
+                raise
+            folder = base / arm
+            folder.mkdir()
+            request = request_for(arm)
+            store_json(folder / "request.json", request)
+            attempt = {"allocated_slots": slots, "python_phase": "offline-compile-worker"}
+            stages[arm] = attempt
+            began = time.monotonic()
+            result = None
+            try:
+                result = owner.call(arm + "/worker", family,
+                             [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--work15-worker", arm],
+                             cwd=folder, env=child_env(slots), phase="build",
+                             emit=lambda _: None, emit_stderr=lambda _: None)
+                need(result.safe_to_release, "worker returned without a confirmed retirement")
+                proof = verify_result(folder, arm, request)
+                need(time.monotonic() <= began + 90, "arm proof exceeded its cold-work deadline")
+                needs_time(arm+"/proof")
+                attempt["result"] = proof
+            except BaseException as exc:
+                result = getattr(exc, "result", result)
+                gate.retire(arm, result)
+                attempt["failure"] = sanitize(str(exc), roots)
+                if (folder / "first-command.json").is_file():
+                    try:
+                        attempt["first_command"] = retain_first_command(folder)
+                    except (OSError, ValueError) as evidence_error:
+                        attempt["secondary_evidence_error"] = sanitize(str(evidence_error), roots)
+                raise
+            finally:
+                attempt["elapsed_seconds"] = round(time.monotonic()-began, 3)
+                if result is not None:
+                    fault = None if result.primary is None else asdict(result.primary)
+                    if fault:
+                        fault["detail"] = sanitize(fault["detail"], roots)
+                    attempt["retirement"] = {"code": result.returncode, "status": result.status,
+                        "tree_empty": result.tree_empty, "output_retired": result.output_retired,
+                        "primary": fault, "cleanup_faults": [sanitize(x, roots) for x in result.cleanup_faults],
+                        "stdout": sanitize(result.tail.decode(errors="replace"), roots),
+                        "stderr": sanitize(result.stderr_tail.decode(errors="replace"), roots)}
+        return run
+    return run_batch([(arm, arm, task(arm)) for arm in ARM], owner=owner, max_workers=2, total=total)
+
+
+def child_env(slots):
+    from runner_budget import child_environment
+    return child_environment(slots)
 
 
 def test_two_neutral_work_arms_with_pinned_dxc():
     from types import SimpleNamespace
-    import development
     import bunt_raster_native as stock_native
     from debris_retained_geometry import Deadline, save_failure, seal
     import runner_budget as budget
 
-    guard_windows()
-    identity = development.context()
-    selected = development.selectors(os.environ["FOCUSED_TESTS_JSON"])
-    need(identity.get("role") == "focused-tests" and identity["source_sha"] == identity["head_sha"] and
-         selected == [SELECTOR] and development.focused_workload(ROOT,identity,selected,"windows") == "native-serial",
-         "the isolated M3 compile must be the singleton selector on the stock authenticated route")
+    identity = context()
     source = identity["source_sha"]
-    members = {}
-    for entry in development.git(ROOT,"ls-tree",source,"--",*SOURCE_PATHS).splitlines():
-        metadata, name = entry.split("\t",1)
-        mode, kind, oid = metadata.split()
-        need(mode == "100644" and kind == "blob" and name not in members and
-             bool(re.fullmatch(r"[a-f0-9]{40}",oid)), "untracked/nonregular Focused source input")
-        members[name] = oid
-    need(set(members) == set(SOURCE_PATHS), "selector or emitter input not tracked at the authenticated head")
+    members = source_blobs(source)
     temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     evidence = ROOT / "build/pr-focused/evidence"
     target = evidence / "work-chain15-dxc"
@@ -301,108 +618,59 @@ def test_two_neutral_work_arms_with_pinned_dxc():
     record = {"role": ROLE, "identity": identity, "selector": SELECTOR, "status": "FAILED",
               "source_blobs": members, "stages": {},
               "coverage": "offline Work compile only; no rendering, runtime, NWP/PE or hardware"}
-    roots = (ROOT,temp,os.environ.get("USERPROFILE",""))
+    roots = (ROOT, temp, os.environ.get("USERPROFILE", ""))
     def needs_time(stage):
         need(time.monotonic() < owner.work_end, f"M3 work deadline: {stage}")
 
     def probe(name, args, *, cwd, timeout):
         result = owner.call("toolchain/" + name, owner.family(), args, cwd=cwd,
-                            env=budget.child_environment(1), phase="source", timeout=timeout,
+                            env=child_env(1), phase="source", timeout=timeout,
                             emit=lambda _: None, emit_stderr=lambda _: None)
+        need(result.safe_to_release, "unconfirmed parent toolchain probe retirement")
         return SimpleNamespace(returncode=result.returncode, stdout=result.tail.decode(errors="replace"),
                                stderr=result.stderr_tail.decode(errors="replace"))
 
-    current_phase = "job-budget"
+    current_phase, base = "job-budget", None
+    gate = RetirementGate()
     try:
-        outer_end = clip_deadline(os.environ.get("NW_CI_FOCUSED_STARTED_MS"),time.time(),time.monotonic())
-        owner = budget.OwnedBuilds(210,20,90,15,hard_end=outer_end)
-        current_phase = "stock-bootstrap"
-        # The stock verifier authenticates banner, active PATH location and
-        # exact bootstrapped candidate. Independently hash its archive members.
-        executable = Path(shutil.which("dxc.exe") or "").resolve(strict=True)
-        need(executable.is_file() and executable.name.casefold() == "dxc.exe", "stock Windows DXC unavailable")
-        bootstrap = temp / "nw01-bootstrap-provenance.json"
-        member(bootstrap, 65536)
-        pins = load_json(ROOT / "tools/nw01/toolchain-sources.json", 65536)
-        first = stock_native.toolchain(ROOT,bootstrap,executable,source,probe=probe)
-        known = {name:first["files"][name]["sha256"] for name in TOOLS}
-        bootstrap_source = json.loads(bootstrap.read_text(encoding="utf-8-sig"))["tools"]["DXC"]["source"]
+        outer_end = clip_deadline(os.environ.get("NW_CI_FOCUSED_STARTED_MS"), time.time(), time.monotonic())
+        owner = budget.OwnedBuilds(210, 20, 90, 15, hard_end=outer_end)
         current_phase = "stock-archive"
-        stock_cache = temp / "nw01-download-cache"
-        need(Path(os.environ["NW01_DOWNLOAD_CACHE"]).resolve(strict=True) == stock_cache and
-             not stock_cache.is_symlink() and not stock_cache.is_junction(), "unexpected stock archive cache")
-        archive = stock_cache / "DXC.zip"
-        need(archive.is_file(), "stock pinned DXC archive unavailable; an exact preinstalled banner is insufficient")
-        archive_custody(archive,pins["dxc"]["sha256"],known)
+        custody = active_custody(identity)
+        current_phase = "stock-bootstrap"
+        executable = Path(custody["executable"])
+        bootstrap = temp / "nw01-bootstrap-provenance.json"
+        first = stock_native.toolchain(ROOT, bootstrap, executable, source, probe=probe)
+        known = {name:first["files"][name]["sha256"] for name in TOOLS}
+        need((first["bootstrap_sha256"], first["identity_rules_sha256"], first["dxc_banner"], known) ==
+             (custody["bootstrap_sha256"], custody["identity_rules_sha256"], custody["dxc_banner"], custody["tool_hashes"]),
+             "stock banner evidence differs from the archive-bound attempt")
         needs_time(current_phase)
-        record["toolchain"] = {"bootstrap_sha256":first["bootstrap_sha256"],
-                               "archive_sha256":pins["dxc"]["sha256"],"dxc_banner":first["dxc_banner"],
-                               "tool_hashes":known,"identity_rules_sha256":first["identity_rules_sha256"],
-                               "bootstrap_source":bootstrap_source}
-
+        record["toolchain"] = {key: value for key, value in custody.items() if key != "executable"}
         current_phase = "compile-arms"
-        with tempfile.TemporaryDirectory(prefix="work15-", dir=temp) as private:
-            base = Path(private)
-            total = budget.hosted_build_slots()
-            record["allocation"] = {"total_slots": total, "workers": min(total,2)}
-
-            def arm_task(arm):
-                def run(slots,family):
-                    folder = base / arm
-                    folder.mkdir()
-                    store_json(folder/"request.json", {"arm":arm,"source":source,
-                              "executable":str(executable),"tool_hashes":known})
-                    attempt = {"allocated_slots":slots,"python_phase":"offline-compile-worker"}
-                    record["stages"][arm] = attempt
-                    began = time.monotonic()
-                    result = None
-                    try:
-                        result = owner.call(arm + "/worker",family,
-                                 [sys.executable,"-I","-B",str(Path(__file__).resolve()),"--work15-worker",arm],
-                                 cwd=folder,env=budget.child_environment(slots),phase="build",
-                                 emit=lambda _: None,emit_stderr=lambda _: None)
-                        proof = verify_result(folder,arm,source)
-                        version = proof["version_probe"]
-                        need((version["stdout"] + "\n" + version["stderr"]).strip() == first["dxc_banner"],
-                             "compiled arm banner differs from the authenticated DXC/validator")
-                        need(time.monotonic() <= began + 90, "arm proof exceeded its cold-work deadline")
-                        needs_time(arm+"/proof")
-                        attempt["result"] = proof
-                    except BaseException as exc:
-                        result = getattr(exc,"result",result)
-                        attempt["failure"] = sanitize(str(exc),roots)
-                        if (folder/"first-command.json").is_file():
-                            try:
-                                attempt["first_command"] = load_json(folder/"first-command.json",16384)
-                            except (OSError,ValueError) as evidence_error:
-                                attempt["secondary_evidence_error"] = sanitize(str(evidence_error),roots)
-                        raise
-                    finally:
-                        if result is not None:
-                            fault = None if result.primary is None else asdict(result.primary)
-                            if fault:
-                                fault["detail"] = sanitize(fault["detail"],roots)
-                            attempt["retirement"] = {"code":result.returncode,"status":result.status,
-                                "tree_empty":result.tree_empty,"output_retired":result.output_retired,
-                                "primary":fault,"cleanup_faults":[sanitize(x,roots) for x in result.cleanup_faults],
-                                "stdout":sanitize(result.tail.decode(errors="replace"),roots),
-                                "stderr":sanitize(result.stderr_tail.decode(errors="replace"),roots)}
-                        attempt["elapsed_seconds"] = round(time.monotonic()-began,3)
-                return run
-
-            outcome = budget.run_independent_owned(
-                [(arm,arm,arm_task(arm)) for arm in ARM],owner=owner,max_workers=2,total=total)
-            record["outcomes"] = {item.name:item.status for item in outcome.arms}
-            if any(item.fault for item in outcome.arms):
-                record["first_arm_failure"] = min(
-                    (asdict(item.fault) for item in outcome.arms if item.fault),
-                    key=lambda v: v["observed_at"])
-                record["first_arm_failure"]["detail"] = sanitize(record["first_arm_failure"]["detail"],roots)
-            outcome.require_success()
+        base = Path(tempfile.mkdtemp(prefix=private_prefix(identity), dir=temp))
+        total = budget.hosted_build_slots()
+        record["allocation"] = {"total_slots": total, "workers": min(total, 2)}
+        def request_for(arm):
+            return {"arm": arm, "identity": identity, "source_blobs": members, "toolchain": custody}
+        outcome = run_arms(base, request_for, owner, total, record["stages"], gate, roots,
+                           needs_time, budget.run_independent_owned)
+        record["outcomes"] = {item.name: record["stages"].get(item.name, {}).get("admission", item.status)
+                              for item in outcome.arms}
+        faults = [asdict(item.fault) for item in outcome.arms if item.fault]
+        if faults:
+            first_fault = min(faults, key=lambda v: v["observed_at"])
+            first_fault["detail"] = sanitize(first_fault["detail"], roots)
+            record["first_arm_failure"] = first_fault
+        outcome.require_success()
+        need(gate.releasable(), "unconfirmed retirement cannot seal evidence")
         current_phase = "post-toolchain"
-        after = stock_native.toolchain(ROOT,bootstrap,executable,source,probe=probe)
-        need(after == first, "tool identity changed across the proof")
-        need(development.context() == identity, "checkout identity changed across the proof")
+        after = stock_native.toolchain(ROOT, bootstrap, executable, source, probe=probe)
+        need(after == first and context() == identity and active_custody(identity) == custody,
+             "checkout or bootstrapped inputs changed across the proof")
+        current_phase = "retired-scratch-cleanup"
+        shutil.rmtree(base)
+        base = None
         needs_time("retired proof")
         current_phase = "seal-retired-evidence"
         record["status"] = "PASSED"
@@ -412,18 +680,26 @@ def test_two_neutral_work_arms_with_pinned_dxc():
         record["failure"] = {"phase":current_phase,"first":sanitize(str(exc),roots)}
         if "first_arm_failure" in record:
             record["failure"]["first"] = record["first_arm_failure"]
-            record["failure"]["retirement_or_parent_detail"] = sanitize(str(exc),roots)
-        result = getattr(exc,"result",None)
+            record["failure"]["retirement_or_parent_detail"] = sanitize(str(exc), roots)
+        result = getattr(exc, "result", None)
         if result is not None and "first_arm_failure" not in record:
             record["failure"]["command"] = None if result.primary is None else result.primary.command
             record["failure"]["code"] = result.returncode
-            record["failure"]["stdout"] = sanitize(result.tail.decode(errors="replace"),roots)
-            record["failure"]["stderr"] = sanitize(result.stderr_tail.decode(errors="replace"),roots)
-            record["failure"]["cleanup_faults"] = [sanitize(x,roots) for x in result.cleanup_faults]
+            record["failure"]["stdout"] = sanitize(result.tail.decode(errors="replace"), roots)
+            record["failure"]["stderr"] = sanitize(result.stderr_tail.decode(errors="replace"), roots)
+            record["failure"]["cleanup_faults"] = [sanitize(x, roots) for x in result.cleanup_faults]
+        if base is not None:
+            if gate.releasable():
+                try:
+                    shutil.rmtree(base)
+                except OSError as cleanup:
+                    record["scratch_cleanup_error"] = sanitize(str(cleanup), roots)
+            else:
+                record["scratch"] = {"state": "private-quarantine", "unconfirmed_arm": gate.unknown}
         try:
             save_failure(target / "observation.json", record)
-        except (OSError,ValueError) as evidence_error:
-            print("M3 evidence write secondary: "+sanitize(str(evidence_error),roots),flush=True)
+        except (OSError, ValueError) as evidence_error:
+            print("M3 evidence write secondary: "+sanitize(str(evidence_error), roots), flush=True)
         raise
 
 
@@ -485,6 +761,237 @@ def test_portable_exact_archive_binding_and_deadline(tmp_path):
         guard_process([str(exe),*FLAGS,"-Fo","work.dxil","foreign.hlsl"],tmp_path,tmp_path,exe,1)
     assert sanitize(str(tmp_path)+"\\work.hlsl",(tmp_path,)) == "<private>\\work.hlsl"
 
+
+
+def test_portable_foreign_context_request_and_no_archive(tmp_path, monkeypatch):
+    import pytest
+    now = str(int(time.time()*1000))
+    sha, base, tree = "a"*40, "b"*40, "c"*40
+    root = tmp_path / "workspace"
+    root.mkdir()
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    cache = temp / "nw01-download-cache"
+    cache.mkdir()
+    env = {"GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REF": BRANCH, "GITHUB_SHA": sha,
+           "GITHUB_WORKFLOW_REF": f"{REPOSITORY}/{WORKFLOW}@{BRANCH}", "GITHUB_WORKFLOW_SHA": sha,
+           "GITHUB_WORKSPACE": str(root), "GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1",
+           "FOCUSED_TESTS_JSON": json.dumps([SELECTOR]), "RUNNER_TEMP": str(temp),
+           "NW01_DOWNLOAD_CACHE": str(cache), "NW_CI_FOCUSED_STARTED_MS": now}
+    identity = {"role": "focused-tests", "event": "workflow_dispatch", "repository": REPOSITORY,
+                "pr_number": PR, "source_ref": BRANCH, "source_sha": sha, "head_sha": sha,
+                "base_sha": base, "tree": tree, "run_id": "123", "run_attempt": "1"}
+    event = {"inputs": {"pr": str(PR), "source": sha, "runner": "windows", "tests": env["FOCUSED_TESTS_JSON"]}}
+
+    def git(*args):
+        return {("rev-parse","refs/remotes/origin/main"): base, ("merge-base",sha,base): base,
+                ("rev-parse","HEAD^{tree}"): tree}.get(args, "d"*40)
+
+    assert admitted_context(identity, event, env, root, git, "native-serial") == identity
+    for field in ("repository", "pr_number", "source_ref", "head_sha", "run_id", "run_attempt"):
+        with pytest.raises(ValueError, match="foreign Focused"):
+            admitted_context(identity | {field: "foreign"}, event, env, root, git, "native-serial")
+    with pytest.raises(ValueError, match="foreign Focused"):
+        admitted_context(identity, event, env | {"GITHUB_WORKFLOW_SHA": base}, root, git, "native-serial")
+    with pytest.raises(ValueError, match="non-singleton"):
+        admitted_context(identity, event | {"inputs": event["inputs"] | {"runner": "ubuntu"}},
+                         env, root, git, "native-serial")
+    with pytest.raises(ValueError, match="moved"):
+        admitted_context(identity, event, env, root,
+                         lambda *args: sha if args[-1] == "refs/remotes/origin/main" else git(*args),
+                         "native-serial")
+    with pytest.raises(ValueError, match="moved"):
+        admitted_context(identity, event, env, root,
+                         lambda *args: sha if args[0] == "merge-base" else git(*args), "native-serial")
+    with pytest.raises(ValueError, match="stock workflow"):
+        admitted_context(identity, event, env, root,
+                         lambda *args: sha if args[-1] == f"{sha}:{WORKFLOW}" else git(*args), "native-serial")
+    executable = temp / "dxc.exe"
+    receipts = {"tools":{"DXC":{"executable": str(executable), "source": "preinstalled-exact",
+                                 "expected_version": "1.8.2407"}},
+                "source_commit": sha, "schema_version": "1", "generated_at_utc": datetime.now().astimezone().isoformat()}
+    bootstrap = temp / "nw01-bootstrap-provenance.json"
+    store_json(bootstrap, receipts)
+    with pytest.raises(ValueError, match="archive unavailable"):
+        stock_custody(root, temp, identity, env, executable)
+    with ZipFile(cache / "DXC.zip","w") as archive:
+        for name in TOOLS:
+            archive.writestr("bin/x64/" + name, ("synthetic " + name).encode())
+            (temp / name).write_bytes(("synthetic " + name).encode())
+    tools = root / "tools/nw01"
+    tools.mkdir(parents=True)
+    store_json(tools / "toolchain-sources.json", {"dxc":{"sha256": file_hash(cache / "DXC.zip", ARCHIVE_LIMIT)}})
+    store_json(tools / "tool-version-identities.json", {"dxc":{"1.8.2407":{"reported_banner":"synthetic"}}})
+    custody = stock_custody(root, temp, identity, env, executable)
+    store_json(bootstrap, receipts | {"source_commit":base})
+    with pytest.raises(ValueError, match="foreign or stale"):
+        stock_custody(root, temp, identity, env, executable)
+    store_json(bootstrap, receipts | {"generated_at_utc":"2020-01-01T00:00:00Z"})
+    with pytest.raises(ValueError, match="foreign or stale"):
+        stock_custody(root, temp, identity, env, executable)
+    store_json(bootstrap, receipts)
+    (temp / "dxil.dll").write_bytes(b"synthetic mismatch")
+    with pytest.raises(ValueError, match="active dxil.dll differs"):
+        stock_custody(root, temp, identity, env, executable)
+    folder = temp / (private_prefix(identity) + "synthetic") / "small"
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("RUNNER_TEMP",str(temp))
+    members = {SELECTOR.split("::")[0]:"d"*40}
+    request = {"arm":"small", "identity":identity, "source_blobs":members, "toolchain":custody}
+    store_json(folder / "request.json", request)
+    assert request_binding(folder, "small", identity, members, custody) == request
+    for alteration in ({"identity": identity | {"run_attempt":"2"}},
+                       {"identity": identity | {"base_sha":sha}},
+                       {"source_blobs": {k:"e"*40 for k in members}},
+                       {"toolchain": custody | {"bootstrap_sha256":"0"*64}},
+                       {"toolchain": custody | {"executable": str(temp / "fake.exe")}}):
+        store_json(folder / "request.json", request | alteration)
+        with pytest.raises(ValueError, match="foreign arm request"):
+            request_binding(folder, "small", identity, members, custody)
+    # Exercise the actual worker entrance with its private request replayed
+    # from another attempt. Supply only synthetic preflight inputs, not a tool.
+    monkeypatch.chdir(folder)
+    store_json(folder / "request.json", request | {"identity": identity | {"run_attempt":"2"}})
+    with patch.dict(globals(), {"context": lambda: identity,
+                                "source_blobs": lambda _: members,
+                                "active_custody": lambda _: custody}), patch.dict(globals(), {"prepare_work": Mock()}):
+        with pytest.raises(ValueError, match="foreign arm request"):
+            worker("small")
+        prepare_work.assert_not_called()
+
+
+def test_portable_nonzero_version_never_starts_compile(tmp_path):
+    import pytest
+
+    banner = "Pinned synthetic test banner"
+    exe = str(tmp_path / "dxc.exe")
+    started = []
+
+    def runner(argv, **kwargs):
+        started.append(kwargs["phase"])
+        return subprocess.CompletedProcess(argv, 29, stdout=banner, stderr="")
+
+    commands = ObservedCommands(tmp_path, {"executable":exe,"dxc_banner":banner}, {}, (), runner=runner)
+    with pytest.raises(ValueError, match="exited 29 before compile"):
+        commands([exe, "--version"], capture_output=True, text=True)
+    # Even if the caller incorrectly tried to continue after the raised probe,
+    # no second command can start.
+    with pytest.raises(ValueError, match="exited 29 before compile"):
+        commands([exe, *FLAGS, "-Fo", "work.dxil", "work.hlsl"], cwd=tmp_path, capture_output=True, text=True)
+    assert started == ["dxc-version"]
+    # In the real ordinary caller the exception aborts before it requests the
+    # second command; exercise that path without a synthetic DXIL payload.
+    import nw03_compiler as compiler
+    seen = []
+    def checked(argv, **kw):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 29, stdout=banner, stderr="")
+    commands = ObservedCommands(tmp_path, {"executable":exe,"dxc_banner":banner}, {}, (), runner=checked)
+    shader, _, _ = prepare_work("small")
+    with patch.object(compiler.subprocess, "run", commands):
+        with pytest.raises(ValueError, match="exited 29 before compile"):
+            compiler.compile_generated_shader(shader, tmp_path / "work.dxil", dxc_executable=exe)
+    assert seen == [[exe, "--version"]]
+    report = load_json(tmp_path / "first-command.json", 16384)
+    assert report["phase"] == "dxc-version" and report["code"] == 29 and report["stdout"] == banner
+    assert not (tmp_path / "work.hlsl").exists()
+
+
+def test_portable_output_flood_survives_timeout(tmp_path):
+    import pytest
+
+    # A finite local Python child emits >4 MiB on each pipe then waits.
+    # Its harness timeout kills the synthetic producer after observing the
+    # running snapshots. There is no DXC or shader execution.
+    script = """import sys,time
+for stream in (sys.stdout.buffer,sys.stderr.buffer):
+    stream.write((b'x'*131072+b'\\n')*33)
+    stream.write((sys.argv[1] + '/marker done\\n').encode())
+    stream.flush()
+time.sleep(30)
+"""
+    capsule = """import importlib.util,sys
+from pathlib import Path
+spec=importlib.util.spec_from_file_location('probe',sys.argv[1])
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+p=Path(sys.argv[2])
+m.run_live([sys.executable,'-I','-c',sys.argv[3],str(p)],cwd=p,folder=p,phase='dxc-compile',roots=(p,))
+"""
+    store_json(tmp_path / "first-command.json", {"phase":"dxc-compile","argv":["synthetic"]})
+    command = [sys.executable, "-I", "-B", "-c", capsule, str(Path(__file__).resolve()), str(tmp_path), script]
+    options = dict(stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    if os.name == "posix":
+        options["start_new_session"] = True
+    else:
+        pytest.skip("portable timeout surrogate requires the local POSIX process group")
+    import signal
+
+    with subprocess.Popen(command, **options) as probe:
+        try:
+            stop = time.monotonic() + 8
+            while time.monotonic() < stop:
+                tails = retain_first_command(tmp_path).get("live_tail", {})
+                if len(tails) == 2 and all("marker done" in row["text"] for row in tails.values()):
+                    break
+                assert probe.poll() is None
+                time.sleep(.025)
+            assert all(row["text"] == "<private>/marker done\n" and row["overlong_lines"] == 33
+                       for row in tails.values()) and len(tails) == 2
+            with pytest.raises(subprocess.TimeoutExpired):
+                probe.wait(timeout=.1)
+        finally:
+            os.killpg(probe.pid, signal.SIGKILL)
+            probe.wait(timeout=2)
+    assert retain_first_command(tmp_path)["live_tail"] == tails
+    assert all(f.stat().st_size < 4096 for f in tmp_path.glob("*-std*.json"))
+
+
+def test_portable_retirement_gate_preserves_first_failure_and_parallelism(tmp_path, monkeypatch):
+    from runner_budget import OwnedBuilds, BoundedCommandFailure, run_independent_owned
+    from ci.bounded_build import Fault, Result
+    from threading import Barrier
+
+    owner = OwnedBuilds(10, 2, 2, 1)
+    gate, stages, issued = RetirementGate(), {}, []
+
+    def unknown(name, family, args, **kw):
+        issued.append(name)
+        folder = kw["cwd"]
+        store_json(folder / "first-command.json", {"phase":"dxc-compile","argv":["synthetic"]})
+        store_json(folder / "dxc-compile-stdout.json", {"text":"first marker","overlong_lines":0})
+        fault = family.fail(name, "timeout", "original compile timeout")
+        raise BoundedCommandFailure(Result("failed", None, fault, ("unconfirmed",), False, False, b""))
+
+    with monkeypatch.context() as mp:
+        mp.setattr(owner,"call",unknown)
+        failed = run_arms(tmp_path, lambda arm:{"arm":arm}, owner, 1, stages,
+                          gate, (), lambda _: None, run_independent_owned)
+    assert [arm.status for arm in failed.arms] == ["failed","failed"]
+    assert issued == ["small/worker"] and not (tmp_path/"max").exists()
+    assert stages["max"]["admission"] == "not-admitted"
+    assert not gate.releasable() and gate.unknown == "small"
+    assert stages["small"]["first_command"]["live_tail"]["stdout"]["text"] == "first marker"
+    assert min((a.fault for a in failed.arms), key=lambda f:f.observed_at).detail == "original compile timeout"
+    assert (tmp_path/"small"/"request.json").exists()
+
+    peer = tmp_path / "parallel"
+    peer.mkdir()
+    gate, stages, issued = RetirementGate(), {}, []
+    both = Barrier(2, timeout=3)
+
+    def complete(name, family, args, **kw):
+        issued.append(name)
+        both.wait()
+        return Result("succeeded", 0, None, (), True, True, b"")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(owner,"call",complete)
+        mp.setitem(globals(),"verify_result",lambda *a, **k: {"synthetic": True})
+        healthy = run_arms(peer, lambda arm:{"arm":arm}, owner, 2, stages, gate, (),
+                           lambda _:None, run_independent_owned)
+    healthy.require_success()
+    assert sorted(issued) == ["max/worker","small/worker"]
+    assert gate.releasable() and all(row["retirement"]["tree_empty"] for row in stages.values())
 
 if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] != "--work15-worker" or sys.argv[2] not in ARM:
