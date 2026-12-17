@@ -1,6 +1,7 @@
 #include "nw_graph.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -144,6 +145,30 @@ bool ParseDouble(std::string_view text, double& value) {
     }
     value = parsed;
     return true;
+}
+
+bool IsWork15Filter(std::string_view id) {
+    return id == "nw.texture.glow_rect15" || id == "nw.texture.tone15";
+}
+
+bool ParseWork15Decimal(std::string_view token, double& value) {
+    if (token.empty() || token.find_first_not_of("0123456789eE+-.") != std::string_view::npos)
+        return false;
+    // floating-point from_chars omits an initial +, unlike the authored grammar.
+    if (token.front() == '+') {
+        token.remove_prefix(1u);
+        if (token.empty() || token.front() == '-' || token.front() == '+') return false;
+    }
+    const auto parsed = std::from_chars(token.data(), token.data() + token.size(), value,
+                                        std::chars_format::general);
+    if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() ||
+        !std::isfinite(value)) return false;
+    if (value == 0.0) {
+        const auto mantissa = token.substr(0, token.find_first_of("eE"));
+        return mantissa.find_first_of("123456789") == std::string_view::npos;
+    }
+    if (std::fabs(value) > std::numeric_limits<float>::max()) return false;
+    return std::fabs(static_cast<float>(value)) >= std::numeric_limits<float>::min();
 }
 
 double NormalizeZero(double value) {
@@ -2025,7 +2050,36 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                 schema.params.push_back(RequiredParam(IntParam(name, 0, true, 0, 255)));
             for (const auto name : {"origin_q15", "step_x_q15", "step_y_q15"})
                 schema.params.push_back(RequiredParam(IntParam(name, 0, true, -(1 << 20), 1 << 20)));
+            registry.Register(schema);
+            schema.version = SemanticVersion{2, 0, 0};
             registry.Register(std::move(schema));
+        }
+        {
+            const auto bitmap_filter = [](const char* id, const char* text) {
+                auto schema = BaseOperator(id, OperatorKind::CpuControl, text, InitializationFrequency(),
+                                           Frequency::Initialization, "nw.lower.cpu.recipe");
+                schema.inputs = {ResourcePort("source", LogicalType::TextureRecipe,
+                                              Residency::Logical, TextureDescriptor())};
+                schema.outputs = {ResourcePort("out", LogicalType::TextureRecipe,
+                                               Residency::Logical, TextureDescriptor())};
+                return schema;
+            };
+            auto glow = bitmap_filter("nw.texture.glow_rect15", "Packed-15 circular glow");
+            for (const auto name : {"cx", "cy"})
+                glow.params.push_back(RequiredParam(FloatParam(name, 0, true, -4, 4)));
+            for (const auto name : {"rx", "ry", "sx", "sy"})
+                glow.params.push_back(RequiredParam(FloatParam(name, 0, true, 0, 4)));
+            for (const auto name : {"r", "g", "b", "a"})
+                glow.params.push_back(RequiredParam(IntParam(name, 0, true, 0, 255)));
+            glow.params.push_back(RequiredParam(FloatParam("alpha", 0, true, 0, 1)));
+            glow.params.push_back(RequiredParam(FloatParam("power", 0, true, 1.0 / 65536.0, 16)));
+            registry.Register(std::move(glow));
+
+            auto tone = bitmap_filter("nw.texture.tone15", "Packed-15 contrast, brightness and saturation");
+            tone.params = {RequiredParam(FloatParam("saturation", 0, true, 0, 1)),
+                           RequiredParam(FloatParam("contrast", 0, true, 0.125, 4)),
+                           RequiredParam(FloatParam("brightness", 0, true, 0, 4))};
+            registry.Register(std::move(tone));
         }
         register_recipe("nw.mesh.displaced_pair", "Displaced face grids, centered forward bend and flash grid",
             ResourcePort("out", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor()),
@@ -3019,6 +3073,22 @@ std::string ParamCanonicalText(const ParamValue& value) {
     return {};
 }
 
+namespace {
+
+std::string NodeParamText(const NodeDefinition& node, const ParamValue& value) {
+    if (!IsWork15Filter(node.operator_id) || value.type != ParamType::Float)
+        return ParamCanonicalText(value);
+    // New Work fields use the same ASCII decimal contract on native save and
+    // parsing. Keep the legacy hexadecimal canonical forms byte-for-byte.
+    char buffer[64];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer),
+                                      NormalizeZero(value.number), std::chars_format::general,
+                                      std::numeric_limits<double>::max_digits10);
+    return result.ec == std::errc{} ? std::string(buffer, result.ptr) : "nonfinite";
+}
+
+} // namespace
+
 std::map<std::string, std::string> GoldenFieldDigests() {
     std::map<std::string, std::string> result;
 
@@ -3924,7 +3994,7 @@ std::optional<ParamValue> ParseParamTokens(
     const ParamSpec& spec,
     const std::vector<std::string>& shader_operations,
     const std::vector<std::string>& tokens, const DiagnosticSource& source,
-    std::vector<Diagnostic>& diagnostics) {
+    std::vector<Diagnostic>& diagnostics, bool work15_decimal) {
     ParamValue value;
     value.type = spec.type;
     value.authoring_text = Join(tokens, " ");
@@ -3941,10 +4011,11 @@ std::optional<ParamValue> ParseParamTokens(
                                "' expects exactly one floating-point value");
         }
         double parsed = 0.0;
-        if (!ParseDouble(tokens[0], parsed)) {
+        if (!(work15_decimal ? ParseWork15Decimal(tokens[0], parsed) : ParseDouble(tokens[0], parsed))) {
             return failure(DiagnosticCode::InvalidParameterType,
-                           "parameter '" + spec.id +
-                               "' is not a valid floating-point value");
+                           "parameter '" + spec.id + (work15_decimal
+                               ? "' requires one finite normal decimal or zero"
+                               : "' is not a valid floating-point value"));
         }
         value.number = NormalizeZero(parsed);
         ApplyClamp01Normalization(spec, value);
@@ -4473,9 +4544,11 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
-            if (node.operator_id == "nw.texture.ramp15" && node.params.count(spec->id)) {
+            if ((node.operator_id == "nw.texture.ramp15" || IsWork15Filter(node.operator_id)) &&
+                node.params.count(spec->id)) {
                 result.diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
-                    "ramp15 parameter '" + spec->id + "' is declared more than once", source));
+                    std::string(node.operator_id == "nw.texture.ramp15" ? "ramp15" : "packed-15") +
+                        " parameter '" + spec->id + "' is declared more than once", source));
                 if (line_end == std::string_view::npos) break;
                 continue;
             }
@@ -4519,7 +4592,7 @@ ParseResult ParseGraphText(std::string_view text,
             }
             auto parsed = ParseParamTokens(
                 *spec, schema->shader_operations, values, source,
-                result.diagnostics);
+                result.diagnostics, IsWork15Filter(node.operator_id));
             if (parsed) {
                 node.params[spec->id] = std::move(*parsed);
             }
@@ -5431,7 +5504,7 @@ std::string BuildCanonicalText(
                 << " step-rate " << node->history->step_rate_hz << "\n";
         }
         for (const auto& [name, value] : node->params) {
-            out << "  param " << name << " " << ParamCanonicalText(value)
+            out << "  param " << name << " " << NodeParamText(*node, value)
                 << "\n";
         }
         std::vector<NodeInput> inputs = node->inputs;
@@ -5838,8 +5911,11 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 const bool ramp = input.port == "texture" &&
                     source_node.operator_id == "nw.texture.ramp15" &&
                     source_node.operator_version == SemanticVersion{1, 0, 0} && input.source_port == "out";
-                if (!ramp && (source_node.operator_id != expected_operator ||
-                              source_node.operator_version != SemanticVersion{2, 0, 0})) {
+                const bool filter = input.port == "texture" && input.source_port == "out" &&
+                    IsWork15Filter(source_node.operator_id) &&
+                    source_node.operator_version == SemanticVersion{1, 0, 0};
+                if (!ramp && !filter && (source_node.operator_id != expected_operator ||
+                                         source_node.operator_version != SemanticVersion{2, 0, 0})) {
                     diagnostics.push_back(MakeDiagnostic(
                         DiagnosticCode::PortTypeMismatch,
                         "input '" + node.id + "." + input.port +
@@ -6483,7 +6559,10 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
     // Tighten ownership only for the new source. A matching renderer elsewhere
     // in the document is not evidence that it owns this recipe.
     const auto ramp = std::find_if(document.nodes.begin(), document.nodes.end(),
-        [](const NodeDefinition& node) { return node.operator_id == "nw.texture.ramp15"; });
+        [](const NodeDefinition& node) {
+            return node.operator_id == "nw.texture.ramp15" &&
+                   node.operator_version != SemanticVersion{2, 0, 0};
+        });
     if (ramp != document.nodes.end()) {
         const auto is = [](const NodeDefinition* node, std::string_view id, unsigned version,
                            Frequency frequency, Residency residency) {
@@ -6535,6 +6614,85 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             source.operator_id = ramp->operator_id;
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
                 std::string("ramp15 ") + name + " must be a power of two in [2,1024]", source));
+        }
+    }
+
+    // A Work recipe owns exactly one complete, unshared RDL3 texture chain.
+    const auto work_recipe = [](const NodeDefinition& node) {
+        return IsWork15Filter(node.operator_id) ||
+            (node.operator_id == "nw.texture.ramp15" && node.operator_version == SemanticVersion{2, 0, 0});
+    };
+    const auto work = std::find_if(document.nodes.begin(), document.nodes.end(), work_recipe);
+    if (work != document.nodes.end()) {
+        const auto find_node = [&](const std::string& id) -> const NodeDefinition* {
+            const auto it = node_index.find(id);
+            return it == node_index.end() ? nullptr : &document.nodes[it->second];
+        };
+        const auto edge = [](const NodeDefinition* node, std::string_view port) -> const NodeInput* {
+            if (node) for (const auto& link : node->inputs) if (link.port == port) return &link;
+            return nullptr;
+        };
+        const auto is = [](const NodeDefinition* node, std::string_view op, unsigned version,
+                           Frequency freq, Residency residency, std::size_t inputs) {
+            return node && node->operator_id == op && node->operator_version == SemanticVersion{version, 0, 0} &&
+                   node->frequency == freq && node->residency == residency &&
+                   !node->history && node->inputs.size() == inputs;
+        };
+        const auto valid_chain = [&]() {
+            if (document.nodes.size() < 5u || document.nodes.size() > 21u) return false;
+            const auto present = std::find_if(document.nodes.begin(), document.nodes.end(),
+                [](const auto& node) { return node.operator_id == "nw.render.present"; });
+            if (present == document.nodes.end() ||
+                !is(&*present, "nw.render.present", 1, Frequency::Frame, Residency::Gpu, 1) ||
+                !present->params.empty()) return false;
+            const auto* image = edge(&*present, "image");
+            const auto* render = image ? find_node(image->source_node) : nullptr;
+            if (!image || image->source_port != "image" ||
+                !is(render, "nw.render.retained_passes", 3, Frequency::Frame, Residency::Gpu, 2)) return false;
+            const auto* mesh = edge(render, "mesh");
+            if (!mesh || mesh->source_port != "out" ||
+                !is(find_node(mesh->source_node), "nw.mesh.assembly", 2, Frequency::Initialization,
+                    Residency::Logical, 0)) return false;
+            const NodeInput* link = edge(render, "texture");
+            std::set<std::string> seen;
+            std::size_t glows = 0, tones = 0;
+            while (link && link->source_port == "out") {
+                const auto* node = find_node(link->source_node);
+                if (!node || !work_recipe(*node) || !seen.insert(node->id).second) return false;
+                std::size_t uses = 0u;
+                for (const auto& owner : document.nodes)
+                    for (const auto& input : owner.inputs) if (input.source_node == node->id) ++uses;
+                if (uses != 1u) return false;
+                if (is(node, "nw.texture.ramp15", 2, Frequency::Initialization, Residency::Logical, 0)) {
+                    for (const auto name : {"width", "height"}) {
+                        const auto param = node->params.find(name);
+                        if (param == node->params.end() || param->second.type != ParamType::Int) return false;
+                        const auto n = param->second.integer;
+                        if (n < 2 || n > 1024 || (n & (n - 1))) return false;
+                    }
+                    return seen.size() + 3u == document.nodes.size() && glows + tones > 0;
+                }
+                if (!IsWork15Filter(node->operator_id) ||
+                    !is(node, node->operator_id, 1, Frequency::Initialization, Residency::Logical, 1)) return false;
+                if (node->operator_id == "nw.texture.glow_rect15" && ++glows > 16u) return false;
+                if (node->operator_id == "nw.texture.tone15" && ++tones > 1u) return false;
+                for (const auto& [name, value] : node->params) {
+                    if (value.type != ParamType::Float || value.number == 0.0) continue;
+                    if (!std::isfinite(value.number) ||
+                        std::fabs(value.number) > std::numeric_limits<float>::max() ||
+                        std::fabs(static_cast<float>(value.number)) < std::numeric_limits<float>::min()) return false;
+                }
+                link = edge(node, "source");
+            }
+            return false;
+        };
+        if (!valid_chain()) {
+            DiagnosticSource source;
+            source.node_id = work->id;
+            source.operator_id = work->operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "packed-15 Work chain requires a sole closed retained_passes@3 texture owner, assembly@2 and Present@1",
+                source));
         }
     }
 
@@ -6999,7 +7157,7 @@ std::string EmitDocumentText(const GraphDocument& document) {
                 << " step-rate " << node->history->step_rate_hz << "\n";
         }
         for (const auto& [name, value] : node->params) {
-            out << "  param " << name << " " << ParamCanonicalText(value)
+            out << "  param " << name << " " << NodeParamText(*node, value)
                 << "\n";
         }
         if (node->seed.behavior != SeedBehavior::None ||
@@ -7976,7 +8134,7 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         outputs["out"] = std::move(mesh);
         return true;
     }
-    if (op == "nw.texture.channels15" || op == "nw.texture.ramp15" ||
+    if (op == "nw.texture.channels15" || op == "nw.texture.ramp15" || IsWork15Filter(op) ||
         op == "nw.mesh.displaced_pair" || op == "nw.mesh.section_surface" ||
         op == "nw.mesh.indexed_cage" ||
         op == "nw.scene.repeated_affine" || op == "nw.camera.tracked") {

@@ -280,14 +280,19 @@ def rgb_curve(raw, at="rgb_curve"):
 
 
 @lru_cache(maxsize=32)
-def curve_lut(contrast, brightness):
+def curve_table(contrast, brightness):
     """Wz3 GetGamma table, evaluated with the v2 binary32/Decimal80 rule."""
     squared = f32(contrast * contrast, .125**2, 16, "rgb_curve.contrast squared")
     with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN)):
         exponent = Decimal.from_float(squared)
         gain = Decimal.from_float(brightness)
-        table = tuple(int(((Decimal(i * 32) + Decimal("0.01")) / 32768)**exponent * 32768 * gain)
-                      for i in range(1025))
+        return tuple(int(((Decimal(i * 32) + Decimal("0.01")) / 32768)**exponent * 32768 * gain)
+                     for i in range(1025))
+
+
+@lru_cache(maxsize=32)
+def curve_lut(contrast, brightness):
+    table = curve_table(contrast, brightness)
     result = []
     for byte in range(256):
         value = (byte << 7) | (byte >> 1)

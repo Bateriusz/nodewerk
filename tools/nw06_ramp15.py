@@ -17,7 +17,7 @@ class Ramp:
     step_y: int
 
 
-def read(node):
+def read(node, version="1.0.0"):
     def field(name, bounds):
         tokens = node.params[name]
         if len(tokens) != 1 or not re.fullmatch(r"[+-]?[0-9]+", tokens[0]):
@@ -32,8 +32,8 @@ def read(node):
         return value
 
     if (node.operator_id, node.version, node.frequency, node.residency) != (
-            RAMP15, "1.0.0", "initialization", "logical") or node.inputs or node.history is not None:
-        raise ValueError("ramp15 requires an input-free initialization/logical v1 source")
+            RAMP15, version, "initialization", "logical") or node.inputs or node.history is not None:
+        raise ValueError(f"ramp15 requires an input-free initialization/logical {version} source")
     if set(node.params) != set(RAMP15_FIELDS):
         raise ValueError("ramp15 requires exactly its thirteen integer parameters")
     values = {key: field(key, bounds) for key, bounds in RAMP15_FIELDS.items()}
@@ -47,7 +47,7 @@ def read(node):
 
 def owned_source(document):
     nodes = document.nodes
-    ramps = [node for node in nodes.values() if node.operator_id == RAMP15]
+    ramps = [node for node in nodes.values() if node.operator_id == RAMP15 and node.version != "2.0.0"]
     if not ramps:
         return None
 
@@ -78,19 +78,23 @@ def owned_source(document):
     return ramp
 
 
-def work_stage(ramp):
-    from nw06_multipart_images import PACK, declaration, make_stage, shader
-
+def ramp_body(ramp):
     def expand(color):
         return "uint4(" + ",".join(f"{(v << 7) | (v >> 1)}u" for v in color) + ")"
 
-    entry = "RetainedImageWorkCS"
     # Integer affine evaluation for lattice texels. With admitted coefficients,
     # abs(origin) + abs(dx)*(width-1) + abs(dy)*(height-1) < INT32_MAX.
-    body = f"""int q={ramp.origin}+({ramp.step_x})*pixel.x+({ramp.step_y})*pixel.y;
+    return f"""int q={ramp.origin}+({ramp.step_x})*pixel.x+({ramp.step_y})*pixel.y;
     uint t=uint(clamp(q,0,32767));
     uint inv=min(32768u-t,32767u);
-    uint4 c=2u*((({expand(ramp.low)}*inv)>>16u)+(({expand(ramp.high)}*t)>>16u));
+    uint4 c=2u*((({expand(ramp.low)}*inv)>>16u)+(({expand(ramp.high)}*t)>>16u));"""
+
+
+def work_stage(ramp):
+    from nw06_multipart_images import PACK, declaration, make_stage, shader
+
+    entry = "RetainedImageWorkCS"
+    body = ramp_body(ramp) + """
     uint2 packed=Pack15(c);
     Out[2u*i]=packed.x;Out[2u*i+1u]=packed.y;"""
     return make_stage(entry, (6, 7, 8), ramp.width * ramp.height,
