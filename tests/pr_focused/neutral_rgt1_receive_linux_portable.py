@@ -969,7 +969,16 @@ class RehearsalClock:
         return r.ClockReading(9000+self.elapsed, self.base+self.elapsed+offset, error)
 
 
-def producer_transcript(attempt, *, selector=None, auth_ms=None, late=False):
+# Literal fixture authority, independent of the receiver's phase projections.
+LOG_PHASES = (
+    "typed INIT source, compile and actual writer closure",
+    "actual authoring byte handoff without device",
+    "renderer16 INIT arm 9",
+    "renderer16 INIT arm 11",
+)
+
+
+def producer_transcript(attempt, *, selector=None, auth_ms=None, late=False, phases=None):
     origin = datetime(2026, 12, 17, 5, tzinfo=timezone.utc)
     entries = [(10.1, r.FOCUSED_GROUP), (10.15, "env:"),
                (10.16, "  FOCUSED_TESTS_JSON: " + json.dumps([r.SELECTOR] if selector is None else selector)),
@@ -978,17 +987,19 @@ def producer_transcript(attempt, *, selector=None, auth_ms=None, late=False):
                (10.18, "  NW_CI_FOCUSED_STARTED_MS: " + str(
                    auth_ms if auth_ms is not None else int((origin.timestamp()+1)*1000))),
                (10.2, "##[endgroup]")]
-    for i, (name, cap) in enumerate(r.PRODUCER_PHASES):
-        start = 10.35+i*.6
-        end = start+.2 if not late or i != 3 else 681
-        entries += [(start, f"START {name} remaining={cap-0.1:.3f}s"),
+    if phases is None:
+        phases = tuple((10.35+i*.6, 10.55+i*.6 if not late or i != 3 else 681, reported)
+                       for i, reported in enumerate(("99.900", "14.900", "59.900", "59.900")))
+    for name, (start, end, reported) in zip(LOG_PHASES, phases, strict=True):
+        entries += [(start, f"START {name} remaining={reported}s"),
                     (end, f"END {name} process-tree and output retired")]
     log = "".join((origin+timedelta(seconds=when)).isoformat().replace("+00:00", "Z")+" "+line+"\r\n"
                   for when, line in entries).encode()
     return {"body": log, "job": attempt.job, "run": attempt.run, "attempt": attempt.number}
 
 
-def acquisition_fixture(Clock=RehearsalClock, *, selector_case="reviewed", workflow_case="reviewed"):
+def acquisition_fixture(Clock=RehearsalClock, *, selector_case="reviewed", workflow_case="reviewed",
+                        timing_source_case=None, phases=None):
     leaves = tuple(r.GitLeaf(p, "100644",
                              r.PRE_REFERENCE_WORKFLOW_BLOB if p == r.WORKFLOW and workflow_case == "reviewed"
                              else r.git_object(b"blob", p.encode()), len(p))
@@ -1005,25 +1016,49 @@ def acquisition_fixture(Clock=RehearsalClock, *, selector_case="reviewed", workf
     tools = tree(((b"40000", b"nw01", nw01),))
     main_rows = ((b"40000", b".github", github), (b"40000", b"tools", tools))
     main_tree = tree(main_rows)
-    head_rows = main_rows
-    head_leaves = leaves
+    windows = r.GitLeaf("tools/ci/pr_focused/neutral_rgt1_init_windows.py", "100644",
+                        "37c1dee3d57c04aeaa38eb03b056311fc432f75a", 23367)
+    owner = r.GitLeaf("tools/ci/bounded_build.py", "100644",
+                      "1bd79e407782c9b113129157469d36adf409e1f7", 23886)
+    if timing_source_case == "windows-replaced":
+        windows = replace(windows, oid="e"*40)
+    elif timing_source_case == "owner-replaced":
+        owner = replace(owner, oid="e"*40)
+    timing_sources = (owner,) if timing_source_case == "windows-absent" else (owner, windows)
+    ci = [(b"100644", b"bounded_build.py", owner.oid)]
+    if windows in timing_sources:
+        ci.append((b"40000", b"pr_focused", tree((
+            (b"100644", b"neutral_rgt1_init_windows.py", windows.oid),))))
+    head_tools = tree(((b"40000", b"ci", tree(ci)), (b"40000", b"nw01", nw01)))
+    head_rows = (main_rows[0], (b"40000", b"tools", head_tools))
+    head_leaves = (*leaves, *timing_sources)
     if selector_case != "absent":
         claimed = r.SELECTOR_GIT_BLOB if selector_case == "reviewed" else "a"*40
         path = tree(((b"100644", b"nw299_rgt1_init_windows.py", claimed),))
         tests = tree(((b"40000", b"pr_focused", path),))
-        head_rows = (main_rows[0], (b"40000", b"tests", tests), main_rows[1])
-        head_leaves = (*leaves, r.GitLeaf(r.SELECTOR_FILE, "100644", claimed, 627))
+        head_rows = (head_rows[0], (b"40000", b"tests", tests), head_rows[1])
+        head_leaves = (*head_leaves, r.GitLeaf(r.SELECTOR_FILE, "100644", claimed, 627))
     root = tree(head_rows)
     attempt = replace(A, tree=root)
     clock = Clock()
     run, job, row, now = provider(make_zip(packet()))
+    if phases is not None:
+        # Extend the synthetic provider's selected job window, not the
+        # approved admission caps; the clock still follows artifact creation.
+        origin = datetime(2026, 12, 17, 5, tzinfo=timezone.utc)
+        utc = lambda seconds: (origin+timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+        job["steps"][2]["completed_at"] = utc(689)
+        job["steps"][3].update(started_at=utc(690), completed_at=utc(691))
+        job["steps"][4].update(started_at=utc(692), completed_at=utc(694))
+        row["created_at"] = utc(693)
+        clock.base = origin.timestamp()+700
     pull = {"number": r.PR, "state": "open",
             "head": {"sha": A.head, "ref": r.REF.removeprefix("refs/heads/"),
                      "repo": {"full_name": r.REPOSITORY}},
             "base": {"sha": A.base, "ref": "main"}}
     meta = {"pull": pull, "current_main": A.base, "head_commit": {"sha": A.head, "tree": root},
             "base_commit": {"sha": A.base, "tree": main_tree}, "head_leaves": head_leaves, "base_leaves": leaves,
-            "run": run, "job": job, "artifact": row, "producer_log": producer_transcript(attempt),
+            "run": run, "job": job, "artifact": row, "producer_log": producer_transcript(attempt, phases=phases),
             "source_archive_size": 1234, "source_archive_sha256": "d"*64}
     ref = r.OriginalReference(A.artifact, row["size_in_bytes"], row["digest"][7:],
                               clock.base+600, object())
@@ -1228,6 +1263,70 @@ def test_never_request_original_without_actual_bounded_attempt_log(case, reason)
     meta["producer_log"] = log
     assert not gate.complete(gate.next_effect(), meta)
     assert gate.terminal_cause == reason and gate.next_effect() is None
+
+
+@pytest.mark.parametrize("case", ["windows-absent", "windows-replaced", "owner-replaced"])
+def test_producer_timing_cannot_be_rebound_by_unchanged_selector(case):
+    gate, _, meta, _ = acquisition_fixture(timing_source_case=case)
+    assert not gate.complete(gate.next_effect(), meta)
+    assert gate.terminal_cause == "unreviewed-producer-timing-source"
+    assert gate.next_effect() is None
+
+
+SHORT_PHASES = ((11, 12, "95.000"), (30, 31, "14.000"),
+                (50, 51, "59.000"), (90, 91, "59.000"))
+
+
+@pytest.mark.parametrize(("index", "row", "reason"), [
+    # Former nominal checks accepted these 11/6/11/11 s retirements.
+    (0, (11, 22, "10.001"), "wrong-producer-retirement-clock"),
+    (1, (30, 36, "5.001"), "wrong-producer-retirement-clock"),
+    (2, (50, 61, "10.001"), "wrong-producer-retirement-clock"),
+    (3, (90, 101, "10.001"), "wrong-producer-retirement-clock"),
+    (0, (11, 12, "119.900"), "wrong-producer-work-reservation"),
+    (1, (30, 31, "15.001"), "wrong-producer-work-reservation"),
+    (2, (50, 51, "60.001"), "wrong-producer-work-reservation"),
+    (3, (90, 91, "10.000"), None),  # a rounded value just above the launch cutoff is viable
+    (3, (90, 91, "9.999"), "wrong-producer-work-reservation"),
+    # Exact .3f representation: half-ms allowed, not the next microsecond.
+    (3, (90, 101.000500, "11.000"), None),
+    (3, (90, 101.000501, "11.000"), "wrong-producer-retirement-clock"),
+])
+def test_exact_reported_reservation_controls_reference_gate(index, row, reason):
+    marks = list(SHORT_PHASES)
+    marks[index] = row
+    gate, _, meta, _ = acquisition_fixture(phases=marks)
+    assert bool(gate.complete(gate.next_effect(), meta)) == (reason is None)
+    if reason is None:
+        assert gate.next_effect().kind == "original-artifact-reference"
+    else:
+        assert gate.terminal_cause == reason and gate.next_effect() is None
+
+
+@pytest.mark.parametrize(("phases", "reason"), [
+    # The authorization instant is at t=1, so latest hard ends are 541/561/621/681.
+    (((500, 501, "41.000"), (545, 546, "15.000"), (561, 562, "60.000"),
+      (621, 622, "60.000")), None),
+    (((500, 501, "41.001"), (545, 546, "15.000"), (561, 562, "60.000"),
+      (621, 622, "60.000")), "wrong-producer-work-reservation"),
+    (((500, 501, "40.000"), (547, 548, "15.000"), (563, 564, "58.000"),
+      (621, 622, "60.000")), "wrong-producer-work-reservation"),
+    (((11, 12, "20.000"), (40, 41, "14.000"), (58, 59, "60.000"),
+      (119, 120, "60.000")), "wrong-producer-work-reservation"), # byte form within global ceiling, not local bundle
+    (((500, 501, "40.000"), (545, 546, "15.001"), (562, 563, "60.000"),
+      (622, 623, "59.000")), "wrong-producer-work-reservation"),
+    (((500, 501, "40.000"), (544, 545, "15.000"), (562, 563, "60.000"),
+      (622, 623, "59.000")), "wrong-producer-work-reservation"),
+    (((500, 501, "40.000"), (544, 545, "15.000"), (562, 563, "59.000"),
+      (622, 623, "60.000")), "wrong-producer-work-reservation"),
+])
+def test_authorized_absolute_and_relative_successor_reservations(phases, reason):
+    gate, _, meta, _ = acquisition_fixture(phases=phases)
+    assert bool(gate.complete(gate.next_effect(), meta)) == (reason is None)
+    if reason is None:
+        assert gate.next_effect().kind == "original-artifact-reference"
+    else:
+        assert gate.terminal_cause == reason and gate.next_effect() is None
 
 
 def test_armed_generation_timer_expires_pending_read_without_any_callback():

@@ -1369,16 +1369,62 @@ MAX_HOST_SAMPLE_AGE = 2.0  # portable admission bound, not a host readiness clai
 
 SELECTOR_FILE = "tests/pr_focused/nw299_rgt1_init_windows.py"
 SELECTOR_GIT_BLOB = "770b02ff3c5a773ce4b450e82e3646e96314b66c"
+# Timing contract for the exact selector implementation and bounded owner in
+# the authenticated HEAD tree. A source change (including a carry re-pin)
+# requires reviewing these projections and updating the pin deliberately.
+WINDOWS_PRODUCER = "tools/ci/pr_focused/neutral_rgt1_init_windows.py"
+WINDOWS_OWNER = "tools/ci/bounded_build.py"
+PRODUCER_TIMING_SOURCE = {
+    WINDOWS_PRODUCER: ("37c1dee3d57c04aeaa38eb03b056311fc432f75a", 23367),
+    WINDOWS_OWNER: ("1bd79e407782c9b113129157469d36adf409e1f7", 23886),
+}
 PRE_REFERENCE_WORKFLOW_BLOB = "76eef151cec35071e09d79fc0e2083a0c3e3d35d"
 PRE_REFERENCE_LOG_LIMIT = 1024**2
 FOCUSED_GROUP = ('##[group]Run python tools/ci/development.py focused --tests-json '
                  '"$env:FOCUSED_TESTS_JSON" --output build/pr-focused')
+NS_PER_SECOND = 10**9
+PRINTED_HALF_MILLISECOND = 500_000  # owned() uses f"{remaining:.3f}".
+WINDOWS_WORK_OFFSET = 680
+WINDOWS_ARM_SPAN = 60
+WINDOWS_BYTE_SPAN = 15
+WINDOWS_PREP_MARGIN = 5
+WINDOWS_PREP_SPAN = 120
+WINDOWS_PREP_BUNDLE_OFFSET = WINDOWS_WORK_OFFSET - 2*WINDOWS_ARM_SPAN
+WINDOWS_BYTE_AND_MARGIN = WINDOWS_BYTE_SPAN + WINDOWS_PREP_MARGIN
+# label, largest local hard reservation, cleanup part, latest hard end
+# from authorization. The cap applies to the *reported* reservation as well
+# as to END. run_command() cannot successfully launch inside its cleanup slot.
 PRODUCER_PHASES = (
-    ("typed INIT source, compile and actual writer closure", 120),
-    ("actual authoring byte handoff without device", 15),
-    ("renderer16 INIT arm 9", 60),
-    ("renderer16 INIT arm 11", 60),
+    ("typed INIT source, compile and actual writer closure", WINDOWS_PREP_SPAN - WINDOWS_BYTE_AND_MARGIN,
+     10, WINDOWS_PREP_BUNDLE_OFFSET - WINDOWS_BYTE_AND_MARGIN),
+    ("actual authoring byte handoff without device", WINDOWS_BYTE_SPAN, 5, WINDOWS_PREP_BUNDLE_OFFSET),
+    ("renderer16 INIT arm 9", WINDOWS_ARM_SPAN, 10, WINDOWS_WORK_OFFSET - WINDOWS_ARM_SPAN),
+    ("renderer16 INIT arm 11", WINDOWS_ARM_SPAN, 10, WINDOWS_WORK_OFFSET),
 )
+
+
+def check_producer_phases(marks, auth_ns, group_end, selected_end):
+    last = group_end
+    prep_hard_upper = None
+    for index, (_, cap, cleanup, latest_offset) in enumerate(PRODUCER_PHASES):
+        _, _, opened, reserved = marks[2*index]
+        _, _, retired, _ = marks[2*index+1]
+        latest = auth_ns + latest_offset*NS_PER_SECOND
+        if index == 1:
+            # byte_control's hard end must also fit the *particular* prep
+            # bundle. That bundle retained byte-control time + a 5 s margin.
+            latest = min(latest, prep_hard_upper + WINDOWS_BYTE_AND_MARGIN*NS_PER_SECOND)
+        lower = reserved - PRINTED_HALF_MILLISECOND
+        upper = reserved + PRINTED_HALF_MILLISECOND
+        need(reserved > 0 and upper > cleanup*NS_PER_SECOND and
+             lower <= cap*NS_PER_SECOND and opened+lower <= latest,
+             "wrong-producer-work-reservation")
+        need(last <= opened <= retired <= min(latest, selected_end)
+             and retired <= opened+min(cap*NS_PER_SECOND, upper),
+             "wrong-producer-retirement-clock")
+        if index == 0:
+            prep_hard_upper = min(latest, opened+min(cap*NS_PER_SECOND, upper))
+        last = retired
 
 
 def pre_reference_log(attempt, record, times):
@@ -1397,11 +1443,14 @@ def pre_reference_log(attempt, record, times):
     auth, _, selected, validate, upload = times
 
     def stamp(value):
-        # GitHub log timestamps may carry seven fractional digits. Retain
-        # strict UTC and let the stock datetime parser truncate to microseconds.
-        need(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z", value) is not None,
-             "wrong-producer-log-clock")
-        return date(value).timestamp()
+        # Preserve provider fractional digits as integer ns. Only the
+        # producer's rounded .3f reservation has a half-millisecond interval;
+        # don't invent a delivery-latency or float rounding allowance.
+        match = re.fullmatch(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z", value)
+        need(match is not None, "wrong-producer-log-clock")
+        whole, fraction = match.groups()
+        return (int(date(whole+"Z").timestamp())*NS_PER_SECOND
+                + int((fraction or "").ljust(9, "0")))
 
     fields = set(("FOCUSED_TESTS_JSON", "NW_CI_CONTEXT", "NW_CI_FOCUSED_STARTED_MS"))
     env, marks = {}, []
@@ -1409,7 +1458,7 @@ def pre_reference_log(attempt, record, times):
     close = None
     bad = False
     highlights = tuple((event+" "+label, index, event)
-                       for index, (label, _) in enumerate(PRODUCER_PHASES) for event in ("START", "END"))
+                       for index, (label, *_limits) in enumerate(PRODUCER_PHASES) for event in ("START", "END"))
     for row in rows:
         timestamp, sep, value = row.partition(" ")
         if not sep:
@@ -1430,13 +1479,14 @@ def pre_reference_log(attempt, record, times):
             if value.startswith(prefix):
                 tail = value[len(prefix):]
                 if event == "START":
-                    need(re.fullmatch(r" remaining=[0-9]{1,3}\.[0-9]{3}s", tail) is not None,
-                         "wrong-producer-work-reservation")
-                    remaining = float(tail.removeprefix(" remaining=").removesuffix("s"))
-                    need(0 < remaining <= PRODUCER_PHASES[index][1], "wrong-producer-work-reservation")
+                    match = re.fullmatch(r" remaining=([0-9]{1,3})\.([0-9]{3})s", tail)
+                    need(match is not None, "wrong-producer-work-reservation")
+                    whole, fraction = match.groups()
+                    remaining = int(whole)*NS_PER_SECOND + int(fraction)*10**6
                 else:
                     need(tail == " process-tree and output retired", "wrong-producer-retirement-marker")
-                marks.append((index, event, stamp(timestamp)))
+                    remaining = None
+                marks.append((index, event, stamp(timestamp), remaining))
                 break
         if "NW299_RGT1_FAILURE=" in value:
             bad = True
@@ -1451,23 +1501,21 @@ def pre_reference_log(attempt, record, times):
     need(object_json(env["NW_CI_CONTEXT"].encode()) == expected, "foreign-producer-log-context")
     millis = env["NW_CI_FOCUSED_STARTED_MS"]
     need(re.fullmatch(r"[1-9][0-9]{12}", millis) is not None, "wrong-producer-log-clock")
-    start = int(millis)/1000
-    sec = lambda value: value.timestamp()
-    need(sec(auth[0]) <= start < sec(auth[1])+1 and sec(selected[0]) <= group <= close
-         <= sec(selected[1])+1 <= start+700 and sec(validate[1])+1 <= start+720
-         and sec(upload[1])+1 <= start+900 and sec(upload[1])+1-sec(upload[0]) <= 180,
+    start = int(millis)*10**6
+    def sec(value):
+        return int(value.timestamp())*NS_PER_SECOND + value.microsecond*1000
+    step_end = sec(selected[1]) + NS_PER_SECOND  # provider step summaries are whole seconds
+    need(sec(auth[0]) <= start < sec(auth[1])+NS_PER_SECOND and sec(selected[0]) <= group <= close
+         <= step_end <= start+700*NS_PER_SECOND and sec(validate[1])+NS_PER_SECOND <= start+720*NS_PER_SECOND
+         and sec(upload[1])+NS_PER_SECOND <= start+900*NS_PER_SECOND
+         and sec(upload[1])+NS_PER_SECOND-sec(upload[0]) <= 180*NS_PER_SECOND,
          "wrong-producer-log-clock")
-    need([(i, event) for i, event, _ in marks] ==
+    need([(i, event) for i, event, _, _ in marks] ==
          [(i, event) for i in range(4) for event in ("START", "END")], "wrong-producer-marker-roster")
-    last = close
-    for i, (_, limit) in enumerate(PRODUCER_PHASES):
-        opened, retired = marks[2*i][2], marks[2*i+1][2]
-        need(last <= opened <= retired <= min(start+680, sec(selected[1])+1)
-             and retired-opened <= limit, "wrong-producer-retirement-clock")
-        last = retired
+    check_producer_phases(marks, start, close, step_end)
     return {"job": attempt.job, "run": attempt.run, "attempt": attempt.number,
             "decoded_log_sha256": sha(raw), "auth_started_ms": int(millis),
-            "retired_from_authorization_s": [marks[i][2]-start for i in (1, 3, 5, 7)]}
+            "retired_from_authorization_s": [(marks[i][2]-start)/NS_PER_SECOND for i in (1, 3, 5, 7)]}
 
 
 def seal_read_facts(attempt, payload, sample):
@@ -1495,6 +1543,10 @@ def seal_read_facts(attempt, payload, sample):
     need(selector is not None and selector.mode == "100644" and selector.oid == SELECTOR_GIT_BLOB
          and selector.size == 627, "missing-reviewed-source-selector")
     need(head_rows[WORKFLOW].oid == PRE_REFERENCE_WORKFLOW_BLOB, "unreviewed-producer-log-workflow")
+    for path, (oid, size) in PRODUCER_TIMING_SOURCE.items():
+        leaf = head_rows.get(path)
+        need(leaf is not None and (leaf.mode, leaf.oid, leaf.size) == ("100644", oid, size),
+             "unreviewed-producer-timing-source")
     pin, steps = bind_original(attempt, payload["run"], payload["job"], payload["artifact"],
                                now=datetime.fromtimestamp(sample.utc + sample.error, timezone.utc))
     source_pin = BytePin(payload["source_archive_size"], payload["source_archive_sha256"])
@@ -1506,7 +1558,8 @@ def seal_read_facts(attempt, payload, sample):
         "original": {"id": attempt.artifact, "job": attempt.job, "workflow": attempt.workflow_id,
                      "size": pin.size, "sha256": pin.digest, "expires_at": expiry},
         "stock": {path: head_rows[path].oid for path in (WORKFLOW, BOOTSTRAP_ACTION, BOOTSTRAP_SOURCE)},
-        "producer_log": producer,
+        "producer_log": {**producer, "timing_source": {
+            path: head_rows[path].oid for path in PRODUCER_TIMING_SOURCE}},
         "source_archive": {"size": source_pin.size, "sha256": source_pin.digest},
         "steps": [[start.isoformat(), end.isoformat()] for start, end in steps],
     }
