@@ -1422,7 +1422,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             {integer("ordinal", 0, 1)});
         add(kFrameColorMaterial, "Owned frame-color material view", {image("view")}, material("out"),
             {integer("ordinal", 0, 1), integer("uv_u_quarters", -8, 8), integer("uv_v_quarters", -8, 8),
-             integer("mask", 0, 255), integer("fog_sixteenths", 0, 16), integer("tint_r", 0, 255),
+             integer("mask", 0, 255), integer("fog_sixteenths", 0, 15), integer("tint_r", 0, 255),
              integer("tint_g", 0, 255), integer("tint_b", 0, 255)});
         add(kFrameColorBank, "Two ordered frame-color material draws",
             {material("material0"), material("material1")}, image("image"), {});
@@ -4626,10 +4626,12 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
-            if ((node.operator_id == "nw.texture.ramp15" || UsesWork15Decimals(node.operator_id)) &&
+            const bool frame_color = IsFrameColorSourceOperator(node.operator_id);
+            if ((node.operator_id == "nw.texture.ramp15" || UsesWork15Decimals(node.operator_id) || frame_color) &&
                 node.params.count(spec->id)) {
                 result.diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
-                    std::string(node.operator_id == "nw.texture.ramp15" ? "ramp15" : "packed-15") +
+                    std::string(frame_color ? "frame-color" :
+                        node.operator_id == "nw.texture.ramp15" ? "ramp15" : "packed-15") +
                         " parameter '" + spec->id + "' is declared more than once", source));
                 if (line_end == std::string_view::npos) break;
                 continue;
@@ -5073,6 +5075,21 @@ CurveKeyParseResult ParseCurveKeys(std::string_view text) {
 
 void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
                     std::vector<Diagnostic>& diagnostics) {
+    if (node.operator_id == kFrameColorMaterial && node.operator_version == SemanticVersion{1, 0, 0}) {
+        const auto zero = [&node](const char* channel) {
+            const auto param = node.params.find(channel);
+            return param != node.params.end() && param->second.type == ParamType::Int &&
+                   param->second.integer == 0;
+        };
+        if (zero("tint_r") && zero("tint_g") && zero("tint_b")) {
+            DiagnosticSource source;
+            source.node_id = node.id;
+            source.operator_id = node.operator_id;
+            source.port_id = "tint_r";
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                "frame-color material requires at least one nonzero tint channel", source));
+        }
+    }
     for (const auto& spec : schema.params) {
         const auto found = node.params.find(spec.id);
         if (found == node.params.end()) {

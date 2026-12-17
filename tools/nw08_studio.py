@@ -64,6 +64,16 @@ from nw08_preview import (  # noqa: E402
 DEFAULT_GPU_CACHE_BUDGET = 512 * 1024 * 1024
 
 
+@dataclass(frozen=True)
+class _DormantPreviewSettings:
+    backend: PreviewBackend | None
+    adapter: AdapterDeviceIdentity | None
+    driver_version: str
+    os_build: str
+    toolchain: ToolchainIdentity | None
+    refresh_toolchain: bool = False
+
+
 @dataclass
 class StudioApplication:
     """Headless editor application state shared by the GUI and test harness."""
@@ -85,6 +95,7 @@ class StudioApplication:
     width: int = 1920
     height: int = 1080
     explicit_backend: bool = False
+    _dormant_preview: _DormantPreviewSettings | None = None
 
     @classmethod
     def create(
@@ -110,6 +121,7 @@ class StudioApplication:
         allow_test_payloads: bool = False,
         execution_kind: str = "simulated",
         allow_software_adapter: bool = False,
+        _refresh_toolchain: bool = False,
     ) -> "StudioApplication":
         session = (
             GraphEditorSession.create_nw07_proof(graph)
@@ -117,11 +129,15 @@ class StudioApplication:
             else GraphEditorSession.create_nw07_proof()
         )
         source_only = frame_color_source.marked(session.document)
-        if toolchain is None and not source_only:
+        if not source_only and (toolchain is None or _refresh_toolchain):
+            carried = toolchain or ToolchainIdentity()
             toolchain = toolchain_identity_for(
                 dxc_executable,
                 optimization=optimization,
                 os_build=os_build,
+                compiler_id=carried.compiler_id,
+                compiler_version=carried.compiler_version,
+                target=carried.target,
             )
         selected_backend = None if source_only else (backend or create_preview_backend(
             player_executable,
@@ -166,6 +182,8 @@ class StudioApplication:
             width=width,
             height=height,
             explicit_backend=backend is not None,
+            _dormant_preview=(_DormantPreviewSettings(backend, adapter, driver_version, os_build,
+                                                      toolchain, _refresh_toolchain) if source_only else None),
         )
 
     def _build_backend(self) -> PreviewBackend:
@@ -189,20 +207,23 @@ class StudioApplication:
     ) -> "StudioApplication":
         """Rebuild the session while preserving launch/export configuration."""
         generation = self.pipeline.device.generation
-        source_only = frame_color_source.marked(self.session.document)
-        return StudioApplication.create(
+        config = self._dormant_preview or _DormantPreviewSettings(
+            self.pipeline.backend if self.explicit_backend else None,
+            generation.adapter, generation.driver_version, generation.os_build, self.pipeline.toolchain,
+        )
+        result = StudioApplication.create(
             graph,
-            backend=self.pipeline.backend if self.explicit_backend else None,
+            backend=config.backend,
             gpu_cache_budget_bytes=self.gpu_cache_budget_bytes,
             player_executable=self.player_executable or None,
             capture_controls=self.capture_controls,
             width=self.width,
             height=self.height,
             export_settings=self.export_settings,
-            adapter=None if source_only else generation.adapter,
-            driver_version="" if source_only else generation.driver_version,
-            os_build="" if source_only else generation.os_build,
-            toolchain=None if source_only else self.pipeline.toolchain,
+            adapter=config.adapter,
+            driver_version=config.driver_version,
+            os_build=config.os_build,
+            toolchain=config.toolchain,
             preview_mode=self.preview_mode,
             dxc_executable=self.dxc_executable or None,
             player_template=self.player_template or None,
@@ -211,7 +232,14 @@ class StudioApplication:
             allow_test_payloads=self.allow_test_payloads,
             execution_kind=self.execution_kind,
             allow_software_adapter=self.allow_software_adapter,
+            _refresh_toolchain=config.refresh_toolchain,
         )
+        # An explicitly supplied native backend can retain configuration from
+        # before the authoring-only session. Restore it only on an ordinary graph.
+        if (config.refresh_toolchain and result.explicit_backend and
+                isinstance(result.pipeline.backend, WindowsRuntimePreviewBackend)):
+            result._configure_explicit_backend(result.pipeline.backend)
+        return result
 
     # -- editing ----------------------------------------------------------
     def set_parameter(self, node_id: str, name: str, value: Any) -> EditResult:
@@ -443,7 +471,11 @@ class StudioApplication:
 
     def close(self) -> None:
         """Release the authoring runtime session and its exported artifacts."""
-        close = getattr(self.pipeline.backend, "close", None)
+        backend = self.pipeline.backend
+        if backend is None and self._dormant_preview is not None:
+            backend = self._dormant_preview.backend
+            self._dormant_preview = replace(self._dormant_preview, backend=None)
+        close = getattr(backend, "close", None)
         if callable(close):
             try:
                 close()
@@ -482,6 +514,7 @@ class StudioApplication:
         output_directory: str | os.PathLike[str],
         **kwargs: Any,
     ) -> nw05_export.ExportResult:
+        frame_color_source.refuse_consumer(self.session.document, EditorError)
         supplied = kwargs.pop("settings", None)
         if isinstance(supplied, Mapping):
             merged: Any = dict(self.export_settings)
@@ -578,6 +611,8 @@ class StudioApplication:
         if settings is not None:
             self.export_settings = dict(settings)
         if frame_color_source.marked(self.session.document):
+            if self._dormant_preview is not None:
+                self._dormant_preview = replace(self._dormant_preview, refresh_toolchain=True)
             return
         current_toolchain = self.pipeline.toolchain
         self.pipeline.set_toolchain(
@@ -593,22 +628,23 @@ class StudioApplication:
         if not self.explicit_backend:
             self.pipeline.replace_backend(self._build_backend())
         elif isinstance(self.pipeline.backend, WindowsRuntimePreviewBackend):
-            backend = self.pipeline.backend
+            self._configure_explicit_backend(self.pipeline.backend)
 
-            def reconfigure(epoch: int) -> None:
-                backend.configure_exporter(
-                    mode=self.preview_mode,
-                    dxc_executable=self.dxc_executable or None,
-                    player_template=self.player_template or None,
-                    cache_dir=self.cache_dir or None,
-                    export_settings=self.export_settings,
-                    allow_test_payloads=self.allow_test_payloads,
-                    optimization=self.optimization,
-                    minimum_epoch=epoch,
-                )
-                backend.memory_budget_bytes = self.gpu_cache_budget_bytes
+    def _configure_explicit_backend(self, backend: WindowsRuntimePreviewBackend) -> None:
+        def reconfigure(epoch: int) -> None:
+            backend.configure_exporter(
+                mode=self.preview_mode,
+                dxc_executable=self.dxc_executable or None,
+                player_template=self.player_template or None,
+                cache_dir=self.cache_dir or None,
+                export_settings=self.export_settings,
+                allow_test_payloads=self.allow_test_payloads,
+                optimization=self.optimization,
+                minimum_epoch=epoch,
+            )
+            backend.memory_budget_bytes = self.gpu_cache_budget_bytes
 
-            self.pipeline.reconfigure_backend(reconfigure)
+        self.pipeline.reconfigure_backend(reconfigure)
 
     # -- reporting --------------------------------------------------------
     def report(self) -> dict[str, Any]:

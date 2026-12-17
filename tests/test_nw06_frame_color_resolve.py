@@ -1029,5 +1029,267 @@ class EditableFrameColorSourceTests(unittest.TestCase):
             self.assertEqual({file.name for file in root.iterdir()},
                              {"existing.nwp", "existing.exe", "reopened.nwgraph"})
 
+    def test_native_digest_refuses_ambiguous_source_declarations(self):
+        import json
+        import subprocess
+        import tempfile
+        import nw03_compiler as compiler
+        import nw06_frame_color_source as owner
+        native = compiler._ensure_nw02_digest_binary()
+        if native is None and compiler._nw02_digest_compiler() is None:
+            self.skipTest("native authoring parser requires C++20")
+        self.assertIsNotNone(native, "native graph CLI did not build")
+        source = _editable_source().read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as work:
+            graph = Path(work) / "source.nwgraph"
+
+            def digest(text):
+                graph.write_text(text, encoding="utf-8")
+                return subprocess.run([str(native), "digest", str(graph)], capture_output=True,
+                                      text=True, timeout=30, check=False)
+
+            initial = digest(source)
+            self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
+            for old, new, node, operator, port in (
+                ("param duration_ticks 8", "param duration_ticks 9", "producer", owner.SOURCE, "duration_ticks"),
+                ("param mask 22", "param mask 23", "m0", owner.MATERIAL, "mask"),
+                ("input image producer.image", "input image producer.image", "r0", owner.RESOLVE, "image"),
+                ("input image bank.image", "input image bank.image", "present", owner.PRESENT, "image"),
+            ):
+                with self.subTest(node=node, port=port):
+                    if old != new:
+                        edited = digest(source.replace(old, new, 1))
+                        self.assertEqual(edited.returncode, 0, edited.stdout + edited.stderr)
+                        self.assertNotEqual(edited.stdout, initial.stdout)
+                    duplicate = source.replace(old, old + "\n" + new, 1)
+                    _, py = compiler.parse_graph_text(duplicate)
+                    code = "duplicate_input_port" if old == new else "invalid_frame_color_source"
+                    self.assertIn(code, {d["code"] for d in py})
+                    result = digest(duplicate)
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    native_code = "duplicate_input_port" if old == new else "invalid_parameter_value"
+                    self.assertTrue(any((d["code"], d["node_id"], d["operator_id"], d["port_id"])
+                                        == (native_code, node, operator, port)
+                                        for d in json.loads(result.stdout)["diagnostics"]), result.stdout)
+
+            zero = source.replace("param tint_r 255", "param tint_r 0", 1).replace(
+                "param tint_g 209", "param tint_g 0", 1).replace("param tint_b 127", "param tint_b 0", 1)
+            for invalid in (zero, source.replace("param fog_sixteenths 4", "param fog_sixteenths 16", 1)):
+                _, diagnostics = compiler.parse_graph_text(invalid)
+                self.assertIn("invalid_frame_color_source", {d["code"] for d in diagnostics})
+                result = digest(invalid)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+            legacy = "\n".join(source.splitlines()[:2]) + "\n" + (
+                "node nw06.frame_color_resolve.bank nw.math.scalar_const@1.0.0 frequency=frame residency=cpu\n"
+                "param value 2.0\n")
+            older = legacy.replace("param value 2.0", "param value 1.0\nparam value 2.0")
+            parsed, errors = compiler.parse_graph_text(older)
+            self.assertFalse(errors)
+            self.assertFalse(owner.marked(parsed))
+            self.assertEqual(parsed.nodes["nw06.frame_color_resolve.bank"].params["value"], ["2.0"])
+            canonical, repeated = digest(legacy), digest(older)
+            self.assertEqual((canonical.returncode, repeated.returncode), (0, 0),
+                             canonical.stdout + repeated.stdout)
+            self.assertRegex(canonical.stdout.strip(), r"^sha256:v1:[0-9a-f]{64}$")
+            self.assertEqual(repeated.stdout, canonical.stdout)
+
+    def test_actual_entrypoints_never_touch_downstream_or_outputs(self):
+        from contextlib import ExitStack, redirect_stderr
+        import io
+        import tempfile
+        import nodewerkc
+        import nw03_compiler as compiler
+        import nw05_export
+        import nw08_studio as studio
+        import nw20_composition
+        from nw08_editor import EditorError
+        from nw08_preview import (AuthoringRuntimeSession, PreviewError, ReferencePreviewBackend,
+                                  RuntimePackageExporter, WindowsRuntimePreviewBackend)
+        document = compiler.load_graph(_editable_source())
+        app = studio.StudioApplication.create(_editable_source())
+        exporter = RuntimePackageExporter(mode="package-host", allow_test_payloads=True)
+        backend = WindowsRuntimePreviewBackend(sys.executable, mode="package-host", allow_test_payloads=True)
+        self.addCleanup(backend.close)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "untouched.exe"
+            out.write_bytes(b"existing output")
+            with ExitStack() as stack:
+                hooks = [stack.enter_context(patch.object(obj, name, side_effect=AssertionError(name)))
+                         for obj, name in ((tempfile, "mkstemp"), (tempfile, "mkdtemp"),
+                             (Path, "mkdir"), (Path, "write_bytes"), (Path, "write_text"),
+                             (compiler, "query_dxc_version"), (compiler, "lower_to_fused_hlsl"),
+                             (nw20_composition, "is_composition"), (nw05_export, "_compile_profile_package"),
+                             (app.pipeline.queue, "submit"), (app.pipeline, "_reserve_runtime_locked"),
+                             (backend, "_document_key"), (AuthoringRuntimeSession, "prepare"))]
+                # Studio export checks before reaching even composition dispatch.
+                with self.assertRaisesRegex(PreviewError, "authoring-only"):
+                    app.submit_preview()
+                with self.assertRaisesRegex(PreviewError, "authoring-only"):
+                    app.pipeline.preview_now()
+                for export in (app.export, app.session.export):
+                    with self.assertRaisesRegex(EditorError, "authoring-only"):
+                        export(out, allow_test_payloads=True)
+                with self.assertRaisesRegex(PreviewError, "authoring-only"):
+                    exporter.export(document, out.parent, width=160, height=90)
+                for graphics_backend in (ReferencePreviewBackend(), backend):
+                    with self.assertRaisesRegex(PreviewError, "authoring-only"):
+                        graphics_backend.render(document, 0, width=160, height=90)
+                with self.assertRaisesRegex(compiler.CompilerError, "authoring-only"):
+                    compiler.compile_package(_editable_source(), out, allow_test_payloads=True)
+                with self.assertRaisesRegex(nw05_export.ExportError, "authoring-only"):
+                    nw05_export.export_graph(_editable_source(), out.parent, allow_test_payloads=True)
+                # CLI must fail even before those public compiler/export backends.
+                hooks.extend(stack.enter_context(patch.object(obj, name, side_effect=AssertionError(name)))
+                             for obj, name in ((compiler, "compile_package"), (nw05_export, "export_graph")))
+                for command in ("compile-package", "export"):
+                    with redirect_stderr(io.StringIO()) as stderr:
+                        self.assertEqual(nodewerkc.main([command, str(_editable_source()), str(out),
+                            "--allow-test-payloads", "--byte-ceiling", "22", "--dxc", "never-run"]), 1)
+                    self.assertIn("authoring-only", stderr.getvalue())
+                for hook in hooks:
+                    hook.assert_not_called()
+            self.assertEqual(list(out.parent.iterdir()), [out])
+            self.assertEqual(out.read_bytes(), b"existing output")
+
+    def test_ordinary_studio_reopen_restores_dormant_preview_configuration(self):
+        import tempfile
+        import nw08_studio as studio
+        from nw08_cache import AdapterDeviceIdentity, ToolchainIdentity
+        from nw08_preview import PreviewError, ReferencePreviewBackend
+        initial = _editable_source().read_text().splitlines()[:2]
+        initial += ["node ordinary nw.math.scalar_const@1.0.0 frequency=frame residency=cpu", "param value 2.0"]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "ordinary.nwgraph"
+            path.write_text("\n".join(initial) + "\n")
+            backend = ReferencePreviewBackend()
+            adapter = AdapterDeviceIdentity.unavailable()
+            toolchain = ToolchainIdentity(compiler_id="test-fixture", os_build="fixture-os")
+            with patch.object(studio, "create_preview_backend", side_effect=AssertionError("factory ran")):
+                app = studio.StudioApplication.create(path, backend=backend, adapter=adapter,
+                    driver_version="fixture-driver", os_build="fixture-os", toolchain=toolchain)
+                neutral = app.reopen(_editable_source())
+                self.assertIsNone(neutral.pipeline.backend)
+                self.assertNotEqual(neutral.pipeline.toolchain, toolchain)
+                with self.assertRaisesRegex(PreviewError, "authoring-only"):
+                    neutral.preview()
+                reopened = neutral.reopen(_editable_source()).reopen(path)
+            self.assertIs(reopened.pipeline.backend, backend)
+            self.assertEqual(reopened.pipeline.device.generation.adapter, adapter)
+            self.assertEqual(reopened.pipeline.device.generation.driver_version, "fixture-driver")
+            self.assertEqual(reopened.pipeline.device.generation.os_build, "fixture-os")
+            self.assertEqual(reopened.pipeline.toolchain, toolchain)
+
+    def test_both_emitted_materials_observe_their_live_source(self):
+        from fractions import Fraction
+        import re
+        import nw03_compiler as compiler
+        import nw06_frame_color_source as owner
+
+        graph = compiler.load_graph(_editable_source())
+        program = owner.lower_program(graph)
+        roles = {shader.shader_id: "".join(shader.generated.hlsl.split()) for shader in program.shaders}
+        extents = {r.resource_id: (r.width, r.height) for r in program.resources}
+        pso = {tuple(op.value for op in ins.operands)[0]: tuple(op.value for op in ins.operands)
+               for ins in program.initialization if ins.opcode == "init.create_graphics_pipeline_state"}
+        texture_slot, stage, attachments, active_root = None, None, None, None
+        binds = {}
+        for ins in owner.direct_frame(program):
+            args = [operand.value for operand in ins.operands]
+            if ins.opcode == "frame.set_graphics_root_signature":
+                texture_slot = None
+                active_root = args[0]
+            elif ins.opcode == "frame.set_render_targets":
+                attachments = tuple(args)
+            elif ins.opcode == "frame.set_graphics_pipeline":
+                stage = args[0]
+            elif ins.opcode == "frame.set_graphics_descriptor_table":
+                if args[0] == 0:
+                    texture_slot = args[-1]
+            elif ins.opcode == "frame.execute_indirect":
+                _, ps, root, col, dep, _ = pso[stage]
+                self.assertEqual((active_root, attachments), (root, (col, dep)))
+                binds[ps] = col, texture_slot
+        self.assertEqual(binds, {35: (10, None), 31: (20, 10), 33: (22, 10),
+                                 37: (12, 20), 39: (12, 22)})
+
+        def producer(role):
+            self.assertIn("uint2p=uint2(i.pos.xy);", role)
+            limit = int(re.search(r"if\(Tick>=(\d+)u\)returnfloat4\(0,0,0,1\);", role)[1])
+            self.assertIn(f"uintremainder={limit}u-Tick;", role)
+            expression = re.search(r"uintshift=8u-\(([^;]+)\);", role)[1]
+            thresholds = [int(x) for x in re.findall(r"uint\(remainder>=(\d+)u\)", expression)]
+            self.assertEqual(expression, "+".join(f"uint(remainder>={t}u)" for t in thresholds))
+            self.assertEqual(thresholds, [(k * limit + 7) // 8 for k in range(1, 9)])
+            self.assertIn("uint3code=uint3((p.x==shift)?255u:0u,32u+((3u*p.x+5u*p.y+11u*shift)%127u),"
+                          "48u+(((p.x/8u)+2u*(p.y/8u)+7u*shift)&31u));returnfloat4(float3(code)/255.0,1);", role)
+            return limit, thresholds
+
+        duration, thresholds = producer(roles[35])
+        longer, longer_thresholds = producer("".join(owner._producer(9).split()))
+        self.assertEqual(8 - sum(longer - 8 >= v for v in longer_thresholds), 8)
+        self.assertEqual(longer, 9)
+        with self.assertRaises((AssertionError, TypeError)):
+            producer(roles[35].replace("uintshift=8u-(", "uintshift=0u*("))
+
+        def material(role):
+            self.assertNotIn("register(b", role)
+            self.assertIn("Texture2D<float4>View:register(t0);", role)
+            self.assertIn("uint2pixel=min(uint2(uv*float2(w,h)),uint2(w-1u,h-1u));"
+                          "float3sampleColor=View.Load(int3(pixel,0)).rgb;", role)
+            self.assertIn("(uv.x>=0.25&&uv.y>=0.5)", role)
+            pairs = (
+                r"frac\(i\.uv\+float2\((-?\d+),(-?\d+)\)\*0\.25\)",
+                r"\?\((\d+)\.0/255\.0\):0\.0",
+                r"saturate\(sampleColor-m\)\*float3\((\d+),(\d+),(\d+)\)/255\.0",
+                r"lerp\(surface,float3\(16,32,64\)/255\.0,(\d+)\.0/16\.0\)",
+            )
+            groups = [tuple(map(int, re.search(pattern, role).groups())) for pattern in pairs]
+            return groups[0], groups[1][0], groups[2], groups[3][0]
+
+        params = [material(roles[ps]) for ps in (37, 39)]
+        for ordinal, vs in enumerate((36, 38)):
+            self.assertIn("i.pos.x*0.5+" + ("-0.5", "0.5")[ordinal], roles[vs])
+            ps = vs + 1
+            with self.assertRaises(AssertionError):
+                material(roles[ps].replace("View.Load(int3(pixel,0)).rgb", "float3(0,0,0)"))
+
+        def draw(arm, tick, *, wrong_view=False, ignore_uv=False, ignore_mask=False, late_mask=False):
+            x, y = ((4, 6), (80, 48))[arm]
+            view = binds[37 + 2 * (1 - arm if wrong_view else arm)][1]
+            width, height = extents[view]
+            (du, dv), mask, tint, fog = params[arm]
+            u = (Fraction(2 * (x - arm * 80) + 1, 160) + Fraction(0 if ignore_uv else du, 4)) % 1
+            v = (Fraction(2 * y + 1, 180) + Fraction(0 if ignore_uv else dv, 4)) % 1
+            sx, sy = 512 // width, 256 // height
+            ox, oy = (sx // 2 - 1 if sx >= 2 else 0), (sy // 2 - 1 if sy >= 2 else 0)
+            last_ps = next(ps for ps, (col, read) in binds.items() if col == view)
+            self.assertIn(f"uint2(i.pos.xy)*uint2({sx},{sy})+uint2({ox},{oy})", roles[last_ps])
+            ix, iy = int(u * width) * sx + ox, int(v * height) * sy + oy
+            codes = []
+            for py in range(iy, iy + min(sy, 2)):
+                for px in range(ix, ix + min(sx, 2)):
+                    shift = 8 - sum(duration - tick >= t for t in thresholds)
+                    codes.append((255 if px == shift else 0, 32 + ((3*px+5*py+11*shift) % 127),
+                                  48 + ((px//8+2*(py//8)+7*shift) & 31)) if tick < duration else (0, 0, 0))
+            texel = [round(Fraction(sum(channel), len(codes))) for channel in zip(*codes)]
+            mask = mask if not ignore_mask and u >= Fraction(1, 4) and v >= Fraction(1, 2) else 0
+            colors = []
+            for c, tint_value, fog_color in zip(texel, tint, (16, 32, 64)):
+                sample = Fraction((c if late_mask else max(0, c - mask)) * tint_value, 255)
+                blended = ((16 - fog) * sample + fog * fog_color) / 16
+                colors.append(max(0, round(blended - (mask if late_mask else 0))))
+            return tuple(colors)
+
+        self.assertEqual(tuple(draw(i, 0) for i in range(2)), ((4, 89, 28), (2, 72, 40)))
+        fresh = tuple(draw(i, 1) for i in range(2))
+        self.assertEqual(fresh, ((4, 18, 31), (2, 28, 46)))
+        self.assertEqual((draw(0, 0), draw(1, 1)), ((4, 89, 28), fresh[1]))
+        self.assertEqual((draw(0, 1), draw(1, 0)), (fresh[0], (2, 72, 40)))
+        self.assertEqual(tuple(draw(i, 0, wrong_view=True) for i in range(2)), ((4, 34, 28), (2, 24, 40)))
+        self.assertEqual(tuple(draw(i, 0, ignore_uv=True) for i in range(2)), ((4, 57, 37), (2, 73, 52)))
+        self.assertEqual(tuple(draw(i, 0, ignore_mask=True) for i in range(2)), ((4, 103, 37), (2, 83, 52)))
+        self.assertEqual(tuple(draw(i, 0, late_mask=True) for i in range(2)), ((0, 81, 15), (0, 69, 38)))
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ SPECS = {
     RESOLVE: ("out", IMAGE, {"image": IMAGE}, {"ordinal": (0, 1)}),
     MATERIAL: ("out", VIEW, {"view": IMAGE}, {
         "ordinal": (0, 1), "uv_u_quarters": (-8, 8), "uv_v_quarters": (-8, 8),
-        "mask": (0, 255), "fog_sixteenths": (0, 16), "tint_r": (0, 255),
+        "mask": (0, 255), "fog_sixteenths": (0, 15), "tint_r": (0, 255),
         "tint_g": (0, 255), "tint_b": (0, 255),
     }),
     BANK: ("image", IMAGE, {"material0": VIEW, "material1": VIEW}, {}),
@@ -53,6 +53,8 @@ def values(node):
         if not low <= value <= high:
             raise ValueError(f"{node.node_id}.{key}: must be in [{low}, {high}]")
         result[key] = value
+    if node.operator_id == MATERIAL and not any(result[channel] for channel in ("tint_r", "tint_g", "tint_b")):
+        raise ValueError(f"{node.node_id}: at least one tint channel must be nonzero")
     return result
 
 
@@ -174,8 +176,9 @@ RWByteAddressBuffer Args : register(u4);
 
 
 def _producer(duration):
-    # Compute the eight-bin reversed phase with comparisons, not a uint
-    # product that can overflow for a legal authored duration.
+    # Use ceil(8 * Tick / duration), including the top phase code 8 at
+    # sufficiently late active ticks, then gate at the exclusive endpoint.
+    # Comparing against reversed-domain thresholds avoids uint overflow.
     thresholds = " + ".join(f"uint(remainder >= {(k*duration+7)//8}u)" for k in range(1, 9))
     return _VERTEX + f"""
 cbuffer RasterTime:register(b0) {{ uint Tick; }};
