@@ -22,9 +22,10 @@ SELECTOR = REL + "::test_m5a_emitted_work_with_pinned_dxc"
 REPO = "Bateriusz/nodewerk"
 BRANCH = "refs/heads/dot/nw42-m5a-ordered-work-suffix"
 WORKFLOW = ".github/workflows/pr-focused-tests.yml"
-BASE = "0b7a95f95f756309aa50e6d4a1c6d2c1d47899f1"
+BASE = "8f4b95b86264544ed593be6d8882a49977288744"
 PRODUCT = "5c6ffe5bc2cbdf96e013bcb49b7ad7f4e8294cdf"
 FIRST_HELPER = "d5df75337d406974afa12362ca134b6886f3b79e"
+FAILED_HELPER = "1544b16b2286432f299035b3c7e0a06417eeb259"
 MAIN_REF = "refs/heads/main"
 ROLE = "nw42-m5a-work-compile.v1"
 PROFILE = "nw.common.d3d12.fl12_0.sm6_0.v1"
@@ -162,9 +163,10 @@ def stock_context(deadline):
             event["inputs"] == {"pr": "332", "source": source, "runner": "windows",
                                 "tests": os.environ["FOCUSED_TESTS_JSON"]}, "unexpected Focused identity or input")
     require(git(ROOT, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD" and
-            git(ROOT, "show", "-s", "--format=%P", source) == FIRST_HELPER and
+            git(ROOT, "show", "-s", "--format=%P", source) == FAILED_HELPER and
+            git(ROOT, "show", "-s", "--format=%P", FAILED_HELPER) == FIRST_HELPER and
             git(ROOT, "show", "-s", "--format=%P", FIRST_HELPER) == PRODUCT and
-            git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", FIRST_HELPER, source) == "M\t" + REL and
+            git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", FAILED_HELPER, source) == "M\t" + REL and
             git(ROOT, "diff-tree", "--no-commit-id", "--name-status", "-r", PRODUCT, source) == "A\t" + REL and
             git(ROOT, "ls-tree", source, "--", REL).startswith("100644 blob "), "wrong detached disposable-only commit")
     require(git(ROOT, "remote", "get-url", "origin") in (f"https://github.com/{REPO}", f"https://github.com/{REPO}.git"),
@@ -249,7 +251,7 @@ def ordinary_compile(shader, folder, executable, banner, deadline, run=subproces
     adapter = SimpleNamespace(run=observe)
     with patch.object(compiler, "subprocess", adapter), patch.object(stock_pack, "subprocess", adapter):
         result = compiler.compile_generated_shader(shader, folder / "work.dxil",
-                    dxc_executable=str(executable), optimization="O2", qualified_shader_model=TARGET)
+                    dxc_executable=str(executable), optimization="O2")
     require(len(records) == 2 and result["dxc_flags"] == list(FLAGS) and
             result["hlsl_sha256"] == WORK_SHA and result["is_test_container"] is False and
             result["validation"]["shader_model"] == TARGET and
@@ -340,9 +342,10 @@ def check_ref_guards(shader, graph, facts):
                  ("status", "--porcelain", "--untracked-files=no"): "",
                  ("show", "HEAD:ci/focused-workloads.v1.json"): registry,
                  ("diff", "--name-only", "--no-renames", "-z", BASE, "HEAD"): REL + "\0",
-                 ("show", "-s", "--format=%P", source): FIRST_HELPER,
+                 ("show", "-s", "--format=%P", source): FAILED_HELPER,
+                 ("show", "-s", "--format=%P", FAILED_HELPER): FIRST_HELPER,
                  ("show", "-s", "--format=%P", FIRST_HELPER): PRODUCT,
-                 ("diff-tree", "--no-commit-id", "--name-status", "-r", FIRST_HELPER, source): "M\t" + REL,
+                 ("diff-tree", "--no-commit-id", "--name-status", "-r", FAILED_HELPER, source): "M\t" + REL,
                  ("diff-tree", "--no-commit-id", "--name-status", "-r", PRODUCT, source): "A\t" + REL,
                  ("ls-tree", source, "--", REL): "100644 blob " + "d" * 40 + "\t" + REL,
                  ("remote", "get-url", "origin"): f"https://github.com/{REPO}.git"}
@@ -362,7 +365,7 @@ def check_ref_guards(shader, graph, facts):
                    "source_ref": BRANCH, "repository": REPO, "pr_number": 332, "run_id": "1",
                    "run_attempt": "1", "role": "focused-tests"})}
         for index, (case, snapshots) in enumerate((
-                ("exact", (exact,)), ("stale-head", (moved,)),
+                ("exact", (exact,)), ("wrong-parent", ()), ("stale-head", (moved,)),
                 ("missing-branch", (base_row + "\n",)), ("missing-main", (head_row + "\n",)),
                 ("duplicate", (exact + head_row + "\n",)),
                 ("extra", (exact + "e" * 40 + "\trefs/heads/extra\n",)),
@@ -375,6 +378,8 @@ def check_ref_guards(shader, graph, facts):
                 require(argv[0] == "git" and cwd == ROOT and text and 0 < timeout <= 20,
                         "unbounded or foreign git command")
                 args = tuple(argv[1:])
+                if case == "wrong-parent" and args == ("show", "-s", "--format=%P", source):
+                    return FIRST_HELPER + "\n"
                 if args[0] != "ls-remote":
                     return fixed_git[args] + "\n"
                 require(args == ("ls-remote", "--exit-code", "--refs", "origin", MAIN_REF, BRANCH),
@@ -405,11 +410,13 @@ def check_ref_guards(shader, graph, facts):
                     try:
                         worker(expiry)
                     except ValueError as exc:
-                        require("authoritative main or source ref" in str(exc), "wrong ref failure boundary")
+                        reason = ("wrong detached disposable-only commit" if case == "wrong-parent"
+                                  else "authoritative main or source ref")
+                        require(reason in str(exc), "wrong ref failure boundary")
                     else:
                         raise AssertionError(f"{case} reported a success")
                 preseal = case == "stale-preseal"
-                require(len(observed) == (2 if preseal else 1) and
+                require(len(observed) == len(snapshots) and
                         compile_observed.call_count == int(preseal) and staged.exists() == preseal and
                         not seal_observed.called and not (staged / "ci-payload.json").exists() and
                         not destination.exists(), f"{case} crossed the wrong proof boundary")
@@ -478,6 +485,32 @@ def check_portable():
             if not wrong_banner:
                 expect.append([*FLAGS, "-Fo", "work.dxil", "work.hlsl"])
             require(observed == expect and not (folder / "work.dxil").exists(), "unexpected tool call")
+        # A zero exit must reach the real baseline validator. The test-only
+        # cs_6_0 payload must fail there for its signature, never an override.
+        import nw03_compiler as compiler
+        from nw04_fixture import make_dxil_container
+
+        fixture = make_dxil_container()
+
+        def synthetic_compile(argv, *, stdout, cwd, **kwargs):
+            if argv[-1] == "--version":
+                stdout.write(expected_banner.encode())
+            else:
+                (cwd / "work.dxil").write_bytes(fixture)
+            return subprocess.CompletedProcess(argv, 0)
+
+        with (patch.object(Path, "write_text", windows_stage),
+              patch.object(compiler, "validate_dxil_container", wraps=compiler.validate_dxil_container) as validate):
+            try:
+                ordinary_compile(shader, folder, tool, expected_banner,
+                                 Deadline(time.monotonic()+10, "portable validation"), run=synthetic_compile)
+            except compiler.CompilerError as exc:
+                require(isinstance(exc.__cause__, ValueError) and
+                        "Rejected unit-test synthetic blake2s DXBC container" in str(exc.__cause__),
+                        "wrong baseline DXIL rejection")
+            else:
+                raise AssertionError("synthetic DXIL passed the real compile path")
+            validate.assert_called_once_with(fixture, allow_test_container=False, reject_debug_reflection=True)
     print(json.dumps({"profile": PROFILE, "entry": ENTRY, "target": TARGET, "flags": FLAGS,
                       "graph_sha256": GRAPH_SHA, "hlsl_sha256": WORK_SHA,
                       "staged_hlsl_sha256": CRLF_SHA, "facts": facts}, sort_keys=True))
