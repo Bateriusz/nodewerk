@@ -163,11 +163,12 @@ def _buffer_limit(resource, extended, native_uhd=False):
     return MAX_BUFFER_BYTES
 
 import nwp_raster
+import nwp_frame_color_resolve as frame_color
 import nwp_raster_cage
 import nwp_raster_grouped
 import nwp_retained
 
-_CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES
+_CLOSED_RASTER_FAMILIES = nwp_raster.FAMILIES | nwp_retained.FAMILIES | {frame_color.FAMILY}
 
 SWAP_CHAIN_BUFFER_COUNT = 2
 
@@ -185,7 +186,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", frame_color.SELECTOR, "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -266,6 +267,7 @@ PASS_FAMILY_BINDINGS.update({
     nwp_raster.OUTPUT: {"time": ("cbv", 0, 0), "color": ("srv", 0, 0), "output": ("uav", 0, 0)},
     nwp_raster.SPATIAL: {"source": ("srv", 0, 0), "destination": ("uav", 0, 0)},
     **{family: {} for family in nwp_retained.FAMILIES},
+    frame_color.FAMILY: {"source_color": ("srv", 0, 0)},
 })
 
 # Bounded decode limits.  A reader rejects a package before allocating a buffer
@@ -2659,7 +2661,11 @@ def _validate_resources(
             # established compute.math_noise signature without a second pass
             # family.
             if resource.pass_family in _CLOSED_RASTER_FAMILIES:
-                descriptor_shape = nwp_retained.descriptor_shape if resource.pass_family in nwp_retained.FAMILIES else nwp_raster.descriptor_shape
+                descriptor_shape = (
+                    frame_color.descriptor_shape if resource.pass_family == frame_color.FAMILY
+                    else nwp_retained.descriptor_shape if resource.pass_family in nwp_retained.FAMILIES
+                    else nwp_raster.descriptor_shape
+                )
                 permitted = (descriptor_shape(resource) and
                     (defer_raster_bindings or ({resource.resource_id} | seen_binding_ids[binding_key]) <= raster_owned))
             else:
@@ -2672,6 +2678,12 @@ def _validate_resources(
                 )
         seen_bindings.add(binding_key)
         seen_binding_ids.setdefault(binding_key, set()).add(resource.resource_id)
+        if resource.pass_family == frame_color.FAMILY:
+            if not frame_color.descriptor_shape(resource):
+                error("package_resource_binding_contract", "resolve descriptor has no declared role shape")
+            elif not defer_raster_bindings and resource.resource_id not in raster_owned:
+                error("package_frame_color_resolve", "resolve descriptor has no verified owner")
+            continue
         if resource.pass_family in nwp_retained.FAMILIES:
             if not nwp_retained.descriptor_shape(resource):
                 error("package_resource_binding_contract", "retained descriptor has no declared role shape")
@@ -3224,7 +3236,7 @@ def _validate_instructions(
 
 
 def _validate_parameters(
-    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False, raster_ownership=None, retained_ownership=None
+    parameters: Sequence[ParameterRecord], diagnostics: list[dict[str, Any]], *, cue_film=False, raster_ownership=None, retained_ownership=None, resolve_owned=False
 ) -> None:
     seen: set[int] = set()
     for parameter in parameters:
@@ -3259,6 +3271,10 @@ def _validate_parameters(
             "uint": 1,
             "int": 1,
         }.get(parameter.type, 0)
+        if parameter.type == frame_color.SELECTOR:
+            expected_components = frame_color.SELECTOR_BYTES // 4
+            if not resolve_owned:
+                error("package_frame_color_resolve", "resolve selector requires its complete neutral owner")
         if parameter.type == "film_scene_v1":
             import film_scene_table as fst
             expected_components = len(parameter.value)//4
@@ -4472,17 +4488,26 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         diagnostics.append(package_diagnostic("package_audio_invalid", "audio flag without payload", section=SECTION_AUDIO))
     cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
     raster_ownership = retained_ownership = None
-    if nwp_retained.present(package):
+    resolve_owned = False
+    if frame_color.present(package):
         try:
-            retained_ownership = nwp_retained.parse_ownership(package)
-        except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
-            diagnostics.append(package_diagnostic("package_retained_schedule", str(exc), section=SECTION_FRAME))
-    if nwp_raster.present(package, retained_ownership):
-        try:
-            raster_ownership = nwp_raster.parse_ownership(package, retained_ownership)
-        except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
-            diagnostics.append(package_diagnostic("package_raster_schedule", str(exc), section=SECTION_FRAME))
-    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film, raster_ownership=raster_ownership, retained_ownership=retained_ownership)
+            raster_ownership = frame_color.parse_neutral_package(package)
+            resolve_owned = True
+        except (frame_color.ResolveError, IndexError, KeyError, TypeError, ValueError) as exc:
+            diagnostics.append(package_diagnostic("package_frame_color_resolve", str(exc), section=SECTION_FRAME))
+    else:
+        if nwp_retained.present(package):
+            try:
+                retained_ownership = nwp_retained.parse_ownership(package)
+            except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
+                diagnostics.append(package_diagnostic("package_retained_schedule", str(exc), section=SECTION_FRAME))
+        if nwp_raster.present(package, retained_ownership):
+            try:
+                raster_ownership = nwp_raster.parse_ownership(package, retained_ownership)
+            except (nwp_raster.RasterError, KeyError, IndexError, TypeError, ValueError) as exc:
+                diagnostics.append(package_diagnostic("package_raster_schedule", str(exc), section=SECTION_FRAME))
+    _validate_parameters(package.parameters, diagnostics, cue_film=cue_film, raster_ownership=raster_ownership,
+                         retained_ownership=retained_ownership, resolve_owned=resolve_owned)
     raster_ownership = nwp_raster.combine_ownership(raster_ownership, retained_ownership)
     scene_tables = [p for p in package.parameters if p.type=="film_scene_v1"]
     before_cue = len(diagnostics)

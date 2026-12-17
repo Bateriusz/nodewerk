@@ -493,3 +493,242 @@ def neutral_trial_budget() -> TrialBudget:
     shared = (3 * aligned(160 * 90 * 4 + align) + 10 * align + aligned(output))
     return TrialBudget(raw, attachments, bank + shared,
                        2 * bank + shared + aligned(output) + 4 * align)
+
+def present(package: NwpPackage) -> bool:
+    """Reciprocal markers: missing one marker cannot select legacy admission."""
+    return (any(SELECTOR in (p.type, p.name) for p in package.parameters)
+            or any(r.pass_family == FAMILY for r in package.resources)
+            or any(r.family == FAMILY or r.convention == CONVENTION
+                   for r in package.root_signatures)
+            or any(s.family == FAMILY or s.entry_point in {"ResolveVS", "ResolvePS",
+                   "FrameColorMeshCS", "FrameColorArgsCS", "FrameColorProducerVS",
+                   "FrameColorProducerPS", "FrameColorMaterialVS", "FrameColorMaterialPS"}
+                   for s in package.shaders))
+
+
+def descriptor_shape(r):
+    """Early bounded shape only; it confers no ownership on any descriptor."""
+    return (r.pass_family == FAMILY and r.kind == "texture2d"
+            and r.binding_slot in (0, 1) and not (r.binding_space or r.depth or r.flags)
+            and r.array_size == r.mip_levels == 1
+            and (r.usage, r.format) in {("rtv_srv", RGBA8), ("dsv", D32)}
+            and _pow2_extent(r.width, r.height)
+            and r.size_bytes == 4 * r.width * r.height)
+
+
+def _values(op, code, kinds):
+    _check(op.opcode == code and tuple(a.type for a in op.operands) == kinds,
+           "expected " + code + " with exact operand roles")
+    values = tuple(a.value for a in op.operands)
+    _check(all((kind == "string" and isinstance(value, str))
+               or (kind == "u64" and type(value) is int and 0 <= value < 2 ** 64)
+               or (kind not in ("string", "u64") and _uint(value))
+               for kind, value in zip(kinds, values)), "invalid scalar command operand")
+    return values
+
+
+def parse_neutral_package(package: NwpPackage):
+    """Derive a single direct, development-only neutral body from actual NWP.
+
+    The INIT/binding proof is structural; this never interprets shader
+    instructions or qualifies rendered output. No audio, cue film, releases,
+    foreign banks, optional capabilities or legacy fallback are admitted here.
+    """
+    import nwp_package as nwp
+    import nwp_raster as raster
+
+    _check(package.flags == 0 and not package.audio_song and not package.history
+           and not package.release_checkpoints and package.dev_metadata is None
+           and not package.capability.optional_profile_id
+           and all(op.opcode not in {"frame.select_cue", "frame.global_clock"}
+                   for op in package.frame),
+           "resolve portable admission is direct, development-only and stateless")
+    resources = _unique(package.resources, "resource_id")
+    roots = _unique(package.root_signatures, "root_signature_id")
+    shaders = _unique(package.shaders, "shader_id")
+    params = _unique(package.parameters, "parameter_id")
+    selectors = [p for p in params.values() if SELECTOR in (p.type, p.name)]
+    _check(len(selectors) == 1 and len(params) == 2, "exact neutral clock and one resolve selector required")
+    selector = selectors[0]
+    a, b = _decode_parameter(selector)
+    _check((a.src_w, a.src_h, a.dst_w, a.dst_h, b.dst_w, b.dst_h) ==
+           (512, 256, 256, 256, 128, 128), "wrong neutral source or view extents")
+    clock = _get(params, 1, "neutral clock")
+    _check(clock == nwp.ParameterRecord(1, "time", "uint", "frame", 1, bytes(4)),
+           "neutral clock is not the ordinary local tick authority")
+
+    frame, init = package.frame, package.initialization
+    used_roots, used_shaders, views = set(), set(), set()
+    generate = "compute.nw06.generate"
+
+    def root(rid, family, spec):
+        r = _get(roots, rid, "neutral root")
+        bindings = tuple(nwp.RootBinding(name, access, slot, 0, i)
+                         for i, (name, access, slot) in enumerate(spec))
+        dwords = {"time": 1}
+        _check(r == nwp.RootSignatureRecord(rid, family, family + ".v1", len(bindings),
+               nwp.make_root_signature_blob(family, bindings, dwords,
+                   flags=int(family.startswith("graphics."))), bindings),
+               "noncanonical neutral root")
+        used_roots.add(rid)
+
+    def shader(sid, rid, family, entry, stage, threads=(1, 1, 1)):
+        s = _get(shaders, sid, "neutral shader")
+        _check(sid not in used_shaders
+               and (s.root_signature_id, s.family, s.entry_point, s.target, s.flags,
+                    s.thread_group_x, s.thread_group_y, s.thread_group_z)
+               == (rid, family, entry, stage, 0, *threads),
+               "wrong or repeated neutral shader role")
+        used_shaders.add(sid)
+
+    def attachment_pair(color, depth, width, height):
+        for rid, usage, fmt, name in ((color, "rtv_srv", RGBA8, "color"), (depth, "dsv", D32, "depth")):
+            r = _get(resources, rid, "neutral outer attachment")
+            _texture(r, (width, height), usage, fmt, raster.SURFACE, 0)
+            _check(r.name == name, "wrong neutral outer attachment role")
+
+    at = 0
+
+    def frame_command(code, *kinds):
+        nonlocal at
+        _check(at < len(frame), "truncated neutral FRAME")
+        result = _values(frame[at], code, kinds)
+        at += 1
+        return result
+
+    def exact(command):
+        nonlocal at
+        _check(at < len(frame) and frame[at] == command,
+               "noncanonical neutral FRAME: " + command.opcode)
+        at += 1
+
+    def targets(width, height):
+        c, d = frame_command("frame.set_render_targets", "resource_ref", "resource_ref")
+        attachment_pair(c, d, width, height)
+        exact(_op("frame.set_viewport_scissor", *_refs("u32", 0, 0, width, height)))
+        exact(_op("frame.set_indexed_mesh", *_refs("resource_ref", a.vertices, a.indices)))
+        return c, d
+
+    def draw():
+        vs, = frame_command("frame.set_graphics_pipeline", "shader_ref")
+        args, count = frame_command("frame.execute_indirect", "resource_ref", "u32")
+        _check(count == 1, "neutral draw requires exactly one indexed record")
+        return vs, args
+
+    pipelines = {}
+
+    def add_draw(vs, gr, c, d, name):
+        matches = [op for op in init if op.opcode == _pipeline(a).opcode
+                   and op.operands and op.operands[0].value == vs]
+        _check(len(matches) == 1, "missing or repeated neutral PSO create")
+        vs1, ps, rid, color, depth, state = _values(matches[0], matches[0].opcode,
+            ("shader_ref", "shader_ref", "root_signature_ref", "resource_ref", "resource_ref", "u32"))
+        _check((vs1, rid, color, depth, state) == (vs, gr, c, d, 0x2c),
+               "wrong neutral outer PSO attachment/depth state")
+        shader(vs, gr, raster.SURFACE, name + "VS", "vs_6_0")
+        shader(ps, gr, raster.SURFACE, name + "PS", "ps_6_0")
+        pipelines[vs] = matches[0]
+
+    exact(_op("frame.set_timeline", ("u32", 1), ("u64", 0)))
+    pc, pd = targets(512, 256)
+    _check(pc == a.producer, "actual producer does not match the selector")
+    pr, = frame_command("frame.set_graphics_root_signature", "root_signature_ref")
+    root(pr, raster.SURFACE, (("time", "cbv", 0),))
+    exact(_op("frame.set_graphics_root_constants", ("u32", 0), ("resource_ref", 1), ("u32", 1)))
+    views.add((pr, 0, 1))
+    producer_vs, producer_args = draw()
+    add_draw(producer_vs, pr, pc, pd, "FrameColorProducer")
+    begin = at
+    for cmd in _frame_resolves(a, b):
+        exact(cmd)
+    root_record = _get(roots, a.root, "resolve root")
+    _role_root(root_record)
+    used_roots.add(a.root)
+    for row in (a, b):
+        views.add((row.root, 0, pc))
+        shader(row.vs, row.root, FAMILY, "ResolveVS", "vs_6_0")
+        shader(row.ps, row.root, FAMILY, "ResolvePS", "ps_6_0")
+        pipelines[row.vs] = _pipeline(row)
+
+    cc, cd = targets(160, 90)
+    material_root, = frame_command("frame.set_graphics_root_signature", "root_signature_ref")
+    root(material_root, raster.SURFACE, (("image0", "srv", 0),))
+    reads, material_args = [], []
+    for row in (a, b):
+        reads.append(at)
+        exact(_table(0, row.color))
+        views.add((material_root, 0, row.color))
+        vs, args = draw()
+        add_draw(vs, material_root, cc, cd, "FrameColorMaterial")
+        material_args.append(args)
+    exact(_op("frame.barrier", ("u32", 7), ("resource_ref", cc)))
+    out_root, = frame_command("frame.set_root_signature", "root_signature_ref")
+    root(out_root, raster.OUTPUT, (("time", "cbv", 0), ("color", "srv", 0), ("output", "uav", 0)))
+    exact(_op("frame.set_root_constants", ("u32", 0), ("resource_ref", 1), ("u32", 1)))
+    for i, rid in ((1, cc), (2, 2)):
+        exact(_op("frame.set_descriptor_table", ("u32", i), ("string", HEAP), ("resource_ref", rid)))
+    views.update(((out_root, 0, 1), (out_root, 1, cc), (out_root, 2, 2)))
+    exact(_op("frame.barrier", ("u32", 4), ("resource_ref", 2)))
+    x, y, z, output = frame_command("frame.dispatch", "u32", "u32", "u32", "shader_ref")
+    _check((x, y, z) == (20, 12, 1), "wrong neutral terminal extent")
+    shader(output, out_root, raster.OUTPUT, "RasterOutputCS", "cs_6_0", (8, 8, 1))
+    exact(_op("frame.present", ("resource_ref", 2)))
+    _check(at == len(frame), "unclaimed commands after neutral Present")
+
+    args = (producer_args, a.args, b.args, *material_args)
+    materialized = (1, 2, a.vertices, a.indices, pc, pd, cc, cd,
+                    a.color, a.depth, b.color, b.depth, *args)
+    _check(len(set(materialized)) == len(materialized) and set(resources) == set(materialized),
+           "alias or foreign resource in neutral package inventory")
+    for rid, name, fmt, usage, family, slot, size in (
+        (1, "params", FLOAT4, "cbv", "compute.math_noise", 0, 64),
+        (2, "output", UINT, "uav", "compute.math_noise", 0, 160 * 90 * 16),
+        (a.vertices, "vertices", FLOAT4, "uav", generate, 1, 96),
+        (a.indices, "indices", UINT, "uav", generate, 2, 12),
+        *((rid, "args", UINT, "uav", generate, 4, 20) for rid in args),
+    ):
+        _check(resources[rid] == nwp.ResourceDescriptor(rid, name, "buffer", fmt, usage,
+                   family, slot, size_bytes=size), "noncanonical neutral buffer role")
+
+    # The geometry and all five once-written argument buffers are explicitly
+    # joined to their actual stock INIT command blocks. No caller assertion
+    # supplies a boundary, and FRAME cannot write those buffers.
+    def init_stage(entry, spec):
+        matches = [item for item in shaders.values() if item.entry_point == entry]
+        _check(len(matches) == 1, "missing/repeated neutral INIT stage")
+        item = matches[0]
+        root(item.root_signature_id, generate, spec)
+        shader(item.shader_id, item.root_signature_id, generate, entry, "cs_6_0")
+        return item.root_signature_id, item.shader_id
+    geom_root, geom = init_stage("FrameColorMeshCS", (("vertices", "uav", 1), ("indices", "uav", 2)))
+    args_root, args_shader = init_stage("FrameColorArgsCS", (("args", "uav", 4),))
+    _check(set(roots) == used_roots and set(shaders) == used_shaders
+           and len(used_roots) == 6 and len(used_shaders) == 13,
+           "aliased or orphan neutral root/shader")
+    expected = [_op("init.create_resource", ("resource_ref", rid)) for rid in sorted(resources)]
+    expected += [_op("init.create_root_signature", ("root_signature_ref", rid)) for rid in sorted(roots)]
+    expected += [_op("init.create_pipeline", ("shader_ref", sid), ("root_signature_ref", rid))
+                 for rid, sid in ((geom_root, geom), (args_root, args_shader), (out_root, output))]
+    expected += [pipelines[vs] for vs in (producer_vs, a.vs, b.vs,
+                  frame[reads[0] + 1].operands[0].value, frame[reads[1] + 1].operands[0].value)]
+    expected += [_op("init.set_root_signature", ("root_signature_ref", geom_root))]
+    for i, rid in enumerate((a.vertices, a.indices)):
+        expected.append(_op("init.set_descriptor_table", ("u32", i),
+                            ("string", HEAP), ("resource_ref", rid)))
+        views.add((geom_root, i, rid))
+    expected.append(_op("init.dispatch", *_refs("u32", 1, 1, 1), ("shader_ref", geom)))
+    arg_binds = {}
+    for rid in args:
+        expected.append(_op("init.set_root_signature", ("root_signature_ref", args_root)))
+        arg_binds[rid] = len(expected)
+        expected += [_op("init.set_descriptor_table", ("u32", 0), ("string", HEAP), ("resource_ref", rid)),
+                     _op("init.dispatch", *_refs("u32", 1, 1, 1), ("shader_ref", args_shader))]
+        views.add((args_root, 0, rid))
+    _check(list(init) == expected, "noncanonical or foreign neutral INIT command")
+    route = FrameRoute(begin, *reads, 0, 0)
+    scope = BankScope(selector.parameter_id, pc, pd, cc, cd, (route,),
+                      arg_binds[a.args], arg_binds[b.args])
+    verify_ownership(package, (scope,))
+    return raster.RasterOwnership((), frozenset(resources), frozenset(roots),
+                                 frozenset(shaders), frozenset(range(len(init))),
+                                 ((0, len(frame)),), tuple(sorted(views)))

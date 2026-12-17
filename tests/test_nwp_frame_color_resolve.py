@@ -324,5 +324,188 @@ class ByteResolveTests(unittest.TestCase):
                          resolve.TrialBudget(2049536, 2621440, 4980736, 9175040))
 
 
+def _structural_dxil(stage):
+    """Test-only stage container, not compiled or executable shader evidence."""
+    import hashlib
+
+    kind = {"ps_6_0": 0, "vs_6_0": 1, "cs_6_0": 5}[stage]
+    info = bytearray(36)
+    struct.pack_into("<III", info, 12, 1, 1, 1)
+    bits = b"BC\xc0\xde" + struct.pack("<20I", 0x21, 2, 0x21, 0xc, *([0] * 16))
+    payloads = (struct.pack("<Q", 0),
+                struct.pack("<I", len(info)) + info + struct.pack("<II", 0, 1),
+                struct.pack("<II4sIII", (kind << 16) | 0x60, (24 + len(bits)) // 4,
+                            b"DXIL", 0x10100, 16, len(bits)) + bits)
+    chunks = [key + struct.pack("<I", len(val)) + val
+              for key, val in zip((b"SFI0", b"PSV0", b"DXIL"), payloads)]
+    offs = (44, 44 + len(chunks[0]), 44 + len(chunks[0]) + len(chunks[1]))
+    data = b"".join(chunks)
+    return (b"DXBC" + hashlib.blake2s(b"test-stage:" + data, digest_size=16).digest()
+            + struct.pack("<HHII3I", 1, 0, 44 + len(data), 3, *offs) + data)
+
+
+def neutral_package():
+    import nwp_raster as raster
+
+    p, scope, a, b = fixture()
+    O = instruction
+    R, U, S, G = "resource_ref", "u32", "shader_ref", "root_signature_ref"
+    generate = "compute.nw06.generate"
+
+    def buffer(rid, name, size, fmt, usage, family, slot):
+        return nwp.ResourceDescriptor(rid, name, "buffer", fmt, usage, family, slot, size_bytes=size)
+    p.resources = [
+        buffer(1, "params", 64, resolve.FLOAT4, "cbv", "compute.math_noise", 0),
+        buffer(2, "output", 160*90*16, resolve.UINT, "uav", "compute.math_noise", 0),
+        buffer(a.vertices, "vertices", 96, resolve.FLOAT4, "uav", generate, 1),
+        buffer(a.indices, "indices", 12, resolve.UINT, "uav", generate, 2),
+        *[replace(x, name=("color" if x.usage == "rtv_srv" else "depth"))
+          for x in p.resources if x.kind == "texture2d"],
+        *[buffer(rid, "args", 20, resolve.UINT, "uav", generate, 4)
+          for rid in (70, a.args, b.args, 71, 72)],
+    ]
+    p.shaders = [replace(s, blob=_structural_dxil(s.target)) for s in p.shaders]
+    def make_shader(sid, rid, family, entry, stage, threads=(1, 1, 1)):
+        p.shaders.append(nwp.ShaderRecord(sid, entry, stage, _structural_dxil(stage), rid, family, *threads))
+    def make_root(rid, family, spec):
+        binding = tuple(nwp.RootBinding(n, u, s, 0, i) for i, (n, u, s) in enumerate(spec))
+        p.root_signatures.append(nwp.RootSignatureRecord(rid, family, family + ".v1", len(binding),
+            nwp.make_root_signature_blob(family, binding, {"time": 1}, flags=int(family.startswith("graphics."))),
+            binding))
+    make_root(41, raster.SURFACE, (("time", "cbv", 0),))
+    make_root(42, raster.SURFACE, (("image0", "srv", 0),))
+    make_root(43, raster.OUTPUT, (("time", "cbv", 0), ("color", "srv", 0), ("output", "uav", 0)))
+    make_root(44, generate, (("vertices", "uav", 1), ("indices", "uav", 2)))
+    make_root(45, generate, (("args", "uav", 4),))
+    make_shader(46, 44, generate, "FrameColorMeshCS", "cs_6_0")
+    make_shader(47, 45, generate, "FrameColorArgsCS", "cs_6_0")
+    make_shader(48, 43, raster.OUTPUT, "RasterOutputCS", "cs_6_0", (8, 8, 1))
+    for vs, ps, root, name in ((34, 35, 41, "FrameColorProducer"),
+                                (36, 37, 42, "FrameColorMaterial"),
+                                (38, 39, 42, "FrameColorMaterial")):
+        make_shader(vs, root, raster.SURFACE, name + "VS", "vs_6_0")
+        make_shader(ps, root, raster.SURFACE, name + "PS", "ps_6_0")
+    def targets(color, depth, width, height):
+        return [O("frame.set_render_targets", (R,color), (R,depth)),
+                O("frame.set_viewport_scissor", (U,0), (U,0), (U,width), (U,height)),
+                O("frame.set_indexed_mesh", (R,a.vertices), (R,a.indices))]
+    def draw(vs, args):
+        return [O("frame.set_graphics_pipeline", (S,vs)),
+                O("frame.execute_indirect", (R,args), (U,1))]
+    def table(phase, parameter, rid):
+        return O(phase + ".set_descriptor_table", (U,parameter), ("string","cbv_srv_uav"), (R,rid))
+    old = p.frame
+    start = scope.routes[0].resolve_start
+    resolves = old[start:start+17]
+    p.frame = [O("frame.set_timeline",(U,1),("u64",0)), *targets(10,11,512,256),
+               O("frame.set_graphics_root_signature",(G,41)),
+               O("frame.set_graphics_root_constants",(U,0),(R,1),(U,1)), *draw(34,70),
+               *resolves, *targets(12,13,160,90), O("frame.set_graphics_root_signature",(G,42)),
+               O("frame.set_graphics_descriptor_table",(U,0),("string","cbv_srv_uav"),(R,20))]
+    p.frame += [*draw(36,71), O("frame.set_graphics_descriptor_table",(U,0),("string","cbv_srv_uav"),(R,22)),
+                *draw(38,72), O("frame.barrier",(U,7),(R,12)), O("frame.set_root_signature",(G,43)),
+                O("frame.set_root_constants",(U,0),(R,1),(U,1)), table("frame",1,12), table("frame",2,2),
+                O("frame.barrier",(U,4),(R,2)), O("frame.dispatch",(U,20),(U,12),(U,1),(S,48)),
+                O("frame.present",(R,2))]
+    p.initialization = [O("init.create_resource",(R,r.resource_id))
+                        for r in sorted(p.resources, key=lambda x:x.resource_id)]
+    p.initialization += [O("init.create_root_signature",(G,r.root_signature_id))
+                         for r in sorted(p.root_signatures, key=lambda x:x.root_signature_id)]
+    p.initialization += [O("init.create_pipeline",(S,s),(G,r)) for s,r in ((46,44),(47,45),(48,43))]
+    p.initialization += [O("init.create_graphics_pipeline_state",(S,v),(S,ps),(G,r),(R,c),(R,d),(U,state))
+                         for v,ps,r,c,d,state in ((34,35,41,10,11,0x2c),(30,31,40,20,21,0x20),
+                             (32,33,40,22,23,0x20),(36,37,42,12,13,0x2c),(38,39,42,12,13,0x2c))]
+    p.initialization += [O("init.set_root_signature",(G,44)), table("init",0,a.vertices),
+                         table("init",1,a.indices), O("init.dispatch",(U,1),(U,1),(U,1),(S,46))]
+    for rid in (70,a.args,b.args,71,72):
+        p.initialization += [O("init.set_root_signature",(G,45)), table("init",0,rid),
+                             O("init.dispatch",(U,1),(U,1),(U,1),(S,47))]
+    p.flags = 0
+    p.capability = replace(p.capability, **nwp.derive_capability_requirements(
+        p.resources, p.initialization, p.frame, p.shaders, p.root_signatures),
+        emitted_shader_targets=tuple(sorted({item.target for item in p.shaders})),
+        required_init_instructions=tuple(sorted({op.opcode for op in p.initialization})),
+        required_frame_instructions=tuple(sorted({op.opcode for op in p.frame})),
+        compiler_fingerprint="sha256:v1:" + "0" * 64)
+    return p
+
+
+def changed_section(blob, name, payload):
+    """One same-length serialized section replacement with checksum repaired."""
+    import hashlib
+
+    out = bytearray(blob)
+    section_count = struct.unpack_from("<I", out, 40)[0]
+    for i in range(section_count):
+        at = nwp.HEADER_SIZE + i * nwp.SECTION_ENTRY_SIZE
+        if out[at:at+4] == name:
+            offset, length = struct.unpack_from("<QQ", out, at+12)
+            if length != len(payload):
+                raise AssertionError("mutation changed binary section size")
+            out[offset:offset+length] = payload
+            break
+    else:
+        raise AssertionError("missing section")
+    out[-nwp.CHECKSUM_SIZE:] = hashlib.sha256(out[:-nwp.CHECKSUM_SIZE]).digest()
+    return bytes(out)
+
+
+class SerializedNeutralTests(unittest.TestCase):
+    def test_roundtrip_via_stock_writer_and_reader(self):
+        blob = nwp.encode_package(neutral_package())
+        model = nwp.decode_package(blob)
+        proof = resolve.parse_neutral_package(model)
+        self.assertEqual(len(proof.resource_ids), 17)
+        self.assertEqual(len(proof.shader_ids), 13)
+        self.assertEqual(nwp.encode_package(model), blob)
+
+    def test_legacy_codec_does_not_enter_neutral_path(self):
+        legacy = nwp.make_test_package(shader_blob=_structural_dxil("cs_6_0"))
+        blob = nwp.encode_package(legacy)
+        self.assertFalse(resolve.present(nwp.decode_package(blob)))
+        self.assertEqual(nwp.encode_package(nwp.decode_package(blob)), blob)
+
+    def test_reader_rejects_checksummed_single_field_mutations(self):
+        valid = neutral_package()
+        data = nwp.encode_package(valid)
+        frame = valid.frame
+        resolve_buffers = [i for i, op in enumerate(frame)
+                           if op.opcode == "frame.set_graphics_descriptor_table"]
+        for name, pos, which, value in (
+            ("selector timeline", 0, 0, 99),
+            ("foreign producer", resolve_buffers[0], 2, 12),
+            ("cascade", resolve_buffers[1], 2, 20),
+            ("wrong material view", resolve_buffers[3], 2, 20),
+            ("bad retirement", len(frame)-1, 0, 10),
+        ):
+            with self.subTest(name=name):
+                changed = list(frame)
+                mutate_operand(changed, pos, which, value)
+                raw = changed_section(data, b"FRAM", nwp._encode_instructions(changed))
+                with self.assertRaises(nwp.PackageValidationError) as found:
+                    nwp.decode_package(raw)
+                self.assertIn("package_frame_color_resolve", {d["code"] for d in found.exception.diagnostics})
+        init = list(valid.initialization)
+        at = next(i for i, op in enumerate(init)
+                  if op.opcode == "init.create_graphics_pipeline_state" and op.operands[0].value == 30)
+        mutate_operand(init, at, 5, 0x2c)
+        raw = changed_section(data,b"INIT",nwp._encode_instructions(init))
+        with self.assertRaises(nwp.PackageValidationError) as found:
+            nwp.decode_package(raw)
+        self.assertIn("package_frame_color_resolve", {d["code"] for d in found.exception.diagnostics})
+
+    def test_writer_refuses_release_or_second_bank_or_cue(self):
+        for kind in ("release", "bank", "cue"):
+            candidate = neutral_package()
+            if kind == "release":
+                candidate.flags = 1
+            if kind == "bank":
+                candidate.resources += [texture(95, 256, 256, True, resolve.FAMILY)]
+            if kind == "cue":
+                candidate.frame.insert(0,instruction("frame.select_cue",("u32",0),("u32",16),("u32",0)))
+            with self.subTest(kind=kind), self.assertRaises(nwp.PackageValidationError):
+                nwp.encode_package(candidate)
+
+
 if __name__ == "__main__":
     unittest.main()
