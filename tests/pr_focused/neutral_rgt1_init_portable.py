@@ -186,3 +186,121 @@ def test_seal_failure_cannot_leave_pass_in_stock_upload_tree(tmp_path, monkeypat
         owned.promote_evidence(staging, output, {"status": "failed"}, {}, SimpleNamespace(now=monotonic), end)
     assert list(output.parent.iterdir()) == [] and not output.exists()
     assert not (staging / "receipt.json").exists()
+
+
+def staged_failure_run(tmp_path, monkeypatch):
+    """Run the real selector flow with only the external Windows stages injected."""
+    from time import monotonic
+    from types import SimpleNamespace
+    import neutral_rgt1_init_windows as owned
+
+    checkout = tmp_path / "repo"
+    workflows = checkout / ".github/workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "pr-focused-tests.yml").write_text("stock focused workflow")
+    context = {"source_sha": "a"*40, "base_sha": "b"*40, "tree": "c"*40,
+               "run_id": "919203", "run_attempt": "2"}
+    anchor = monotonic()
+    clock = SimpleNamespace(now=lambda: anchor, end=lambda seconds: anchor + seconds,
+                            start_ms=1797478000000, wall_at_entry=1797478000.0)
+    monkeypatch.setattr(owned, "ROOT", checkout)
+    monkeypatch.setattr(owned.Clock, "enter", lambda: clock)
+    monkeypatch.setattr(owned, "authorize_selector", lambda: context)
+    monkeypatch.setattr(owned.development, "git", lambda *_: "d"*40)
+    monkeypatch.setattr(owned.focused, "build_reader",
+                        lambda *_a, **_k: ({"tools": {"reader": {"path": "mock-preview"}}}, None))
+    monkeypatch.setattr(owned, "tool_hashes", lambda _: None)
+    monkeypatch.setattr(owned, "byte_control", lambda *_: {"device_opens": 0})
+    real_owned = owned.owned
+    parsed = b"portable-only fake package"
+    shape = {"sha256": witness.digest(parsed), "bytes": len(parsed)}
+
+    def inject_compile(family, label, argv, hard_end, cleanup, *, stdout, stderr):
+        if label == "typed INIT source, compile and actual writer closure":
+            (stdout.parent / "pre-device.json").write_bytes(owned.guard.encoded({
+                "nonexecuted_wrong_peer": 604, "packages": {"9": shape, "11": shape},
+            }))
+            for flags in (9, 11):
+                (stdout.parent / f"arm-{flags}.nwp").write_bytes(parsed)
+            return
+        return real_owned(family, label, argv, hard_end, cleanup, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr(owned, "owned", inject_compile)
+    return owned, checkout / "build/pr-focused/evidence/neutral-rgt1-init", context
+
+
+def retained_attempt_log(stdout, marker):
+    import json
+
+    records = [line for line in stdout.splitlines() if line.startswith(marker)]
+    assert len(records) == 1 and len(records[0]) < 768
+    return json.loads(records[0][len(marker):])
+
+
+@pytest.mark.parametrize("first_phase", ["exit", "work-deadline"])
+def test_first_owned_cause_logged_without_capture_or_raw_stderr(tmp_path, monkeypatch, capsys, first_phase):
+    from types import SimpleNamespace
+    owned, target, context = staged_failure_run(tmp_path, monkeypatch)
+    spawned = []
+
+    def fail_preview(label, argv, *, emit_stderr, **_unused):
+        spawned.append(label)
+        scratch = Path(argv[argv.index("--capture-dir") + 1])
+        (scratch / "vertices.bin").write_bytes(b"private_capture_marker")
+        # Split the first diagnostic across chunks and add late/secret text.
+        emit_stderr(b"noise C:\\Users\\private_actor\\secret.txt\r\nmemory_bud")
+        emit_stderr(b"get_exceeded: token_private_marker\r\n")
+        emit_stderr(b"fence_wait_failed: late cleanup diagnostic\r\n")
+        emit_stderr(b"x" * (owned.DIAGNOSTIC_PREFIX + 500) + b"\n")
+        return SimpleNamespace(status="failed", returncode=42, safe_to_release=False,
+                               primary=SimpleNamespace(phase=first_phase, detail="private fault"),
+                               cleanup_faults=["private cleanup path"])
+
+    monkeypatch.setattr(owned.bounded_build, "run_command", fail_preview)
+    with pytest.raises(ValueError, match="see NW299_RGT1_FAILURE"):
+        owned.run(target)
+    stdout = capsys.readouterr().out
+    row = retained_attempt_log(stdout, owned.FAILURE_MARKER)
+    expected = {"status": "failed", "stage": "arm-9", "cause": "owned-process",
+                "owner_phase": first_phase, **context}
+    if first_phase == "exit":
+        expected.update(exit_code=42, native_code="memory_budget_exceeded")
+    assert row == expected and spawned == ["renderer16 INIT arm 9"]
+    assert all(word not in stdout for word in ("private_actor", "private_capture_marker", "token_private_marker",
+                                                "late cleanup", "private fault", "private cleanup"))
+    assert not target.exists() and list(target.parent.iterdir()) == []
+
+
+def test_enclosing_seal_failure_retains_first_cause_without_success_or_raw_bytes(tmp_path, monkeypatch, capsys):
+    import errno
+    import json
+
+    owned, target, context = staged_failure_run(tmp_path, monkeypatch)
+
+    def captured(_clock, _family, output, _reader, flags, _arm, _later):
+        capture = output / f"arm-{flags}"
+        capture.mkdir()
+        vertices, indices = authored_capture(flags), struct.pack("<60I", *range(60))
+        (capture / "vertices.bin").write_bytes(vertices)
+        (capture / "indices.bin").write_bytes(indices)
+        return {"adapter": 1}, {"vertices.bin": vertices, "indices.bin": indices}, {}
+
+    staged = []
+
+    def fail_seal(path, *_unused):
+        staged.append(path)
+        assert json.loads((path / "receipt.json").read_bytes())["status"] == "passed"
+        (path / "payload.json").write_bytes(b"partial")
+        raise OSError(errno.ENOSPC, "private disk path must not be copied")
+
+    monkeypatch.setattr(owned, "observe", captured)
+    monkeypatch.setattr(owned.focused, "seal", fail_seal)
+    with pytest.raises(ValueError, match="see NW299_RGT1_FAILURE"):
+        owned.run(target)
+    stdout = capsys.readouterr().out
+    assert retained_attempt_log(stdout, owned.FAILURE_MARKER) == {
+        "status": "failed", "stage": "seal", "cause": "io", "errno": errno.ENOSPC, **context,
+    }
+    assert "private disk path" not in stdout and "passed" not in stdout
+    assert len(staged) == 1 and not (staged[0] / "receipt.json").exists()
+    assert not target.exists() and list(target.parent.iterdir()) == []

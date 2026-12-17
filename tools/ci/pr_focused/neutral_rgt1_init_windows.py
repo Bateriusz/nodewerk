@@ -31,6 +31,27 @@ ENGINE_BUDGET = 128 * 1024**2
 ROLE = "neutral-renderer16-rgt1-init-v1"
 MAX_LOG = 64 * 1024
 MAX_EVIDENCE = 16 * 1024**2
+DIAGNOSTIC_PREFIX = 2048
+FAILURE_MARKER = "NW299_RGT1_FAILURE="
+OWNER_PHASES = frozenset(("admission", "command", "live-output", "exit", "work-deadline",
+                          "descendants-after-exit", "retirement"))
+NATIVE_CODES = frozenset((
+    b"typed_retained_init_contract", b"package_load", b"package_decode_limit", b"package_header_magic",
+    b"package_release_flag_required", b"memory_budget_exceeded", b"compute_pso_failed",
+    b"d3d12_device_creation_failed", b"queue_signal_failed", b"fence_wait_failed",
+    b"upload_resource_missing", b"invalid_immutable_payload", b"init_dispatch_unavailable",
+    b"readback_allocation_failed", b"readback_allocation_query_failed", b"readback_source_missing",
+))
+WITNESS_CAUSES = {
+    "wrong native capture lifecycle": "capture-lifecycle",
+    "arm changed after its pre-device admission": "package-byte-admission",
+    "actual byte admission control differs": "byte-handoff-control",
+    "wrong readback-inclusive native allocation": "copy-allocation",
+    "terminal evidence reservation expired": "terminal-deadline",
+    "phase expired before owner spawn": "owner-admission-deadline",
+    "retirement passed the phase deadline": "owner-retirement-deadline",
+    "native output exceeds retained log budget": "output-overflow",
+}
 RAW_FILES = {"vertices.bin": witness.VERTEX_BYTES, "indices.bin": witness.INDEX_BYTES}
 NATIVE_EVENT = {"event": "typed-retained-init", "vertices": 1920, "indices": 240,
                 "frames_rendered": 0, "frames_presented": 0, "fence_retired": True}
@@ -157,15 +178,67 @@ def prepare(request_path):
     }))
 
 
+class OwnedFailure(ValueError):
+    """First immutable owner cause, reduced to trusted labels for retention."""
+
+    def __init__(self, phase, exit_code, diagnostic):
+        super().__init__("neutral RGT1 INIT: owned process failed")
+        self.phase = phase if phase in OWNER_PHASES else "unclassified"
+        self.exit_code = (exit_code if self.phase == "exit" and type(exit_code) is int
+                          and -(2**31) <= exit_code < 2**32 else None)
+        self.diagnostic = diagnostic if self.phase == "exit" else None
+
+
+def first_native_code(prefix):
+    for line in bytes(prefix).rpartition(b"\n")[0].splitlines():
+        if line == b"typed retained INIT byte admission failed before initialization":
+            return "typed-init-byte-admission"
+        code, bridge, _ = line.partition(b":")
+        if bridge and code in NATIVE_CODES:
+            return code.decode("ascii")
+    return None
+
+
+def retain_failure(context, stage, error):
+    # Only structurally validated attempt identity and closed diagnostic
+    # classes leave private staging; never echo stderr, paths, argv or payload.
+    record = {"status": "failed", "stage": stage, "cause": "unclassified"}
+    for key, pattern in (("source_sha", r"[0-9a-f]{40}"), ("base_sha", r"[0-9a-f]{40}"),
+                         ("tree", r"[0-9a-f]{40}"), ("run_id", r"[1-9][0-9]{0,19}"),
+                         ("run_attempt", r"[1-9][0-9]{0,19}")):
+        value = context.get(key)
+        if isinstance(value, str) and re.fullmatch(pattern, value):
+            record[key] = value
+    if isinstance(error, OwnedFailure):
+        record.update(cause="owned-process", owner_phase=error.phase)
+        if error.exit_code is not None:
+            record["exit_code"] = error.exit_code
+        if error.diagnostic is not None:
+            record["native_code"] = error.diagnostic
+    elif isinstance(error, OSError):
+        record["cause"] = "io"
+        if type(error.errno) is int and 0 <= error.errno < 2**16:
+            record["errno"] = error.errno
+    elif isinstance(error, ValueError):
+        message = error.args[0] if error.args else None
+        name = message.removeprefix("neutral RGT1 INIT: ") if type(message) is str and len(message) <= 128 else ""
+        record["cause"] = WITNESS_CAUSES.get(name, "validation")
+    print(FAILURE_MARKER + json.dumps(record, sort_keys=True, separators=(",", ":")), flush=True)
+
+
 def owned(family, label, argv, hard_end, cleanup, *, stdout, stderr):
     need(family.clock() < hard_end - cleanup, "phase expired before owner spawn")
     window = bounded_build.Window(hard_end - cleanup, hard_end, hard_end, cleanup)
 
-    def sink(path):
+    first_stderr = bytearray()
+
+    def sink(path, prefix=None):
         count = 0
 
         def line(raw):
             nonlocal count
+            if prefix is not None and len(prefix) < DIAGNOSTIC_PREFIX:
+                prefix.extend(raw[:DIAGNOSTIC_PREFIX - len(prefix)])
             count += len(raw)
             need(count <= MAX_LOG, "native output exceeds retained log budget")
             with path.open("ab") as out:
@@ -178,9 +251,13 @@ def owned(family, label, argv, hard_end, cleanup, *, stdout, stderr):
     print(f"START {label} remaining={hard_end - family.clock():.3f}s", flush=True)
     result = bounded_build.run_command(label, argv, cwd=ROOT, env=dict(os.environ),
                                        family=family, window=window, emit=sink(stdout),
-                                       emit_stderr=sink(stderr))
-    need(result.status == "succeeded" and result.returncode == 0 and result.safe_to_release,
-         f"{label} did not succeed and retire: {result.primary} {result.cleanup_faults}")
+                                       emit_stderr=sink(stderr, first_stderr))
+    if not (result.status == "succeeded" and result.returncode == 0 and result.safe_to_release):
+        first = result.primary
+        # A later exit or drain error cannot replace the first observed cause.
+        # Only attach a code to a first process-exit fault, never to a timeout.
+        raise OwnedFailure(first.phase if first is not None else "retirement",
+                           result.returncode, first_native_code(first_stderr))
     need(family.clock() <= hard_end, "retirement passed the phase deadline")
     print(f"END {label} process-tree and output retired", flush=True)
 
@@ -293,27 +370,32 @@ def observe(clock, family, output, reader, flags, arm, later_seconds):
 def run(destination):
     clock = Clock.enter()
     context = authorize_selector()
-    head_workflow = (ROOT / ".github/workflows/pr-focused-tests.yml").read_bytes()
-    stock_workflow = development.git(ROOT, "rev-parse", context["base_sha"] + ":.github/workflows/pr-focused-tests.yml")
-    head_blob = development.git(ROOT, "hash-object", str(ROOT / ".github/workflows/pr-focused-tests.yml"))
-    need(head_blob == stock_workflow and len(head_workflow) < MAX_LOG, "nonstock focused workflow")
-    need(destination.resolve() == destination and not destination.exists(), "evidence path must be new and private")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    # This staging sibling is not under the stock evidence upload selector.
-    output = Path(tempfile.mkdtemp(prefix="nw299-evidence-", dir=destination.parent.parent))
-    family = bounded_build.BuildFamily(clock=clock.now)
-    starts = {"before_setup": clock.now()}
-    receipt = {"identity": context, "status": "failed", "auth_started_ms": clock.start_ms,
-               "bootstrap_elapsed_at_selector_s": max(0, clock.wall_at_entry - clock.start_ms / 1000)}
-    failure = None
-    scratch = Path(tempfile.mkdtemp(prefix="nw299-typed-init-")).resolve()
+    stage = "admission"
     try:
+        workflow = ".github/workflows/pr-focused-tests.yml"
+        head_workflow = (ROOT / workflow).read_bytes()
+        stock_workflow = development.git(ROOT, "rev-parse", context["base_sha"] + ":" + workflow)
+        head_blob = development.git(ROOT, "hash-object", str(ROOT / workflow))
+        need(head_blob == stock_workflow and len(head_workflow) < MAX_LOG, "nonstock focused workflow")
+        need(destination.resolve() == destination and not destination.exists(), "evidence path must be new and private")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # This staging sibling is not under the stock evidence upload selector.
+        output = Path(tempfile.mkdtemp(prefix="nw299-evidence-", dir=destination.parent.parent))
+        family = bounded_build.BuildFamily(clock=clock.now)
+        starts = {"before_setup": clock.now()}
+        receipt = {"identity": context, "auth_started_ms": clock.start_ms,
+                   "bootstrap_elapsed_at_selector_s": max(0, clock.wall_at_entry - clock.start_ms / 1000)}
+        scratch = Path(tempfile.mkdtemp(prefix="nw299-typed-init-")).resolve()
+
+        stage = "setup"
         setup_end = min(clock.now() + 480, clock.end(680) - 240)
         need(clock.now() < setup_end - 20, "private setup and successor reservations unavailable")
         bound, _ = focused.build_reader(output / "reader", scratch, context,
                                          extra_inputs=SOURCE_FILES, expires=setup_end)
         tools = bound["tools"]
         starts["after_setup"] = clock.now()
+
+        stage = "source-writers"
         preparation_end = min(clock.now() + 120, clock.end(680) - 120)
         request_path = scratch / "compile-request.json"
         request_path.write_bytes(guard.encoded({
@@ -328,15 +410,20 @@ def run(destination):
         need(preflight["nonexecuted_wrong_peer"] == 604, "missing pre-device wrong peer negative")
         tool_hashes(tools)
         reader = Path(tools["reader"]["path"])
+
+        stage = "byte-handoff"
         admission_control = byte_control(family, output, scratch, reader,
                                          preflight["packages"]["9"], preparation_end)
         starts["after_byte_control"] = clock.now()
         captures = {}
         adapters, allocations = {}, {}
         for flags, later in ((9, 60), (11, 0)):
+            stage = {9: "arm-9", 11: "arm-11"}[flags]
             adapters[flags], captures[flags], allocations[flags] = observe(clock, family, output, reader, flags,
                                                        preflight["packages"][str(flags)], later)
             starts[f"retired_arm_{flags}"] = clock.now()
+
+        stage = "verify-captures"
         need(adapters[9] == adapters[11], "A/B used different WARP adapter identities")
         witness.compare_captures(*(captures[arm][label] for arm in (9, 11)
                                    for label in ("vertices.bin", "indices.bin")))
@@ -346,22 +433,18 @@ def run(destination):
                        captures={str(arm): {k: witness.digest(v) for k, v in files.items()}
                                  for arm, files in captures.items()},
                        normal_startup="NOT_RUN", physical="NOT_RUN", frames_rendered=0, frames_presented=0)
-    except Exception as error:
-        failure = error
-    finally:
-        # A failed / unretired owned child is never released as success. The
-        # stock runner owns final cleanup if this path cannot retire safely.
-        if failure is None and family.first_fault is None:
-            shutil.rmtree(scratch)
+        # Never do fallible cleanup or private writes on the failure path
+        # before retaining the first cause. An unretired owner stays private.
+        stage = "retire"
+        shutil.rmtree(scratch)
         receipt["phase_offsets_from_authorization_s"] = {
             key: round(value - clock.end(0), 6) for key, value in starts.items()}
+        stage = "seal"
         end = guard.Deadline(clock.end(700), "typed INIT terminal evidence")
-        if failure is not None:
-            receipt["failure"] = str(failure)[:MAX_LOG // 4]
-            guard.seal(output / "receipt.json", receipt, end)
-    if failure is not None:
-        raise failure
-    promote_evidence(output, destination, receipt, context, clock, end)
+        promote_evidence(output, destination, receipt, context, clock, end)
+    except Exception as error:
+        retain_failure(context, stage, error)
+        raise ValueError("neutral RGT1 INIT failed; see " + FAILURE_MARKER) from None
 
 
 if __name__ == "__main__":
