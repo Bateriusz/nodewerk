@@ -67,7 +67,7 @@ def git(*args):
 
 def candidate():
     head = git("rev-parse", "HEAD")
-    need(re.fullmatch(r"[a-f0-9]{40}", head) and git("show", "-s", "--format=%P", head) == ANCHOR
+    need(re.fullmatch(r"[a-f0-9]{40}", head) and git("show", "-s", "--format=%P", head) == "5b3b91db2e7c0789be1feba6bef14fcee862283e"
          and not git("status", "--porcelain", "--untracked-files=no")
          and git("diff-tree", "--no-commit-id", "--name-status", "-r", ANCHOR, head) == "A\t" + PATH
          and git("ls-tree", head, "--", PATH).startswith("100644 blob "), "wrong selector checkout/delta")
@@ -439,7 +439,9 @@ def verify(folder, archive, end):
     inner_id = dict(id=auth["artifact"]["id"], size=len(data), sha256=sha(data))
     binding = dict(repository=REPO, source=head, tree=tree, run=expected["run_id"],
                    attempt=expected["run_attempt"], source_sha256=SOURCE, artifact=inner_id)
-    proof = receive_ordinary_zip(inner, binding, archive=archive, expires=end)
+    from solid_surface_shader_verify import shared_replay_archive
+    with shared_replay_archive(folder / "replay-cache", owned_group=True):
+        proof = receive_ordinary_zip(inner, binding, archive=archive, expires=end)
     need(proof["format"] == "nodewerk.standalone-raster-replays" and set(proof["roles"]) == {TOPOLOGY},
          "unexpected stencil or missing topology")
     p = validate_receipt(proof["roles"][TOPOLOGY], mode="standalone", extent=(96, 96), binding=binding)
@@ -447,38 +449,101 @@ def verify(folder, archive, end):
     return dict(provider=auth["artifact"], inner=inner_id, identity=expected, proof=proof)
 
 
-def receive(run, attempt, artifact, archive):
+def own_descendants():
+    # This dedicated Linux CLI must also reap orphaned grandchildren in containers.
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), "cannot own receiver descendants")
+
+
+class RetirementError(RuntimeError):
+    pass
+
+
+def run_owned(args, folder, env, end):
     import signal
+    work = end - 5
+    need(time.monotonic() < work, "no worker budget")
+    env = dict(env, TMPDIR=str(folder))
+    proc = subprocess.Popen(args, cwd=ROOT, env=env, start_new_session=True)
+    try:
+        code = proc.wait(timeout=max(0, work-time.monotonic()))
+        need(code == 0 and time.monotonic() <= work, "receiver worker failed or late")
+    finally:
+        try:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=max(0, end-time.monotonic()))
+            while True:
+                need(time.monotonic() < end, "retirement deadline")
+                try:
+                    if os.waitpid(-proc.pid, os.WNOHANG)[0]:
+                        continue
+                except ChildProcessError:
+                    pass
+                try:
+                    os.killpg(proc.pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(.01)
+        except BaseException as exc:
+            raise RetirementError(f"unconfirmed retirement, retain {folder}") from exc
+
+
+def receive(run, attempt, artifact, archive):
     need(sys.platform == "linux" and all(valid_id(x) for x in (run, attempt, artifact)), "expected Linux and exact IDs")
     archive = Path(archive).resolve(strict=True)
-    # Absolute process-group owners cover stalled HTTP reads and replay children;
-    # neither a slow stream nor a verifier can restart its allowance.
-    with tempfile.TemporaryDirectory(prefix="nw300-receive-") as raw:
+    own_descendants()
+    folder = Path(tempfile.mkdtemp(prefix="nw300-receive-")).resolve()
+    try:
         for mode, seconds, extra in (("_transfer", 90, [run, attempt, artifact]), ("_verify", 180, [archive])):
             end = time.monotonic() + seconds
-            env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR"}}
+            env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "LANG", "LC_ALL"}}
             if mode == "_transfer" and os.environ.get("GH_TOKEN"):
                 env["GH_TOKEN"] = os.environ["GH_TOKEN"]
-            args = [sys.executable, "-IB", __file__, mode, raw, *extra]
+            args = [sys.executable, "-IB", __file__, mode, folder, *extra]
             if mode == "_verify":
-                args.append(str(end))
-            proc = subprocess.Popen(args, cwd=ROOT, env=env, start_new_session=True)
-            try:
-                need(proc.wait(timeout=max(.001, end-time.monotonic())) == 0 and time.monotonic() <= end,
-                     "independent " + mode[1:] + " failed")
-            except BaseException:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=5)
-                raise
+                args.append(str(end - 5))
+            run_owned(args, folder, env, end)
+    except RetirementError:
+        folder = None
+        raise
+    finally:
+        if folder is not None:
+            shutil.rmtree(folder)
+
+
+def stalled_child_control():
+    own_descendants()
+    folder = Path(tempfile.mkdtemp(prefix="nw300-control-")).resolve()
+    child = """import os, time, tempfile, pathlib
+pathlib.Path(tempfile.gettempdir(), 'child').write_text(str(os.getpid()))
+time.sleep(60)
+"""
+    worker = """import subprocess, sys
+subprocess.run([sys.executable, '-IB', '-c', sys.argv[1]], check=True)
+"""
+    try:
+        run_owned([sys.executable, "-IB", "-c", worker, child], folder, {}, time.monotonic()+7)
+    except subprocess.TimeoutExpired:
+        pid = int((folder / "child").read_text())
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            shutil.rmtree(folder)
+            return
+    raise AssertionError(f"stalled child was not retired, inspect {folder}")
 
 
 if __name__ == "__main__":
     imports()
     mode, *args = sys.argv[1:]
-    if mode == "receive" and len(args) == 4:
+    if mode == "check-retirement" and not args:
+        stalled_child_control()
+    elif mode == "receive" and len(args) == 4:
         receive(*args)
     elif mode == "_native" and len(args) == 2:
         native(Path(args[0]), float(args[1]))
@@ -488,3 +553,4 @@ if __name__ == "__main__":
         print(json.dumps(verify(Path(args[0]), Path(args[1]), float(args[2])), sort_keys=True))
     else:
         raise SystemExit("usage: receive RUN ATTEMPT ARTIFACT PINNED_LINUX_DXC")
+
