@@ -3,7 +3,12 @@
 After a separately released Windows singleton succeeds, independently check out that
 exact selector commit on Linux and run this file as:
   python focused_rpt5_ordinary_topology_only.py receive RUN ATTEMPT ARTIFACT PINNED_LINUX_DXC
-The optional GH_TOKEN is used only by the download process, never by the verifier.
+The optional GH_TOKEN is used only by the direct download process, never by the verifier.
+Independent connector route: receive-original RUN ATTEMPT ARTIFACT PINNED_LINUX_DXC NEW_ABS_DIR
+Use an owner-only parent. Only the independent receiver, never the producer, may capture the
+provider inputs documented in ORIGINAL_FILES. Start the CLI BEFORE acquisition. After READY
+stage unmodified responses and original provider ZIP in NEW_ABS_DIR/inbox; touch READY last.
+The private inbox is removed by the receiver. Provider JSON/logs are not signed evidence.
 """
 from datetime import datetime
 import hashlib
@@ -24,7 +29,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PATH = "tests/pr_focused/focused_rpt5_ordinary_topology_only.py"
 NODE = PATH + "::test_rpt5_ordinary_topology_only"
 ANCHOR = "89145ec0b91cb36966068da6f5551fdb7fc71807"
-PREDECESSOR = "4f9a103200845505b7297c4d8fccf447fdf2080b"
+CARRY = "4f9a103200845505b7297c4d8fccf447fdf2080b"
+PREDECESSOR = "bef30c86658a28bbfa3737a6ddd838d7ded1631e"
 BASE = "0b7a95f95f756309aa50e6d4a1c6d2c1d47899f1"
 REPO = "Bateriusz/nodewerk"
 BRANCH = "dot/nw290-immutable-raster-mesh-topology"
@@ -69,7 +75,8 @@ def git(*args):
 def candidate():
     head = git("rev-parse", "HEAD")
     need(re.fullmatch(r"[a-f0-9]{40}", head) and git("show", "-s", "--format=%P", head) == PREDECESSOR
-         and git("rev-parse", PREDECESSOR+"^2") == ANCHOR and git("rev-parse", ANCHOR+"^2") == BASE
+         and git("merge-base", CARRY, PREDECESSOR) == CARRY
+         and git("rev-parse", CARRY+"^2") == ANCHOR and git("rev-parse", ANCHOR+"^2") == BASE
          and not git("status", "--porcelain", "--untracked-files=no")
          and git("diff-tree", "--no-commit-id", "--name-status", "-r", ANCHOR, head) == "A\t" + PATH
          and git("ls-tree", head, "--", PATH).startswith("100644 blob "), "wrong selector checkout/delta")
@@ -111,6 +118,10 @@ def draft(head):
     # A pulls/300 snapshot can retain an old base while refs/heads/main advances.
     row = metadata("/pulls/300")
     ref = metadata("/git/ref/heads/main")
+    require_draft(row, ref, head)
+
+
+def require_draft(row, ref, head):
     need(ref["ref"] == "refs/heads/main" and ref["object"]["type"] == "commit"
          and ref["object"]["sha"] == BASE, "reviewed main ref moved")
     need(row["number"] == 300 and row["state"] == "open" and row["draft"] is True
@@ -388,6 +399,183 @@ def transfer(folder, run, attempt, artifact):
         artifact=dict(id=artifact, size=size, sha256=h.hexdigest()))))
 
 
+
+# Independent trusted connector capture only. JSON/logs supplied by a producer or
+# embedded in the archive do not authenticate anything. File names specify endpoints:
+# main, branch, merge-ref: git/ref/{heads/main,heads/PR_BRANCH,pull/300/merge};
+# pr: pulls/300; merge: git/commits/{observed synthetic} (prefetch this Git object into the detached receiver);
+# run: actions/runs/RUN/attempts/ATTEMPT; jobs: that attempt's jobs?per_page=2;
+# artifacts: actions/runs/RUN/artifacts?per_page=2; log: actions/jobs/JOB/logs;
+# outer.zip: unchanged provider ZIP downloaded by the independently selected artifact ID.
+ORIGINAL_FILES = {"main.json", "branch.json", "merge-ref.json", "pr.json", "merge.json", "run.json", "jobs.json",
+                  "artifacts.json", "job.log", "outer.zip", "READY"}
+UPLOAD_STEP = "Retain selected Windows collection and outcomes"
+EXEC_STEP = "Execute only the explicitly selected Windows tests"
+REPO_ID = 1451966100
+LOG_CAP = 8 * 1024**2
+
+
+def raw_input(path, cap, *, marker=False):
+    # Reject symlinks, pipes, devices, hard links and oversized/replaced inputs.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as f:
+        st = os.fstat(f.fileno())
+        need(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid() and st.st_nlink == 1
+             and (st.st_size == 0 if marker else 0 < st.st_size <= cap), "unsafe independent input")
+        data = f.read(cap + 1)
+        after = os.fstat(f.fileno())
+        need(len(data) == st.st_size == after.st_size and st.st_mtime_ns == after.st_mtime_ns,
+             "independent input changed")
+        return data
+
+
+def complete_step(steps, name):
+    found = [step for step in steps if step["name"] == name]
+    need(len(found) == 1 and found[0]["status"] == "completed" and found[0]["conclusion"] == "success",
+         "missing, unsuccessful or duplicate stock step")
+    return found[0]
+
+
+def upload_log(raw, execution, upload, run, name, artifact, size, digest, selector=NODE):
+    # GitHub REST step times have whole-second precision, the job log preserves fractions.
+    # Require unique providers' summaries over the whole log, in execution/upload scopes.
+    lines = []
+    for line in raw.decode("utf-8-sig").splitlines():
+        stamp, sep, body = line.partition(" ")
+        # GitHub emits continuation lines for multiline shell/script prologues.
+        # They carry no provider timestamp and cannot serve as authority.
+        if sep and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z", stamp):
+            lines.append((stamp, body))
+    def inside(i, step):
+        business = instant(lines[i][0])
+        return instant(step["started_at"]) <= business < instant(step["completed_at"]) + 1
+    def unique(prefix, expected, step):
+        hits = [i for i, (_, body) in enumerate(lines) if prefix(body)]
+        need(len(hits) == 1 and lines[hits[0]][1] == expected and inside(hits[0], step),
+             "ambiguous or foreign upload log anchor")
+        return hits[0]
+    def group(marker, step):
+        start = unique(lambda b: b == marker, marker, step)
+        finish = next((i for i in range(start+1, len(lines)) if lines[i][1] == "##[endgroup]"), -1)
+        need(start < finish and inside(finish, step), "unclosed stock group")
+        return start, finish
+    exe_start, exe_end = group('##[group]Run python tools/ci/development.py focused --tests-json '
+                               '"$env:FOCUSED_TESTS_JSON" --output build/pr-focused', execution)
+    selection = [body.strip().removeprefix("FOCUSED_TESTS_JSON: ") for _, body in lines[exe_start+1:exe_end]
+                 if body.strip().startswith("FOCUSED_TESTS_JSON: ")]
+    need(len(selection) == 1 and json.loads(selection[0]) == [selector], "wrong selected Windows node")
+    start, group_end = group("##[group]Run actions/upload-artifact@v4", upload)
+    names = [b.strip() for _, b in lines[start+1:group_end] if b.strip().startswith("name: ")]
+    need(names == ["name: "+name], "wrong stock upload group name")
+    expected = [(lambda b: b.startswith("SHA256 digest of uploaded artifact zip is "),
+                 "SHA256 digest of uploaded artifact zip is "+digest),
+                (lambda b: b.startswith("Artifact ") and " successfully finalized. Artifact ID " in b,
+                 f"Artifact {name}.zip successfully finalized. Artifact ID {artifact}"),
+                (lambda b: b.startswith("Artifact ") and " has been successfully uploaded! " in b,
+                 f"Artifact {name} has been successfully uploaded! Final size is {size} bytes. Artifact ID is {artifact}"),
+                (lambda b: b.startswith("Artifact download URL: "),
+                 f"Artifact download URL: https://github.com/{REPO}/actions/runs/{run}/artifacts/{artifact}")]
+    indices = [unique(prefix, body, upload) for prefix, body in expected]
+    need(exe_end < start < group_end < indices[0] and indices == sorted(indices)
+         and all(lines[i][0] <= lines[j][0] for i, j in zip(indices, indices[1:])), "unordered upload anchors")
+
+
+def original_authority(records, log, *, head, tree, run, attempt, artifact, live):
+    ref, pr, merge, row, jobs, arts = (records[k] for k in ("main", "pr", "merge", "run", "jobs", "artifacts"))
+    require_draft(pr, ref, head)
+    synthetic = pr["merge_commit_sha"]
+    need(re.fullmatch(r"[a-f0-9]{40}", synthetic) and live == {"refs/heads/main": BASE,
+         "refs/heads/"+BRANCH: head, "refs/pull/300/merge": synthetic}, "live Git refs differ")
+    need(merge["sha"] == synthetic and [p["sha"] for p in merge["parents"]] == [BASE, head]
+         and merge["tree"]["sha"] == tree, "wrong ordered synthetic/tree")
+    for repo in (pr["head"]["repo"], pr["base"]["repo"], row["repository"], row["head_repository"]):
+        need(repo["full_name"] == REPO and repo["id"] == REPO_ID, "foreign repository identity")
+    need(str(row["id"]) == run and str(row["run_attempt"]) == attempt and row["event"] == "workflow_dispatch"
+         and row["path"] == WORKFLOW and (row["status"],row["conclusion"]) == ("completed","success")
+         and (row["head_branch"],row["head_sha"]) == (BRANCH,head), "wrong stock attempt")
+    need(jobs["total_count"] == len(jobs["jobs"]) == 1, "ambiguous attempt job")
+    jobrow, = jobs["jobs"]
+    need(jobrow["name"] == "focused-tests" and str(jobrow["run_id"]) == run
+         and str(jobrow["run_attempt"]) == attempt and jobrow["head_sha"] == head
+         and jobrow["labels"] == ["windows-2025"] and (jobrow["status"],jobrow["conclusion"]) == ("completed","success")
+         and jobrow["url"] == f"https://api.github.com/repos/{REPO}/actions/jobs/{jobrow['id']}"
+         and valid_id(str(jobrow["id"])), "wrong Windows attempt job")
+    execute, upload = (complete_step(jobrow["steps"], name) for name in (EXEC_STEP, UPLOAD_STEP))
+    need(instant(jobrow["started_at"]) <= instant(execute["started_at"]) <= instant(execute["completed_at"])
+         <= instant(upload["started_at"]) <= instant(upload["completed_at"]) <= instant(jobrow["completed_at"])
+         and execute["number"] < upload["number"], "invalid attempt/step clock")
+    # Inventory is bounded and complete. Previous attempts cannot be confused with the selected artifact.
+    need(1 <= len(arts["artifacts"]) == arts["total_count"] <= 2, "truncated or oversized artifact inventory")
+    name = f"focused-tests-300-{head}-{attempt}"
+    hits = [a for a in arts["artifacts"] if str(a["id"]) == artifact or a["name"] == name]
+    need(len(hits) == 1, "ambiguous provider artifact")
+    art, = hits
+    parent = art["workflow_run"]
+    size = art["size_in_bytes"]
+    need(str(art["id"]) == artifact and art["name"] == name and art["expired"] is False
+         and type(size) is int and 0 < size < OUTER and re.fullmatch("sha256:[a-f0-9]{64}", art["digest"])
+         and (str(parent["id"]), parent["repository_id"], parent["head_repository_id"], parent["head_branch"],
+              parent["head_sha"]) == (run,REPO_ID,REPO_ID,BRANCH,head)
+         and art["archive_download_url"] == f"https://api.github.com/repos/{REPO}/actions/artifacts/{artifact}/zip"
+         and instant(upload["started_at"]) <= instant(art["created_at"]) < instant(upload["completed_at"])+1,
+         "wrong provider artifact or upload interval")
+    digest = art["digest"].removeprefix("sha256:")
+    upload_log(log, execute, upload, run, name, artifact, size, digest)
+    expected = dict(repository=REPO, pr_number=300, source_sha=head, head_sha=head, base_sha=BASE,
+                    tree=tree, source_ref="refs/heads/"+BRANCH, run_id=run, run_attempt=attempt,
+                    role="focused-tests", event="workflow_dispatch")
+    return dict(expected=expected, job_started=jobrow["started_at"],
+                artifact=dict(id=artifact, size=size, sha256=digest))
+
+
+
+def admitted_original(folder, run, attempt, artifact):
+    from production_distribution import object_json
+    head, tree = candidate()
+    sealed = folder / "original-records"
+    records = {name[:-5]: object_json(raw_input(sealed/name, JSON_CAP)) for name in ORIGINAL_FILES if name.endswith(".json")}
+    live = {}
+    for key, name in (("main","refs/heads/main"),("branch","refs/heads/"+BRANCH),("merge-ref","refs/pull/300/merge")):
+        row = records[key]
+        need(row["ref"] == name and row["object"]["type"] == "commit"
+             and re.fullmatch(r"[a-f0-9]{40}", row["object"]["sha"]), "missing independent live ref")
+        live[name] = row["object"]["sha"]
+    synthetic = live["refs/pull/300/merge"]
+    # Detached source ancestry alone does not materialize GitHub's synthetic commit.
+    # Require the separately prefetched exact Git object; do not lazy-fetch credentials or substitute a source ZIP.
+    need(git("show","-s","--format=%H%n%P%n%T",synthetic).splitlines() ==
+         [synthetic,BASE+" "+head,tree], "local synthetic order/tree disagrees with captured provider")
+    return original_authority(records, raw_input(sealed/"job.log", LOG_CAP), head=head, tree=tree,
+                              run=run, attempt=attempt, artifact=artifact, live=live)
+
+
+def checked_outer(path, identity):
+    data = raw_input(path, OUTER-1)
+    need(len(data) == identity["size"] and sha(data) == identity["sha256"], "substituted provider ZIP")
+    return data
+
+
+def original_transfer(folder, run, attempt, artifact):
+    inbox = folder / "inbox"
+    while not (inbox / "READY").is_file():  # parent owns the transfer and retirement deadlines
+        time.sleep(.05)
+    need(not inbox.is_symlink() and inbox.stat().st_uid == os.geteuid() and not inbox.stat().st_mode & 0o077
+         and {p.name for p in inbox.iterdir()} == ORIGINAL_FILES, "unclosed independent handoff")
+    raw_input(inbox / "READY", 0, marker=True)
+    # Retain exact independently acquired provider bytes. Do not construct or read a
+    # substitute provider.json. The isolated verifier re-derives authority from these
+    # same bytes with the actual detached checkout and captured live refs before it opens any archive member.
+    sealed = folder / "original-records"
+    sealed.mkdir(mode=0o700)
+    for name in sorted(ORIGINAL_FILES - {"outer.zip", "READY"}):
+        data = raw_input(inbox/name, LOG_CAP if name == "job.log" else JSON_CAP)
+        with (sealed/name).open("xb") as target:
+            target.write(data)
+    auth = admitted_original(folder, run, attempt, artifact)
+    outer = checked_outer(inbox/"outer.zip", auth["artifact"])
+    with (folder/"outer.zip").open("xb") as target:
+        target.write(outer)
+
+
 def unpack(path, dst, original):
     outer = read(path, OUTER-1)
     need(len(outer) == original["size"] and sha(outer) == original["sha256"], "changed provider archive")
@@ -420,11 +608,11 @@ def unpack(path, dst, original):
                 f.write(data)
 
 
-def verify(folder, archive, end):
+def verify(folder, archive, end, original_ids=()):
     import focused_native_setup as setup
     from raster_mesh_topology_verify import ROLE as TOPOLOGY, validate_receipt
     from raster_subdivision_verify import receive_ordinary_zip
-    auth = setup.read(folder / "provider.json")
+    auth = (admitted_original(folder, *original_ids) if original_ids else setup.read(folder / "provider.json"))
     expected = auth["expected"]
     head, tree = candidate()
     need((head, tree) == (expected["source_sha"], expected["tree"]), "unexpected verifier checkout")
@@ -500,26 +688,43 @@ def run_owned(args, folder, env, end):
             raise RetirementError(f"unconfirmed retirement, retain {folder}") from exc
 
 
-def receive(run, attempt, artifact, archive):
+def receive(run, attempt, artifact, archive, original=None):
     need(sys.platform == "linux" and all(valid_id(x) for x in (run, attempt, artifact)), "expected Linux and exact IDs")
     archive = Path(archive).resolve(strict=True)
     own_descendants()
-    folder = Path(tempfile.mkdtemp(prefix="nw300-receive-")).resolve()
+    end = time.monotonic() + 90
+    if original is None:
+        folder = Path(tempfile.mkdtemp(prefix="nw300-receive-")).resolve()
+    else:
+        folder = Path(original)
+        need(folder.is_absolute() and folder == folder.resolve() and not folder.is_relative_to(ROOT),
+             "expected fresh absolute private receiver location outside checkout")
+        owner = folder.parent.stat()
+        need(owner.st_uid == os.geteuid() and stat.S_ISDIR(owner.st_mode) and not owner.st_mode & 0o077,
+             "expected independent owner-only parent")
+        folder.mkdir(mode=0o700, exist_ok=False)
     # Keep reclamation (including a separately retired process group) INSIDE
     # the current phase, even on failure. Never reclaim an unretired worker.
     cleanup_reserve = 15
-    end = time.monotonic() + 90
     try:
-        for mode, extra in (("_transfer", [run, attempt, artifact]), ("_verify", [archive])):
-            if mode == "_verify":
+        if original is not None:
+            (folder / "inbox").mkdir(mode=0o700)
+            print("NW300_INDEPENDENT_RECEIVER_READY: acquire original provider inputs now", file=sys.stderr, flush=True)
+        for mode, extra in ((("_transfer" if original is None else "_original"), [run, attempt, artifact]),
+                            (("_verify" if original is None else "_verify_original"), [archive])):
+            if mode.startswith("_verify"):
                 end = time.monotonic() + 180
             worker_end = end - cleanup_reserve
             env = {k: v for k, v in os.environ.items() if k in {"PATH", "HOME", "LANG", "LC_ALL"}}
+            if original is not None:
+                env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
             if mode == "_transfer" and os.environ.get("GH_TOKEN"):
                 env["GH_TOKEN"] = os.environ["GH_TOKEN"]
             args = [sys.executable, "-IB", __file__, mode, folder, *extra]
-            if mode == "_verify":
+            if mode.startswith("_verify"):
                 args.append(str(worker_end - 5))
+                if original is not None:
+                    args.extend([run, attempt, artifact])
             run_owned(args, folder, env, worker_end)
         # Only the parent can report acceptance. Workers cannot publish a
         # success record on inherited stdout while retirement is still pending.
@@ -628,22 +833,130 @@ def gate_controls():
                  "terminal verdict escaped before successful cleanup")
 
 
+
+def original_controls():
+    """Portable failure controls; these in-memory records are never accepted as field evidence."""
+    from copy import deepcopy
+    head, tree, merge = ("a"*40, "b"*40, "c"*40)
+    name = f"focused-tests-300-{head}-1"
+    end, exe = ("2026-01-02T03:04:06Z", "2026-01-02T03:04:05Z")
+    upload = dict(name=UPLOAD_STEP, number=13, status="completed", conclusion="success",
+                  started_at=end, completed_at=end)
+    job = dict(id=9, name="focused-tests", run_id=7, run_attempt=1, head_sha=head, labels=["windows-2025"],
+               status="completed", conclusion="success", started_at=exe, completed_at=end,
+               url=f"https://api.github.com/repos/{REPO}/actions/jobs/9",
+               steps=[dict(upload, name=EXEC_STEP, number=9, started_at=exe, completed_at=exe), upload])
+    repo = dict(full_name=REPO,id=REPO_ID)
+    digest = sha(b"original")
+    art = dict(id=10, expired=False, name=name,size_in_bytes=8, created_at=end,digest="sha256:"+digest,
+               archive_download_url=f"https://api.github.com/repos/{REPO}/actions/artifacts/10/zip",
+               workflow_run=dict(id=7,repository_id=REPO_ID,head_repository_id=REPO_ID,head_branch=BRANCH,head_sha=head))
+    records = dict(main=dict(ref="refs/heads/main",object=dict(type="commit",sha=BASE)),
+                   pr=dict(number=300,state="open",draft=True,merge_commit_sha=merge,
+                           head=dict(repo=repo,ref=BRANCH,sha=head),base=dict(repo=repo,ref="main",sha=BASE)),
+                   merge=dict(sha=merge,parents=[dict(sha=BASE),dict(sha=head)],tree=dict(sha=tree)),
+                   run=dict(id=7,run_attempt=1,event="workflow_dispatch",path=WORKFLOW,status="completed",
+                            conclusion="success",head_branch=BRANCH,head_sha=head,repository=repo,head_repository=repo),
+                   jobs=dict(total_count=1,jobs=[job]), artifacts=dict(total_count=1,artifacts=[art]))
+    live = {"refs/heads/main":BASE, "refs/heads/"+BRANCH:head, "refs/pull/300/merge":merge}
+    markers = [('05', '##[group]Run python tools/ci/development.py focused --tests-json '
+                      '"$env:FOCUSED_TESTS_JSON" --output build/pr-focused'),
+               ('05', "  FOCUSED_TESTS_JSON: "+json.dumps([NODE])), ('05',"##[endgroup]"),
+               ('06',"##[group]Run actions/upload-artifact@v4"),('06',"  name: "+name),('06',"##[endgroup]"),
+               ('06',"SHA256 digest of uploaded artifact zip is "+digest),
+               ('06',f"Artifact {name}.zip successfully finalized. Artifact ID 10"),
+               ('06',f"Artifact {name} has been successfully uploaded! Final size is 8 bytes. Artifact ID is 10"),
+               ('06',f"Artifact download URL: https://github.com/{REPO}/actions/runs/7/artifacts/10")]
+    log = ''.join(f'2026-01-02T03:04:{sec}.{i:03d}Z {line}\n' for i,(sec,line) in enumerate(markers)).encode()
+    def proof(doc, data=log, refs=live):
+        return original_authority(doc,data,head=head,tree=tree,run="7",attempt="1",artifact="10",live=refs)
+    def reject(f):
+        try:
+            f()
+        except (ValueError, KeyError, OSError):
+            return
+        raise AssertionError("an invalid original handoff was accepted")
+    auth = proof(records)["artifact"]
+    need(auth == dict(id="10",size=8,sha256=digest), "positive original control")
+    for path, replacement in ((("main","object","sha"),head),(("pr","head","sha"),tree),
+        (("merge","parents"),list(reversed(records["merge"]["parents"]))),(("merge","tree","sha"),head),
+        (("run","run_attempt"),2),(("run","head_repository"),dict(repo,id=0)),
+        (("jobs","jobs",0,"labels"),["ubuntu-latest"]),(("jobs","jobs",0,"steps",1,"conclusion"),"skipped"),
+        (("artifacts","total_count"),3),(("artifacts","artifacts"),[art,art]),
+        (("artifacts","artifacts",0,"size_in_bytes"),OUTER),
+        (("artifacts","artifacts",0,"created_at"),"2026-01-02T03:04:08Z")):
+        wrong = deepcopy(records)
+        target = wrong
+        for key in path[:-1]:
+            target = target[key]
+        target[path[-1]] = replacement
+        reject(lambda: proof(wrong))
+    reject(lambda: proof(records, refs={**live,"refs/heads/main":head}))
+    for wronglog in (log+log.splitlines(keepends=True)[-1], log.replace(NODE.encode(), b"wrong"),
+                     log.replace(b"03:04:06.008Z",b"03:04:08.008Z"),
+                     log.replace(b"Artifact ID is 10",b"Artifact ID is 11"), log.replace(digest.encode(),b"d"*64)):
+        reject(lambda: proof(records, wronglog))
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        item = folder/"original.zip"
+        item.write_bytes(b"original")
+        need(checked_outer(item,auth) == b"original", "positive original bytes")
+        item.write_bytes(b"changed!")
+        reject(lambda: checked_outer(item,auth))
+        link = folder/"link"
+        link.symlink_to(item)
+        reject(lambda: raw_input(link,1024))
+        reject(lambda: raw_input(item,4))
+
+    # Exercise exact raw custody -> private archive -> offline authority reconstruction.
+    # No provider.json is created, and no stock evidence verifier or native tool is run.
+    from unittest.mock import patch
+    this = sys.modules[__name__]
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        inbox = folder/"inbox"
+        inbox.mkdir(mode=0o700)
+        complete = dict(records, branch=dict(ref="refs/heads/"+BRANCH,object=dict(type="commit",sha=head)),
+                        **{"merge-ref":dict(ref="refs/pull/300/merge",object=dict(type="commit",sha=merge))})
+        for key,value in complete.items():
+            (inbox/(key+".json")).write_bytes(json.dumps(value).encode())
+        (inbox/"outer.zip").write_bytes(b"original")
+        (inbox/"job.log").write_bytes(log)
+        (inbox/"READY").touch()
+        def checked_git(*args):
+            need(args == ("show","-s","--format=%H%n%P%n%T",merge), "unexpected fixture Git read")
+            return "\n".join((merge,BASE+" "+head,tree))
+        with patch.object(this,"candidate",return_value=(head,tree)), patch.object(this,"git",side_effect=checked_git):
+            original_transfer(folder,"7","1","10")
+            need((folder/"outer.zip").read_bytes() == b"original" and not (folder/"provider.json").exists()
+                 and admitted_original(folder,"7","1","10")["artifact"] == auth,"failed raw custody round trip")
+            (folder/"original-records"/"merge-ref.json").write_text(json.dumps(complete["branch"]))
+            reject(lambda: admitted_original(folder,"7","1","10"))
+
+
+
 if __name__ == "__main__":
     imports()
     mode, *args = sys.argv[1:]
-    if mode == "check-gates" and not args:
+    if mode == "check-original" and not args:
+        original_controls()
+    elif mode == "check-gates" and not args:
         gate_controls()
     elif mode == "check-retirement" and not args:
         stalled_child_control()
     elif mode == "receive" and len(args) == 4:
         receive(*args)
+    elif mode == "receive-original" and len(args) == 5:
+        receive(*args)
+    elif mode == "_original" and len(args) == 4:
+        original_transfer(Path(args[0]), *args[1:])
     elif mode == "_native" and len(args) == 2:
         native(Path(args[0]), float(args[1]))
     elif mode == "_transfer" and len(args) == 4:
         transfer(Path(args[0]), *args[1:])
-    elif mode == "_verify" and len(args) == 3:
+    elif (mode == "_verify" and len(args) == 3) or (mode == "_verify_original" and len(args) == 6):
         folder = Path(args[0])
-        data = json.dumps(verify(folder, Path(args[1]), float(args[2])), sort_keys=True,
+        data = json.dumps(verify(folder, Path(args[1]), float(args[2]), args[3:]), sort_keys=True,
                           allow_nan=False).encode("utf-8")
         need(0 < len(data) <= JSON_CAP, "oversized private verdict")
         with (folder / "candidate.json").open("xb") as f:
