@@ -1721,6 +1721,17 @@ class WindowsRuntimePreviewBackend:
             self._prepared_key = ""
             return self._session.reinitialize(minimum_epoch)
 
+    def restore_memory_budget(self, budget_bytes: int) -> None:
+        # The persistent host consumes this budget at process start only.
+        # Cached exports are still valid, but the live device/prepare key is not.
+        with self._lock:
+            if self.memory_budget_bytes == budget_bytes:
+                return
+            self._session.close()
+            self.reinitialize_device()
+            self.memory_budget_bytes = budget_bytes
+            self._prepared_export_duration_ms = None
+
     def handle_device_loss(self) -> int:
         with self._lock:
             self._prepared_key = ""

@@ -92,6 +92,62 @@ class Source:
     layers: tuple = ()
 
 
+def _reachable_shifts(duration):
+    # For ceil(8*t/duration) == k, intersect its half-open lower/closed
+    # upper interval with integer active ticks. Runtime is independent of D.
+    return (0, *(k for k in range(1, 9)
+                  if ((k - 1) * duration) // 8 + 1 <= min(duration - 1, k * duration // 8)))
+
+
+def _has_live_sample(material, duration):
+    from nwp_frame_color_resolve import _round_even as rte
+
+    f = material.fog_sixteenths
+    tint = (material.tint_r, material.tint_g, material.tint_b)
+    fog = (16, 32, 64)
+    width = 256 if material.ordinal == 0 else 128
+    sx, sy = 512 // width, 256 // width
+    # Conservative source bounds cheaply eliminate impossible channels;
+    # only the fixed-pixel, same-branch phase comparison can admit a role.
+    ranges = ((0, 128), (32, 158), (48, 79))
+
+    def shade(code, mask, c):
+        return rte((16 - f) * tint[c] * max(0, code - mask) + 255 * f * fog[c], 4080)
+
+    candidates = {m: tuple(c for c, (low, high) in enumerate(ranges)
+                           if shade(low, m, c) != shade(high, m, c)) for m in (0, material.mask)}
+    if not any(candidates.values()):
+        return False
+
+    shifts = _reachable_shifts(duration)
+
+    def producer(c, x, y, shift):
+        if c == 0:
+            return 255 if x == shift else 0
+        if c == 1:
+            return 32 + (3 * x + 5 * y + 11 * shift) % 127
+        return 48 + ((x // 8 + 2 * (y // 8) + 7 * shift) & 31)
+
+    for y in range(90):
+        v = (2 * y + 1 + 45 * material.uv_v_quarters) % 180
+        py = (v * width // 180) * sy
+        for x in range(80):
+            u = (2 * x + 1 + 40 * material.uv_u_quarters) % 160
+            px = (u * width // 160) * sx + sx // 2 - 1
+            mask = material.mask if u >= 40 and v >= 90 else 0
+            for c in candidates[mask]:
+                initial = None
+                for shift in shifts:
+                    total = sum(producer(c, px + dx, py + dy, shift)
+                                for dy in range(sy) for dx in (0, 1))
+                    value = shade(rte(total, 2 * sy), mask, c)
+                    if initial is None:
+                        initial = value
+                    elif value != initial:
+                        return True
+    return False
+
+
 def read(document):
     import nwp_package as nwp
     settings = document.settings
@@ -139,7 +195,11 @@ def read(document):
         materials.append(Material(material.node_id, view.node_id, **fields))
     if used != set(nodes):
         raise ValueError("unowned or mixed frame-color node")
-    return Source(producer, bank.node_id, present.node_id, phase["duration_ticks"], tuple(materials))
+    duration = phase["duration_ticks"]
+    for material in materials:
+        if not _has_live_sample(material, duration):
+            raise ValueError(f"{material.node_id}: no receiver pixel responds to two reachable active phases")
+    return Source(producer, bank.node_id, present.node_id, duration, tuple(materials))
 
 
 _VERTEX = """
@@ -236,11 +296,13 @@ uint ToUNorm8(uint n) {{
 }}
 float4 FrameColorMaterialPS(VertexOut i):SV_Target {{
     if (any(i.uv < 0.0) || any(i.uv >= 1.0)) discard;
-    float2 uv = frac(i.uv + float2({mat.uv_u_quarters},{mat.uv_v_quarters})*0.25);
+    // Recover the authored odd pixel-center lattice from interpolated UV0.
+    int2 lattice = int2(round(i.uv*float2(160,180)))+int2({40*mat.uv_u_quarters},{45*mat.uv_v_quarters});
+    int2 wrapped = ((lattice%int2(160,180))+int2(160,180))%int2(160,180);
     uint w, h; View.GetDimensions(w, h);
-    uint2 pixel = min(uint2(uv*float2(w,h)), uint2(w-1u,h-1u));
+    uint2 pixel = uint2(wrapped)*uint2(w,h)/uint2(160,180);
     uint3 sampleCode = uint3(round(View.Load(int3(pixel,0)).rgb*255.0));
-    uint maskCode = (uv.x>=0.25 && uv.y>=0.5) ? {mat.mask}u : 0u;
+    uint maskCode = (wrapped.x>=40 && wrapped.y>=90) ? {mat.mask}u : 0u;
     uint3 surface = uint3(max(int3(sampleCode)-int(maskCode), int3(0,0,0)))
                     *uint3({mat.tint_r},{mat.tint_g},{mat.tint_b});
     uint fog = {mat.fog_sixteenths}u;

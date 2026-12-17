@@ -1386,6 +1386,64 @@ bool IsFrameColorSourceOperator(std::string_view id) {
            id == kFrameColorMaterial || id == kFrameColorBank;
 }
 
+// The marked neutral pair is a closed CPU source witness, never a renderer.
+// Compare one fixed pixel across reachable active phases without sampling D ticks.
+bool FrameColorMaterialHasLiveSample(const NodeDefinition& material, std::uint64_t duration) {
+    const auto value = [&material](const char* key) { return static_cast<int>(material.params.at(key).integer); };
+    const int width = value("ordinal") == 0 ? 256 : 128;
+    const int sx = 512 / width, sy = 256 / width;
+    const int f = value("fog_sixteenths"), authored_mask = value("mask");
+    const int du = value("uv_u_quarters"), dv = value("uv_v_quarters");
+    const std::array<int, 3> tint = {value("tint_r"), value("tint_g"), value("tint_b")};
+    constexpr std::array<int, 3> fog = {16, 32, 64}, low = {0, 32, 48}, high = {128, 158, 79};
+    const auto rte = [](int v, int denominator) {
+        const int q = v / denominator, twice = 2 * (v % denominator);
+        return q + (twice > denominator || (twice == denominator && (q & 1) != 0));
+    };
+    const auto shade = [&](int code, int mask, int c) {
+        return rte((16 - f) * tint[c] * std::max(0, code - mask) + 255 * f * fog[c], 4080);
+    };
+    std::array<std::array<bool, 3>, 2> channels{};
+    bool possible = false;
+    for (int branch = 0; branch < 2; ++branch) for (int c = 0; c < 3; ++c) {
+        const int mask = branch ? authored_mask : 0;
+        channels[branch][c] = shade(low[c], mask, c) != shade(high[c], mask, c);
+        possible = possible || channels[branch][c];
+    }
+    if (!possible) return false;
+    std::array<int, 9> shifts{};
+    std::size_t count = 1;
+    for (std::uint64_t k = 1; k <= 8; ++k)
+        if ((k - 1) * duration / 8 + 1 <= std::min(duration - 1, k * duration / 8))
+            shifts[count++] = static_cast<int>(k);
+    const auto wrap = [](int n, int modulus) { return ((n % modulus) + modulus) % modulus; };
+    const auto producer = [](int c, int x, int y, int shift) {
+        if (c == 0) return x == shift ? 255 : 0;
+        if (c == 1) return 32 + (3 * x + 5 * y + 11 * shift) % 127;
+        return 48 + ((x / 8 + 2 * (y / 8) + 7 * shift) & 31);
+    };
+    for (int y = 0; y < 90; ++y) {
+        const int v = wrap(2 * y + 1 + 45 * dv, 180), py = (v * width / 180) * sy;
+        for (int x = 0; x < 80; ++x) {
+            const int u = wrap(2 * x + 1 + 40 * du, 160), px = (u * width / 160) * sx + sx / 2 - 1;
+            const int branch = u >= 40 && v >= 90 ? 1 : 0, mask = branch ? authored_mask : 0;
+            for (int c = 0; c < 3; ++c) {
+                if (!channels[branch][c]) continue;
+                int initial = 0;
+                for (std::size_t k = 0; k < count; ++k) {
+                    int total = 0;
+                    for (int dy = 0; dy < sy; ++dy) for (int dx = 0; dx < 2; ++dx)
+                        total += producer(c, px + dx, py + dy, shifts[k]);
+                    const int code = shade(rte(total, 2 * sy), mask, c);
+                    if (k == 0) initial = code;
+                    else if (code != initial) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 bool HasFrameColorAuthoringSource(const GraphSnapshot& snapshot) noexcept {
@@ -7083,8 +7141,10 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         const auto* bank = follow(present, "image", "image");
         claim(bank, kFrameColorBank, 2u);
         const NodeDefinition* producer = nullptr;
+        std::array<const NodeDefinition*, 2> materials{};
         for (int i = 0; i != 2; ++i) {
             const auto* m = follow(bank, i == 0 ? "material0" : "material1", "out");
+            materials[i] = m;
             const auto* view = follow(m, "view", "out");
             const auto* p = follow(view, "image", "image");
             claim(m, kFrameColorMaterial, 1u);
@@ -7100,6 +7160,16 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         if (!valid || owned.size() != document.nodes.size()) {
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
                 "frame-color source requires the exact Common ordered sibling view/receiver closure"));
+        } else if (!HasErrors(diagnostics)) {
+            const auto duration = static_cast<std::uint64_t>(producer->params.at("duration_ticks").integer);
+            for (const auto* material : materials) {
+                if (FrameColorMaterialHasLiveSample(*material, duration)) continue;
+                DiagnosticSource source;
+                source.node_id = material->id;
+                source.operator_id = material->operator_id;
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                    "frame-color material has no receiver pixel responding to two reachable active phases", source));
+            }
         }
     }
 

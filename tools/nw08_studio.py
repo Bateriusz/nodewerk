@@ -243,6 +243,8 @@ class StudioApplication:
         if config.refresh_budget:
             if result._dormant_preview is not None:
                 result._dormant_preview = replace(result._dormant_preview, refresh_budget=True)
+            elif result.explicit_backend and isinstance(result.pipeline.backend, WindowsRuntimePreviewBackend):
+                result.pipeline.backend.restore_memory_budget(result.gpu_cache_budget_bytes)
             elif result.explicit_backend and hasattr(result.pipeline.backend, "memory_budget_bytes"):
                 result.pipeline.backend.memory_budget_bytes = result.gpu_cache_budget_bytes
         return result

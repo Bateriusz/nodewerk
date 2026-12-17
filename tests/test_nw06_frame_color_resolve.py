@@ -1078,16 +1078,16 @@ class EditableFrameColorSourceTests(unittest.TestCase):
             for invalid in (zero, source.replace("param fog_sixteenths 4", "param fog_sixteenths 16", 1),
                             constant.replace("param tint_r 0", "param tint_r 1", 1),
                             constant.replace("param tint_g 0", "param tint_g 8", 1),
+                            constant.replace("param tint_b 0", "param tint_b 9", 1),
+                            constant.replace("param tint_b 0", "param tint_b 25", 1),
                             constant.replace("param fog_sixteenths 15", "param fog_sixteenths 14", 1)
                             .replace("param tint_r 0", "param tint_r 4", 1)):
                 _, diagnostics = compiler.parse_graph_text(invalid)
                 self.assertIn("invalid_frame_color_source", {d["code"] for d in diagnostics})
                 result = digest(invalid)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-            # Exact half: odd code 15 rounds up; even code 14 requires more than half.
-            for valid in (constant.replace("param tint_r 0", "param tint_r 8", 1),
-                          constant.replace("param fog_sixteenths 15", "param fog_sixteenths 14", 1)
-                          .replace("param tint_r 0", "param tint_r 5", 1)):
+            for valid in (constant.replace("param tint_b 0", "param tint_b 26", 1),
+                          source.replace("param duration_ticks 8", "param duration_ticks 4294967295", 1)):
                 _, diagnostics = compiler.parse_graph_text(valid)
                 self.assertFalse(diagnostics)
                 result = digest(valid)
@@ -1259,6 +1259,8 @@ class EditableFrameColorSourceTests(unittest.TestCase):
             return limit, thresholds
 
         duration, thresholds = producer(roles[35])
+        self.assertEqual([owner._reachable_shifts(d) for d in (3, 8, 9, 0xffffffff)],
+                         [(0, 3, 6), tuple(range(8)), tuple(range(9)), tuple(range(9))])
         longer, longer_thresholds = producer("".join(owner._producer(9).split()))
         self.assertEqual(8 - sum(longer - 8 >= v for v in longer_thresholds), 8)
         self.assertEqual(longer, 9)
@@ -1309,20 +1311,23 @@ class EditableFrameColorSourceTests(unittest.TestCase):
         def material(role):
             self.assertNotIn("register(b", role)
             self.assertIn("Texture2D<float4>View:register(t0);", role)
-            self.assertIn("uint2pixel=min(uint2(uv*float2(w,h)),uint2(w-1u,h-1u));"
+            self.assertIn("int2wrapped=((lattice%int2(160,180))+int2(160,180))%int2(160,180);", role)
+            self.assertIn("uint2pixel=uint2(wrapped)*uint2(w,h)/uint2(160,180);"
                           "uint3sampleCode=uint3(round(View.Load(int3(pixel,0)).rgb*255.0));", role)
             self.assertIn("uintToUNorm8(uintn){uintq=n/4080u,r=n%4080u;"
                           "returnq+uint(r>2040u||(r==2040u&&(q&1u)!=0u));}", role)
             self.assertIn("uint3total=(16u-fog)*surface+(255u*fog)*uint3(16,32,64);"
                           "returnfloat4(float3(ToUNorm8(total.x),ToUNorm8(total.y),ToUNorm8(total.z))/255.0,1);", role)
             pairs = (
-                r"frac\(i\.uv\+float2\((-?\d+),(-?\d+)\)\*0\.25\)",
-                r"uintmaskCode=\(uv\.x>=0\.25&&uv\.y>=0\.5\)\?(\d+)u:0u;",
+                r"int2lattice=int2\(round\(i\.uv\*float2\(160,180\)\)\)\+int2\((-?\d+),(-?\d+)\);",
+                r"uintmaskCode=\(wrapped\.x>=40&&wrapped\.y>=90\)\?(\d+)u:0u;",
                 r"uint3surface=uint3\(max\(int3\(sampleCode\)-int\(maskCode\),int3\(0,0,0\)\)\)\*uint3\((\d+),(\d+),(\d+)\);",
                 r"uintfog=(\d+)u;",
             )
             groups = [tuple(map(int, re.search(pattern, role).groups())) for pattern in pairs]
-            return groups[0], groups[1][0], groups[2], groups[3][0]
+            du, dv = groups[0]
+            self.assertEqual((du % 40, dv % 45), (0, 0))
+            return (du // 40, dv // 45), groups[1][0], groups[2], groups[3][0]
 
         params = [material(roles[ps]) for ps in (37, 39)]
         for ordinal, vs in enumerate((36, 38)):
@@ -1364,6 +1369,79 @@ class EditableFrameColorSourceTests(unittest.TestCase):
         self.assertEqual(tuple(draw(i, 0, ignore_uv=True) for i in range(2)), ((4, 57, 37), (2, 73, 52)))
         self.assertEqual(tuple(draw(i, 0, ignore_mask=True) for i in range(2)), ((4, 103, 37), (2, 83, 52)))
         self.assertEqual(tuple(draw(i, 0, late_mask=True) for i in range(2)), ((0, 81, 15), (0, 69, 38)))
+
+    def test_budget_only_reactivation_retires_warm_host_before_same_bundle_prepare(self):
+        import tempfile
+        from unittest.mock import Mock
+        import nw08_studio as studio
+        from nw08_cache import ToolchainIdentity
+        from nw08_preview import PreviewError, PreviewExportBundle, WindowsRuntimePreviewBackend
+
+        initial = _editable_source().read_text().splitlines()[:2]
+        initial += ["node ordinary nw.math.scalar_const@1.0.0 frequency=frame residency=cpu", "param value 2.0"]
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "ordinary.nwgraph"
+            path.write_text("\n".join(initial) + "\n")
+            original, changed = 512 * 1024**2, 16 * 1024**2
+            backend = WindowsRuntimePreviewBackend(sys.executable, mode="package-host",
+                                                   memory_budget_bytes=original)
+            self.addCleanup(backend.close)
+            session = backend._session
+            bundle = PreviewExportBundle(package_sha256="a"*64, package_path=Path(td) / "never-loaded.nwp")
+            runs = []
+
+            def record_transport(candidate, *, width, height, memory_budget_bytes):
+                argv = session._session_command(candidate, width=width, height=height,
+                                                memory_budget_bytes=memory_budget_bytes)
+                proc = Mock(stdout=None, stderr=None)
+                proc.poll.return_value = None
+                session._process = proc
+                session._package_sha = candidate.package_sha256
+                session._width, session._height = width, height
+                runs.append((proc, argv))
+
+            def drive(document):
+                # Exercise the real preview-to-prepare path without running the
+                # native player. The transport intentionally has no readback.
+                with self.assertRaisesRegex(PreviewError, "no presented-output readback"):
+                    backend.render(document, 0, width=160, height=90)
+                return backend.device_epoch
+
+            with patch.object(session, "_start_process", side_effect=record_transport), \
+                    patch.object(session, "_render_session", return_value={}), \
+                    patch.object(backend, "_ensure_bundle", return_value=("bundle-key", bundle, 0.0)) as build:
+                app = studio.StudioApplication.create(path, backend=backend, toolchain=ToolchainIdentity())
+                before = drive(app.session.document)
+                self.assertTrue(session.persistent)
+                self.assertEqual(backend.prepare(app.session.document, width=160, height=90), before)
+                self.assertEqual(len(runs), 1)
+                self.assertEqual(runs[0][1][-2:], ["--memory-budget", str(original)])
+                neutral = app.reopen(_editable_source())
+                self.assertIsNone(neutral.pipeline.backend)
+                neutral.configure_gpu_cache_budget(changed)
+                with self.assertRaisesRegex(PreviewError, "authoring-only"):
+                    neutral.preview()
+                self.assertEqual(build.call_count, 2)
+                self.assertEqual(len(runs), 1)
+                runs[0][0].stdin.write.assert_not_called()
+                resumed = neutral.reopen(path)
+                self.assertIs(resumed.pipeline.backend, backend)
+                self.assertEqual(len(runs), 1)
+                runs[0][0].stdin.write.assert_called_once_with("quit\n")
+                self.assertEqual(backend._prepared_key, "")
+                after = drive(resumed.session.document)
+                self.assertGreater(after, before)
+                self.assertEqual(backend.prepare(resumed.session.document, width=160, height=90), after)
+                self.assertEqual(len(runs), 2)
+                self.assertEqual(runs[1][1][-2:], ["--memory-budget", str(changed)])
+                # Writing the same budget while dormant must not stop a warm instance.
+                unchanged = resumed.reopen(_editable_source())
+                unchanged.configure_gpu_cache_budget(changed)
+                resumed_again = unchanged.reopen(path)
+                self.assertIs(resumed_again.pipeline.backend, backend)
+                self.assertEqual(backend.prepare(resumed_again.session.document, width=160, height=90), after)
+                self.assertEqual(len(runs), 2)
+                runs[1][0].stdin.write.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
