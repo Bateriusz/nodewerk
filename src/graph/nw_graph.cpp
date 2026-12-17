@@ -2012,6 +2012,21 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         register_recipe("nw.texture.channels15", "Ordered packed 15-bit glow and transform image program",
             ResourcePort("out", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()), {}, false,
             SemanticVersion{4, 0, 0});
+        {
+            OperatorSchema schema = BaseOperator("nw.texture.ramp15", OperatorKind::CpuControl,
+                "Packed-15 linear color ramp", InitializationFrequency(),
+                Frequency::Initialization, "nw.lower.cpu.recipe");
+            schema.outputs = {ResourcePort("out", LogicalType::TextureRecipe,
+                                           Residency::Logical, TextureDescriptor())};
+            for (const auto name : {"width", "height"})
+                schema.params.push_back(RequiredParam(IntParam(name, 0, true, 2, 1024, true)));
+            for (const auto name : {"low_r", "low_g", "low_b", "low_a",
+                                    "high_r", "high_g", "high_b", "high_a"})
+                schema.params.push_back(RequiredParam(IntParam(name, 0, true, 0, 255)));
+            for (const auto name : {"origin_q15", "step_x_q15", "step_y_q15"})
+                schema.params.push_back(RequiredParam(IntParam(name, 0, true, -(1 << 20), 1 << 20)));
+            registry.Register(std::move(schema));
+        }
         register_recipe("nw.mesh.displaced_pair", "Displaced face grids, centered forward bend and flash grid",
             ResourcePort("out", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor()),
             {ResourcePort("height", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())}, false);
@@ -4458,6 +4473,12 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
+            if (node.operator_id == "nw.texture.ramp15" && node.params.count(spec->id)) {
+                result.diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                    "ramp15 parameter '" + spec->id + "' is declared more than once", source));
+                if (line_end == std::string_view::npos) break;
+                continue;
+            }
             if (node.operator_id == "nw.mesh.indexed_cage" &&
                 (values.size() != 1u || values.front().empty() || values.front().size() > 512u * 1024u)) {
                 result.diagnostics.push_back(MakeDiagnostic(
@@ -5814,8 +5835,11 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 node.operator_version == SemanticVersion{3, 0, 0}) {
                 const std::string expected_operator = input.port == "mesh"
                     ? "nw.mesh.assembly" : "nw.texture.channels15";
-                if (source_node.operator_id != expected_operator ||
-                    source_node.operator_version != SemanticVersion{2, 0, 0}) {
+                const bool ramp = input.port == "texture" &&
+                    source_node.operator_id == "nw.texture.ramp15" &&
+                    source_node.operator_version == SemanticVersion{1, 0, 0} && input.source_port == "out";
+                if (!ramp && (source_node.operator_id != expected_operator ||
+                              source_node.operator_version != SemanticVersion{2, 0, 0})) {
                     diagnostics.push_back(MakeDiagnostic(
                         DiagnosticCode::PortTypeMismatch,
                         "input '" + node.id + "." + input.port +
@@ -6454,6 +6478,64 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         source.operator_id = node.operator_id;
         diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
             "affine v2 requires the closed retained renderer v5, v6 or v7 source graph", source));
+    }
+
+    // Tighten ownership only for the new source. A matching renderer elsewhere
+    // in the document is not evidence that it owns this recipe.
+    const auto ramp = std::find_if(document.nodes.begin(), document.nodes.end(),
+        [](const NodeDefinition& node) { return node.operator_id == "nw.texture.ramp15"; });
+    if (ramp != document.nodes.end()) {
+        const auto is = [](const NodeDefinition* node, std::string_view id, unsigned version,
+                           Frequency frequency, Residency residency) {
+            return node && node->operator_id == id &&
+                node->operator_version == SemanticVersion{version, 0, 0} &&
+                node->frequency == frequency && node->residency == residency && !node->history;
+        };
+        const auto input = [](const NodeDefinition& node, std::string_view name) -> const NodeInput* {
+            for (const auto& edge : node.inputs) if (edge.port == name) return &edge;
+            return nullptr;
+        };
+        std::size_t uses = 0u;
+        const NodeDefinition* render = nullptr;
+        const NodeDefinition* present = nullptr;
+        for (const auto& node : document.nodes) {
+            if (node.operator_id == "nw.render.present") present = &node;
+            for (const auto& edge : node.inputs) {
+                if (edge.source_node != ramp->id) continue;
+                ++uses;  // Count invalid port uses too.
+                if (edge.port == "texture" && edge.source_port == "out") render = &node;
+            }
+        }
+        const auto* mesh_edge = render ? input(*render, "mesh") : nullptr;
+        const auto mesh_index = mesh_edge ? node_index.find(mesh_edge->source_node) : node_index.end();
+        const auto* mesh = mesh_index != node_index.end() ? &document.nodes[mesh_index->second] : nullptr;
+        const auto* image_edge = present ? input(*present, "image") : nullptr;
+        if (document.nodes.size() != 4u || uses != 1u ||
+            !is(&*ramp, "nw.texture.ramp15", 1u, Frequency::Initialization, Residency::Logical) ||
+            !ramp->inputs.empty() ||
+            !is(render, "nw.render.retained_passes", 3u, Frequency::Frame, Residency::Gpu) ||
+            render->inputs.size() != 2u || !mesh_edge || mesh_edge->source_port != "out" ||
+            !is(mesh, "nw.mesh.assembly", 2u, Frequency::Initialization, Residency::Logical) || !mesh->inputs.empty() ||
+            !is(present, "nw.render.present", 1u, Frequency::Frame, Residency::Gpu) ||
+            present->inputs.size() != 1u || !present->params.empty() ||
+            !image_edge || image_edge->source_port != "image" || image_edge->source_node != render->id) {
+            DiagnosticSource source;
+            source.node_id = ramp->id;
+            source.operator_id = ramp->operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "ramp15 requires a sole closed retained_passes@3 texture owner, assembly@2 and Present@1", source));
+        }
+        for (const auto name : {"width", "height"}) {
+            const auto it = ramp->params.find(name);
+            if (it == ramp->params.end() || it->second.type != ParamType::Int) continue;
+            const auto size = it->second.integer;
+            if (size >= 2 && size <= 1024 && !(size & (size - 1))) continue;
+            DiagnosticSource source;
+            source.node_id = ramp->id;
+            source.operator_id = ramp->operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                std::string("ramp15 ") + name + " must be a power of two in [2,1024]", source));
+        }
     }
 
     const bool has_aperture_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
@@ -7894,7 +7976,8 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         outputs["out"] = std::move(mesh);
         return true;
     }
-    if (op == "nw.texture.channels15" || op == "nw.mesh.displaced_pair" || op == "nw.mesh.section_surface" ||
+    if (op == "nw.texture.channels15" || op == "nw.texture.ramp15" ||
+        op == "nw.mesh.displaced_pair" || op == "nw.mesh.section_surface" ||
         op == "nw.mesh.indexed_cage" ||
         op == "nw.scene.repeated_affine" || op == "nw.camera.tracked") {
         const auto& port = snapshot.OutputContract(node.id)->front();
