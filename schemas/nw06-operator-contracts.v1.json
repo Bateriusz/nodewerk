@@ -622,6 +622,547 @@
     {"operator_id": "nw.texture.channels15", "operator_version": "3.0.0", "kind": "cpu_control", "frequencies": ["initialization"], "inputs": [], "outputs": [{"port": "out", "logical_type": "texture_recipe", "residency": "logical"}], "parameters": [{"name": "recipe", "type": "string", "required": true}], "lowering": "nw.lower.cpu.recipe", "produces_resource": false},
     {"operator_id": "nw.texture.channels15", "operator_version": "4.0.0", "kind": "cpu_control", "frequencies": ["initialization"], "inputs": [], "outputs": [{"port": "out", "logical_type": "texture_recipe", "residency": "logical"}], "parameters": [{"name": "recipe", "type": "string", "required": true}], "lowering": "nw.lower.cpu.recipe", "produces_resource": false},
     {
+      "operator_id": "nw.texture.ramp15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "width",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "height",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "low_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "origin_q15",
+          "type": "int",
+          "required": true,
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
+        {
+          "name": "step_x_q15",
+          "type": "int",
+          "required": true,
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
+        {
+          "name": "step_y_q15",
+          "type": "int",
+          "required": true,
+          "minimum": -1048576,
+          "maximum": 1048576
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.ramp15",
+      "operator_version": "2.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "width",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "height",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "low_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "origin_q15",
+          "type": "int",
+          "required": true,
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
+        {
+          "name": "step_x_q15",
+          "type": "int",
+          "required": true,
+          "minimum": -1048576,
+          "maximum": 1048576
+        },
+        {
+          "name": "step_y_q15",
+          "type": "int",
+          "required": true,
+          "minimum": -1048576,
+          "maximum": 1048576
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.glow_rect15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "source",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "cx",
+          "type": "float",
+          "required": true,
+          "minimum": -4,
+          "maximum": 4
+        },
+        {
+          "name": "cy",
+          "type": "float",
+          "required": true,
+          "minimum": -4,
+          "maximum": 4
+        },
+        {
+          "name": "rx",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 4
+        },
+        {
+          "name": "ry",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 4
+        },
+        {
+          "name": "sx",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 4
+        },
+        {
+          "name": "sy",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 4
+        },
+        {
+          "name": "r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "alpha",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "name": "power",
+          "type": "float",
+          "required": true,
+          "minimum": 1.52587890625e-05,
+          "maximum": 16
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.tone15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "source",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "saturation",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "name": "contrast",
+          "type": "float",
+          "required": true,
+          "minimum": 0.125,
+          "maximum": 4
+        },
+        {
+          "name": "brightness",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 4
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.perlin15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "width",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "height",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "frequency",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 8
+        },
+        {
+          "name": "octaves",
+          "type": "int",
+          "required": true,
+          "minimum": 1,
+          "maximum": 4
+        },
+        {
+          "name": "seed",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "fadeoff",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "name": "amplitude",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "name": "gamma",
+          "type": "float",
+          "required": true,
+          "minimum": 0.5,
+          "maximum": 4
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.add15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "left",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        },
+        {
+          "port": "right",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
       "operator_id": "nw.mesh.displaced_pair",
       "operator_version": "1.0.0",
       "kind": "cpu_control",
