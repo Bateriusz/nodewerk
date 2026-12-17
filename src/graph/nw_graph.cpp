@@ -156,6 +156,7 @@ bool Work15Decimal(std::string_view token) {
         !ParseDouble(token, value) || !std::isfinite(value)) return false;
     const auto mantissa = token.substr(0, token.find_first_of("eE"));
     if (value == 0.0) return mantissa.find_first_of("123456789") == std::string_view::npos;
+    if (std::fabs(value) > std::numeric_limits<float>::max()) return false;
     const float narrow = static_cast<float>(value);
     return std::isfinite(narrow) && std::fabs(narrow) >= std::numeric_limits<float>::min();
 }
@@ -4519,7 +4520,8 @@ ParseResult ParseGraphText(std::string_view text,
             if ((node.operator_id == "nw.texture.ramp15" || IsWork15Filter(node.operator_id)) &&
                 node.params.count(spec->id)) {
                 result.diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
-                    "packed-15 parameter '" + spec->id + "' is declared more than once", source));
+                    std::string(node.operator_id == "nw.texture.ramp15" ? "ramp15" : "packed-15") +
+                        " parameter '" + spec->id + "' is declared more than once", source));
                 if (line_end == std::string_view::npos) break;
                 continue;
             }
@@ -6655,7 +6657,9 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 if (node->operator_id == "nw.texture.glow_rect15" && ++glows > 16u) return false;
                 if (node->operator_id == "nw.texture.tone15" && ++tones > 1u) return false;
                 for (const auto& [name, value] : node->params) {
-                    if (value.type == ParamType::Float && value.number != 0.0 &&
+                    if (value.type != ParamType::Float || value.number == 0.0) continue;
+                    if (!std::isfinite(value.number) ||
+                        std::fabs(value.number) > std::numeric_limits<float>::max() ||
                         std::fabs(static_cast<float>(value.number)) < std::numeric_limits<float>::min()) return false;
                 }
                 link = edge(node, "source");

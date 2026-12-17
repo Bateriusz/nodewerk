@@ -451,6 +451,42 @@ ordinary editable graph from the existing nonshipping static receiver; the
 original Debris source comparison is separate from those tests. This does
 not claim native fidelity of the complete original sky material.
 
+### Editable packed-15 Work chain for the static consumer
+
+An opt-in initialization/logical texture chain uses the same ramp fields as
+above on `nw.texture.ramp15@2.0.0`, then one or more
+`nw.texture.glow_rect15@1.0.0` or `nw.texture.tone15@1.0.0` filters.
+Each filter's sole input is `source` and its result is logical TextureRecipe
+`out`. Only the last filter connects to the static `retained_passes@3.0.0`
+texture port. The same independent assembly and Present close the graph.
+V2 cannot connect directly; V1 cannot connect to filters. The chain is
+unshared, has no history or unused nodes, and admits at most sixteen glows
+and one tone in author-specified order.
+
+All controls are required scalars. Glow accepts centers `cx,cy` in [-4,4],
+radii `rx,ry` and half-sizes `sx,sy` in [0,4], byte channels `r,g,b,a`,
+`alpha` in [0,1] and `power` in [2^-16,16]. Coordinates are normalized,
+nonwrapping and evaluated on the texture's integer lattice. Tone accepts
+`saturation` in [0,1], `contrast` in [.125,4] and `brightness` in [0,4],
+with fixed zero hue. Floating controls are ASCII decimal and lower once to
+binary32. Native and compiler admission reject invalid numbers, unsupported
+ports/versions and foreign owners before lowering.
+
+The [M3-R1 math contract](https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7794505831)
+pins the binary32 coverage boundaries, including the rounding of the radius
+square before reciprocal and nearest-even coverage index. Derived integer
+tables are emitted from the controls, not image data. Their interpolation
+and packed-15 Fade64 use exact ordered integer arithmetic. Tone applies
+the unbounded contrast/brightness table followed by saturation, then RGB
+clamp, and preserves alpha. Keep the 15-bit result across all filters.
+
+Export fuses the chain into one full-image Work role, then reuses the ordinary
+RDL3 Store and mip tail, reducing the 15-bit values before packing.
+Resource signatures, command schedule and package wire are unchanged.
+The portable fixture exercises editing, ordinary source/export structure,
+closed-source scalar replay and negative cases; that does not observe
+actual DXIL execution, a GPU device, or original demo fidelity.
+
 ## Finite affine motion for the source15 consumer (v5)
 
 [Support #193](https://github.com/Bateriusz/nodewerk/issues/193) binds the

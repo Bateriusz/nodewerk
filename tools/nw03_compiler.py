@@ -1416,8 +1416,9 @@ def parse_graph_text(
                 ))
             elif (current.operator_id == _retained_contract.RAMP15 or
                   current.operator_id in _retained_contract.FILTER15_FIELDS) and tokens[1] in current.params:
+                name = "ramp15" if current.operator_id == _retained_contract.RAMP15 else "packed-15"
                 diagnostics.append(_diagnostic(
-                    "invalid_retained_source", f"packed-15 parameter '{tokens[1]}' is declared more than once",
+                    "invalid_retained_source", f"{name} parameter '{tokens[1]}' is declared more than once",
                     node_id=current.node_id, operator_id=current.operator_id, line=line_number,
                 ))
             else:
