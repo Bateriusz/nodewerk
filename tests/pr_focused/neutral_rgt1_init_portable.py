@@ -237,20 +237,84 @@ def retained_attempt_log(stdout, marker):
     return json.loads(records[0][len(marker):])
 
 
+def native_failure_source():
+    """Transcribe the actual authored C++ format; no Windows/C++ execution."""
+    import ast
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    host = (root / "src/studio/nw_studio_preview_host.cpp").read_text(encoding="utf-8")
+    overlay = (root / "tools/nw08_authoring_runtime_overlay.py").read_text(encoding="utf-8")
+    emit = re.search(r'std::fprintf\(stderr, ("NW299_TYPED_INIT_FAILURE=[^"]+"),', host)
+    assert emit is not None
+    wire = ast.literal_eval(emit[1]).encode("ascii")
+
+    def closed(label):
+        rows = host.split(f"constexpr const char* {label}[] = {{", 1)[1].split("};", 1)[0]
+        return {token.encode("ascii") for token in re.findall(r'"([a-z0-9_-]+)"', rows)}
+
+    return host, overlay, wire, closed("kTypedInitStages"), closed("kTypedInitDiagnosticCodes")
+
+
+def test_authored_native_failure_format_and_real_boundary_calls_match_selector():
+    import neutral_rgt1_init_windows as owned
+
+    host, overlay, wire, stages, codes = native_failure_source()
+    assert stages == owned.NATIVE_STAGES and codes == owned.NATIVE_CODES
+    wired_stages = ((b"vertices-readback", b"fence_wait_failed"),
+                    (b"indices-readback", b"readback_allocation_failed"),
+                    (b"shutdown", b"d3d12_validation_error"),
+                    (b"vertices-write", b"capture-file-write"),
+                    (b"indices-write", b"capture-file-close"))
+    for args in wired_stages:
+        assert owned.first_native_failure(wire % args) == tuple(arg.decode("ascii") for arg in args)
+    assert owned.first_native_failure(b"readback_allocation_failed: arbitrary stderr\n") is None
+    assert owned.first_native_failure(wire % (b"shutdown", b"unknown-private-code")) is None
+
+    # These assertions tie the wire to the shared first-failure latch and the
+    # production observation calls, rather than a fabricated stderr format.
+    latch = host.split("struct TypedInitFailure {", 1)[1].split("bool WriteTypedInitBuffer(", 1)[0]
+    assert latch.index("if (emitted) return;") < latch.index("std::fprintf(stderr,")
+    assert latch.index("std::fprintf(stderr,") < latch.index("std::fflush(stderr);")
+    body = host.split("int RunVerifiedTypedRetainedInit(", 1)[1].split("int RunTypedRetainedInit(", 1)[0]
+    bindings = [
+        "observed.typed_init_failure = &TypedInitFailure::PlayerFailure;",
+        "first.stage = TypedInitStage::VertexRead;", "player.readbackTypedRetainedInit(false",
+        "first.stage = TypedInitStage::IndexRead;", "player.readbackTypedRetainedInit(true",
+        "first.stage = TypedInitStage::Shutdown;", "const auto retired = player.shutdown();",
+        "first.stage = TypedInitStage::VertexWrite;",
+        'WriteTypedInitBuffer(options.capture_dir + "/vertices.bin", vertices, &first)',
+        "first.stage = TypedInitStage::IndexWrite;",
+        'WriteTypedInitBuffer(options.capture_dir + "/indices.bin", indices, &first)',
+    ]
+    assert sorted(body.index(marker) for marker in bindings) == [body.index(marker) for marker in bindings]
+    assert "first.Emit();\n        (void)player.shutdown();" in body
+    hook = overlay.split("The one-shot observer latches", 1)[1].split("typed retained INIT fail observer before cleanup", 1)[0]
+    assert "config_.typed_init_failure(config_.typed_init_failure_context, diagnostic_code);" in hook
+    assert hook.index("diagnostic_code);") < hook.index("#if NW05_FROZEN_EMBEDDED_SPECIALIZATION")
+    writer = host.split("bool WriteTypedInitBuffer(", 1)[1].split("template <typename Initialize>", 1)[0]
+    assert writer.index('failure->Emit("capture-file-write")') < writer.index("CloseHandle(file)")
+
+
 @pytest.mark.parametrize("first_phase", ["exit", "work-deadline"])
 def test_first_owned_cause_logged_without_capture_or_raw_stderr(tmp_path, monkeypatch, capsys, first_phase):
     from types import SimpleNamespace
     owned, target, context = staged_failure_run(tmp_path, monkeypatch)
     spawned = []
+    _, _, wire, _, _ = native_failure_source()
 
     def fail_preview(label, argv, *, emit_stderr, **_unused):
         spawned.append(label)
         scratch = Path(argv[argv.index("--capture-dir") + 1])
         (scratch / "vertices.bin").write_bytes(b"private_capture_marker")
-        # Split the first diagnostic across chunks and add late/secret text.
-        emit_stderr(b"noise C:\\Users\\private_actor\\secret.txt\r\nmemory_bud")
-        emit_stderr(b"get_exceeded: token_private_marker\r\n")
-        emit_stderr(b"fence_wait_failed: late cleanup diagnostic\r\n")
+        # Use the actual C++ wire format, split across writes. A raw lookalike
+        # and a later cleanup marker must not replace the first valid marker.
+        emit_stderr(b"memory_budget_exceeded: C:\\Users\\private_actor\\secret.txt\r\n")
+        marker = wire % (b"vertices-readback", b"readback_allocation_failed")
+        emit_stderr(marker[:21])
+        emit_stderr(marker[21:])
+        emit_stderr(wire % (b"shutdown", b"fence_wait_failed"))
+        emit_stderr(b"late cleanup diagnostic token_private_marker\r\n")
         emit_stderr(b"x" * (owned.DIAGNOSTIC_PREFIX + 500) + b"\n")
         return SimpleNamespace(status="failed", returncode=42, safe_to_release=False,
                                primary=SimpleNamespace(phase=first_phase, detail="private fault"),
@@ -264,7 +328,8 @@ def test_first_owned_cause_logged_without_capture_or_raw_stderr(tmp_path, monkey
     expected = {"status": "failed", "stage": "arm-9", "cause": "owned-process",
                 "owner_phase": first_phase, **context}
     if first_phase == "exit":
-        expected.update(exit_code=42, native_code="memory_budget_exceeded")
+        expected.update(exit_code=42, native_boundary="vertices-readback",
+                        native_code="readback_allocation_failed")
     assert row == expected and spawned == ["renderer16 INIT arm 9"]
     assert all(word not in stdout for word in ("private_actor", "private_capture_marker", "token_private_marker",
                                                 "late cleanup", "private fault", "private cleanup"))

@@ -508,14 +508,65 @@ bool ReadTypedInitPackage(const std::string& path, const std::string& expected,
     return CloseHandle(file) && ok;
 }
 
-bool WriteTypedInitBuffer(const std::string& path, const std::vector<std::uint8_t>& bytes) {
+// Wire names are closed and covered by the source-bound Focused parser test.
+enum class TypedInitStage {
+    ByteAdmission, ByteControl, Initialize, Adapter, VertexRead, IndexRead,
+    FrameCount, Shutdown, VertexWrite, IndexWrite,
+};
+constexpr const char* kTypedInitStages[] = {
+    "byte-admission", "byte-control", "initialize", "adapter", "vertices-readback",
+    "indices-readback", "frame-count", "shutdown", "vertices-write", "indices-write",
+};
+constexpr const char* kTypedInitDiagnosticCodes[] = {
+    "typed_retained_init_contract", "package_load", "package_decode_limit", "package_header_magic",
+    "package_release_flag_required", "memory_budget_exceeded", "compute_pso_failed", "device_unavailable",
+    "d3d12_validation_error", "device_removed", "queue_signal_failed", "fence_wait_failed",
+    "upload_resource_missing", "invalid_immutable_payload", "init_dispatch_unavailable",
+    "readback_allocation_failed", "readback_allocation_query_failed", "readback_source_missing",
+    "capture-file-create", "capture-file-write", "capture-file-close", "none",
+};
+
+struct TypedInitFailure {
+    TypedInitStage stage = TypedInitStage::ByteAdmission;
+    bool emitted = false;
+
+    void Emit(const char* diagnostic = nullptr) noexcept {
+        if (emitted) return;
+        emitted = true;
+        const char* safe = "none";
+        if (diagnostic != nullptr) {
+            for (const char* code : kTypedInitDiagnosticCodes) {
+                if (std::strcmp(diagnostic, code) == 0) {
+                    safe = code;
+                    break;
+                }
+            }
+        }
+        std::fprintf(stderr, "NW299_TYPED_INIT_FAILURE=%s:%s\n",
+                     kTypedInitStages[static_cast<std::size_t>(stage)], safe);
+        std::fflush(stderr);
+    }
+
+    static void PlayerFailure(void* context, const char* code) noexcept {
+        static_cast<TypedInitFailure*>(context)->Emit(code);
+    }
+};
+
+bool WriteTypedInitBuffer(const std::string& path, const std::vector<std::uint8_t>& bytes,
+                          TypedInitFailure* failure = nullptr) {
     HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
                               FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
+    if (file == INVALID_HANDLE_VALUE) {
+        if (failure != nullptr) failure->Emit("capture-file-create");
+        return false;
+    }
     DWORD written = 0u;
     const auto count = static_cast<DWORD>(bytes.size());
     const bool ok = WriteFile(file, bytes.data(), count, &written, nullptr) && written == count;
-    return CloseHandle(file) && ok;
+    if (!ok && failure != nullptr) failure->Emit("capture-file-write");
+    const bool closed = CloseHandle(file) != 0;
+    if (!closed && failure != nullptr) failure->Emit("capture-file-close");
+    return ok && closed;
 }
 
 template <typename Initialize>
@@ -582,31 +633,56 @@ void PrintTypedCopy(const char* name, const TypedCopyAllocation& allocation) {
 }
 
 int RunVerifiedTypedRetainedInit(const Options& options, const nw::player::PlayerConfig& config,
-                                const std::vector<std::uint8_t>& raw) {
-    nw::player::PackagePlayer player(config);
+                                const std::vector<std::uint8_t>& raw, TypedInitFailure& first) {
+    using Exit = nw::player::ExitCode;
+    auto observed = config;
+    observed.typed_init_failure = &TypedInitFailure::PlayerFailure;
+    observed.typed_init_failure_context = &first;
+    first.stage = TypedInitStage::Initialize;
+    nw::player::PackagePlayer player(observed);
     const auto initialized = player.initialize(raw.data(), raw.size());
-    if (initialized != nw::player::ExitCode::Success) {
-        for (const auto& diagnostic : player.diagnostics()) {
-            std::fprintf(stderr, "%s: %s\n", diagnostic.code.c_str(), diagnostic.message.c_str());
-        }
+    if (initialized != Exit::Success) {
+        // Some package admission failures record diagnostics without Fail().
+        const auto& diagnostics = player.diagnostics();
+        first.Emit(diagnostics.empty() ? nullptr : diagnostics.front().code.c_str());
         return static_cast<int>(initialized);
     }
+    auto stop = [&](Exit code) {
+        first.Emit();
+        (void)player.shutdown();
+        return static_cast<int>(code);
+    };
     EmitReady(player);
+    first.stage = TypedInitStage::Adapter;
     const auto identity = player.authoringAdapterIdentity();
+    if (!identity.available || !identity.software || identity.vendor_id != 0x1414u ||
+        identity.device_id != 0x008cu || player.package_sha256() != options.typed_retained_init_sha256)
+        return stop(Exit::InvalidArguments);
+
     std::vector<std::uint8_t> vertices, indices;
     TypedCopyAllocation vertices_copy{}, indices_copy{};
-    const bool read = identity.available && identity.software &&
-        identity.vendor_id == 0x1414u && identity.device_id == 0x008cu &&
-        player.package_sha256() == options.typed_retained_init_sha256 &&
-        player.readbackTypedRetainedInit(false, &vertices, &vertices_copy) == nw::player::ExitCode::Success &&
-        player.readbackTypedRetainedInit(true, &indices, &indices_copy) == nw::player::ExitCode::Success &&
-        vertices.size() == 60u * 32u && indices.size() == 60u * 4u;
+    first.stage = TypedInitStage::VertexRead;
+    const auto vertex_status = player.readbackTypedRetainedInit(false, &vertices, &vertices_copy);
+    if (vertex_status != Exit::Success) return stop(vertex_status);
+    if (vertices.size() != 60u * 32u) return stop(Exit::InvalidArguments);
+    first.stage = TypedInitStage::IndexRead;
+    const auto index_status = player.readbackTypedRetainedInit(true, &indices, &indices_copy);
+    if (index_status != Exit::Success) return stop(index_status);
+    if (indices.size() != 60u * 4u) return stop(Exit::InvalidArguments);
+
+    first.stage = TypedInitStage::FrameCount;
     const auto stats = player.allocation_stats();
+    if (stats.frames_rendered != 0u || stats.frames_presented != 0u) return stop(Exit::InvalidArguments);
+    first.stage = TypedInitStage::Shutdown;
     const auto retired = player.shutdown();
-    if (!read || stats.frames_rendered != 0u || stats.frames_presented != 0u ||
-        retired != nw::player::ExitCode::Success ||
-        !WriteTypedInitBuffer(options.capture_dir + "/vertices.bin", vertices) ||
-        !WriteTypedInitBuffer(options.capture_dir + "/indices.bin", indices)) return 1;
+    if (retired != Exit::Success) {
+        first.Emit();
+        return static_cast<int>(retired);
+    }
+    first.stage = TypedInitStage::VertexWrite;
+    if (!WriteTypedInitBuffer(options.capture_dir + "/vertices.bin", vertices, &first)) return 1;
+    first.stage = TypedInitStage::IndexWrite;
+    if (!WriteTypedInitBuffer(options.capture_dir + "/indices.bin", indices, &first)) return 1;
     std::printf(
         "{\"event\":\"typed-retained-init\",\"vertices\":1920,\"indices\":240,"
         "\"frames_rendered\":0,\"frames_presented\":0,\"fence_retired\":true");
@@ -617,18 +693,25 @@ int RunVerifiedTypedRetainedInit(const Options& options, const nw::player::Playe
 }
 
 int RunTypedRetainedInit(const Options& options, const nw::player::PlayerConfig& config) {
+    TypedInitFailure first;
     const DWORD directory = GetFileAttributesA(options.capture_dir.c_str());
     if (directory == INVALID_FILE_ATTRIBUTES || !(directory & FILE_ATTRIBUTE_DIRECTORY) ||
-        (directory & FILE_ATTRIBUTE_REPARSE_POINT)) return 3;
-    if (options.typed_retained_byte_control) return RunTypedRetainedByteControl(options);
+        (directory & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        first.Emit();
+        return 3;
+    }
+    if (options.typed_retained_byte_control) {
+        first.stage = TypedInitStage::ByteControl;
+        const int result = RunTypedRetainedByteControl(options);
+        if (result != 0) first.Emit();
+        return result;
+    }
     int result = 3;
     if (!WithTypedInitPackage(options.package_path, options.typed_retained_init_sha256,
                               [&](const auto& raw) {
-            result = RunVerifiedTypedRetainedInit(options, config, raw);
+            result = RunVerifiedTypedRetainedInit(options, config, raw, first);
             return true;
-        })) {
-        std::fputs("typed retained INIT byte admission failed before initialization\n", stderr);
-    }
+        })) first.Emit();
     return result;
 }
 #endif

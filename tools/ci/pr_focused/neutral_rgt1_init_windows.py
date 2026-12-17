@@ -35,13 +35,21 @@ DIAGNOSTIC_PREFIX = 2048
 FAILURE_MARKER = "NW299_RGT1_FAILURE="
 OWNER_PHASES = frozenset(("admission", "command", "live-output", "exit", "work-deadline",
                           "descendants-after-exit", "retirement"))
+NATIVE_MARKER = b"NW299_TYPED_INIT_FAILURE="
+NATIVE_STAGES = frozenset((
+    b"byte-admission", b"byte-control", b"initialize", b"adapter", b"vertices-readback",
+    b"indices-readback", b"frame-count", b"shutdown", b"vertices-write", b"indices-write",
+))
 NATIVE_CODES = frozenset((
     b"typed_retained_init_contract", b"package_load", b"package_decode_limit", b"package_header_magic",
-    b"package_release_flag_required", b"memory_budget_exceeded", b"compute_pso_failed",
-    b"d3d12_device_creation_failed", b"queue_signal_failed", b"fence_wait_failed",
+    b"package_release_flag_required", b"memory_budget_exceeded", b"compute_pso_failed", b"device_unavailable",
+    b"d3d12_validation_error", b"device_removed", b"queue_signal_failed", b"fence_wait_failed",
     b"upload_resource_missing", b"invalid_immutable_payload", b"init_dispatch_unavailable",
     b"readback_allocation_failed", b"readback_allocation_query_failed", b"readback_source_missing",
+    b"capture-file-create", b"capture-file-write", b"capture-file-close", b"none",
 ))
+NATIVE_OWNERS = frozenset(("actual authoring byte handoff without device",
+                           "renderer16 INIT arm 9", "renderer16 INIT arm 11"))
 WITNESS_CAUSES = {
     "wrong native capture lifecycle": "capture-lifecycle",
     "arm changed after its pre-device admission": "package-byte-admission",
@@ -189,13 +197,13 @@ class OwnedFailure(ValueError):
         self.diagnostic = diagnostic if self.phase == "exit" else None
 
 
-def first_native_code(prefix):
+def first_native_failure(prefix):
     for line in bytes(prefix).rpartition(b"\n")[0].splitlines():
-        if line == b"typed retained INIT byte admission failed before initialization":
-            return "typed-init-byte-admission"
-        code, bridge, _ = line.partition(b":")
-        if bridge and code in NATIVE_CODES:
-            return code.decode("ascii")
+        if not line.startswith(NATIVE_MARKER):
+            continue
+        boundary, bridge, code = line[len(NATIVE_MARKER):].partition(b":")
+        if bridge and boundary in NATIVE_STAGES and code in NATIVE_CODES:
+            return boundary.decode("ascii"), code.decode("ascii")
     return None
 
 
@@ -214,7 +222,7 @@ def retain_failure(context, stage, error):
         if error.exit_code is not None:
             record["exit_code"] = error.exit_code
         if error.diagnostic is not None:
-            record["native_code"] = error.diagnostic
+            record["native_boundary"], record["native_code"] = error.diagnostic
     elif isinstance(error, OSError):
         record["cause"] = "io"
         if type(error.errno) is int and 0 <= error.errno < 2**16:
@@ -256,8 +264,9 @@ def owned(family, label, argv, hard_end, cleanup, *, stdout, stderr):
         first = result.primary
         # A later exit or drain error cannot replace the first observed cause.
         # Only attach a code to a first process-exit fault, never to a timeout.
+        native = first_native_failure(first_stderr) if label in NATIVE_OWNERS else None
         raise OwnedFailure(first.phase if first is not None else "retirement",
-                           result.returncode, first_native_code(first_stderr))
+                           result.returncode, native)
     need(family.clock() <= hard_end, "retirement passed the phase deadline")
     print(f"END {label} process-tree and output retired", flush=True)
 

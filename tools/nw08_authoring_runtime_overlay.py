@@ -562,7 +562,10 @@ ExitCode PackagePlayer::readbackPresentedOutput(""", "authoring fixed retained g
 def add_typed_retained_init_observation(header: str, cpp: str) -> tuple[str, str]:
     """One-shot RDL12 readback is private to the authoring build."""
     header = replace_once(header, "    bool observe_retained_geometry = false;\n",
-        "    bool observe_retained_geometry = false;\n    bool observe_typed_retained_init = false;\n",
+        "    bool observe_retained_geometry = false;\n"
+        "    bool observe_typed_retained_init = false;\n"
+        "    void (*typed_init_failure)(void*, const char*) noexcept = nullptr;\n"
+        "    void* typed_init_failure_context = nullptr;\n",
         "typed retained INIT authoring config")
     header = replace_once(header, "    const package::Package& package() const noexcept",
         """    struct TypedInitCopyAllocation {
@@ -578,6 +581,18 @@ def add_typed_retained_init_observation(header: str, cpp: str) -> tuple[str, str
         "    TypedInitCopyAllocation typed_init_copy_allocation_{};\n"
         "    ExitCode ReadbackOutputBuffer(",
         "typed retained INIT admission API")
+    cpp = replace_once(cpp, r"""                             const char* stage,
+                             const std::string& message) {
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    (void)category;""",
+        r"""                             const char* stage,
+                             const std::string& message) {
+    // The one-shot observer latches before any caller cleanup (notably the
+    // stock shutdown release). Never forward the unrestricted diagnostic.
+    if (config_.observe_typed_retained_init && config_.typed_init_failure != nullptr)
+        config_.typed_init_failure(config_.typed_init_failure_context, diagnostic_code);
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    (void)category;""", "typed retained INIT fail observer before cleanup")
     cpp = replace_once(cpp, "    ExitCode code = OpenDeviceAndWindow();\n",
         """    if (config_.observe_typed_retained_init && !PrepareTypedRetainedInit()) {
         return Fail(ExitCode::PackageValidationFailed, "authoring", "typed_retained_init_contract",
