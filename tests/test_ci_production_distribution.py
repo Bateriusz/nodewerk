@@ -1873,7 +1873,7 @@ def test_candidate_film_build_does_not_link_unselected_extents(event, plan, tmp_
     assert calls == ["1080p"] and list(profiles) == ["FHD"]
     assert not (out / "QHD").exists() and not (out / "UHD").exists()
 
-def test_candidate_no_stencil_requires_exact_typed_sampled_quad_and_point_slots():
+def test_candidate_no_stencil_requires_exact_typed_sampled_quad_and_point_slots(tmp_path, monkeypatch):
     """Neutral sealed-join contract, not an actual GPU or Linux DXC fixture."""
     point, quad, sampled = shipping.POINT_SHADOW_PROGRAMS, shipping.QUAD_FRACTURE_PROGRAMS, shipping.RETAINED_SAMPLING_PROGRAMS
     source = "sha256:v1:" + "f" * 64
@@ -1929,3 +1929,33 @@ def test_candidate_no_stencil_requires_exact_typed_sampled_quad_and_point_slots(
     duplicate[sampled]["records"] *= 2
     with pytest.raises(ValueError, match="duplicate typed peer slot"):
         shipping.join_profile_stencil_proof(first, duplicate, candidate=True)
+
+    # Feed retired worker results to the real parent. Keep plan parsing,
+    # archive validation and child execution separate from this join test.
+    root = tmp_path.resolve()
+    (root / shipping.RECEIPT).write_bytes(b"{}")
+    monkeypatch.setattr(shipping, "validate_plan", lambda plan, repo: None)
+    monkeypatch.setattr(shipping, "producer_archive", lambda: root)
+    monkeypatch.setattr(shipping, "verify_delivery_inventory", lambda *args: {"files": {}})
+    proofs = []
+    monkeypatch.setattr(shipping, "_parallel_profile_replays", lambda *args: deepcopy(proofs))
+    plan = dict(role=shipping.CANDIDATE_ROLE, id="subset", source=source, run=1, attempt=1,
+                targets=[{"id": "child", "kind": "film"}])
+
+    def aggregate():
+        return shipping.verify(plan, "child", root, parallel=True)
+
+    for indices in ((0,), (0, 2)):
+        plan["profiles"] = [shipping.PROFILES[i] for i in indices]
+        names = [p["name"] for p in plan["profiles"]]
+        proofs[:] = [inputs(p)[1] for p in plan["profiles"]]
+        result = aggregate()
+        assert result["profiles"] == names
+        for role in (sampled, quad, point):
+            assert result[role] == {name: proof[role] for name, proof in zip(names, proofs, strict=True)}
+    for role, message in ((sampled, "incomplete sampled film"), (quad, "incomplete quad fracture")):
+        for index in (0, 1):
+            saved = proofs[index].pop(role)
+            with pytest.raises(ValueError, match=message):
+                aggregate()
+            proofs[index][role] = saved
