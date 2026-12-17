@@ -421,6 +421,43 @@ def shader_plain_digest_cases(blob):
     }
 
 
+def shader_range_cases(blob):
+    """Individually valid part headers with repeated or truly partial physical overlap."""
+    count, = struct.unpack_from("<I", blob, 28)
+    raw = []
+    for offset in struct.unpack_from(f"<{count}I", blob, 32):
+        size, = struct.unpack_from("<I", blob, offset + 4)
+        raw.append(blob[offset:offset+8+size])
+    assert raw[0][:4] == b"SFI0"
+
+    def rebuild(extra_count, tail=b"", directory=lambda at, extra: [*at, at[0]]):
+        start = 32 + 4*(count + extra_count)
+        offsets = []
+        body = bytearray()
+        for part in raw:
+            offsets.append(start + len(body))
+            body.extend(part)
+        extra = start + len(body)
+        body.extend(tail)
+        indexed = directory(offsets, extra)
+        assert len(indexed) == count + extra_count
+        joined = b"".join(body[at-start:at-start+8+struct.unpack_from("<I", body, at-start+4)[0]]
+                          for at in indexed)
+        digest = hashlib.blake2s(b"dxc-retail-sig:" + joined, digest_size=16).digest()
+        return (b"DXBC" + digest + struct.pack(f"<HHII{len(indexed)}I",
+                1, 0, start + len(body), len(indexed), *indexed) + body)
+
+    # Outer occupies [0,24), inner [12,32): neither equals nor contains the other.
+    outer = struct.pack("<4sI", b"XTRA", 16) + b"head"
+    inner = struct.pack("<4sI", b"MORE", 12) + b"payload-data"
+    assert 0 < len(outer) < 24 < len(outer) + len(inner)
+    return {
+        "shader-repeated-sfi0-range": rebuild(1),
+        "shader-partially-overlapping-ranges": rebuild(
+            2, outer + inner, lambda offsets, tail: [tail + len(outer), *offsets, tail]),
+    }
+
+
 def neutral_package():
     import nwp_raster as raster
 
@@ -703,6 +740,34 @@ class SerializedNeutralTests(unittest.TestCase):
         self.assertTrue(validate_dxil_container(shader.blob)["is_test_container"])
         with self.assertRaisesRegex(ValueError, "unit-test synthetic"):
             validate_dxil_container(shader.blob, allow_test_container=False)
+
+    def test_neutral_aliases_never_reach_the_stock_payload_validator(self):
+        from offline_shader_pack import validate_dxil_container
+
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        shader = next(s for s in package.shaders if s.shader_id == 30)
+        for label, payload in shader_range_cases(shader.blob).items():
+            with self.subTest(label=label):
+                # Before the neutral preflight these boxes satisfy the actual
+                # stock validator, including its recognized synthetic digest.
+                self.assertTrue(validate_dxil_container(payload)["is_test_container"])
+                shaders = [replace(s, blob=payload) if s.shader_id == shader.shader_id else s
+                           for s in package.shaders]
+                edited = changed_section(data, b"SHDR", nwp._encode_shaders(shaders))
+                with patch.object(nwp, "validate_dxil_container", wraps=validate_dxil_container) as worker:
+                    self.assert_rejected(edited, "package_shader_payload_invalid", "overlapping neutral DXIL")
+                    with self.assertRaises(nwp.PackageValidationError):
+                        nwp.encode_package(replace(package, shaders=shaders))
+                    self.assertEqual(worker.call_count, 2 * (len(shaders) - 1))
+                    self.assertFalse(any(call.args[0] == payload for call in worker.call_args_list))
+        legacy = legacy_same_names()
+        original = legacy.shaders[0]
+        for label, payload in shader_range_cases(original.blob).items():
+            with self.subTest(legacy=label):
+                legacy.shaders[0] = replace(original, blob=payload)
+                wire = nwp.encode_package(legacy)
+                self.assertEqual(nwp.encode_package(nwp.decode_package(wire)), wire)
 
     def test_reader_rejects_checksummed_single_field_mutations(self):
         valid = neutral_package()

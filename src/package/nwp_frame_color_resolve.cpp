@@ -160,7 +160,7 @@ std::vector<std::uint8_t> ExpectedRoot(std::string_view family, const std::vecto
     return blob;
 }
 
-bool ShaderStage(const ShaderRecord& s) {
+bool ShaderStage(const ShaderRecord& s, std::string_view& failure) {
     if (s.blob.size() > kMaxBlobBytes) return false;
     std::string reason;
     if (!ValidateDxilPayload(s.blob, reason)) return false;
@@ -170,14 +170,17 @@ bool ShaderStage(const ShaderRecord& s) {
     auto data = s.blob.data();
     const auto count = ReadU32(data + 28);
     std::array<detail::Bytes, 64> chunks{}; // actual stock-validated part-table limit
+    std::array<std::pair<std::size_t, std::size_t>, 64> ranges{};
     if (count > chunks.size()) return false;
     unsigned found = 0;
     bool psv = false;
     const Ref expected = s.target == "vs_6_0" ? 0x10060u : s.target == "ps_6_0" ? 0x60u : 0x50060u;
     for (Ref i = 0; i < count; ++i) {
-        const auto* chunk = data + ReadU32(data + 32u + 4u * i);
+        const std::size_t start = ReadU32(data + 32u + 4u * i);
+        const auto* chunk = data + start;
         const std::string_view kind(reinterpret_cast<const char*>(chunk), 4);
         const Ref size = ReadU32(chunk + 4u);
+        ranges[i] = {start, start + 8u + size};
         // Python joins each complete chunk in directory order, not file
         // order. Do not hash the container header, inter-part gaps or trailer.
         chunks[i] = detail::Bytes(chunk, static_cast<std::size_t>(size) + 8u);
@@ -189,6 +192,17 @@ bool ShaderStage(const ShaderRecord& s) {
             if (declared < 24u || declared > size - 4u) return false;
             psv = true;
         }
+    }
+    // Sort only the interval copy; digest spans retain the original table
+    // order. Half-open accepted ranges never add more bytes than the blob.
+    std::sort(ranges.begin(), ranges.begin() + count);
+    auto end = std::size_t{32} + 4u * count;
+    for (const auto& [start, next_end] : std::span(ranges).first(count)) {
+        if (start < end) {
+            failure = "repeated or overlapping neutral DXIL chunk ranges";
+            return false;
+        }
+        end = next_end;
     }
     return found == 1 && psv &&
         !detail::IsPlainPlaceholder(std::span<const std::uint8_t, 16>(data + 4, 16),
@@ -213,7 +227,10 @@ public:
     explicit Proof(const Package& package) : package_(package), frame_(package.frame), init_(package.initialization) {}
 
     bool Run(NeutralOwnership& result, std::string& why) {
-        auto error = [&](std::string_view reason) { why = reason; return false; };
+        auto error = [&](std::string_view reason) {
+            why = shader_failure_.empty() ? reason : shader_failure_;
+            return false;
+        };
         const auto& p = package_;
         if (p.flags || p.dev_metadata
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
@@ -355,7 +372,7 @@ private:
         const auto* s = Find(shaders_, id);
         return s && s->root_signature_id == root && s->family == family && s->entry_point == entry &&
             s->target == target && !s->flags && s->thread_group_x == x && s->thread_group_y == y &&
-            s->thread_group_z == 1 && used_shaders_.insert(id).second && ShaderStage(*s);
+            s->thread_group_z == 1 && used_shaders_.insert(id).second && ShaderStage(*s, shader_failure_);
     }
     bool InitStage(std::string_view entry, const std::vector<RootBinding>& names, Ref& shader, Ref& root) {
         shader = 0;
@@ -424,6 +441,7 @@ private:
     Index<RootSignatureRecord> roots_;
     Index<ShaderRecord> shaders_;
     std::set<Ref> used_roots_, used_shaders_;
+    std::string_view shader_failure_;
 };
 
 } // namespace

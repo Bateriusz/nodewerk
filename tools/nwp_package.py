@@ -3770,6 +3770,7 @@ def _validate_shaders(
     diagnostics: list[dict[str, Any]],
     *,
     require_dxil_validator: bool = False,
+    neutral_chunk_ranges_verified: bool = False,
 ) -> None:
     if require_dxil_validator and validate_dxil_container is None:
         diagnostics.append(package_diagnostic(
@@ -3860,6 +3861,16 @@ def _validate_shaders(
                 f"exceeding {MAX_BLOB_BYTES}",
             )
             continue
+        if require_dxil_validator and not neutral_chunk_ranges_verified:
+            # Successful neutral ownership already checked every shader. If
+            # ownership failed, do not hand an unproved part stream to the
+            # stock helper, which copies each listed part and joins them.
+            try:
+                frame_color.neutral_shader_chunk_ranges(shader.blob)
+            except frame_color.ResolveError as exc:
+                error("package_shader_payload_invalid",
+                      f"shader {shader.shader_id} DXIL payload is invalid: {exc}")
+                continue
         if validate_dxil_container is not None:
             try:
                 info = validate_dxil_container(shader.blob, allow_test_container=True)
@@ -4562,7 +4573,7 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics,
                               raster_ownership=raster_ownership, dormant_film_prepared=dormant_film_prepared)
     _validate_shaders(package.shaders, package.root_signatures, diagnostics,
-                      require_dxil_validator=resolve_family)
+                      require_dxil_validator=resolve_family, neutral_chunk_ranges_verified=resolve_owned)
     _check_decoded_blob_budget(
         (
             (package.root_signatures, SECTION_ROOT_SIGNATURES),

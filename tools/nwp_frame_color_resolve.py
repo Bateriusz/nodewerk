@@ -204,19 +204,33 @@ def _role_root(record):
            "resolve root requires one canonical IA-enabled ALL t0 SRV table")
 
 
-def _check_neutral_shader_chunks(blob):
-    """Match the native neutral envelope checks; stock still validates DXIL."""
+def neutral_shader_chunk_ranges(blob):
+    """Return bounded, non-overlapping half-open ranges in part-table order."""
     _check(isinstance(blob, bytes) and len(blob) >= 32 and blob[:4] == b"DXBC",
            "malformed neutral DXIL container")
     count, = struct.unpack_from("<I", blob, 28)
     table_end = 32 + 4 * count
     _check(2 <= count <= 64 and table_end <= len(blob), "malformed neutral DXIL chunk table")
-    dxil, psv = 0, False
+    ranges = []
     for i in range(count):
         offset, = struct.unpack_from("<I", blob, 32 + 4 * i)
         _check(table_end <= offset and offset + 8 <= len(blob), "neutral DXIL chunk offset out of bounds")
-        kind, size = struct.unpack_from("<4sI", blob, offset)
+        size, = struct.unpack_from("<I", blob, offset + 4)
         _check(size <= len(blob) - offset - 8, "neutral DXIL chunk size out of bounds")
+        ranges.append((offset, offset + 8 + size))
+    end = table_end
+    for start, next_end in sorted(ranges):
+        _check(start >= end, "repeated or overlapping neutral DXIL chunk ranges")
+        end = next_end
+    return ranges
+
+
+def _check_neutral_shader_chunks(blob):
+    """Do not copy payloads; the ordinary shader validator checks their contents."""
+    dxil, psv = 0, False
+    for offset, end in neutral_shader_chunk_ranges(blob):
+        kind = blob[offset:offset+4]
+        size = end - offset - 8
         if kind == b"DXIL":
             dxil += 1
         elif kind == b"PSV0":

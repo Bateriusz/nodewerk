@@ -52,7 +52,7 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; i += 2) {
         const std::string_view expected = argv[i];
         if (expected != "neutral" && expected != "legacy" && expected != "invalid" && expected != "checksum" &&
-            expected != "early-cap") return 2;
+            expected != "early-cap" && expected != "overlap") return 2;
         std::ifstream input(argv[i + 1], std::ios::binary | std::ios::ate);
         const auto size = input.tellg();
         if (size <= 0 || size > static_cast<std::streamoff>(nwpk::kMaxPackageBytes)) return 2;
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
                                [](const auto& d) { return d.code == "package_pass_family_unknown"; });
         };
         bool fixture_stock = stock;
-        if (expected == "neutral" || expected == "invalid") {
+        if (expected == "neutral" || expected == "invalid" || expected == "overlap") {
             if (stock || !stock_unknown() || package.flags == 0 || !package.parameters.empty()) {
                 std::cerr << argv[i + 1] << ": stock did not stop at the unregistered RES family\n";
                 for (const auto& diagnostic : diagnostics) std::cerr << diagnostic.code << ' ';
@@ -111,6 +111,9 @@ int main(int argc, char** argv) {
             // decoded records; an old envelope error is not proof of rejection.
             valid = !stock && !fixture_stock && status == resolve::Admission::Invalid && package.flags == 0 &&
                 package.parameters.size() == 2 && !reason.empty() && proof.selector == 0;
+            if (expected == "overlap") {
+                valid = valid && reason == "repeated or overlapping neutral DXIL chunk ranges";
+            }
         }
         if (!valid) {
             std::cerr << argv[i + 1] << ": expected=" << expected << " stock=" << stock <<
