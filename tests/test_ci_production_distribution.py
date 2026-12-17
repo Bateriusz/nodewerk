@@ -1216,7 +1216,7 @@ def _rpt5_topology_only_source(path, tessellation=(10,10,7), *, linked=False, ma
     return path
 
 
-def _check_topology_only_linked(tmp_path, plan, monkeypatch):
+def test_rpt5_topology_only_linked(tmp_path, codec_dxc, plan, monkeypatch):
     from nwp_raster_grouped import STENCIL_TYPE
     import nwp_raster_mesh_topology as topology
     from raster_shader_verify import RasterShaderReplay
@@ -1419,7 +1419,6 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
     authority = install(nwp.encode_package(changed))
     with pytest.raises(ValueError,match="source/score/resources/commands differ"):
         shipping.verify_film(target,out,profile,row,replay_authority=authority)
-    _check_topology_only_linked(tmp_path,plan,monkeypatch)
 
 
 def _rpt5_static_pe(manifest):
