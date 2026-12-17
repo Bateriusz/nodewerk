@@ -566,6 +566,13 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
                                               name=f"{nwp_retained.PREFIX}{recipe_id}",
                                               value=recipe.relocate(parameter.value, resource_ids)))
                     continue
+                import nwp_raster_mesh_topology as topology
+                if parameter.type == topology.TYPE:
+                    payload_id = resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id] = payload_id
+                    parameters.append(replace(parameter, parameter_id=payload_id,
+                        name=topology.PREFIX + str(payload_id), value=topology.relocate(parameter, resource_ids)))
+                    continue
                 if parameter.type == grouped.STENCIL_TYPE:
                     payload_id = resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id] = payload_id
@@ -796,6 +803,10 @@ def _compile_whole_program(document,film,atlas,*,dxc,cache_dir,optimization,allo
     stencils = grouped.stencil_fingerprints(parameters, roots, init)
     if stencils:
         fingerprint[grouped.STENCIL_FINGERPRINT] = stencils
+    import nwp_raster_mesh_topology as topology
+    mesh_tables = topology.fingerprints(parameters, roots, init)
+    if mesh_tables:
+        fingerprint[topology.FINGERPRINT] = mesh_tables
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured
@@ -882,9 +893,16 @@ def _candidate_lowering(document,film,atlas,extent,*,observer=False):
             from nw06_retained_v12_program import _lower_typed_transport
             return _lower_typed_transport(child,retained.read(child),size)
         return raster_backend(child).lower_program(child,extent=size)
-    raster=raster_inputs(film)
-    return (_lower_raster_program(document,film,atlas,extent,raster,_verified_leaf=leaf) if raster else
-            lower_program(document,film,atlas,extent))
+    from nwp_raster_grouped import STENCIL_TYPE
+    from nwp_raster_mesh_topology import TYPE as TOPOLOGY_TYPE
+    from nw06_retained_procedural_tables import TYPE as TABLE_TYPE
+    raster = raster_inputs(film)
+    require(bool(raster), "Theta RGT1 candidate requires an authored raster source")
+    lowered = _lower_raster_program(document,film,atlas,extent,raster,_verified_leaf=leaf)
+    parameter_types = {row.type for row in lowered[1]}
+    require(TABLE_TYPE in parameter_types and not parameter_types & {STENCIL_TYPE,TOPOLOGY_TYPE},
+            "Theta RGT1 candidate cannot share stencil or topology custody")
+    return lowered
 
 
 def _export_film_local_candidate(request,document,output_directory,*,observe_source,validate_read):

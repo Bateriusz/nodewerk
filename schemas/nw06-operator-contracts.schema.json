@@ -93,7 +93,8 @@
             "nw.render.retained_passes", "nw.texture.channels15", "nw.scene.affine",
             "nw.light.directional", "nw.render.raster_passes", "nw.light.point",
             "nw.material.raster_pass", "nw.texture.layered", "nw.camera.tracked",
-            "nw.mesh.box", "nw.mesh.subdivide", "nw.scene.repeated_affine", "nw.mesh.indexed_cage", "nw.texture.ramp15"
+            "nw.mesh.box", "nw.mesh.subdivide", "nw.scene.repeated_affine", "nw.mesh.indexed_cage",
+            "nw.texture.ramp15", "nw.texture.add15"
           ] } }
         },
         "else": {
@@ -104,6 +105,12 @@
           "then": { "properties": { "operator_version": { "enum": ["1.0.0", "2.0.0"] } } }
         }, {
           "if": { "properties": { "operator_id": { "const": "nw.texture.ramp15" } } },
+          "then": { "properties": { "operator_version": { "enum": ["1.0.0", "2.0.0"] } } }
+        }, {
+          "if": { "properties": { "operator_id": { "const": "nw.texture.perlin15" } } },
+          "then": { "properties": { "operator_version": { "const": "1.0.0" } } }
+        }, {
+          "if": { "properties": { "operator_id": { "const": "nw.texture.add15" } } },
           "then": { "properties": { "operator_version": { "enum": ["1.0.0", "2.0.0"] } } }
         }, {
           "if": { "properties": { "operator_version": { "const": "3.0.0" } } },

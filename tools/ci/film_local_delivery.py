@@ -800,7 +800,8 @@ def admit_rgt1_export(request,document,output_directory):
     original=worker_record(request.parent,request.name)
     end=original["prepare_deadline"]-PREPARE_RECEIVE_SECONDS
     row,target,folder,out,roster=candidate_request(request,deadline=end)
-    need(qualification_rgt1(row["context"],row["candidate"]), "ordinary candidate cannot use RGT1 publisher")
+    need(qualification_rgt1(row["context"],row["candidate"]) and target["id"] == "sample.theta",
+         "only the exact Theta request can use the RGT1 publisher")
     candidate_worker_environment(folder,row)
     graph=production.film_source(target,out)
     need(Path(document.source_name)==graph and Path(output_directory)==folder/"prepared",
@@ -914,7 +915,7 @@ def prepare_candidate_worker(request):
         with compiler._verified_nw02_executable(folder / "nw_graph_cli.exe", folder,
                                                expected_hash=row["helper_sha256"]):
             document = compiler.load_graph(production.film_source(target, out))
-            if qualification_rgt1(row["context"],row["candidate"]):
+            if qualification_rgt1(row["context"],row["candidate"]) and target["id"] == "sample.theta":
                 from nw20_whole_film import _export_film_local_candidate
                 _export_film_local_candidate(request,document,folder/"prepared",
                                              observe_source=observe,validate_read=validate)
@@ -1301,6 +1302,7 @@ def verify_candidate_films(ctx, candidate, root, deadline, *, authenticated_arti
     """
     need({p.name for p in root.iterdir()} == set(local.SLUGS), "wrong candidate film inventory")
     from raster_subdivision_verify import ROLE as STENCIL, artifact_identity
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY
     def check_packet():
         if authenticated_artifact is None:
             return
@@ -1317,11 +1319,12 @@ def verify_candidate_films(ctx, candidate, root, deadline, *, authenticated_arti
         demo, proof = verify_candidate_film(ctx, candidate, root / target["slug"], target, deadline,
                                            artifact=authenticated_artifact)
         demos.append(demo)
-        stencil = production.program_replay_roles(proof).get(STENCIL)
-        if stencil is not None:
-            checked[target["id"]] = stencil
+        roles = production.program_replay_roles(proof)
+        for role in (STENCIL,TOPOLOGY):
+            if role in roles:
+                checked.setdefault(role, {})[target["id"]] = roles[role]
     check_packet()
-    return {"production": candidate, "demos": demos, **({STENCIL:checked} if checked else {})}
+    return {"production": candidate, "demos": demos, **checked}
 
 
 def worker_command(mode, request):
@@ -1811,17 +1814,25 @@ def check_worker_result(folder, row, accounts, *, prepared=None,qualification=Fa
         need(result["demo"] is None and isinstance(proof, dict)
              and proof.get("distinct_compiles") == 5 and proof.get("matched_slots") == 8,
              "incomplete gallery verifier result")
+        return {"role":"gallery","input":row["input"],"programs":5,"slots":8} if qualification else None
     else:
         demo = result["demo"]
         need(isinstance(demo, dict) and demo.get("target") == "sample." + row["target"]
              and demo.get("receipt") == row["input"], "wrong FHD verifier result")
         from raster_subdivision_verify import ROLE as STENCIL
-        roles = production.program_replay_roles(proof)
-        stencil = roles.get(STENCIL)
+        from raster_mesh_topology_verify import ROLE as TOPOLOGY
         expected = _candidate_profile_authority(row["context"],demo["target"],row["input"],
             {"id":row["artifact"],"sha256":row["archive"],"index_sha256":row["index"]})
         need(prepared is not None and exact(prepared["authority"],expected), "foreign parent-authenticated FHD demand")
-        production.join_profile_stencil_proof(prepared,proof,qualification=qualification,expires=row["deadline"])
+        if qualification:
+            from retained_v12_delivery import ROLE as RGT1
+            roles = production.join_profile_stencil_proof(prepared,proof,qualification=True,expires=row["deadline"])
+            typed_roles = (STENCIL,TOPOLOGY,RGT1)
+        else:
+            production.join_profile_stencil_proof(prepared,proof)
+            roles = production.program_replay_roles(proof)
+            typed_roles = (STENCIL,TOPOLOGY)
+        typed = {role:roles[role] for role in typed_roles if role in roles}
         sampled = roles.get(production.RETAINED_SAMPLING_PROGRAMS)
         account = folder / "sampled-clock.json"
         need(account in accounts, "unknown candidate replay clock")
@@ -1830,18 +1841,14 @@ def check_worker_result(folder, row, accounts, *, prepared=None,qualification=Fa
         else:
             spent, active = sampled_usage([account])
             need(account.is_file() and not active and spent == sampled["seconds"], "unbound candidate replay clock")
-        if qualification:
-            from retained_v12_delivery import ROLE as RGT1
-            return demo,stencil,roles.get(RGT1)
-        return demo,stencil
-    return None
+        return demo, typed
 
 
 def _receive_campaign_fhd(folder,row,accounts,request_raw,authority):
-    # The caller is the LinuxOwner finish callback after confirmed group retirement.
-    need(row["role"] == "FHD","campaign source demand is only for a film")
-    prepared=production.receive_profile_stencil_demand(folder,request_raw,authority,production.PROFILES[0],
-                                                       qualification=True)
+    # This finish callback runs only after the actual owned group has retired.
+    need(row["role"] == "FHD", "campaign source demand is only for a film")
+    prepared = production.receive_profile_stencil_demand(folder,request_raw,authority,production.PROFILES[0],
+                                                         qualification=True)
     return check_worker_result(folder,row,accounts,prepared=prepared,qualification=True)
 
 
@@ -1887,10 +1894,11 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
     (work / "replay-dxc").mkdir()
     accounts = [work / slug / "sampled-clock.json" for slug in local.SLUGS]
     tasks, preflight, demands = [], [], {}
+    gallery_input = production.digest(gallery_inputs(doc))
     for slug in (*local.SLUGS, "gallery"):
         gallery = slug == "gallery"
         deadline = packet_deadline if gallery else film_deadline
-        input_hash = (production.digest(gallery_inputs(doc)) if gallery else
+        input_hash = (gallery_input if gallery else
                       sha(production.members.member(product_root / slug, production.RECEIPT)))
         row = dict(context=ctx, candidate=candidate, target=slug, role="gallery" if gallery else "FHD",
                    artifact=anchors["id"], index=anchors["index"], archive=anchors["archive"],
@@ -1913,14 +1921,16 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
             {"id":anchors["id"],"sha256":anchors["archive"],"index_sha256":anchors["index"]})
         if not gallery and not qualification:
             def capture_demand(slug=slug, folder=folder, request_raw=request_raw, authority=authority):
-                demands[slug]=production.receive_profile_stencil_demand(folder,request_raw,authority,production.PROFILES[0])
+                demands[slug] = production.receive_profile_stencil_demand(folder,request_raw,authority,production.PROFILES[0])
             preflight.append(Command("film-local/demand-" + slug,worker_command("prepare-candidate-demand",request),
                                      ROOT,env,remaining(deadline),capture_demand,deadline))
 
-        def finish(folder=folder,row=row,slug=slug,request_raw=request_raw,authority=authority):
+        def finish(folder=folder, row=row, slug=slug, request_raw=request_raw, authority=authority):
             if qualification and authority is not None:
                 return _receive_campaign_fhd(folder,row,accounts,request_raw,authority)
-            return check_worker_result(folder,row,accounts,prepared=demands.get(slug),qualification=qualification)
+            if qualification:
+                return check_worker_result(folder,row,accounts,qualification=True)
+            return check_worker_result(folder,row,accounts,prepared=demands.get(slug))
 
         tasks.append(Command("film-local/verify-" + slug, worker_command("verify-candidate", request),
                              ROOT, env, remaining(deadline), finish, deadline))
@@ -1928,24 +1938,28 @@ def verify_candidate_packet(ctx, candidate, packet, anchors, scratch, end):
         owner.run(preflight,workers=workers)
         need(set(demands) == set(local.SLUGS), "incomplete owned film-local source demand")
     results = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts, allowance=sampled_allowance))
-    need(len(results) == len(tasks) and results[-1] is None and all(row is not None for row in results[:-1])
-         and sha(helper) == helper_hash, "incomplete verifier join")
-    binding={"production":candidate,"demos":[row[0] for row in results[:-1]]}
+    gallery_result = {"role":"gallery","input":gallery_input,"programs":5,"slots":8} if qualification else None
+    need(len(results) == len(tasks) == len(local.SLUGS) + 1 and exact(results[-1],gallery_result) and
+         all(isinstance(row,tuple) and len(row) == 2 and isinstance(row[0],dict) and isinstance(row[1],dict)
+             for row in results[:-1]) and
+         [row[0].get("target") for row in results[:-1]] == ["sample."+slug for slug in local.SLUGS] and
+         sha(helper) == helper_hash, "incomplete verifier join")
+    binding = {"production": candidate, "demos": [demo for demo, _ in results[:-1]]}
+    from raster_subdivision_verify import ROLE as STENCIL
+    typed = {}
+    for demo,proofs in results[:-1]:
+        for role,proof in proofs.items():
+            typed.setdefault(role, {})[demo["target"]] = proof
     if qualification:
         from retained_v12_delivery import ROLE as RGT1
-        typed={row[0]["target"]:row[2] for row in results[:-1] if row[2] is not None}
-        need("sample.theta" in typed and bool(typed["sample.theta"].get("records")),
-             "missing independently verified Theta FHD typed qualification roles")
+        need(set(typed.get(RGT1,{})) == {"sample.theta"}, "missing independently verified Theta FHD typed qualification roles")
+        check_sampled_usage(accounts, allowance=sampled_allowance)
         verify_packet_metadata(packet,ctx,binding,product_root,anchors,packet_deadline,qualification=True)
     else:
         verify_packet_metadata(packet,ctx,binding,product_root,anchors,packet_deadline)
-    from raster_subdivision_verify import ROLE as STENCIL
-    stencils={row[0]["target"]:row[1] for row in results[:-1] if row[1] is not None}
-    if stencils:
-        print(production.encode({STENCIL:stencils}).decode().strip(),flush=True)
-    if qualification:
-        print(production.encode({RGT1:typed}).decode().strip(),flush=True)
-    return stencils
+    if typed:
+        print(production.encode(typed).decode().strip(), flush=True)
+    return typed.get(STENCIL,{}) if typed.keys() <= {STENCIL} else typed
 
 
 def receive(api,ctx,identity,scratch,started,*,selection=None):

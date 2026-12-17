@@ -1112,6 +1112,7 @@ _NATIVE_PARAMETER_LEXERS = {
     (_retained_contract.RAMP15, "1.0.0"): "ramp15 parameter",
     (_retained_contract.RAMP15, "2.0.0"): "ramp15 parameter",
     **{(op, "1.0.0"): "packed-15 filter parameter" for op in _retained_contract.FILTER15_FIELDS},
+    (_retained_contract.PERLIN15, "1.0.0"): "perlin15 parameter",
     ("nw.light.directional", "2.0.0"): "directional v2 parameter",
     ("nw.light.directional", "4.0.0"): "directional v4 parameter",
     ("nw.render.raster_passes", "3.0.0"): "raster v3 parameter",
@@ -1415,7 +1416,7 @@ def parse_graph_text(
                     node_id=current.node_id, operator_id=current.operator_id, line=line_number,
                 ))
             elif (current.operator_id == _retained_contract.RAMP15 or
-                  current.operator_id in _retained_contract.FILTER15_FIELDS) and tokens[1] in current.params:
+                  _retained_contract.work15_node(current)) and tokens[1] in current.params:
                 name = "ramp15" if current.operator_id == _retained_contract.RAMP15 else "packed-15"
                 diagnostics.append(_diagnostic(
                     "invalid_retained_source", f"{name} parameter '{tokens[1]}' is declared more than once",
@@ -1697,6 +1698,9 @@ def parameter_rules(node: GraphNode) -> dict[str, dict[str, Any]]:
     if node.operator_id in _retained_contract.FILTER15_FIELDS and node.version == "1.0.0":
         return {name: {"type": kind, "minimum": low, "maximum": high}
                 for name, (kind, low, high) in _retained_contract.FILTER15_FIELDS[node.operator_id].items()}
+    if node.operator_id == _retained_contract.PERLIN15 and node.version == "1.0.0":
+        return {name: {"type": kind, "minimum": low, "maximum": high}
+                for name, (kind, low, high) in _retained_contract.PERLIN15_FIELDS.items()}
     if node.operator_id == _retained_contract.RAMP15 and node.version in ("1.0.0", "2.0.0"):
         return {name: {"type": "int", "minimum": low, "maximum": high}
                 for name, (low, high) in _retained_contract.RAMP15_FIELDS.items()}

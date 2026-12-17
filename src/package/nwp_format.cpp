@@ -12,6 +12,9 @@
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "film_scene_wire.h"
 #include "film_glare_wire.h"
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#include "nwp_frame_color_resolve.h"
+#endif
 #endif
 
 #include <algorithm>
@@ -39,6 +42,9 @@
 
 #ifndef NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #define NW05_FROZEN_EMBEDDED_SPECIALIZATION 0
+#endif
+#ifndef NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#define NW06_COMPILE_INDEXED_INSTANCED_INDIRECT 1
 #endif
 #ifndef NW06_COMPILE_GPU_INITIALIZATION
 #define NW06_COMPILE_GPU_INITIALIZATION 1
@@ -1610,7 +1616,7 @@ bool RasterCageDescriptorShape(const ResourceDescriptor& r) {
 }
 
 bool RasterDescriptorShape(const ResourceDescriptor& r) {
-    return IsRasterSubdivisionStencilResource(r) || RasterV1DescriptorShape(r) ||
+    return IsRasterSubdivisionStencilResource(r) || IsRasterMeshTopologyResource(r) || RasterV1DescriptorShape(r) ||
         RasterMultipartDescriptorShape(r) || RasterSpatialDescriptorShape(r) ||
         RasterGroupedDescriptorShape(r) || RasterCageDescriptorShape(r) || RasterGeneratedDescriptorShape(r) ||
         RasterSourceDescriptorShape(r) || RasterHierarchyDescriptorShape(r);
@@ -1754,7 +1760,11 @@ bool IsKnownPassFamily(std::string_view family);
 
 bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
                        std::vector<Diagnostic>& diagnostics, bool extended_cue_buffers,
-                       bool native_uhd, const RasterOwnership* raster, bool defer_raster) {
+                       bool native_uhd, const RasterOwnership* raster, bool defer_raster
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                       , bool neutral_ingress = false
+#endif
+                       ) {
     const std::size_t before = diagnostics.size();
     std::set<std::uint32_t> ids;
     std::set<std::string> bindings;
@@ -1981,6 +1991,13 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
             error("package_resource_binding",
                   "resource binding slot/space is out of range");
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        const bool neutral_attachment = neutral_ingress &&
+            resource.pass_family == frame_color_resolve::kFamily;
+        if (neutral_attachment && !frame_color_resolve::IsIngressAttachment(resource)) {
+            error("package_frame_color_resolve", "wrong declared neutral resolve attachment shape");
+        }
+#endif
         bool transient_shared_range = resource.usage == "uav" || resource.usage == "srv";
         const bool retained = IsRetainedFamily(resource.pass_family);
         if (retained || IsRasterFamily(resource.pass_family)) {
@@ -2021,7 +2038,11 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
             }
             has_params = has_params || params;
             has_output = has_output || output;
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        } else if (!neutral_attachment && !IsKnownPassFamily(resource.pass_family)) {
+#else
         } else if (!IsKnownPassFamily(resource.pass_family)) {
+#endif
             error("package_pass_family_unknown",
                   "resource uses an unknown pass family");
         }
@@ -3088,6 +3109,75 @@ bool RasterRoot(const RootSignatureRecord& root, std::string_view family,
 }
 
 constexpr std::string_view kRasterStencilEntry = "RasterSubdivideStencilsCS";
+constexpr std::string_view kRasterMeshTopologyEntry = "RasterMeshTopologyCS";
+
+bool RasterMeshTopologyRoot(const RootSignatureRecord& root, std::uint32_t position_slot) {
+    std::vector<SerializedRootParameter> params;
+    std::vector<SerializedDescriptorRange> ranges;
+    std::vector<Diagnostic> diagnostics;
+    std::uint32_t flags = 0u, version = 0u;
+    if (!ParseRootSignatureBlob(root.blob, params, ranges, diagnostics, &flags, &version) ||
+        !diagnostics.empty() || flags || version != 1u || params.size() != 4u || ranges.size() != 4u) return false;
+    const std::array<std::uint32_t, 4u> base{position_slot, 3u, 4u, 0u};
+    for (std::size_t i = 0u; i < base.size(); ++i) {
+        const auto& p = params[i]; const auto& r = ranges[i];
+        if (p.type || p.visibility || p.value0 != i || p.value1 != 1u || p.value2 ||
+            r.type != (i == 3u ? 0u : 1u) || r.count != 1u || r.base_register != base[i] ||
+            r.space || r.offset) return false;
+    }
+    return true;
+}
+
+bool RasterMeshTopologyParameter(const ParameterRecord& p, const ResourceDescriptor& r) {
+    return IsRasterMeshTopologyResource(r) &&
+        p.parameter_id == r.resource_id && p.name == "nw.buffer.init." + std::to_string(r.resource_id) &&
+        p.phase == "initialization" && 4ull * p.component_count == r.size_bytes && p.value.size() == r.size_bytes &&
+        !p.timeline_start_frame && !p.timeline_end_frame && !p.timeline_step && p.timeline_interpolation == "none";
+}
+
+bool RasterMeshTopologyBytes(const ParameterRecord& p, const ResourceDescriptor& storage,
+                            const ResourceDescriptor& position, const ResourceDescriptor& vertex,
+                            const ResourceDescriptor& index) {
+    if (!RasterMeshTopologyParameter(p, storage) ||
+        position.size_bytes % 12u || vertex.size_bytes % 32u || index.size_bytes % 24u ||
+        storage.resource_id == position.resource_id || storage.resource_id == vertex.resource_id ||
+        storage.resource_id == index.resource_id || position.resource_id == vertex.resource_id ||
+        position.resource_id == index.resource_id || vertex.resource_id == index.resource_id) return false;
+    const auto faces = index.size_bytes / 24u;
+    const auto positions = position.size_bytes / 12u;
+    const auto vertices = vertex.size_bytes / 32u;
+    if (!faces || faces > 4096u || positions != faces + 2u || positions > vertices || vertices > 4u * faces) return false;
+    const auto* raw = p.value.data();
+    const auto* trailer = raw + p.value.size() - 24u;
+    const auto mode = ReadU32(trailer + 20u);
+    if (ReadU32(trailer) != 0x31544d4eu || ReadU32(trailer + 4u) != storage.resource_id ||
+        ReadU32(trailer + 8u) != position.resource_id || ReadU32(trailer + 12u) != vertex.resource_id ||
+        ReadU32(trailer + 16u) != index.resource_id || mode > 1u) return false;
+    const auto fan = mode ? 0u : (positions + 1u) * 4u;
+    const auto pairs = fan + index.size_bytes;
+    const auto corner = pairs + (mode ? 0u : 32u * faces);
+    const auto end = corner + 12u * vertices;
+    if (end <= 65536u || end + 24u != p.value.size()) return false;
+    if (!mode) {
+        const auto terms = 4u * faces;
+        if (ReadU32(raw) || ReadU32(raw + fan - 4u) != terms) return false;
+        std::uint32_t lo = 0u;
+        for (std::size_t at = 4u; at < fan; at += 4u) {
+            const auto hi = ReadU32(raw + at);
+            if (hi < lo || hi > terms) return false;
+            lo = hi;
+        }
+        for (auto at = pairs; at < corner; at += 8u)
+            if (ReadU32(raw + at) >= positions || ReadU32(raw + at + 4u) >= positions) return false;
+    }
+    for (auto at = fan; at < pairs; at += 4u)
+        if (ReadU32(raw + at) >= vertices) return false;
+    for (auto at = corner; at < end; at += 12u)
+        if (ReadU32(raw + at) >= positions ||
+            (ReadU32(raw + at + 4u) & 0x7f800000u) == 0x7f800000u ||
+            (ReadU32(raw + at + 8u) & 0x7f800000u) == 0x7f800000u) return false;
+    return true;
+}
 
 bool RasterStencilRoot(const RootSignatureRecord& root) {
     std::vector<SerializedRootParameter> params;
@@ -3204,8 +3294,15 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
     std::set<std::uint32_t> group_tables, cage_tables, cage_payloads, generated_tables, source_tables;
     std::map<std::uint32_t, std::uint32_t> table_by_root;
     std::map<std::uint32_t, std::size_t> uploads;
-    std::map<std::uint32_t, const ParameterRecord*> stencil_payloads;
+    std::map<std::uint32_t, const ParameterRecord*> stencil_payloads, topology_payloads;
     for (const auto& parameter : package.parameters) {
+        if (parameter.type == kRasterMeshTopologyType) {
+            const auto r = resources.find(parameter.parameter_id);
+            if (r == resources.end() || !RasterMeshTopologyParameter(parameter, *r->second) ||
+                !topology_payloads.emplace(parameter.parameter_id, &parameter).second ||
+                std::count_if(package.parameters.begin(), package.parameters.end(),
+                              [&](const auto& p) { return p.name == parameter.name; }) != 1) return false;
+        }
         if (parameter.type == kRasterSubdivisionStencilType) {
             const auto r = resources.find(parameter.parameter_id);
             if (r == resources.end() || !RasterStencilParameter(parameter, *r->second) ||
@@ -3240,7 +3337,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
         if (!part_tables.emplace(table, std::move(parts)).second) return false;
     }
     for (const auto& [id, resource] : resources)
-        if (IsRasterSubdivisionStencilResource(*resource) != (stencil_payloads.count(id) != 0u)) return false;
+        if (IsRasterSubdivisionStencilResource(*resource) != (stencil_payloads.count(id) != 0u) ||
+            IsRasterMeshTopologyResource(*resource) != (topology_payloads.count(id) != 0u)) return false;
     std::map<std::uint32_t, RasterPipeline> pipelines;
     std::vector<RasterInitBlock> blocks;
     std::set<std::uint32_t> created_resources, created_roots, created_shaders;
@@ -3253,7 +3351,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 !created_resources.insert(a[0].u32).second) return false;
             if (new_resources.count(a[0].u32)) proof.initialization.insert(i);
         } else if (op.opcode == "init.upload_resource" && a.size() == 1u &&
-                   (part_tables.count(a[0].u32) || cage_payloads.count(a[0].u32) || stencil_payloads.count(a[0].u32))) {
+                   (part_tables.count(a[0].u32) || cage_payloads.count(a[0].u32) || stencil_payloads.count(a[0].u32) ||
+                    topology_payloads.count(a[0].u32))) {
             if (!RasterSignature(op, op.opcode, {T::ResourceRef}) || !created_resources.count(a[0].u32) ||
                 !uploads.emplace(a[0].u32, i).second) return false;
             proof.initialization.insert(i);
@@ -3683,7 +3782,7 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
         const bool ordered = hierarchy || source_tables.count(bank.group_table) != 0u;
         const bool generated = ordered || generated_tables.count(bank.group_table) != 0u;
         std::vector<std::size_t> order;
-        std::vector<std::size_t> stencil_uploads;
+        std::vector<std::size_t> stencil_uploads, topology_uploads;
         bool legacy_l3 = false, immutable_l3 = false;
         auto consume = [&](const RasterInitBlock& block, const std::vector<std::uint32_t>& ids,
                            std::string_view entry, std::uint64_t count) {
@@ -3692,10 +3791,11 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             for (std::size_t i = 0u; i < ids.size(); ++i) {
                 const auto r = resources.at(ids[i]);
                 if (bank.group_table) {
-                    const bool stencil = entry == kRasterStencilEntry && i == 2u && IsRasterSubdivisionStencilResource(*r);
-                    if (!stencil && !(generated ? RasterGeneratedDescriptorShape(*r) : RasterGroupedDescriptorShape(*r)) &&
+                    const bool raw = (entry == kRasterStencilEntry && i == 2u && IsRasterSubdivisionStencilResource(*r)) ||
+                        (entry == kRasterMeshTopologyEntry && i == 3u && IsRasterMeshTopologyResource(*r));
+                    if (!raw && !(generated ? RasterGeneratedDescriptorShape(*r) : RasterGroupedDescriptorShape(*r)) &&
                         !(ordered && RasterSourceDescriptorShape(*r)) && !(hierarchy && RasterHierarchyDescriptorShape(*r))) return false;
-                    expected.emplace_back(r->name, stencil || r->binding_slot == 8u ? "srv" : "uav", r->binding_slot);
+                    expected.emplace_back(r->name, raw || r->binding_slot == 8u ? "srv" : "uav", r->binding_slot);
                 } else {
                     if (r->binding_slot > 8u) return false;
                     expected.emplace_back(kRasterNames[r->binding_slot], "uav", r->binding_slot);
@@ -3703,6 +3803,8 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 proof.bindings.insert({block.root, static_cast<std::uint32_t>(i), ids[i]});
             }
             if ((entry == kRasterStencilEntry && (bank.roots.count(block.root) || !RasterStencilRoot(*roots.at(block.root)))) ||
+                (entry == kRasterMeshTopologyEntry && (bank.roots.count(block.root) ||
+                    !RasterMeshTopologyRoot(*roots.at(block.root), resources.at(ids.front())->binding_slot))) ||
                 !RasterRoot(*roots.at(block.root), kRasterInit, expected, hierarchy ? 5u : ordered ? 4u : bank.group_table ? 3u : 1u) ||
                 !RasterShader(*shaders.at(block.shader), kRasterInit, block.root, entry, "cs_6_0", 64u, 1u, 1u) ||
                 !bank.shaders.insert(block.shader).second) return false;
@@ -3753,13 +3855,24 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
             for (const auto* row : {&carrier, &room}) {
                 const RasterInitBlock* final = nullptr;
                 for (const auto& block : blocks) {
-                    if (block.bound.size() != 3u || block.bound[1] != row->vertex ||
-                        block.bound[2] != row->index || shaders.at(block.shader)->entry_point != "RasterMeshCS") continue;
+                    const auto& entry = shaders.at(block.shader)->entry_point;
+                    if (!((block.bound.size() == 3u && entry == "RasterMeshCS") ||
+                          (block.bound.size() == 4u && entry == kRasterMeshTopologyEntry)) ||
+                        block.bound[1] != row->vertex || block.bound[2] != row->index) continue;
                     if (final) return false;
                     final = &block;
                 }
                 if (!final || row->index_count % 6u) return false;
                 auto position = resources.at(final->bound[0]);
+                const auto& final_role = shaders.at(final->shader)->entry_point;
+                if (final_role == kRasterMeshTopologyEntry) {
+                    const auto id = final->bound[3];
+                    const auto payload = topology_payloads.find(id);
+                    if (ordered || payload == topology_payloads.end() || !uploads.count(id) ||
+                        !RasterMeshTopologyBytes(*payload->second, *resources.at(id), *position,
+                                                 *resources.at(row->vertex), *resources.at(row->index))) return false;
+                    topology_uploads.push_back(uploads.at(id));
+                }
                 const auto level_it = std::find(slots.begin(), slots.end(), position->binding_slot);
                 const auto faces = row->index_count / 6u;
                 if (level_it == slots.end() || position->size_bytes != 12ull*(faces+2u) ||
@@ -3807,7 +3920,7 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                     if (!consume(*sub, sub->bound, shaders.at(sub->shader)->entry_point,
                                  resources.at(sub->bound[1])->size_bytes/12u)) return false;
                 }
-                if (!consume(*final, final->bound, "RasterMeshCS", (std::max)(row->vertex_count, row->index_count))) return false;
+                if (!consume(*final, final->bound, final_role, (std::max)(row->vertex_count, row->index_count))) return false;
             }
             const std::array<const RasterPart*, 3u> instance_owners{&rows.front(), &carrier, &room};
             for (std::size_t i = ordered ? 0u : 1u; i < instance_owners.size(); ++i) {
@@ -3945,12 +4058,14 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 if (!consume(*image_blocks[j], {image}, j ? "RasterMipCS" : "RasterImageCS", counts[j])) return false;
         }
         if (!std::is_sorted(order.begin(), order.end()) || (legacy_l3 && immutable_l3)) return false;
-        if (!stencil_uploads.empty()) {
+        if (!stencil_uploads.empty() || !topology_uploads.empty()) {
             if (!uploads.count(bank.group_table)) return false;
             auto last = uploads.at(bank.group_table);
-            for (const auto upload : stencil_uploads) {
-                if (upload <= last || upload >= order.front()) return false;
-                last = upload;
+            for (const auto* raw_uploads : {&stencil_uploads, &topology_uploads}) {
+                for (const auto upload : *raw_uploads) {
+                    if (upload <= last || upload >= order.front()) return false;
+                    last = upload;
+                }
             }
         }
         if (bank.group_table && (!uploads.count(bank.group_table) || uploads.at(bank.group_table) >= order.front() ||
@@ -3963,12 +4078,13 @@ bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const 
                 ((bank.cage_vertex || ordered) && RasterCageDescriptorShape(*resources.at(id))) ||
                 (ordered && RasterSourceDescriptorShape(*resources.at(id))) ||
                 (hierarchy && RasterHierarchyDescriptorShape(*resources.at(id))) ||
-                (immutable_l3 && IsRasterSubdivisionStencilResource(*resources.at(id)))) ||
+                (immutable_l3 && IsRasterSubdivisionStencilResource(*resources.at(id))) ||
+                (generated && !ordered && IsRasterMeshTopologyResource(*resources.at(id)))) ||
                 !proof.resources.insert(id).second) return false;
         for (const auto id : bank.roots) if (!proof.roots.insert(id).second) return false;
         for (const auto id : bank.shaders) if (!proof.shaders.insert(id).second) return false;
     }
-    if (multipart_banks.size()+group_tables.size() != part_tables.size() || uploads.size() != part_tables.size()+cage_payloads.size()+stencil_payloads.size() ||
+    if (multipart_banks.size()+group_tables.size() != part_tables.size() || uploads.size() != part_tables.size()+cage_payloads.size()+stencil_payloads.size()+topology_payloads.size() ||
         consumed_group_tables != group_tables) return false;
     for (auto& [table, bank] : multipart_banks) {
         if (!uploads.count(table) || !MultipartInitialization(bank, uploads.at(table), blocks, resources,
@@ -5321,15 +5437,39 @@ bool ValidateNativeUhd(const Package& package) {
     return false;
 }
 
+static bool DeclaresOtherRawGeometry(const Package& package) {
+    const auto name = [](std::string_view value) {
+        return value == "subdivision_stencils3" || value == kRasterMeshTopologyName;
+    };
+    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
+               return p.type == kRasterSubdivisionStencilType || p.type == kRasterMeshTopologyType;
+           }) ||
+           std::any_of(package.resources.begin(), package.resources.end(), [&](const auto& r) {
+               return r.pass_family == kRasterInit && name(r.name);
+           }) ||
+           std::any_of(package.shaders.begin(), package.shaders.end(), [](const auto& shader) {
+               return shader.entry_point == "RasterSubdivideStencilsCS" || shader.entry_point == "RasterMeshTopologyCS";
+           }) ||
+           std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [&](const auto& root) {
+               return std::any_of(root.bindings.begin(), root.bindings.end(),
+                                  [&](const auto& binding) { return name(binding.name); });
+           });
+}
+
 bool ValidatePackage(const Package& package,
                      std::vector<Diagnostic>& diagnostics,
                      bool allow_dev) {
+    if (DeclaresRetainedProceduralTables(package)) {
 #if !NW_NWP_CAN_READ_RGT1
-    if(DeclaresRetainedProceduralTables(package)) {
         AddDiagnostic(diagnostics,"package_retained_table_unsupported","RDL12 typed geometry requires indexed raster and GPU INIT");
         return false;
-    }
+#else
+        if (DeclaresOtherRawGeometry(package)) {
+            AddDiagnostic(diagnostics,"package_retained_table_ownership","RDL12 typed geometry cannot share stencil or topology custody");
+            return false;
+        }
 #endif
+    }
     if ((package.flags & ~kSupportedPackageFlags) != 0u) {
         AddDiagnostic(diagnostics, "package_header_flags", "unsupported package header flags");
     }
@@ -6251,10 +6391,21 @@ std::vector<std::uint8_t> EncodePackage(
 #define NW_NWP_DECODE_DIAGNOSTIC(...) AddDiagnostic(__VA_ARGS__)
 #endif
 
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+enum class NativeReadPurpose { Ordinary, ValidateNeutralResolveDevelopment };
+
+static bool DecodePackageImpl(const std::uint8_t* data, std::size_t size_bytes,
+                              Package& package, std::vector<Diagnostic>& diagnostics,
+                              bool allow_dev, std::size_t max_total_bytes,
+                              std::size_t max_section_bytes, bool verify_integrity,
+                              NativeReadPurpose purpose) {
+    const bool neutral = purpose == NativeReadPurpose::ValidateNeutralResolveDevelopment;
+#else
 bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                    Package& package, std::vector<Diagnostic>& diagnostics,
                    bool allow_dev, std::size_t max_total_bytes,
                    std::size_t max_section_bytes, bool verify_integrity) {
+#endif
     package = Package{};
     if (size_bytes < kHeaderSize + kChecksumSize) {
         NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_truncated",
@@ -6282,6 +6433,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     const std::uint32_t entry_size = ReadU32(data + 44);
     const std::uint64_t checksum_offset = ReadU64(data + 48);
     const std::uint64_t reserved2 = ReadU64(data + 56);
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral && (major != kVersionMajor || minor != kVersionMinor || flags != 0u)) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+            "neutral verification requires unextended NWP 1.0 development bytes", {}, 10, true);
+        return false;
+    }
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     if (major != kVersionMajor ||
         (minor != kVersionMinor && minor != kVersionMinorStateful
@@ -6460,6 +6618,28 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             return false;
         }
     }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral) {
+        constexpr std::pair<std::string_view, std::uint32_t> inventory[]{
+            {kSectionCapability, 1u}, {kSectionResources, frame_color_resolve::kResourceRecords},
+            {kSectionInitialization, frame_color_resolve::kInitRecords},
+            {kSectionFrame, frame_color_resolve::kFrameRecords},
+            {kSectionParameters, frame_color_resolve::kParameterRecords},
+            {kSectionRootSignatures, frame_color_resolve::kRootRecords},
+            {kSectionShaders, frame_color_resolve::kShaderRecords},
+        };
+        if (entries.size() != std::size(inventory) ||
+            !std::all_of(entries.begin(), entries.end(), [&](const Entry& entry) {
+                return std::any_of(std::begin(inventory), std::end(inventory), [&](const auto& wanted) {
+                    return wanted.first == entry.name && wanted.second == entry.record_count;
+                });
+            })) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                "neutral directory must declare the exact direct development record inventory");
+            return false;
+        }
+    }
+#endif
     // Canonical v1 payloads are packed contiguously in directory order.  A
     // checksum-correct package with inserted padding before a section must not
     // be accepted and then re-written differently on round-trip.
@@ -6625,6 +6805,23 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             }
         }
     }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral && (package.capability.profile_id != kCommonProfileId ||
+                    package.capability.requirements_digest != kCommonRequirementsDigest ||
+                    !package.capability.optional_profile_id.empty() ||
+                    !package.capability.optional_requirements_digest.empty())) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+            "neutral verification requires exact Common capability without a secondary profile",
+            std::string(kSectionCapability));
+        return false;
+    }
+    if (!ValidateCapabilityStatic(
+            package.capability, diagnostics, (flags & 1u) != 0u,
+            !neutral && AdvertisesCueBuffers(package.capability),
+            !neutral && AdvertisesNativeUhdBuffers(package.capability))) {
+        return false;
+    }
+#else
     // Reject unknown profiles/digests before decoding bulk payloads.  The full
     // capability contract is checked again after the package is decoded.
     if (!ValidateCapabilityStatic(
@@ -6632,6 +6829,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             AdvertisesNativeUhdBuffers(package.capability))) {
         return false;
     }
+#endif
 #endif
     // Decode RES.
     {
@@ -6654,6 +6852,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(kSectionResources));
             return false;
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (neutral && count != frame_color_resolve::kResourceRecords) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                "neutral RES count does not match the direct bank inventory", std::string(kSectionResources));
+            return false;
+        }
+#endif
         for (std::uint32_t i = 0; i < count; ++i) {
             ResourceDescriptor resource;
             if (!reader.U32(resource.resource_id) ||
@@ -6679,11 +6884,26 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         }
     }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral && std::count_if(package.resources.begin(), package.resources.end(),
+        [](const ResourceDescriptor& r) { return r.pass_family == frame_color_resolve::kFamily; }) != 4) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+            "neutral verification requires two tagged color/depth attachment pairs", std::string(kSectionResources));
+        return false;
+    }
+    if (!ValidateResources(package.resources, diagnostics,
+                           !neutral && AdvertisesCueBuffers(package.capability),
+                           !neutral && AdvertisesNativeUhdBuffers(package.capability), nullptr,
+                           AdvertisesRaster(package.capability), neutral)) {
+        return false;
+    }
+#else
     if (!ValidateResources(package.resources, diagnostics, AdvertisesCueBuffers(package.capability),
                            AdvertisesNativeUhdBuffers(package.capability), nullptr,
                            AdvertisesRaster(package.capability))) {
         return false;
     }
+#endif
 #else
     // Frozen linkage omits the full semantic validator. It still cannot
     // consume the new native large-buffer role, including an AUDIO-free NWP.
@@ -6715,6 +6935,14 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(section));
             return false;
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (neutral && count != (section == kSectionInitialization
+                ? frame_color_resolve::kInitRecords : frame_color_resolve::kFrameRecords)) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve_wire",
+                "wrong neutral embedded instruction count before record decode", std::string(section));
+            return false;
+        }
+#endif
         for (std::uint32_t i = 0; i < count; ++i) {
             Instruction instruction;
             std::uint32_t operand_count = 0;
@@ -6806,6 +7034,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(kSectionParameters));
             return false;
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (neutral && count != frame_color_resolve::kParameterRecords) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                "neutral PARM must contain only the clock and selector", std::string(kSectionParameters));
+            return false;
+        }
+#endif
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         std::uint32_t remaining_cage_bytes = kMaxCageBankBytes;
 #endif
@@ -6856,8 +7091,15 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #endif
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
             if (parameter.type == kRasterSubdivisionStencilType) value_limit = kMaxRasterSubdivisionStencilBytes;
+            if (parameter.type == kRasterMeshTopologyType) value_limit = kMaxRasterMeshTopologyBytes;
 #else
-            if (parameter.type == kRasterSubdivisionStencilType) return false;
+            if (parameter.type == kRasterSubdivisionStencilType || parameter.type == kRasterMeshTopologyType) return false;
+#endif
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            if (neutral) {
+                value_limit = frame_color_resolve::IsMetadataOnly(parameter)
+                    ? frame_color_resolve::kSelectorBytes : 4u;
+            }
 #endif
             if (!reader.Blob(parameter.value, value_limit)) return false;
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -6972,6 +7214,86 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         decoded_bytes += bytes;
         return true;
     };
+#endif
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral) {
+        // Both tables must pass before either stock decoder allocates or
+        // hashes a payload. Walk only bounded scalar fields and skip ranges.
+        std::uint64_t projected_bytes = 0;
+        const auto preflight_owners = [&](std::string_view section, std::uint32_t owners) {
+            Reader wire{payloads[std::string(section)], payload_sizes[std::string(section)],
+                        0, &diagnostics, std::string(section)};
+            const bool roots = section == kSectionRootSignatures;
+            auto fail = [&](std::string_view reason) {
+                AddDiagnostic(diagnostics, "package_frame_color_resolve_wire", std::string(reason),
+                              std::string(section));
+                return false;
+            };
+            auto skip = [&](std::size_t length) {
+                const std::uint8_t* ignored = nullptr;
+                return wire.Take(length, ignored);
+            };
+            auto skip_label = [&]() {
+                std::uint16_t size = 0;
+                return wire.U16(size) && size <= kMaxStringBytes && skip(size);
+            };
+            auto charge = [&](std::uint32_t length) {
+                if (length > decoded_limit - projected_bytes)
+                    return fail("neutral blob owner budget exceeded before payload decode");
+                projected_bytes += length;
+                return true;
+            };
+            std::uint16_t version = 0;
+            std::uint32_t slots = 0;
+            if (!wire.U16(version) || !wire.U32(slots)) return false;
+            if (version != 1u || !slots || slots > owners)
+                return fail("neutral blob table count exceeds its owning record inventory");
+            std::array<std::uint32_t, frame_color_resolve::kShaderRecords> bytes{};
+            std::array<std::uint32_t, frame_color_resolve::kShaderRecords> ids{};
+            std::array<bool, frame_color_resolve::kShaderRecords> owned{};
+            static_assert(frame_color_resolve::kShaderRecords >= frame_color_resolve::kRootRecords);
+            for (std::uint32_t slot = 0; slot < slots; ++slot) {
+                auto& length = bytes[slot];
+                if (!wire.U32(length)) return false;
+                if (!length || length > kMaxBlobBytes)
+                    return fail("neutral blob length outside bounds before payload decode");
+                if (!skip(length) || !charge(length)) return false;
+            }
+            std::uint32_t count = 0;
+            if (!wire.U32(count)) return false;
+            if (count != owners) return fail("wrong neutral embedded blob-owner record count");
+            for (std::uint32_t i = 0; i < count; ++i) {
+                std::uint32_t id = 0, slot = 0;
+                if (!wire.U32(id) || !skip_label() || !skip_label() ||
+                    (roots && !skip(4u)) || !wire.U32(slot))
+                    return fail("malformed neutral blob owner before payload decode");
+                if (!id || std::find(ids.begin(), ids.begin() + i, id) != ids.begin() + i)
+                    return fail("neutral blob owner ID is zero or repeated");
+                ids[i] = id;
+                if (slot >= slots) return fail("neutral blob owner references a missing slot");
+                owned[slot] = true;
+                if (!charge(bytes[slot])) return false;
+                if (roots) {
+                    std::uint32_t bindings = 0;
+                    if (!wire.U32(bindings)) return false;
+                    if (!bindings || bindings > 3u)
+                        return fail("neutral root binding count outside its closed contract");
+                    for (std::uint32_t j = 0; j < bindings; ++j) {
+                        if (!skip_label() || !skip_label() || !skip(12u))
+                            return fail("malformed neutral root binding before payload decode");
+                    }
+                } else if (!skip(8u) || !skip_label() || !skip(12u)) {
+                    return fail("malformed neutral shader record before payload decode");
+                }
+            }
+            if (!wire.AtEnd()) return fail("trailing bytes in neutral blob table");
+            if (std::find(owned.begin(), owned.begin() + slots, false) != owned.begin() + slots)
+                return fail("unreferenced neutral blob slot before payload decode");
+            return true;
+        };
+        if (!preflight_owners(kSectionRootSignatures, frame_color_resolve::kRootRecords) ||
+            !preflight_owners(kSectionShaders, frame_color_resolve::kShaderRecords)) return false;
+    }
 #endif
     const auto decode_root_signatures = [&]() {
         Reader reader{payloads[std::string(kSectionRootSignatures)],
@@ -7264,35 +7586,32 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
 #endif
     package.flags = flags;
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
-    // Actual frozen decode omits dynamic CAP string lists. New immutable
-    // geometry transports still require complete typed INIT/FRAME ownership,
-    // including role attempts signaled by an otherwise-unreferenced root.
-    const bool tables_program = DeclaresRetainedProceduralTables(package);
-    const auto stencil_root = [](const RootSignatureRecord& root) {
-        return std::any_of(root.bindings.begin(), root.bindings.end(), [](const auto& binding) {
-            return binding.name == "subdivision_stencils3";
-        });
-    };
-    const bool stencil_program =
+    // The NW-07 generated release main compares the embedded package against
+    // the build-time SHA-256 before calling PackagePlayer. DecodePackage still
+    // performs all bounded header/section/record parsing above. The exporter
+    // already ran the full semantic validator over these exact immutable bytes,
+    // so linking that entire validator into the 256 KiB release would only
+    // repeat an offline proof without changing runtime acceptance. Stencil
+    // offsets index a newly introduced raw SRV: close this typed INIT/FRAME
+    // path at decode before the player can use those bytes, also in a mixed film.
+    const bool raw_raster_program =
         std::any_of(package.parameters.begin(), package.parameters.end(),
-                    [](const auto& p) { return p.type == kRasterSubdivisionStencilType; }) ||
+                    [](const auto& p) { return p.type == kRasterSubdivisionStencilType || p.type == kRasterMeshTopologyType; }) ||
         std::any_of(package.resources.begin(), package.resources.end(),
-                    [](const auto& r) { return r.name == "subdivision_stencils3"; }) ||
+                    [](const auto& r) {
+                        return (r.name == "subdivision_stencils3" || r.name == kRasterMeshTopologyName) && r.pass_family == kRasterInit;
+                    }) ||
         std::any_of(package.shaders.begin(), package.shaders.end(),
-                    [](const auto& s) { return s.entry_point == "RasterSubdivideStencilsCS"; }) ||
-        std::any_of(package.root_signatures.begin(), package.root_signatures.end(), stencil_root);
-    if (tables_program || stencil_program) {
+                    [](const auto& s) { return s.entry_point == "RasterSubdivideStencilsCS" || s.entry_point == "RasterMeshTopologyCS"; });
+    const bool tables_program = DeclaresRetainedProceduralTables(package);
+    // Never use a partial stencil/topology marker to justify a mixed owner.
+    if (tables_program && DeclaresOtherRawGeometry(package)) return false;
+    if (tables_program || raw_raster_program) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
 #if !NW_NWP_CAN_READ_RGT1
         if (tables_program) return false;
 #endif
-        std::set<std::uint32_t> parameter_ids;
-        std::set<std::string_view> parameter_names;
-        for (const auto& p : package.parameters)
-            if (!p.parameter_id || !parameter_ids.insert(p.parameter_id).second ||
-                !parameter_names.insert(p.name).second) return false;
-
-        RasterOwnership retained_proof;
+        RasterOwnership raster_proof, retained_proof;
         const RasterOwnership* retained = nullptr;
         if (tables_program || HasRetainedRecords(package)) {
             if (!ParseRetainedOwnership(package, retained_proof, true)) return false;
@@ -7300,33 +7619,30 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         }
 #if NW_NWP_CAN_READ_RGT1
         if (tables_program) {
-            for (const auto& r : package.resources)
+            std::set<std::uint32_t> parameter_ids;
+            std::set<std::string_view> parameter_names;
+            for (const auto& p : package.parameters) {
+                if (!p.parameter_id || !parameter_ids.insert(p.parameter_id).second ||
+                    !parameter_names.insert(p.name).second) return false;
+            }
+            for (const auto& r : package.resources) {
                 if (r.pass_family == kRetainedInitV12 &&
                     (r.binding_slot == 23u || r.name == "procedural_geometry_tables") &&
                     (RetainedV12PayloadType(r) != kRetainedProceduralTablesTypeV12 ||
                      !retained_proof.resources.count(r.resource_id))) return false;
-            for (const auto& shader : package.shaders)
+            }
+            for (const auto& shader : package.shaders) {
                 if (shader.entry_point == "RetainedV12ProceduralGeometryTableCS" &&
                     !retained_proof.shaders.count(shader.shader_id)) return false;
-            for (const auto& root : package.root_signatures)
+            }
+            for (const auto& root : package.root_signatures) {
                 if (std::any_of(root.bindings.begin(), root.bindings.end(), [](const auto& binding) {
                         return binding.name == "procedural_geometry_tables";
                     }) && !retained_proof.roots.count(root.root_signature_id)) return false;
+            }
         }
 #endif
-        if (stencil_program) {
-            RasterOwnership raster_proof;
-            if (!ParseRasterOwnership(package, raster_proof, retained, true)) return false;
-            for (const auto& r : package.resources)
-                if (r.name == "subdivision_stencils3" &&
-                    (!IsRasterSubdivisionStencilResource(r) || !raster_proof.resources.count(r.resource_id))) return false;
-            for (const auto& shader : package.shaders)
-                if (shader.entry_point == kRasterStencilEntry &&
-                    !raster_proof.shaders.count(shader.shader_id)) return false;
-            for (const auto& root : package.root_signatures)
-                if (stencil_root(root) &&
-                    (!RasterStencilRoot(root) || !raster_proof.roots.count(root.root_signature_id))) return false;
-        }
+        if (raw_raster_program && !ParseRasterOwnership(package, raster_proof, retained, true)) return false;
 #else
         return false;
 #endif
@@ -7334,11 +7650,55 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     (void)allow_dev;
     return diagnostics.empty();
 #else
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS
+    if (neutral) {
+        frame_color_resolve::NeutralOwnership proof{};
+        std::string reason;
+        if (frame_color_resolve::ValidateNeutral(package, proof, reason) !=
+            frame_color_resolve::Admission::Neutral) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                reason.empty() ? "not a closed neutral development package" : reason, std::string(kSectionFrame));
+            return false;
+        }
+        // The companion proves every record, exact role/root/stage, immutable
+        // INIT owner and the full FRAME schedule. Legacy raster-family hooks
+        // do not understand that bank. Still derive and compare the ordinary
+        // CAP requirements and native cross references from those records.
+        ValidateCapability(package.capability, package.resources, package.initialization,
+                           package.frame, package.shaders, package.root_signatures, diagnostics,
+                           false, false, false);
+        ValidateCrossReferences(package.capability, package.initialization, package.frame,
+                                package.shaders, package.parameters, diagnostics);
+        return diagnostics.empty();
+    }
+#endif
     return ValidatePackage(package, diagnostics, allow_dev);
 #endif
 }
 
 #undef NW_NWP_DECODE_DIAGNOSTIC
+
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
+                   Package& package, std::vector<Diagnostic>& diagnostics,
+                   bool allow_dev, std::size_t max_total_bytes,
+                   std::size_t max_section_bytes, bool verify_integrity) {
+    return DecodePackageImpl(data, size_bytes, package, diagnostics, allow_dev,
+                             max_total_bytes, max_section_bytes, verify_integrity, NativeReadPurpose::Ordinary);
+}
+
+bool frame_color_resolve::ValidateDevelopmentBytes(const std::uint8_t* data, std::size_t size_bytes,
+                                                   std::vector<Diagnostic>& diagnostics) {
+    if (!data) {
+        AddDiagnostic(diagnostics, "package_truncated", "neutral package bytes are missing");
+        return false;
+    }
+    Package scratch;
+    return DecodePackageImpl(data, size_bytes, scratch, diagnostics, /*allow_dev=*/false,
+                             kMaxPackageBytes, kMaxSectionBytes, /*verify_integrity=*/true,
+                             NativeReadPurpose::ValidateNeutralResolveDevelopment);
+}
+#endif
 
 std::vector<std::string> CheckReleaseLeakage(
     const std::vector<std::uint8_t>& package_bytes) {

@@ -1001,6 +1001,198 @@
       "produces_resource": false
     },
     {
+      "operator_id": "nw.texture.perlin15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [
+        {
+          "name": "width",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "height",
+          "type": "int",
+          "required": true,
+          "minimum": 2,
+          "maximum": 1024
+        },
+        {
+          "name": "frequency",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 8
+        },
+        {
+          "name": "octaves",
+          "type": "int",
+          "required": true,
+          "minimum": 1,
+          "maximum": 4
+        },
+        {
+          "name": "seed",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "low_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_r",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_g",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_b",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "high_a",
+          "type": "int",
+          "required": true,
+          "minimum": 0,
+          "maximum": 255
+        },
+        {
+          "name": "fadeoff",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "name": "amplitude",
+          "type": "float",
+          "required": true,
+          "minimum": 0,
+          "maximum": 1
+        },
+        {
+          "name": "gamma",
+          "type": "float",
+          "required": true,
+          "minimum": 0.5,
+          "maximum": 4
+        }
+      ],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.add15",
+      "operator_version": "1.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "left",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        },
+        {
+          "port": "right",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
+      "operator_id": "nw.texture.add15",
+      "operator_version": "2.0.0",
+      "kind": "cpu_control",
+      "frequencies": [
+        "initialization"
+      ],
+      "inputs": [
+        {
+          "port": "left",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        },
+        {
+          "port": "right",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "outputs": [
+        {
+          "port": "out",
+          "logical_type": "texture_recipe",
+          "residency": "logical"
+        }
+      ],
+      "parameters": [],
+      "lowering": "nw.lower.cpu.recipe",
+      "produces_resource": false
+    },
+    {
       "operator_id": "nw.mesh.displaced_pair",
       "operator_version": "1.0.0",
       "kind": "cpu_control",

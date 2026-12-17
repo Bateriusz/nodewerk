@@ -28,7 +28,7 @@ def need(condition, message):
 # allowlist. The old SolidSurfaceReplay keeps its separate three-role grammar.
 ROLES = {
     **{entry:("cs_6_0",(64,1,1),nwp_raster.INIT) for entry in (
-        "RasterSeedCS","RasterSubdivideCS","RasterSubdivideStencilsCS","RasterMeshCS","RasterSectionCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
+        "RasterSeedCS","RasterSubdivideCS","RasterSubdivideStencilsCS","RasterMeshCS","RasterMeshTopologyCS","RasterSectionCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
         "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS",
         "RasterInstanceBankCS","RasterArgumentsCS")},
     "RasterVS":("vs_6_0",(1,1,1),nwp_raster.SURFACE),
@@ -222,10 +222,56 @@ def stencil_ir(dump, count):
          "stencil DXIL contains shader-local data or non-precise arithmetic")
 
 
-def program(dump, platform, digest, *, entry, target, group, family, stencil_count=None):
+def mesh_topology_ir(dump, shape):
+    """Check role-specific raw bindings in addition to full canonical replay."""
+    from nwp_raster_mesh_topology import layout, uses_table
+    need(type(shape) is tuple and len(shape) == 5 and all(type(x) is int for x in shape),
+         "missing mesh-topology shape")
+    slot, positions, vertices, indices, normal_mode = shape
+    need(slot in (0,1,2,7) and normal_mode in (0,1) and uses_table(layout(
+        positions, vertices, indices, bool(normal_mode))[-1]), "invalid mesh-topology shape")
+    lines = [row.split() for row in dump.splitlines() if re.match(rb"^;\s+(texture|UAV|cbuffer|sampler)\s", row)]
+    typed = {b"u" + str(slot).encode(), b"u4"}
+    need(len(lines) == 4 and all(len(row) == 7 and row[-1] == b"1" for row in lines) and
+         {row[-2] for row in lines if row[1:4] == [b"UAV", b"u32", b"buf"]} == typed and
+         len([row for row in lines if row[1:4] == [b"texture", b"byte", b"r/o"] and row[-2] == b"t0"]) == 1 and
+         len([row for row in lines if row[1:3] == [b"UAV",b"byte"] and row[-2] == b"u3"]) == 1,
+         "mesh-topology DXIL binding inventory differs")
+    for count in (vertices, indices):
+        need(re.search(rb"icmp (?:ult i32 %[0-9]+, "+str(count).encode()+rb"|ugt i32 %[0-9]+, "+
+                       str(count-1).encode()+rb")\n", dump),
+             "mesh-topology vertex or index lane bound differs")
+    need(not re.search(rb"(?im)(^@|\b(?:fma|fmad|reassoc|contract)\b)", dump),
+         "mesh-topology DXIL retains globals or contract/reassociation flags")
+    fast = [row.strip() for row in dump.splitlines() if re.search(rb"\bfast\b", row)]
+    if normal_mode:
+        need(not fast, "zero-normal topology unexpectedly uses fast arithmetic")
+    else:
+        # Legacy final normalization was never precise: the confirmed
+        # stock shape is one terminal validity compare and three multiplications
+        # by that normalization's own rsqrt. No loop term is exempted.
+        need(len(fast) == 4, "unexpected fast operations in ordered mesh topology")
+        compare = re.fullmatch(rb"%[0-9]+ = fcmp fast oge float (%[0-9]+), 0x3EF0000000000000", fast[0])
+        last = [re.fullmatch(rb"%[0-9]+ = fmul fast float (%[0-9]+), (%[0-9]+)", row) for row in fast[1:]]
+        need(compare is not None and all(last), "fast operations are not solely stock terminal normalization")
+        squared = re.escape(compare[1])
+        common = last[0][1]
+        accum = [m[2] for m in last]
+        need(len(set(accum)) == 3 and all(m[1] == common for m in last)
+             and re.search(rb"(?m)^\s*" + re.escape(common) +
+                 rb" = call float @dx.op.unary.f32\(i32 25, float " + squared + rb"\)", dump),
+             "terminal normalization does not use its guarded squared length")
+        args = rb"".join(rb", float " + re.escape(x) for x in (*accum,*accum))
+        need(re.search(rb"(?m)^\s*" + squared + rb" = call float @dx.op.dot3.f32\(i32 55" +
+                       args + rb"\)", dump), "terminal normalization does not use the three ordered accumulators")
+
+
+def program(dump, platform, digest, *, entry, target, group, family, stencil_count=None, mesh_shape=None):
     name=role_contract(entry,target,group,family)
     if entry == "RasterSubdivideStencilsCS":
         stencil_ir(dump, stencil_count)
+    if entry == "RasterMeshTopologyCS":
+        mesh_topology_ir(dump, mesh_shape)
     lines=dump.split(b"\n")
     def metadata_root(label):
         rows=[line for line in lines if line.startswith(label+b" = ")]
@@ -272,24 +318,24 @@ class RasterShaderReplay:
         dump=self.tooling._run([self.tooling.dxc,"-dumpbin",path])
         return parts,program(dump,platform,digest,**role)
 
-    def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family, stencil_count=None):
+    def verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family, stencil_count=None, mesh_shape=None):
         """Shipping entry point: actual bytes must have pinned Windows attribution."""
         receipt = self._verify(hlsl=hlsl, slot=slot, actual_dxil=actual_dxil, entry_point=entry_point,
                                target=target, thread_group=thread_group, family=family,
-                               stencil_count=stencil_count, actual_platform="windows")
+                               stencil_count=stencil_count, actual_platform="windows", mesh_shape=mesh_shape)
         receipt["windows_dxil_sha256"] = receipt.pop("actual_dxil_sha256")
         return receipt
 
     def _verify(self, *, hlsl, slot, actual_dxil, entry_point, target, thread_group, family, stencil_count,
-                actual_platform):
+                actual_platform, mesh_shape=None):
         need(type(slot) is int and slot>=0 and type(hlsl) is str and bool(hlsl)
              and type(actual_dxil) is bytes,"invalid source, slot or sealed bytes")
         group=tuple(thread_group)
         role_contract(entry_point,target,group,family)
         checked=layout(actual_dxil,target)
         self.tooling._setup()
-        role=dict(entry=entry_point,target=target,group=group,family=family,stencil_count=stencil_count)
-        key=(hlsl,entry_point,target,group,family,stencil_count)
+        role=dict(entry=entry_point,target=target,group=group,family=family,stencil_count=stencil_count,mesh_shape=mesh_shape)
+        key=(hlsl,entry_point,target,group,family,stencil_count,mesh_shape)
         if key not in self.compiled:
             stem=f"raster-{slot}"
             path=self.tooling.work/(stem+".dxil")

@@ -38,17 +38,24 @@ def test_source_admission_projects_all_eight_slots_and_keeps_one_owned_buffer(ar
     assert all(a.generated.hlsl == b.generated.hlsl for a, b in zip(leaves[0].shaders, leaves[1].shaders, strict=True))
 
 
-def test_valid_wrong_peer_rejects_before_preview(arms):
+@pytest.mark.parametrize("bad_index", (0, 1), ids=("arm9", "arm11"))
+def test_valid_wrong_peer_rejects_before_preview(arms, bad_index):
     models, raw = arms
-    shaders = witness.roster(models[1].shaders, "shader_id")
-    bad = replace(models[1], shaders=tuple(replace(s, blob=shaders[601].blob)
-                  if s.shader_id == 604 else s for s in models[1].shaders))
+    model = models[bad_index]
+    shaders = witness.roster(model.shaders, "shader_id")
+    assert shaders[601].blob != shaders[604].blob
+    bad = replace(model, shaders=tuple(replace(s, blob=shaders[601].blob)
+                  if s.shader_id == 604 else s for s in model.shaders))
     mutated = witness.wire.encode_package(bad)
     decoded = witness.wire.decode_package(mutated, allow_dev=True)
-    assert witness.actual_writers(decoded).keys() == witness.GEOMETRY_WRITERS
+    actual = witness.actual_writers(decoded)
+    assert set(actual) == witness.GEOMETRY_WRITERS
+    assert witness.roster(decoded.shaders, "shader_id")[604].blob == shaders[601].blob
+    pair = list(raw)
+    pair[bad_index] = mutated
     launches = []
     with pytest.raises(ValueError, match="actual writer 604 differs"):
-        launches.extend(witness.admit_pair(raw[0], mutated, fake_container, release=False))
+        launches.extend(witness.admit_pair(*pair, fake_container, release=False))
     assert launches == []
 
 

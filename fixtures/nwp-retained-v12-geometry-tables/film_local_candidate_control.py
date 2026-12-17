@@ -121,7 +121,7 @@ def test(corpus,work):
         for key in env:
             with patch.dict(os.environ,{key:"foreign"}):
                 rejected(lambda: delivery.qualification_rgt1(source_rows,candidate),"exact hosted")
-    assert production._LINKED_RGT1_ENABLED is False
+    assert not hasattr(production, "_LINKED_RGT1_ENABLED")
     assert production.verify_film.__kwdefaults__.keys()=={"archive","sampled_remaining","expires","replay_authority"}
 
     for name,pin in fx["PINS"].items():

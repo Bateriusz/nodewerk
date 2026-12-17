@@ -112,7 +112,9 @@ def no_typed_source(document,film,extent,authority,expires):
     assert selected and not typed
     with patch.object(tools,"SolidSurfaceReplay",NeutralTooling), patch.object(raster,"RasterShaderReplay",NeutralComparator):
         proof=shipping.verify_linked_programs(document,shell,m,lowered,extent,archive=None,sampled_remaining=80,expires=expires)
-    roles=shipping.program_replay_roles(proof)
+    roles=proof["roles"]
+    rejects("neutral proof cannot enter the ordinary replay decoder",lambda:shipping.program_replay_roles(proof))
+    rejects("neutral proof cannot enter the exact Theta envelope",lambda:shipping._campaign_replay_roles(proof))
     assert set(roles)=={delivery.SAMPLED}
     demand=delivery.prepare_join(authority=authority,binding=None,film=shell,extent=extent,selected=selected,
         typed=typed,expires=expires)
@@ -154,8 +156,10 @@ def mixed_common(document,film,extent,authority,args,expires):
     assert typed and set(common)=={delivery.POINT,delivery.QUAD}
     with patch.object(tools,"SolidSurfaceReplay",NeutralTooling), patch.object(raster,"RasterShaderReplay",NeutralComparator):
         proof=shipping.verify_linked_programs(document,mixed,m,lowered,extent,archive=None,sampled_remaining=80,
-                                             expires=expires,rgt1_binding=bound)
-    roles=shipping.program_replay_roles(proof)
+                                             expires=expires,_campaign_rgt1=bound)
+    roles=proof["roles"]
+    rejects("neutral proof cannot enter the ordinary replay decoder",lambda:shipping.program_replay_roles(proof))
+    rejects("neutral proof cannot enter the exact Theta envelope",lambda:shipping._campaign_replay_roles(proof))
     assert set(roles)=={delivery.POINT,delivery.QUAD,delivery.SAMPLED,delivery.ROLE}
     demand=delivery.prepare_join(authority=authority,binding=bound,film=mixed,extent=extent,selected=selected,
         typed=typed,common=common,expires=expires)
@@ -163,7 +167,7 @@ def mixed_common(document,film,extent,authority,args,expires):
     for name in (delivery.POINT,delivery.QUAD):
         rejects("mixed omitted "+name,lambda:delivery.join_prepared(
             {k:v for k,v in roles.items() if k!=name},demand,expires=expires))
-        rejects("mixed dummy "+name,lambda:shipping.program_replay_roles(dict(proof,roles=dict(roles,**{name:{"fake":1}}))))
+        rejects("mixed dummy "+name,lambda:delivery.join_prepared(dict(roles,**{name:{"fake":1}}),demand,expires=expires))
         changed=dict(roles[name],programs=[dict(roles[name]["programs"][0],windows_dxil_sha256="7"*64),
                                             *roles[name]["programs"][1:]])
         rejects("mixed donor SHA "+name,lambda:delivery.join_prepared(
@@ -173,30 +177,37 @@ def mixed_common(document,film,extent,authority,args,expires):
 
 
 def neutral_controller_proof(authority, members, extent, expires):
-    """One synthetic linked RGT1/Sampled pair for the real controller join."""
+    """Five structural RGT1/Sampled slots for the isolated controller join."""
     from types import SimpleNamespace
 
-    binding=delivery.bind_current(authority,**members)
-    film=SimpleNamespace(digest="sha256:v1:"+sha(b"neutral controller composition"))
-    program="neutral generated kernel"
-    code=SimpleNamespace(hlsl=program,hlsl_sha256=sha(program.encode()),
-        entry_point="RetainedV12ProceduralGeometryTableCS",target="cs_6_0",
-        family="procedural",thread_group=(64,1,1))
-    row=SimpleNamespace(shader_id=31,root_signature_id=17,blob=b"neutral actual shader bytes")
-    occurrences=[[0,sha(b"neutral owner occurrence")]]
-    typed=SimpleNamespace(table=4,ordinal=0,recipe=5,resource=6,root=17,local_slot=601,
-        shader=row,code=code,upload=1,dispatch=2,occurrences=occurrences,
-        recipe_sha256=sha(b"recipe"),table_sha256=sha(b"table"),root_sha256=sha(b"root"),
-        windows_dxil_sha256=sha(row.blob))
-    expected=delivery.prepare_join(authority=authority,binding=binding,film=film,extent=extent,
-        selected=[(4,occurrences,601,code,row)],typed=[typed],expires=expires,common={})
-    tooling=NeutralTooling(expires=expires)
-    checked=NeutralComparator(tooling).verify(hlsl=code.hlsl,slot=row.shader_id,actual_dxil=row.blob,
-        entry_point=code.entry_point,target=code.target,thread_group=code.thread_group,family=code.family)
-    proof={"format":"nodewerk.linked-program-replays","version":1,"roles":{
-        delivery.ROLE:delivery.make_receipt(binding,film.digest,extent,[delivery.project_record(typed,checked)]),
-        delivery.SAMPLED:dict(source=film.digest,extent=list(extent),records=[dict(expected["sampled"][0],**checked)],
-                              seconds=0.0,metrics=tooling.metrics())}}
+    binding = delivery.bind_current(authority,**members)
+    film = SimpleNamespace(digest="sha256:v1:"+sha(b"neutral controller composition"))
+    tooling = NeutralTooling(expires=expires)
+    checker = NeutralComparator(tooling)
+    selected, typed, checked = [], [], []
+    for index, ordinal in enumerate((0, 1, 2, 5, 6)):
+        program = f"neutral generated kernel {ordinal}"
+        code = SimpleNamespace(hlsl=program,hlsl_sha256=sha(program.encode()),
+            entry_point="RetainedV12ProceduralGeometryTableCS",target="cs_6_0",
+            family="procedural",thread_group=(64,1,1))
+        row = SimpleNamespace(shader_id=31+index,root_signature_id=17,blob=f"neutral actual bytes {ordinal}".encode())
+        occurrences = [[ordinal,sha(f"neutral owner {ordinal}".encode())]]
+        owner, resource = 4+index, 40+index
+        selected.append((owner,occurrences,601,code,row))
+        typed.append(SimpleNamespace(table=owner,ordinal=ordinal,recipe=30+index,resource=resource,root=17,
+            local_slot=601,shader=row,code=code,upload=1,dispatch=2,occurrences=occurrences,
+            recipe_sha256=sha(b"recipe"),table_sha256=sha(b"table"),root_sha256=sha(b"root"),
+            windows_dxil_sha256=sha(row.blob)))
+        checked.append(checker.verify(hlsl=code.hlsl,slot=row.shader_id,actual_dxil=row.blob,
+            entry_point=code.entry_point,target=code.target,thread_group=code.thread_group,family=code.family))
+    expected = delivery.prepare_join(authority=authority,binding=binding,film=film,extent=extent,
+                                    selected=selected,typed=typed,expires=expires,common={})
+    records = [delivery.project_record(demand,result) for demand,result in zip(typed,checked,strict=True)]
+    proof = {"format":shipping._CAMPAIGN_FORMAT,"version":1,"roles":{
+        delivery.ROLE:delivery.make_receipt(binding,film.digest,extent,records),
+        delivery.SAMPLED:dict(source=film.digest,extent=list(extent),
+            records=[{**slot,**result} for slot,result in zip(expected["sampled"],checked,strict=True)],
+            seconds=0.0,metrics=tooling.metrics())}}
     return expected,proof
 
 
@@ -214,7 +225,6 @@ def main():
     document=compiler.load_graph(scratch/"linked/master.nwgraph")
     film=composition.read(document)
     extent=(1920,1080)
-    assert not shipping._LINKED_RGT1_ENABLED
     lowered=delivery.lower_current(document,film,whole.overlay_atlas(film,extent),extent)
     model=wire.decode_package(package_raw,allow_dev=True)
     # This attribution is only the synthetic comparator's input contract.
@@ -241,8 +251,10 @@ def main():
     before=time.monotonic()+80
     with patch.object(tools,"SolidSurfaceReplay",NeutralTooling), patch.object(raster,"RasterShaderReplay",NeutralComparator):
         proof=shipping.verify_linked_programs(document,film,model,lowered,extent,archive=None,
-                     sampled_remaining=80,expires=before,rgt1_binding=binding)
-    roles=shipping.program_replay_roles(proof)
+                     sampled_remaining=80,expires=before,_campaign_rgt1=binding)
+    roles=proof["roles"]
+    rejects("neutral proof cannot enter the ordinary replay decoder",lambda:shipping.program_replay_roles(proof))
+    rejects("neutral proof cannot enter the exact Theta envelope",lambda:shipping._campaign_replay_roles(proof))
     typed,sampled=roles[delivery.ROLE],roles[shipping.RETAINED_SAMPLING_PROGRAMS]
     assert set(roles)=={delivery.ROLE,shipping.RETAINED_SAMPLING_PROGRAMS}
     assert [r["slot"] for r in typed["records"]]==[15,22,91,98]
@@ -260,7 +272,7 @@ def main():
         request_raw=shipping.encode({"profile":"FHD","input":authority["receipt_sha256"]})
         shipping.seal_profile_rgt1_demand(root,request_raw,prepared)
         admitted=shipping.receive_profile_rgt1_demand(root,request_raw,authority,{"extent":list(extent)})
-        shipping.join_profile_rgt1_proof(admitted,proof,before)
+        delivery.join_prepared(proof["roles"],admitted,expires=before)
         rejects("foreign retired source-demand request",lambda:shipping.receive_profile_rgt1_demand(
             root,b"foreign",authority,{"extent":list(extent)}))
         rejects("retired demand bound to another run",lambda:shipping.receive_profile_rgt1_demand(
@@ -279,11 +291,8 @@ def main():
         dict(roles,**{delivery.SAMPLED:dict(sampled,records=sampled["records"][1:])}),prepared,expires=before))
     rejects("expired parent replay",lambda:delivery.join_prepared(roles,prepared,expires=time.monotonic()-1))
     rejects("unversioned typed role",lambda:shipping.program_replay_roles({delivery.ROLE:typed}))
-    with patch.object(shipping,"_LINKED_RGT1_ENABLED",True), patch.object(shipping,"_reopen_film_structure",
-            return_value=(document,film,model,lowered,extent,binding)):
-        shipping.verify_profile_rgt1_join(sealed["target"],scratch,{"name":"FHD"},None,proof,authority,before)
-        rejects("missing typed parent envelope",lambda:shipping.verify_profile_rgt1_join(
-            sealed["target"],scratch,{"name":"FHD"},None,sampled,authority,before))
+    rejects("offline join is not campaign authority",lambda:shipping.verify_profile_rgt1_join(
+        sealed["target"],scratch,{"name":"FHD"},None,proof,authority,before))
     no_typed_source(document,film,extent,authority,before)
     mixed_common(document,film,extent,authority,args,before)
     origin={k:delivery._HISTORIC[k] for k in delivery._KEYS | {"verifier_job"}}
@@ -308,7 +317,7 @@ def main():
             raise AssertionError("ordinary verifier accepts historical mode")
         def reopen(*args,**kwargs):
             delivery.historical_member_check(*kwargs["_original_history_input"],**old)
-            return document,film,model,lowered,extent,None
+            return document,film,model,extent,lowered,(),(),b"",b"",scratch,None
         with patch.object(shipping,"_reopen_film_structure",reopen), patch.object(shipping,"verify_linked_programs",return_value=sampled):
             result=shipping.verify_historical_theta_fhd(None,None,None,None,authenticated_origin=origin,
                 original_zip=original_zip,expires=before)
