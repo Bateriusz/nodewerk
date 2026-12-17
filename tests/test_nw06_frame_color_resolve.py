@@ -932,5 +932,102 @@ class SerializedNeutralTests(unittest.TestCase):
                 nwp.encode_package(candidate)
 
 
+def _editable_source():
+    return Path(__file__).resolve().parents[1] / "fixtures/nwp-frame-color-resolve/authoring-source.nwgraph"
+
+
+class EditableFrameColorSourceTests(unittest.TestCase):
+    def test_authored_graph_lowers_real_owned_two_view_source(self):
+        import nw03_compiler as compiler
+        import nw06_export as backend
+        graph = compiler.load_graph(_editable_source())
+        owner = backend.raster_backend(graph)
+        program = owner.lower_program(graph)
+        self.assertEqual((len(program.resources), len(program.initialization),
+                          len(owner.direct_frame(program)), len(program.shaders)), (17, 50, 43, 13))
+        self.assertEqual(sum(resource.size_bytes for resource in program.resources), 2049808)
+        self.assertEqual({shader.generated.target for shader in program.shaders},
+                         {"vs_6_0", "ps_6_0", "cs_6_0"})
+        self.assertEqual([x.generated.execution_root for x in program.shaders
+                          if x.generated.entry_point == "FrameColorMaterialPS"], ["m0", "m1"])
+        names = {x.shader_id: x.generated.hlsl for x in program.shaders}
+        self.assertIn("Tick >= 8u", names[35])
+        self.assertIn("uint2(2,1)", names[31])
+        self.assertIn("uint2(4,2)", names[33])
+        self.assertIn("View:register(t0)", names[37])
+        self.assertIn("View:register(t0)", names[39])
+        self.assertNotEqual(names[37], names[39])
+        current_view, current_pass, draws = None, None, []
+        for instruction_ in owner.direct_frame(program):
+            args = [item.value for item in instruction_.operands]
+            if instruction_.opcode == "frame.set_graphics_pipeline":
+                current_pass = args[0]
+            if instruction_.opcode == "frame.set_graphics_descriptor_table":
+                current_view = args[-1]
+            if instruction_.opcode == "frame.execute_indirect" and current_pass in {36, 38}:
+                draws.append((current_pass, current_view, args[0]))
+        self.assertEqual(draws, [(36, 20, 71), (38, 22, 72)])
+
+    def test_sibling_alias_and_ordinary_name_negative_controls(self):
+        import nw03_compiler as compiler
+        import nw06_frame_color_source as owner
+        from types import SimpleNamespace
+        text = _editable_source().read_text()
+        for before, after in (("input view r1.out", "input view r0.out"),
+                              ("input material1 m1.out", "input material1 m0.out"),
+                              ("param duration_ticks 8", "param duration_ticks 8\nparam duration_ticks 9"),
+                              ("input image producer.image", "input image producer.image\ninput image producer.image"),
+                              ("setting nw06_output_height 90", "setting nw06_output_height 91")):
+            with self.subTest(after=after):
+                _, diagnostics = compiler.parse_graph_text(text.replace(before, after, 1))
+                self.assertTrue(any(diag["severity"] == "error" for diag in diagnostics))
+        old = SimpleNamespace(nodes={"bank": SimpleNamespace(operator_id="nw.render.present")})
+        self.assertFalse(owner.marked(old))
+        owner.refuse_consumer(old, AssertionError)
+
+    def test_real_cli_and_application_refuse_without_outputs(self):
+        import subprocess
+        import tempfile
+        import nw08_studio as studio
+        from nw08_editor import EditorError, GraphEditorSession
+        from nw08_preview import PreviewError
+        from nw06_frame_color_source import DIAGNOSTIC, lower_program
+        source = _editable_source()
+        cli = source.parents[2] / "tools/nodewerkc.py"
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            nwp_path, exe_path = root / "existing.nwp", root / "existing.exe"
+            nwp_path.write_bytes(b"existing package")
+            exe_path.write_bytes(b"existing executable")
+            for command, output in (("compile-package", nwp_path), ("export", exe_path)):
+                completed = subprocess.run(
+                    [sys.executable, str(cli), command, str(source), str(output),
+                     "--allow-test-payloads", "--byte-ceiling", "22"],
+                    capture_output=True, text=True, timeout=20)
+                self.assertEqual(completed.returncode, 1, completed.stderr)
+                self.assertIn(DIAGNOSTIC, completed.stderr)
+            self.assertEqual(nwp_path.read_bytes(), b"existing package")
+            self.assertEqual(exe_path.read_bytes(), b"existing executable")
+            with patch.object(studio, "create_preview_backend", side_effect=AssertionError("graphics initialized")):
+                app = studio.StudioApplication.create(source, execution_kind="native", dxc_executable="never-run")
+            self.assertIsNone(app.pipeline.backend)
+            initial = lower_program(app.session.document)
+            self.assertTrue(app.set_parameter("m0", "mask", 23).valid)
+            edited = lower_program(app.session.document)
+            self.assertEqual([a.shader_id for a, b in zip(initial.shaders, edited.shaders, strict=True)
+                              if a.generated.hlsl != b.generated.hlsl], [37])
+            self.assertTrue(app.undo().valid)
+            path = root / "reopened.nwgraph"
+            app.session.save(path)
+            reopened = GraphEditorSession.open(path)
+            self.assertEqual(reopened.semantic_digest, app.session.semantic_digest)
+            self.assertEqual(lower_program(reopened.document), initial)
+            with self.assertRaisesRegex(PreviewError, "authoring-only"):
+                app.preview()
+            with self.assertRaisesRegex(EditorError, "authoring-only"):
+                app.export(root / "must-not-exist" / "out", allow_test_payloads=True)
+            self.assertEqual({file.name for file in root.iterdir()},
+                             {"existing.nwp", "existing.exe", "reopened.nwgraph"})
+
 if __name__ == "__main__":
     unittest.main()

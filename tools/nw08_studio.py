@@ -28,6 +28,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import nw05_export  # noqa: E402
+import nw06_frame_color_source as frame_color_source  # noqa: E402
 import nwp_package  # noqa: E402
 from nw17_reconstruction import MODE_NAMES as RECONSTRUCTION_MODES  # noqa: E402
 from nw08_cache import (  # noqa: E402
@@ -53,6 +54,7 @@ from nw08_film_retime import (  # noqa: E402
 )
 from nw08_preview import (  # noqa: E402
     PreviewBackend,
+    PreviewError,
     PreviewPipeline,
     WindowsRuntimePreviewBackend,
     create_preview_backend,
@@ -114,13 +116,14 @@ class StudioApplication:
             if graph is not None
             else GraphEditorSession.create_nw07_proof()
         )
-        if toolchain is None:
+        source_only = frame_color_source.marked(session.document)
+        if toolchain is None and not source_only:
             toolchain = toolchain_identity_for(
                 dxc_executable,
                 optimization=optimization,
                 os_build=os_build,
             )
-        selected_backend = backend or create_preview_backend(
+        selected_backend = None if source_only else (backend or create_preview_backend(
             player_executable,
             capture_controls=capture_controls,
             mode=preview_mode,
@@ -133,7 +136,7 @@ class StudioApplication:
             execution_kind=execution_kind,
             memory_budget_bytes=gpu_cache_budget_bytes,
             allow_software_adapter=allow_software_adapter,
-        )
+        ))
         pipeline = PreviewPipeline(
             session,
             backend=selected_backend,
@@ -186,6 +189,7 @@ class StudioApplication:
     ) -> "StudioApplication":
         """Rebuild the session while preserving launch/export configuration."""
         generation = self.pipeline.device.generation
+        source_only = frame_color_source.marked(self.session.document)
         return StudioApplication.create(
             graph,
             backend=self.pipeline.backend if self.explicit_backend else None,
@@ -195,10 +199,10 @@ class StudioApplication:
             width=self.width,
             height=self.height,
             export_settings=self.export_settings,
-            adapter=generation.adapter,
-            driver_version=generation.driver_version,
-            os_build=generation.os_build,
-            toolchain=self.pipeline.toolchain,
+            adapter=None if source_only else generation.adapter,
+            driver_version="" if source_only else generation.driver_version,
+            os_build="" if source_only else generation.os_build,
+            toolchain=None if source_only else self.pipeline.toolchain,
             preview_mode=self.preview_mode,
             dxc_executable=self.dxc_executable or None,
             player_template=self.player_template or None,
@@ -450,6 +454,7 @@ class StudioApplication:
         return self.pipeline.handle_device_loss()
 
     def reinitialize_device(self) -> DeviceGeneration:
+        frame_color_source.refuse_consumer(self.session.document, PreviewError)
         return self.pipeline.reinitialize_device()
 
     def configure_gpu_cache_budget(self, budget_bytes: int) -> None:
@@ -572,6 +577,8 @@ class StudioApplication:
             self.allow_test_payloads = bool(allow_test_payloads)
         if settings is not None:
             self.export_settings = dict(settings)
+        if frame_color_source.marked(self.session.document):
+            return
         current_toolchain = self.pipeline.toolchain
         self.pipeline.set_toolchain(
             toolchain_identity_for(
@@ -664,7 +671,7 @@ def command_report(args: argparse.Namespace) -> int:
             application.preview(args.tick)
         _emit(application.report())
         return 0
-    except (EditorError, OSError) as exc:
+    except (EditorError, PreviewError, OSError) as exc:
         _emit({"ok": False, "error": str(exc)}, stream=sys.stderr)
         return 1
 

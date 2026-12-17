@@ -39,6 +39,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import nw03_compiler  # noqa: E402
+import nw06_frame_color_source as frame_color_source  # noqa: E402
 import nw05_export  # noqa: E402
 import nw06_procedural  # noqa: E402
 import nw07_export  # noqa: E402
@@ -404,6 +405,7 @@ class ReferencePreviewBackend:
         width: int,
         height: int,
     ) -> PreviewFrame:
+        frame_color_source.refuse_consumer(document, PreviewError)
         film = next((node for node in nw03_compiler._reachable_shader_roots(document)
                      if node.operator_id == "nw.shader.film"), None)
         if film is not None:
@@ -767,6 +769,7 @@ class RuntimePackageExporter:
     ) -> PreviewExportBundle:
         from nw20_composition import is_composition
 
+        frame_color_source.refuse_consumer(document, PreviewError)
         work_directory.mkdir(parents=True, exist_ok=True)
         if is_composition(document):
             if self.mode != "package-host" or audio_song_payload is not None:
@@ -1766,6 +1769,7 @@ class WindowsRuntimePreviewBackend:
         width: int,
         height: int,
     ) -> tuple[str, PreviewExportBundle, float]:
+        frame_color_source.refuse_consumer(document, PreviewError)
         try:
             song = (self._exporter.selected_audio_payload(document)
                     if isinstance(self._exporter, RuntimePackageExporter) else None)
@@ -2304,7 +2308,8 @@ class PreviewPipeline:
         height: int = 1080,
     ):
         self.session = session
-        self.backend = backend or ReferencePreviewBackend()
+        source_only = frame_color_source.marked(session.document)
+        self.backend = None if source_only else (backend or ReferencePreviewBackend())
         self.width = width
         self.height = height
         self.cache = GpuRealizationCache(gpu_budget_bytes)
@@ -2312,7 +2317,11 @@ class PreviewPipeline:
         runtime_reports_identity = bool(
             getattr(self.backend, "reports_device_identity", False)
         )
-        if adapter is None:
+        if source_only:
+            observed = HostDeviceIdentity.unavailable("authoring-only frame-color source")
+            adapter = observed.adapter
+            self.host_identity = observed
+        elif adapter is None:
             observed = (
                 HostDeviceIdentity.unavailable(
                     "runtime reports the selected D3D12 adapter identity"
@@ -2345,7 +2354,7 @@ class PreviewPipeline:
                 os_build=os_build,
                 available=adapter.available,
             )
-        if toolchain is None:
+        if source_only or toolchain is None:
             self._toolchain = toolchain_identity_for(None, os_build=os_build)
         elif not toolchain.os_build and os_build:
             self._toolchain = replace(toolchain, os_build=os_build)
@@ -2456,6 +2465,7 @@ class PreviewPipeline:
         backend: PreviewBackend | None = None,
     ) -> GenerationToken:
         with self._state_lock:
+            frame_color_source.refuse_consumer(self.session.document, PreviewError)
             # Callers may manipulate the session directly; synchronize the job
             # generation so an unseen semantic edit still invalidates older
             # jobs.
@@ -2505,6 +2515,7 @@ class PreviewPipeline:
                 decision = self.queue.complete(job_id)
                 self._record_rejection_locked(decision)
                 return decision
+            frame_color_source.refuse_consumer(job.document, PreviewError)
             # Gate before doing any work: obsolete/cancelled jobs never compile.
             # The job stays pending (and cancellable) through compilation and
             # rendering; it is finalized only at installation below.

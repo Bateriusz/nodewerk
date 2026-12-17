@@ -3828,6 +3828,8 @@ def export_graph(
     graph_path = Path(graph_path)
     output_directory = Path(output_directory)
     document = nw03.load_graph(graph_path)
+    import nw06_frame_color_source
+    nw06_frame_color_source.refuse_consumer(document, ExportError)
     import nw20_composition
     if nw20_composition.is_composition(document):
         if any(arg is not None for arg in (allocation_query, prepare_staging, generated_shaders_override,

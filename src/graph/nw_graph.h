@@ -508,6 +508,11 @@ private:
     std::string semantic_digest_;
 };
 
+inline constexpr char kFrameColorAuthoringOnlyDiagnostic[] =
+    "NW06 frame-color bank is authoring-only; package/export/graphics preview is not supported";
+bool HasFrameColorAuthoringSource(const GraphSnapshot& snapshot) noexcept;
+
+
 // NW-09 scheduler seam: previous-tick state is an external input for every
 // History node.  It is not an authored DAG edge.
 std::vector<HistoryExternalInput> HistoryExternalInputs(

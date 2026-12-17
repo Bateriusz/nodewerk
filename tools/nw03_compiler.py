@@ -903,6 +903,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
     },
 }
 
+import nw06_frame_color_source as _frame_color_source
 import nw06_raster_contract as _raster_contract
 import nw06_retained_contract as _retained_contract
 KNOWN_OPERATORS.update(_raster_contract.RASTER_OPERATORS)
@@ -910,6 +911,15 @@ KNOWN_OPERATORS.update(_retained_contract.RETAINED_OPERATORS)
 for _op, (_type, _residency, _inputs, _params) in {**_raster_contract.OPERATORS, **_retained_contract.OPERATORS}.items():
     OPERATOR_INPUTS[_op] = set(_inputs)
     _out = "image" if _op in _raster_contract.RENDER_OPERATORS | _retained_contract.RENDER_OPERATORS else "out"
+    OUTPUT_PORTS[_op] = {_out}
+    PORT_SPECS[_op] = {
+        "inputs": {name: (typ, 1, residency) for name, (typ, residency) in _inputs.items()},
+        "outputs": {_out: (_type, 1, _residency)},
+    }
+
+for _op, (_out, (_type, _residency), _inputs, _) in _frame_color_source.SPECS.items():
+    KNOWN_OPERATORS.add(_op)
+    OPERATOR_INPUTS[_op] = set(_inputs)
     OUTPUT_PORTS[_op] = {_out}
     PORT_SPECS[_op] = {
         "inputs": {name: (typ, 1, residency) for name, (typ, residency) in _inputs.items()},
@@ -1339,6 +1349,7 @@ def parse_graph_text(
             frequency = "initialization" if film_composition else "frame"
             residency = (_retained_contract.OPERATORS[operator_id][1] if operator_id in _retained_contract.OPERATORS
                          else _raster_contract.OPERATORS[operator_id][1] if operator_id in _raster_contract.OPERATORS
+                         else _frame_color_source.SPECS[operator_id][1][1] if operator_id in _frame_color_source.SPECS
                          else "logical" if film_composition else "cpu")
             film_seed: str | None = None
             for attribute in tokens[3:]:
@@ -1413,6 +1424,11 @@ def parse_graph_text(
             if current.operator_id in FILM_COMPOSITION_OPERATORS and tokens[1] == "__seed__":
                 diagnostics.append(_diagnostic(
                     "unknown_parameter", "use a seed directive, not a __seed__ parameter",
+                    node_id=current.node_id, operator_id=current.operator_id, line=line_number,
+                ))
+            elif current.operator_id in _frame_color_source.SPECS and tokens[1] in current.params:
+                diagnostics.append(_diagnostic(
+                    "invalid_frame_color_source", f"parameter {tokens[1]!r} is declared more than once",
                     node_id=current.node_id, operator_id=current.operator_id, line=line_number,
                 ))
             elif (current.operator_id == _retained_contract.RAMP15 or
@@ -1541,7 +1557,7 @@ def parse_graph_text(
             "nw06_output_width and nw06_output_height must be authored together",
             line=setting_lines.get("nw06_output_width", setting_lines.get("nw06_output_height", 0)),
         ))
-    if any(node.operator_id == _retained_contract.RAMP15 or _retained_contract.work15_node(node)
+    if any(node.operator_id in _frame_color_source.SPECS or node.operator_id == _retained_contract.RAMP15 or _retained_contract.work15_node(node)
            for node in nodes.values()):
         diagnostics.extend(duplicate_inputs)
     if any(item["severity"] == "error" for item in diagnostics):
@@ -2142,6 +2158,13 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
 
 
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if node.operator_id in _frame_color_source.SPECS:
+        try:
+            _frame_color_source.values(node)
+        except ValueError as exc:
+            return [_diagnostic("invalid_frame_color_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
+        return []
     if _retained_contract.work15_node(node):
         from nw06_work_chain15 import read_node as read
         try:
@@ -2936,6 +2959,11 @@ def validate_graph_document(document: GraphDocument, *, _defer_source_admission=
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
+    if not diagnostics and _frame_color_source.marked(document):
+        try:
+            _frame_color_source.read(document)
+        except ValueError as exc:
+            diagnostics.append(_diagnostic("invalid_frame_color_source", str(exc)))
     if (not _defer_source_admission and not diagnostics and any(_raster_contract.is_raster_value(n) for n in document.nodes.values())
             and not any(n.operator_id in _retained_contract.RENDER_OPERATORS for n in document.nodes.values())):
         import nw06_raster
@@ -4454,6 +4482,7 @@ def _compile_package_work(
     output_path = Path(output_path)
     if document is None:
         document = load_graph(graph_path)
+    _frame_color_source.refuse_consumer(document, CompilerError)
     if _native_model and (not _native_uhd_document(document)
             or document.profile_id != nwp_package.COMMON_PROFILE_ID
             or document.requirements_digest != nwp_package.COMMON_REQUIREMENTS_DIGEST
