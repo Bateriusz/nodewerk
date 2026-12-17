@@ -286,7 +286,7 @@ def test_largest_join_reuses_stock_roles_and_old_work_hashes():
     ("param octaves 2","param octaves 0","octaves"),
     ("param octaves 2","param octaves 4","closed"),
     ("nw.texture.perlin15@1.0.0","nw.texture.perlin15@2.0.0","perlin15"),
-    ("nw.texture.add15@1.0.0","nw.texture.add15@2.0.0","add15"),
+    ("nw.texture.add15@1.0.0","nw.texture.add15@2.0.0","closed"),
     ("nw.texture.perlin15@1.0.0 frequency=initialization","nw.texture.perlin15@1.0.0 frequency=frame","perlin15"),
     ("input left work0.out","input left pattern.out","closed"),
     ("input left work0.out","input left join.out","closed"),
@@ -370,12 +370,53 @@ def test_version_and_parameter_catalog_parity():
     definition=json.loads((root/"schemas/nw06-operator-contracts.schema.json").read_text())
     contract=json.loads((root/"schemas/nw06-operator-contracts.v1.json").read_text())
     validate_instance(contract,definition)
-    rows={r["operator_id"]: r for r in contract["operators"] if r["operator_id"] in (PERLIN15,ADD15)}
-    assert set(rows)=={PERLIN15,ADD15}
-    assert [r["port"] for r in rows[ADD15]["inputs"]]==["left","right"]
-    assert {r["name"]:(r["type"],r["minimum"],r["maximum"]) for r in rows[PERLIN15]["parameters"]}==FIELDS
-    for key in rows:
-        changed={**contract,"operators":[r|{"operator_version":"2.0.0"} if r["operator_id"]==key else r
-                                         for r in contract["operators"]]}
-        with pytest.raises(SchemaValidationError,match="operator_version"):
-            validate_instance(changed,definition)
+    selected = [r for r in contract["operators"] if r["operator_id"] in (PERLIN15, ADD15)]
+    rows = {(r["operator_id"], r["operator_version"]): r for r in selected}
+    perlin_v1, add_v1, add_v2 = (PERLIN15, "1.0.0"), (ADD15, "1.0.0"), (ADD15, "2.0.0")
+    assert len(selected) == len(rows) == 3
+    assert set(rows) == {perlin_v1, add_v1, add_v2}
+    assert [r["port"] for r in rows[add_v1]["inputs"]] == ["left", "right"]
+    assert rows[add_v2] == rows[add_v1] | {"operator_version": "2.0.0"}
+    assert {r["name"]:(r["type"],r["minimum"],r["maximum"]) for r in rows[perlin_v1]["parameters"]} == FIELDS
+    for key, invalid in ((perlin_v1, "2.0.0"), (add_v1, "2.0.1"), (add_v2, "3.0.0")):
+        changed = {**contract, "operators": [
+            r | {"operator_version": invalid} if (r["operator_id"], r["operator_version"]) == key else r
+            for r in contract["operators"]
+        ]}
+        with pytest.raises(SchemaValidationError, match="operator_version"):
+            validate_instance(changed, definition)
+
+
+def test_add15_suffix_native_and_python_agree_at_both_admission_paths(cli, tmp_path):
+    from test_nw06_work_suffix15 import graph
+
+    direct = graph()
+    direct.nodes["render"].inputs["texture"] = ("join", "out")
+    old_in_suffix = graph()
+    old_in_suffix.nodes["join"].version = "1.0.0"
+    foreign_port = graph()
+    foreign_port.nodes["glow"].inputs["source"] = ("join", "other")
+    unequal = graph()
+    unequal.nodes["noise"].params["width"] = ["8"]
+    # Omit the prefix Tone so the first illegal Glow count still fits in
+    # the 24-node envelope and exercises the independent whole-Work limit.
+    extra_glow = graph(pre=None, glows=16)
+    assert len(extra_glow.nodes) == 24
+    for title, document, allowed in (
+            ("v1-terminal", graph(version="1.0.0"), True),
+            ("v2-exact-suffix", graph(), True),
+            ("v2-sixteen-glows", graph(glows=15), True),
+            ("v2-sixteen-glows-no-prefix-tone", graph(pre=None, glows=15), True),
+            ("v2-seventeen-glows", extra_glow, False),
+            ("v2-over-node-budget", graph(glows=16), False),
+            ("v2-no-prefix", graph(pre=None), False),
+            ("v2-direct", direct, False), ("v1-suffix", old_in_suffix, False),
+            ("v2-foreign-port", foreign_port, False), ("v2-unequal-extents", unequal, False)):
+        text = compiler.emit_semantic_graph_text(document)
+        path = tmp_path / (title + ".nwgraph")
+        path.write_text(text, encoding="utf-8")
+        for deferred in (False, True):
+            parsed, diagnostics = compiler.parse_graph_text(text, _defer_source_admission=deferred)
+            assert bool(parsed and not diagnostics) == allowed, (title, deferred, diagnostics)
+        native = cli_call(cli, "validate", path)
+        assert (native.returncode == 0) == allowed, (title, native.stdout, native.stderr)

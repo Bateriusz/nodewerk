@@ -2219,6 +2219,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             add.inputs = {ResourcePort("left", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()),
                           ResourcePort("right", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())};
             add.outputs = {ResourcePort("out", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())};
+            registry.Register(add);
+            add.version = SemanticVersion{2, 0, 0};
             registry.Register(std::move(add));
         }
         register_recipe("nw.mesh.displaced_pair", "Displaced face grids, centered forward bend and flash grid",
@@ -6839,8 +6841,17 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         const auto valid_chain = [&]() {
             const bool joined = std::any_of(document.nodes.begin(), document.nodes.end(),
                 [](const auto& node) { return IsJoinedWork15(node.operator_id); });
+            const bool with_suffix = std::any_of(document.nodes.begin(), document.nodes.end(),
+                [](const auto& node) {
+                    return node.operator_id == "nw.texture.add15" &&
+                           node.operator_version == SemanticVersion{2, 0, 0};
+                });
             const auto count = document.nodes.size();
-            if (joined ? (count < 7u || count > 23u) : (count < 5u || count > 21u)) return false;
+            if (with_suffix) {
+                if (count < 9u || count > 24u) return false;
+            } else if (joined ? (count < 7u || count > 23u) : (count < 5u || count > 21u)) {
+                return false;
+            }
             const auto present = std::find_if(document.nodes.begin(), document.nodes.end(),
                 [](const auto& node) { return node.operator_id == "nw.render.present"; });
             if (present == document.nodes.end() ||
@@ -6857,10 +6868,23 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             const NodeInput* link = edge(render, "texture");
             std::set<std::string> seen;
             const NodeDefinition* perlin = nullptr;
+            if (with_suffix) {
+                // Close the v2 suffix before following the unchanged ordered
+                // join inputs. Neither suffix node may have a second owner.
+                for (const auto op : {"nw.texture.tone15", "nw.texture.glow_rect15"}) {
+                    const auto* filter = link ? find_node(link->source_node) : nullptr;
+                    if (!link || link->source_port != "out" ||
+                        !is(filter, op, 1, Frequency::Initialization, Residency::Logical, 1) ||
+                        !normal_controls(*filter) || uses(*filter) != 1u ||
+                        !seen.insert(filter->id).second) return false;
+                    link = edge(filter, "source");
+                }
+            }
             if (joined) {
                 const auto* add = link ? find_node(link->source_node) : nullptr;
                 if (!link || link->source_port != "out" ||
-                    !is(add, "nw.texture.add15", 1, Frequency::Initialization, Residency::Logical, 2) ||
+                    !is(add, "nw.texture.add15", with_suffix ? 2 : 1,
+                        Frequency::Initialization, Residency::Logical, 2) ||
                     !add->params.empty() || uses(*add) != 1u) return false;
                 const auto* right = edge(add, "right");
                 perlin = right ? find_node(right->source_node) : nullptr;
@@ -6890,7 +6914,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 }
                 if (!IsWork15Filter(node->operator_id) ||
                     !is(node, node->operator_id, 1, Frequency::Initialization, Residency::Logical, 1)) return false;
-                if (node->operator_id == "nw.texture.glow_rect15" && ++glows > 16u) return false;
+                if (node->operator_id == "nw.texture.glow_rect15" && ++glows > (with_suffix ? 15u : 16u)) return false;
                 if (node->operator_id == "nw.texture.tone15" && ++tones > 1u) return false;
                 if (!normal_controls(*node)) return false;
                 link = edge(node, "source");
