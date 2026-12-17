@@ -326,13 +326,15 @@ def frame_prefix(body, draws, color, depth, vertex, index, resources, roots, pip
 
 
 def prove_initialization(table, upload, draws, init_blocks, resources, roots, shaders, bindings, *, cage_uploads=(), generated=False, ordered=False,
-                         stencil_payloads=None, uploads=None):
+                         stencil_payloads=None, topology_payloads=None, uploads=None):
+    import nwp_raster_mesh_topology as topology
     primary, auxiliary = draws[0], next(row for row in draws if row.group == 1)
     generated = generated or ordered
     vertex, index = (auxiliary.vertex, auxiliary.index) if cage_uploads else (primary.vertex, primary.index)
     used_resources, used_roots, used_shaders, used_blocks = set(), set(), set(), set()
-    order, stencil_uploads, l3_storage = [], [], set()
+    order, stencil_uploads, topology_uploads, l3_storage = [], [], [], set()
     stencil_payloads = stencil_payloads or {}
+    topology_payloads = topology_payloads or {}
     uploads = uploads or {}
 
     def entry(block):
@@ -349,9 +351,9 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
                 "RPT3 initializer size or dispatch count differs")
         descriptors = []
         for parameter, (rid, slot) in enumerate(zip(bound, slots, strict=True)):
-            stencil = role == STENCIL_ENTRY and parameter == 2
-            r = resources[rid] if stencil else storage(resources, rid, slot, generated, ordered)
-            descriptors.append((r.name, "srv" if slot == 8 or stencil else "uav", slot))
+            raw = (role == STENCIL_ENTRY and parameter == 2 or role == topology.ENTRY and parameter == 3)
+            r = resources[rid] if raw else storage(resources, rid, slot, generated, ordered)
+            descriptors.append((r.name, "srv" if slot == 8 or raw else "uav", slot))
             bindings.add((root, parameter, rid))
         _root(roots[root], INIT, descriptors, version=source.ROOT_VERSION if ordered else 3)
         if role == STENCIL_ENTRY:
@@ -363,6 +365,15 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
                       ((1, 1, 2, 0, 0), (1, 1, 7, 0, 0), (0, 1, 0, 0, 0)))
             require(serialized == wanted and version == [1] and flags == [0] and not diagnostics,
                     "subdivision stencil root must serialize only two UAVs and one SRV")
+        if role == topology.ENTRY:
+            require(root not in used_roots, "mesh topology root is shared within its bank")
+            from nwp_package import _decode_root_signature_blob
+            diagnostics, flags, version = [], [], []
+            serialized = _decode_root_signature_blob(roots[root].blob, diagnostics, flags, version)
+            wanted = (tuple((0, 0, index, 1, 0) for index in range(4)),
+                      tuple((int(i < 3), 1, slot, 0, 0) for i,slot in enumerate(slots)))
+            require(serialized == wanted and version == [1] and flags == [0] and not diagnostics,
+                    "mesh topology root must serialize only three UAVs and one SRV")
         _shader(shaders[shader], INIT, root, role, "cs_6_0", (64, 1, 1))
         require(shader not in used_shaders, "one RPT3 initializer owns multiple roles")
         used_resources.update(bound)
@@ -372,8 +383,19 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
         order.append(start)
 
     def mesh_bank(vertex, index, vertices, indices):
-        final = single("RasterMeshCS", lambda bound: len(bound) == 3 and bound[1:] == (vertex, index))
+        finals = [b for b in init_blocks if b[2][1:3] == (vertex, index) and
+                  ((entry(b) == "RasterMeshCS" and len(b[2]) == 3) or
+                   (entry(b) == topology.ENTRY and len(b[2]) == 4))]
+        require(len(finals) == 1, "RPT3 requires one final mesh initializer")
+        final = finals[0]
+        role = entry(final)
         position = storage(resources, final[2][0], generated=generated)
+        if role == topology.ENTRY:
+            rid = final[2][3]
+            require(generated and not ordered and rid in topology_payloads and rid in uploads,
+                    "missing or foreign immutable mesh topology upload")
+            topology.prove(topology_payloads[rid], resources[rid], position, resources[vertex], resources[index])
+            topology_uploads.append(uploads[rid])
         slots = (0, 1, 2, 7) if generated else (0, 1, 2)
         require(position.binding_slot in slots and indices % 6 == 0, "box topology uses a foreign position level")
         welded = indices // 6 + 2
@@ -411,7 +433,8 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
         consume(single("RasterSeedCS", lambda bound: bound == (position.resource_id,)), "RasterSeedCS", (0,), seed_count)
         for block, role, bindings_for_level, count in reversed(subdivisions):
             consume(block, role, bindings_for_level, count)
-        consume(final, "RasterMeshCS", (slots[level], 3, 4), max(vertices, indices))
+        final_slots = (slots[level], 3, 4, 0) if entry(final) == topology.ENTRY else (slots[level], 3, 4)
+        consume(final, entry(final), final_slots, max(vertices, indices))
 
     if ordered:
         owners = tuple(next(row for row in draws if row.group == i) for i in range(5))
@@ -455,7 +478,7 @@ def prove_initialization(table, upload, draws, init_blocks, resources, roots, sh
         for level, (block, count) in enumerate(zip(blocks, counts, strict=True)):
             consume(block, "RasterImageCS" if level == 0 else "RasterMipCS", (slot,), count)
     require(len(l3_storage) <= 1, "one RPT5 bank mixes legacy and immutable level 3")
-    uploads = (upload, *cage_uploads, *stencil_uploads, order[0])
+    uploads = (upload, *cage_uploads, *stencil_uploads, *topology_uploads, order[0])
     require(order == sorted(order) and all(t is not None for t in uploads)
             and all(a < b for a, b in zip(uploads, uploads[1:])),
             "grouped raster upload and INIT dependency order differs")
