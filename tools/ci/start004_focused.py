@@ -502,23 +502,27 @@ def receive_studio(root, focused_receipt, expected, archive, *, focused_zip=None
     package = candidate / "FHD/film.nwp"
     model = historical.nwp.decode_package(package.read_bytes(), allow_dev=False)
     from nwp_raster_grouped import stencil_fingerprints
+    from nwp_raster_mesh_topology import fingerprints as topology_fingerprints
     from raster_subdivision_verify import ROLE
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY
     from production_distribution import program_replay_roles
     kwargs = {}
-    if stencil_fingerprints(model.parameters,model.root_signatures,model.initialization):
+    inputs = (model.parameters,model.root_signatures,model.initialization)
+    if stencil_fingerprints(*inputs) or topology_fingerprints(*inputs):
         sealed = studio_archive_binding(focused_zip,focused_receipt,root,artifact)
         kwargs = dict(archive=archive, sealed_receipt=sealed, replay_authority={
             "repository":context["repository"],"source":context["source_sha"],"tree":context["tree"],
             "run":context["run_id"],"attempt":context["run_attempt"],"target":target["id"],
             "profile":profile["name"],"receipt_sha256":capture.filehash(sealed),"artifact":artifact})
     proof = verify_film(target, candidate, profile, facts["row"], **kwargs)
-    accepted = program_replay_roles(proof).get(ROLE)
+    roles = program_replay_roles(proof)
+    accepted, topology = roles.get(ROLE), roles.get(TOPOLOGY)
     need(facts["row"]["inbox_imports"] == pe_imports(player) and embedded_package(player.read_bytes()) == package.read_bytes(),
          "finished stored PE and package differ")
     with TemporaryDirectory(prefix="start004-fhd-replay-") as temporary, SolidSurfaceReplay(archive=archive) as replay:
         rows = replay_patterns(ROOT, identity, film_source(target, candidate), player, Path(temporary),
-                               replay, "candytron", film, accepted_stencils=accepted)
-        reused = len(accepted["records"]) if accepted is not None else 0
+                               replay, "candytron", film, accepted_stencils=accepted, accepted_topology=topology)
+        reused = sum(len(proof["records"]) for proof in (accepted,topology) if proof is not None)
         need(rows and replay.checked_slots + reused == len(rows) == len(model.shaders), "finished PE shader replay is incomplete")
         actor.current_linked_roles(model, rows, film)
     return {"identity": context, "status": "passed", "pe_sha256": capture.filehash(player),
