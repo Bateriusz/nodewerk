@@ -172,6 +172,34 @@ def mixed_common(document,film,extent,authority,args,expires):
           len(common[delivery.QUAD]["programs"]))
 
 
+def neutral_controller_proof(authority, members, extent, expires):
+    """One synthetic linked RGT1/Sampled pair for the real controller join."""
+    from types import SimpleNamespace
+
+    binding=delivery.bind_current(authority,**members)
+    film=SimpleNamespace(digest="sha256:v1:"+sha(b"neutral controller composition"))
+    program="neutral generated kernel"
+    code=SimpleNamespace(hlsl=program,hlsl_sha256=sha(program.encode()),
+        entry_point="RetainedV12ProceduralGeometryTableCS",target="cs_6_0",
+        family="procedural",thread_group=(64,1,1))
+    row=SimpleNamespace(shader_id=31,root_signature_id=17,blob=b"neutral actual shader bytes")
+    occurrences=[[0,sha(b"neutral owner occurrence")]]
+    typed=SimpleNamespace(table=4,ordinal=0,recipe=5,resource=6,root=17,local_slot=601,
+        shader=row,code=code,upload=1,dispatch=2,occurrences=occurrences,
+        recipe_sha256=sha(b"recipe"),table_sha256=sha(b"table"),root_sha256=sha(b"root"),
+        windows_dxil_sha256=sha(row.blob))
+    expected=delivery.prepare_join(authority=authority,binding=binding,film=film,extent=extent,
+        selected=[(4,occurrences,601,code,row)],typed=[typed],expires=expires,common={})
+    tooling=NeutralTooling(expires=expires)
+    checked=NeutralComparator(tooling).verify(hlsl=code.hlsl,slot=row.shader_id,actual_dxil=row.blob,
+        entry_point=code.entry_point,target=code.target,thread_group=code.thread_group,family=code.family)
+    proof={"format":"nodewerk.linked-program-replays","version":1,"roles":{
+        delivery.ROLE:delivery.make_receipt(binding,film.digest,extent,[delivery.project_record(typed,checked)]),
+        delivery.SAMPLED:dict(source=film.digest,extent=list(extent),records=[dict(expected["sampled"][0],**checked)],
+                              seconds=0.0,metrics=tooling.metrics())}}
+    return expected,proof
+
+
 def main():
     scratch=Path(sys.argv[1]).resolve(strict=True)
     original=Path(sys.argv[2]).resolve(strict=True)

@@ -1305,6 +1305,216 @@ def test_film_local_campaign_parent_joins_both_retired_records(tmp_path):
             run(bad)
 
 
+@pytest.mark.skipif(sys.platform!="linux",reason="film-local receiver owns Unix process groups")
+@pytest.mark.parametrize("case",["complete","actual-slot","missing-film","gallery","freshness","sibling"])
+def test_film_local_rgt1_controller(tmp_path,monkeypatch,case):
+    """Use the live controller/owner/join with file-backed neutral worker records."""
+    from contextlib import nullcontext
+    import runpy
+    from types import SimpleNamespace
+    import ci.film_local_delivery as local
+    from ci import runner_budget
+    import product_plan
+    import retained_v12_delivery as typed
+
+    fx=runpy.run_path(str(ROOT/"fixtures/nwp-retained-v12-geometry-tables/delivery_replay_control.py"))
+    slugs=local.local.SLUGS
+    base="7"*40
+    source="4"*40
+    extent=shipping.PROFILES[0]["extent"]
+    selection={"pr":local.RGT1_PR,"source_ref":local.RGT1_REF,"targets":["sample."+s for s in slugs]}
+    plan=dict(version=1,revision=source,tree="5"*40,id="6"*64,delivery="film-local",film_local=selection)
+    for key,value in dict(GITHUB_REPOSITORY=local.REPOSITORY,GITHUB_RUN_ID="12",GITHUB_RUN_ATTEMPT="1",
+                          GITHUB_ACTIONS="true",GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_REF=local.RGT1_REF,
+                          GITHUB_SHA=source,GITHUB_WORKFLOW_REF=f"{local.REPOSITORY}/{local.WORKFLOW}@{local.RGT1_REF}",
+                          PLAN=json.dumps(plan),GH_TOKEN="neutral-test").items():
+        monkeypatch.setenv(key,value)
+    output=tmp_path/"outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT",str(output))
+    ctx=local.context(plan)
+    candidate={key:selection[key] for key in ("pr","source_ref")}
+    candidate.update(role=local.service.LOCAL_PR_ROLE,base=base)
+    packet=tmp_path/"24"
+    pack=packet/"production"
+    art={"id":"24","sha256":rs.sha(b"neutral offline ZIP")}
+    profiles={}
+    for slug in slugs:
+        folder=pack/slug
+        folder.mkdir(parents=True)
+        authority=local._candidate_profile_authority(ctx,"sample."+slug,"0"*64,art)
+        members=dict(target=authority["target"],profile="FHD",graph_member="source/neutral.nwgraph",
+            graph_raw=b"neutral graph",package_raw=b"neutral NWP",pe_raw=b"neutral PE",manifest_raw=b"neutral manifest")
+        _,members=fx["synthetic_inventory"](authority,members)
+        (folder/shipping.RECEIPT).write_bytes(members["receipt_raw"])
+        profiles[slug]=members
+    gallery=packet/"pair"
+    gallery.mkdir()
+    (gallery/"neutral").write_bytes(b"gallery-pair boundary fixture")
+    doc=dict(ctx,production=candidate,files=[dict(path="pair/neutral",sha256=rs.sha(b"gallery-pair boundary fixture"),
+                                               bytes=len(b"gallery-pair boundary fixture"))])
+    index=packet/local.local.INDEX
+    index.write_bytes(shipping.encode(doc))
+    art["index_sha256"]=rs.sha(index.read_bytes())
+    anchors=dict(id=art["id"],archive=art["sha256"],index=art["index_sha256"],launcher="8"*64)
+    for key,value in anchors.items():
+        monkeypatch.setenv("FILM_LOCAL_"+key.upper(),value)
+    events=[]
+    names=(*slugs,"gallery")
+
+    class Api:
+        def __init__(self,repository,token,*,expires):
+            assert (repository,token)==(local.REPOSITORY,"neutral-test")
+            self.expires=expires
+        def get(self,path):
+            if path=="/git/ref/heads/main":
+                events.append("freshness")
+                return {"object":{"sha":"9"*40 if case=="freshness" and events.count("freshness")==2 else base}}
+            if path=="/pulls/"+local.RGT1_PR:
+                repo={"full_name":local.REPOSITORY}
+                return dict(number=int(local.RGT1_PR),state="open",head=dict(repo=repo,sha=source,ref=local.RGT1_REF[11:]),
+                            base=dict(repo=repo,sha=base,ref="main"))
+            if path=="/git/commits/"+source:
+                return dict(sha=source,tree={"sha":ctx["tree"]})
+            assert path=="/actions/runs/12"
+            repo={"full_name":local.REPOSITORY}
+            return dict(id=12,run_attempt=1,event="workflow_dispatch",path=local.WORKFLOW,head_sha=source,
+                head_branch=local.RGT1_REF[11:],repository=repo,head_repository=repo,
+                status="in_progress",run_started_at="2026-12-16T00:00:00Z")
+        def all_items(self,path,key):
+            assert (path,key)==("/actions/runs/12/artifacts","artifacts")
+            return [dict(id=24,name=f"film-local-{source}-12-1",expired=False,size_in_bytes=20,
+                created_at="2026-12-16T00:00:01Z",digest="sha256:"+art["sha256"],
+                workflow_run=dict(id=12,head_sha=source))]
+
+    def check_plan(value):
+        assert value==plan
+
+    def verify_index(folder,digest,deadline,*,expected_candidate=True):
+        assert folder==packet and expected_candidate and rs.sha(index.read_bytes())==digest
+        return json.loads(index.read_bytes())
+
+    monkeypatch.setattr(local.service,"GitHubAPI",Api)
+    monkeypatch.setattr(product_plan,"check",check_plan)
+    monkeypatch.setattr(shipping,"git",lambda *args: b"" if args[1:]==("merge-base","--is-ancestor",base,source)
+                        else pytest.fail("unexpected checkout command"))
+    monkeypatch.setattr(local,"handoff_scratch",lambda owned:nullcontext(tmp_path))
+    monkeypatch.setattr(local,"download",lambda api,record,scratch,end:packet)
+    def check_packet(folder,context,digest,deadline):
+        assert context==ctx
+        verify_index(folder,digest,deadline)
+
+    monkeypatch.setattr(local,"check_qualification_packet",check_packet)
+    monkeypatch.setattr(local.local,"verify",verify_index)
+    monkeypatch.setattr(runner_budget,"build_slots",lambda:4)
+    monkeypatch.setattr(runner_budget,"linux_available_memory",lambda:16<<30)
+    cxx=tmp_path/"compiler-stub"
+    cxx.write_text(f"#!{sys.executable}\nimport sys\nfrom pathlib import Path\nPath(sys.argv[-1]).write_bytes(b'neutral helper')\n")
+    cxx.chmod(0o700)
+    monkeypatch.setattr(compiler,"_nw02_digest_compiler",lambda:str(cxx))
+    monkeypatch.setattr(compiler,"_nw02_digest_sources",lambda:[])
+
+    work=tmp_path/"candidate-verifier"
+    real_join=local.check_worker_result
+
+    def joined(folder,row,accounts,**kwargs):
+        with pytest.raises(ProcessLookupError):
+            os.killpg(int((folder/"started").read_text()),0)
+        result=real_join(folder,row,accounts,**kwargs)
+        events.append("joined:"+row["target"])
+        return result
+
+    def final_packet(folder,context,binding,root,pins,deadline,*,qualification):
+        assert (folder,context,root,pins,qualification)==(packet,ctx,pack,anchors,True)
+        assert set(events)=={"freshness",*("joined:"+s for s in names)}
+        assert binding==dict(production=candidate,demos=[
+            dict(target="sample."+s,receipt=rs.sha(profiles[s]["receipt_raw"])) for s in slugs])
+        assert not output.exists()
+        events.append("metadata")
+
+    monkeypatch.setattr(local,"check_worker_result",joined)
+    monkeypatch.setattr(local,"verify_packet_metadata",final_packet)
+
+    worker=r"""
+import json,os,subprocess,sys,time
+from pathlib import Path
+request=Path(sys.argv[1])
+case,first,second,demand,result,record=sys.argv[2:]
+row=json.loads(request.read_bytes())
+folder=request.parent
+(folder/'started').write_text(str(os.getpgrp()))
+assert os.getpid()==os.getpgrp() and not set(os.environ)&{'GH_TOKEN','GITHUB_TOKEN'}
+if case=='sibling' and row['target']==first:
+    child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(20)'])
+    (folder/'descendant').write_text(str(child.pid))
+    child.wait()
+    raise SystemExit(90)
+if case=='sibling' and row['target']==second:
+    witness=folder.parent/first/'descendant'
+    stop=time.monotonic()+5
+    while not witness.is_file() or not witness.read_text():
+        assert time.monotonic()<stop
+        time.sleep(.01)
+    raise SystemExit(17)
+if demand: (folder/record).write_text(demand)
+if row['target']=='theta':
+    now=time.monotonic()
+    (folder/'clock-pending').write_text(json.dumps(dict(start=now,end=now)))
+    (folder/'clock-pending').replace(folder/'sampled-clock.json')
+if result: (folder/'result.json').write_text(result)
+"""
+
+    def command(mode,request):
+        assert mode=="verify-candidate", "RGT1 controller must not launch a second demand command"
+        raw=request.read_bytes()
+        row=json.loads(raw)
+        slug=row["target"]
+        assert request.parent.parent==work
+        demo=None
+        demand=""
+        if slug=="gallery":
+            assert row["input"]==shipping.digest([dict(doc["files"][0],path="neutral")])
+            proof=dict(distinct_compiles=5,matched_slots=7 if case=="gallery" else 8)
+        else:
+            assert row["input"]==rs.sha(profiles[slug]["receipt_raw"])
+            authority=local._candidate_profile_authority(ctx,"sample."+slug,row["input"],art)
+            demo=dict(target="sample."+slug,receipt=row["input"])
+            proof=None
+            rgt1=dict(authority=authority,binding=None,source="sha256:v1:"+"a"*64,
+                      extent=extent,sampled=[],typed=[],common={})
+            if slug=="theta":
+                rgt1,proof=fx["neutral_controller_proof"](authority,profiles[slug],extent,row["deadline"])
+                if case=="actual-slot":
+                    for name in (typed.ROLE,typed.SAMPLED):
+                        proof["roles"][name]["records"][0]["slot"]+=1
+                    shipping.program_replay_roles(proof)  # Valid envelopes, wrong actual slot.
+            demand=shipping.encode(dict(request_sha256=rs.sha(raw),
+                prepared=dict(authority=authority,extent=extent,demand=None,rgt1=rgt1))).decode()
+        result="" if case=="missing-film" and slug==slugs[0] else shipping.encode(dict(row,demo=demo,proof=proof)).decode()
+        return [sys.executable,"-B","-c",worker,str(request),case,*slugs[:2],demand,result,shipping.DEMAND_RECORD]
+
+    monkeypatch.setattr(local,"worker_command",command)
+    errors={"actual-slot":"missing or changed source-selected actual slot","missing-film":"result.json",
+            "gallery":"incomplete gallery verifier result","freshness":"closed, stale, foreign or mismatched",
+            "sibling":"command exited 17"}
+    if case=="complete":
+        local.dispatch("receive")
+        assert output.read_text().splitlines()==[f"{k}={v}" for k,v in anchors.items()]
+        assert events[-2:]==["metadata","freshness"]
+    else:
+        with pytest.raises((OSError,ValueError,RuntimeError),match=errors[case]):
+            local.dispatch("receive")
+        assert not output.exists()
+        assert ("metadata" in events)==(case=="freshness")
+        if case=="sibling":
+            assert {(f.parent.name) for f in work.glob("*/started")}==set(slugs[:2])
+            descendant=int((work/slugs[0]/"descendant").read_text())
+            with pytest.raises(ProcessLookupError):
+                os.kill(descendant,0)
+            for slug in slugs[:2]:
+                with pytest.raises(ProcessLookupError):
+                    os.killpg(int((work/slug/"started").read_text()),0)
+
+
 def test_owned_zero_stencil_demand_never_invokes_helper_or_lowers_source(tmp_path, monkeypatch):
     from types import SimpleNamespace
     import nwp_raster_grouped as wire
