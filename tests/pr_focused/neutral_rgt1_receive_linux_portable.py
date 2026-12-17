@@ -471,13 +471,24 @@ def synthetic_observation():
                                                          for name in r.CAPTURES}} for flag in r.FLAGS}}
 
 
-def record_worker(observation):
+def record_worker(observation, *, delay=0, block_marker=False):
     return f"""from pathlib import Path
-import time,json
-work_started=time.monotonic()-__OWNER_ZERO__
+import sys,time
+sys.path.insert(0,{str(Path(__file__).resolve().parent)!r})
+import neutral_rgt1_receive_linux as r
+started=__OWNER_ZERO__
+work_started=time.monotonic()-started
 row={observation!r}
-row['linux_worker']={{'started_offset': work_started,'work_finished_offset': time.monotonic()-__OWNER_ZERO__}}
-Path('observed.json').write_bytes(json.dumps(row).encode())
+row['linux_worker']={{'started_offset': work_started,'replay_completed_offset': time.monotonic()-started}}
+time.sleep({delay!r})
+a=r.Attempt({A.head!r},{A.base!r},{A.tree!r},{A.workflow_id},{A.run},{A.number},{A.job},{A.artifact})
+try:
+ with r.worker_failure_boundary(Path.cwd(), a, lambda: 'seal', started, time.monotonic):
+  if {block_marker!r}:
+   Path('observed-complete.json').write_bytes(b'pre-existing marker')
+  r.complete_observation(Path.cwd(), a, row, started+2, started=started, clock=time.monotonic)
+except r.Rejected:
+ raise SystemExit(7) from None
 """
 
 
@@ -496,13 +507,15 @@ def test_real_owner_joins_all_sixteen_before_private_promotion(tmp_path):
     receipt = r.accept_completed_receipt(authority, committed[0], A)
     assert receipt["arm_bytes"] == observation["arm_bytes"]
     t = receipt["linux_timing"]
-    assert t["owner_admitted_offset"] <= t["started_offset"] <= t["work_finished_offset"]
-    assert t["work_finished_offset"] <= t["group_retired_offset"] <= t["owner_joined_offset"]
+    assert t["owner_admitted_offset"] <= t["started_offset"] <= t["replay_completed_offset"]
+    assert t["replay_completed_offset"] <= t["observation_completed_offset"] <= t["group_retired_offset"]
+    assert t["group_retired_offset"] <= t["owner_joined_offset"]
     assert t["owner_joined_offset"] < authority.committed_offset < authority.terminal_offset
     with pytest.raises(r.Rejected, match="no-parent-completion"):
         r.accept_completed_receipt(None, committed[0], A)
     broken = {**observation, "proofs": {"9": observation["proofs"]["9"], "11": {}}}
     (tmp_path/"observed.json").unlink()
+    (tmp_path/"observed-complete.json").unlink()
     owner, command, start, clock = own(stock, tmp_path, record_worker(broken))
     with pytest.raises(r.DetachedFailure, match="owned-seal") as rejected:
         r.owned_result(A, tmp_path, owner, command, promote, started=start, clock=clock)
@@ -577,7 +590,7 @@ def test_late_actual_replace_with_failed_unlink_has_no_parent_authority(tmp_path
 
 
 def setup_packet(newline, *, profile="Debug", declared_path=None, declared_version="1.8.2407",
-                 banner=None):
+                 banner=None, generated="2026-12-17T05:00:06.1234567Z"):
     begin = datetime(2026, 12, 17, 5, 0, 5, tzinfo=timezone.utc)
     end = datetime(2026, 12, 17, 5, 0, 12, tzinfo=timezone.utc)
     root = r"C:\runner\toolbin"
@@ -589,7 +602,7 @@ def setup_packet(newline, *, profile="Debug", declared_path=None, declared_versi
     rules = enc({"dxc": {"1.8.2407": {"reported_banner": "dxcompiler.dll: 1.8 - 1.8.2407.7"}}})
     bootstrap = b"\xef\xbb\xbf" + enc({
         "schema_version": "1", "source_commit": A.head,
-        "generated_at_utc": "2026-12-17T05:00:06.1234567Z",
+        "generated_at_utc": generated,
         "tools": {"DXC": {"expected_version": declared_version, "executable": declared_path or dxc}},
     })
     tools = enc({"bootstrap_sha256": r.sha(bootstrap), "identity_rules_sha256": r.sha(rules),
@@ -646,10 +659,140 @@ def test_windows_api_must_observe_the_exact_stock_bootstrap():
 def test_linux_receipt_rejects_wrong_independent_chronology():
     from types import SimpleNamespace
     tape = SimpleNamespace(entered=101, retired=104, first=None)
-    def check(start, finish, joined=105):
-        return r.linux_owner_timing({"linux_worker": {"started_offset": start, "work_finished_offset": finish}},
-                                   tape, started=100, joined=joined, work_end=280, hard_end=300)
-    assert check(2, 3)["group_retired_offset"] == 4
-    for start, finish, joined in ((0, 2, 105), (2, 5, 105), (3, 2, 105), (2, 3, 103), (2, 3, 280)):
+    def check(start, replay, observation, joined=105):
+        return r.linux_owner_timing({"linux_worker": {"started_offset": start,
+                                                     "replay_completed_offset": replay}},
+                                   observation, tape, started=100, joined=joined,
+                                   work_end=280, hard_end=300)
+    assert check(2, 2.5, 3)["group_retired_offset"] == 4
+    for start, replay, observation, joined in (
+        (0, 2, 3, 105), (2, 5, 3, 105), (3, 2, 3, 105), (2, 3, 5, 106),
+        (2, 3, 4, 103), (2, 3, 4, 280),
+    ):
         with pytest.raises(r.Rejected, match="wrong-linux-owner-chronology"):
-            check(start, finish, joined)
+            check(start, replay, observation, joined)
+
+
+def closed_failure_fixture(case):
+    """Runs inside the owned test worker; fake only the tool process responses."""
+    from types import SimpleNamespace
+
+    if case == "reader-setup":
+        members, *other = setup_packet("\r\n")
+        key = r.EVIDENCE + "reader/setup.json"
+        obj = json.loads(members[key])
+        obj["setup_seconds"] = 999
+        members[key] = enc(obj)
+        r.verify_reader_setup(members, *other)
+    if case == "bootstrap-clock":
+        r.verify_reader_setup(*setup_packet("\r\n", generated="2026-12-17T06:00:06Z"))
+    if case in ("validator", "program"):
+        import raster_shader_verify as stock_replay
+
+        stock_replay.layout = lambda raw, target: ((), "shape")
+        stock_replay.program = lambda dump, platform, digest, **role: dump
+
+        class RecordedTools:
+            work = Path.cwd()
+            validator = Path("/never-run/validate-dxil")
+            dxc = Path("/never-run/dxc")
+            compile_count = checked_slots = 0
+
+            def _setup(self):
+                pass
+
+            def _run(self, args):
+                def stub(argv):
+                    if argv[0] == self.validator:
+                        if case == "validator":
+                            raise ValueError("raw validator output is not publishable")
+                        return b""
+                    if "-dumpbin" in argv:
+                        return argv[-1].read_bytes()
+                    assert argv[0] == self.dxc and "-Fo" in argv
+                    (self.work/argv[argv.index("-Fo")+1]).write_bytes(b"linux code")
+                    return b""
+                return r.replay_tool_call(stub, args, validator=self.validator)
+
+        program = SimpleNamespace(hlsl="uint witness;", entry_point="RetainedV12ProceduralGeometryTableCS",
+                                  target="cs_6_0", thread_group=(64, 1, 1), family="compute.nw06.retained_init.v12")
+        r.verify_stock_shader(stock_replay.RasterShaderReplay(RecordedTools()), slot=604,
+                              blob=b"different Windows code", program=program)
+    pytest.fail("fixture must not return")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
+@pytest.mark.parametrize(("case", "phase", "cause"), [
+    ("reader-setup", "reader", "wrong-reader-setup-identity"),
+    ("bootstrap-clock", "reader", "wrong-bootstrap-clock"),
+    ("validator", "arm-11", "native-validator-rejected"),
+    ("program", "arm-11", "independent-program-mismatch"),
+])
+def test_real_failure_mapping_through_owned_channel(tmp_path, case, phase, cause):
+    stock = exact_linux_owner()
+    paths = [p for p in sys.path if p and Path(p).is_absolute()]
+    code = f"""import sys,time
+from pathlib import Path
+sys.path[:0]= {paths!r}
+import neutral_rgt1_receive_linux_portable as fixture
+try:
+ with fixture.r.worker_failure_boundary(Path.cwd(), fixture.A, lambda: {phase!r},
+                                        __OWNER_ZERO__, time.monotonic):
+  fixture.closed_failure_fixture({case!r})
+except fixture.r.Rejected:
+ raise SystemExit(7) from None
+"""
+    owner, command, start, clock = own(stock, tmp_path, code)
+    with pytest.raises(r.DetachedFailure) as err:
+        r.owned_result(A, tmp_path, owner, command, lambda *_: pytest.fail("no promotion"),
+                       started=start, clock=clock)
+    failure = err.value.failure
+    assert failure["first"]["phase"] == phase and failure["first"]["cause"] == cause
+    assert failure["first"]["offset"] < failure["owner"]["offset"]
+    assert "raw validator output" not in str(failure)
+
+
+@pytest.mark.parametrize("owner_event", [False, True])
+def test_same_attempt_preadmission_worker_file_cannot_win(tmp_path, owner_event):
+    from types import SimpleNamespace
+
+    r.first_worker_cause(tmp_path, A, "reader", "wrong-bootstrap-clock", 10, lambda: 10.1)
+    ticks = iter((10.2, 10.3, 10.4))
+
+    def run(*_, **__):
+        if owner_event:
+            print("START CI neutral fixture work=0.8s", flush=True)
+        print("FAIL CI Linux owner: Linux verification deadline before admission", flush=True)
+        raise RuntimeError("nothing admitted")
+
+    owner = SimpleNamespace(run=run, work_end=11, hard_end=12)
+    with pytest.raises(r.DetachedFailure) as err:
+        r.owned_result(A, tmp_path, owner, SimpleNamespace(name="neutral fixture"),
+                       lambda *_: pytest.fail("no promotion"), started=10, clock=lambda: next(ticks))
+    assert err.value.failure["first"] == err.value.failure["owner"]
+    assert err.value.failure["first"]["cause"] == "time-bound"
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
+def test_owner_separates_replay_from_delayed_or_failed_observation(tmp_path):
+    stock = exact_linux_owner()
+    observation = synthetic_observation()
+    own_path = tmp_path/"complete"
+    own_path.mkdir()
+    owner, command, start, clock = own(stock, own_path, record_worker(observation, delay=.12))
+    events = []
+    def promote(row, _):
+        events.append(row)
+        return r.sha(enc({**row, "state": "verified"}))
+
+    r.owned_result(A, own_path, owner, command, promote, started=start, clock=clock)
+    measured = events[0]["linux_timing"]
+    assert measured["observation_completed_offset"] - measured["replay_completed_offset"] >= .1
+    assert measured["observation_completed_offset"] <= measured["group_retired_offset"]
+    fault_path = tmp_path/"incomplete"
+    fault_path.mkdir()
+    owner, command, start, clock = own(stock, fault_path, record_worker(observation, block_marker=True))
+    with pytest.raises(r.DetachedFailure, match="owned-seal") as failed:
+        r.owned_result(A, fault_path, owner, command, promote, started=start, clock=clock)
+    assert failed.value.failure["first"]["cause"] == "io" and len(events) == 1
+    assert (fault_path/"observed.json").is_file()

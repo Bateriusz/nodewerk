@@ -668,6 +668,43 @@ def expect_windows_timing(observed, times, trace):
             "separate_retirement_measurement": "NOT_OBSERVED"}
 
 
+def replay_tool_call(run, arguments, *, validator):
+    """Classify failures at the pinned verifier process boundary, not by raw stderr."""
+    from subprocess import TimeoutExpired
+
+    is_validator = validator is not None and arguments[0] == validator
+    try:
+        output = run(arguments)
+    except (ValueError, OSError) as error:
+        if not is_validator:
+            raise
+        # Keep actual absolute/child timeout distinct from validator rejection.
+        if isinstance(error, TimeoutError) or isinstance(error.__cause__, TimeoutExpired) or (
+            str(error) in ("solid surface replay: verification deadline expired before launch",
+                           "solid surface replay: verification deadline expired during tool invocation")
+        ):
+            raise Rejected("time-bound") from None
+        raise Rejected("native-validator-rejected") from None
+    if is_validator:
+        need(output == b"", "native-validator-rejected")
+    return output
+
+
+def verify_stock_shader(replay, *, slot, blob, program):
+    """Map the exact stocked source-vs-actual comparison at its API boundary."""
+    try:
+        return replay.verify(hlsl=program.hlsl, slot=slot, actual_dxil=blob,
+                             entry_point=program.entry_point, target=program.target,
+                             thread_group=program.thread_group, family=program.family)
+    except Rejected:
+        raise
+    except ValueError as error:
+        if str(error) == ("raster shader replay: sealed " + program.entry_point +
+                          " differs from independently compiled program"):
+            raise Rejected("independent-program-mismatch") from None
+        raise
+
+
 def replay_actual_pair(members, witness, replay, *, phase=lambda _: None):
     """Derive the real writer closure, independently replay all 16 actual slots."""
     pre = object_json(members[EVIDENCE + "pre-device.json"])
@@ -687,9 +724,7 @@ def replay_actual_pair(members, witness, replay, *, phase=lambda _: None):
             slot, program = role.shader_id, role.generated
             need(slot in needed and slot not in seen, "wrong-replay-source-slot")
             blob = actual[slot].blob
-            receipt = replay.verify(hlsl=program.hlsl, slot=slot, actual_dxil=blob,
-                                    entry_point=program.entry_point, target=program.target,
-                                    thread_group=program.thread_group, family=program.family)
+            receipt = verify_stock_shader(replay, slot=slot, blob=blob, program=program)
             need(type(receipt) is dict and receipt.keys() ==
                  {"windows_dxil_sha256", "linux_dxil_sha256", "canonical_ir_sha256"}
                  and receipt["windows_dxil_sha256"] == sha(blob) ==
@@ -779,7 +814,7 @@ def with_pinned_replay(path, work_end, solid, raster, operation):
             nonlocal launches
             need(launches < MAX_TOOL_LAUNCHES, "replay-tool-submission-bound")
             launches += 1
-            return super()._run(arguments)
+            return replay_tool_call(super()._run, arguments, validator=getattr(self, "validator", None))
 
     with solid.shared_replay_archive(path, owned_group=True):
         with BoundedReplay(archive=path, expires=work_end) as tooling:
@@ -799,7 +834,9 @@ CAUSE_CODES = frozenset((
     "foreign-run-attempt", "foreign-windows-job", "missing-passed-windows-step", "foreign-artifact",
     "original-bytes-differ", "artifact-compressed-bound", "artifact-expanded-bound", "nested-seal-differs",
     "wrong-reader-profile", "wrong-declared-dxc-executable", "wrong-declared-dxc-version",
+    "wrong-reader-setup-identity", "wrong-reader-setup-digest", "wrong-bootstrap-clock",
     "wrong-windows-dxc-banner", "wrong-native-byte-handoff", "wrong-native-retirement",
+    "native-validator-rejected", "independent-program-mismatch", "wrong-observation-completion",
     "missing-pinned-compiler-archive", "wrong-actual-writer-proof", "wrong-replay-source-slot",
     "wrong-actual-init-writer-closure", "wrong-detached-proof-roster", "wrong-linux-owner-chronology",
     "receiver-preparation-deadline", "receiver-replay-deadline", "receiver-observation-deadline",
@@ -900,7 +937,7 @@ def accept_completed_receipt(completion, data, attempt):
     return receipt
 
 
-def bounded_private_record(path):
+def private_record_bytes(path):
     import os
     fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -909,22 +946,44 @@ def bounded_private_record(path):
              "wrong-private-record-bounds")
         raw = stream.read(LOG_LIMIT+1)
         need(len(raw) == info.st_size, "wrong-private-record-bounds")
-    return object_json(raw)
+    return raw
 
 
-def linux_owner_timing(record, tape, *, started, joined, work_end, hard_end):
+def bounded_private_record(path):
+    return object_json(private_record_bytes(path))
+
+
+def complete_observation(private, attempt, observation, work_end, *, started, clock):
+    """Keep the after-write clock and exact bytes join in an independent marker."""
+    raw = json.dumps(observation, sort_keys=True, allow_nan=False).encode()
+    need(len(raw) <= LOG_LIMIT and clock() < work_end, "receiver-observation-bound")
+    with (private / "observed.json").open("xb") as output:
+        need(output.write(raw) == len(raw), "wrong-observation-completion")
+    completed = clock()
+    need(completed < work_end, "receiver-observation-deadline")
+    marker = json.dumps({"observation_sha256": sha(raw), "completed_offset": completed-started,
+                         "identity": attempt.context, "artifact": attempt.artifact},
+                        sort_keys=True, allow_nan=False).encode()
+    with (private / "observed-complete.json").open("xb") as output:
+        need(output.write(marker) == len(marker), "wrong-observation-completion")
+    need(clock() < work_end, "receiver-observation-deadline")
+
+
+def linux_owner_timing(record, completed, tape, *, started, joined, work_end, hard_end):
     worker = record.get("linux_worker")
-    need(type(worker) is dict and worker.keys() == {"started_offset", "work_finished_offset"}
-         and all(type(value) in (int, float) and math.isfinite(value) for value in worker.values())
+    need(type(worker) is dict and worker.keys() == {"started_offset", "replay_completed_offset"}
+         and all(type(value) in (int, float) and math.isfinite(value)
+                 for value in (*worker.values(), completed))
          and tape.entered is not None and tape.retired is not None and tape.first is None,
          "wrong-linux-owner-chronology")
     entered, retired, joined = (tape.entered-started, tape.retired-started, joined-started)
     limit, cutoff = work_end-started, hard_end-started
-    need(0 <= entered <= worker["started_offset"] <= worker["work_finished_offset"]
-         <= retired <= joined < limit <= 180 and limit < cutoff <= 200,
+    need(0 <= entered <= worker["started_offset"] <= worker["replay_completed_offset"]
+         <= completed <= retired <= joined < limit <= 180 and limit < cutoff <= 200,
          "wrong-linux-owner-chronology")
-    return {"owner_admitted_offset": entered, **worker, "group_retired_offset": retired,
-            "owner_joined_offset": joined, "work_deadline_offset": limit, "terminal_offset": cutoff}
+    return {"owner_admitted_offset": entered, **worker, "observation_completed_offset": completed,
+            "group_retired_offset": retired, "owner_joined_offset": joined,
+            "work_deadline_offset": limit, "terminal_offset": cutoff}
 
 
 def owned_result(attempt, private, owner, command, promote, *, started, clock):
@@ -943,7 +1002,12 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
         need(joined < owner.hard_end, "receiver-terminal-deadline")
         need(not (private / "first.json").exists() and not (private / "first.json").is_symlink(),
              "stale-worker-failure")
-        record = bounded_private_record(private / "observed.json")
+        raw = private_record_bytes(private / "observed.json")
+        record = object_json(raw)
+        marker = bounded_private_record(private / "observed-complete.json")
+        need(marker.keys() == {"observation_sha256", "completed_offset", "identity", "artifact"}
+             and marker["observation_sha256"] == sha(raw) and marker["identity"] == attempt.context
+             and marker["artifact"] == attempt.artifact, "wrong-observation-completion")
         need(record.get("identity") == attempt.context and record.get("artifact") == attempt.artifact
              and record.get("state") == "observed" and record.get("matched_slots") == 16
              and hex_id(record.get("original_sha256"), 64), "wrong-detached-observation")
@@ -965,7 +1029,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
                      for row in arenas.values())
              and arenas["9"]["package_sha256"] != arenas["11"]["package_sha256"],
              "wrong-detached-arm-custody")
-        timing = linux_owner_timing(record, tape, started=started, joined=joined,
+        timing = linux_owner_timing(record, marker["completed_offset"], tape, started=started, joined=joined,
                                     work_end=owner.work_end, hard_end=owner.hard_end)
         receipt_sha = promote({**record, "linux_timing": timing}, owner.hard_end)
         committed = clock()
@@ -981,7 +1045,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
             when, phase, cause = clock(), parent_phase, closed_cause(error)
         first = {"phase": phase, "cause": cause, "offset": max(0, when-started)}
         parent = dict(first)
-        if tape.first is not None:
+        if tape.first is not None and tape.entered is not None:
             try:
                 failure = bounded_private_record(private / "first.json")
                 offset = failure.get("offset")
@@ -989,7 +1053,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
                     and failure.get("phase") in PHASES and failure.get("cause") in CAUSE_CODES
                     and type(offset) in (int, float)
                     and 0 <= offset < min(owner.work_end-started, when-started)
-                    and (tape.entered is None or tape.entered-started <= offset)):
+                    and tape.entered-started <= offset):
                     first = {key: failure[key] for key in ("phase", "cause", "offset")}
             except (OSError, Rejected):
                 pass
@@ -1001,6 +1065,23 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
 def unavailable_transport():
     """No implicit runtime, network credential, connection or download route."""
     raise Rejected("no-admitted-deadline-controlled-transport")
+
+
+def worker_failure_boundary(private, attempt, phase, started, clock):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def record_failure():
+        try:
+            yield
+        except Exception as error:
+            failed_phase = phase()
+            try:
+                first_worker_cause(private, attempt, failed_phase, closed_cause(error), started, clock)
+            except (OSError, Rejected):
+                pass
+            raise Rejected("worker-" + failed_phase) from None
+    return record_failure()
 
 
 def detached_worker(attempt, transport, work_end, *, started, private, clock, standard):
@@ -1021,7 +1102,7 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
         nonlocal phase
         phase = next_phase
 
-    try:
+    with worker_failure_boundary(private, attempt, lambda: phase, started, clock):
         admission = transport(attempt, work_end)
         need(clock() < work_end, "receiver-preparation-deadline")
         bind_candidate(attempt, admission.pull, admission.main, admission.head_tree, admission.base_tree)
@@ -1075,22 +1156,12 @@ def detached_worker(attempt, transport, work_end, *, started, private, clock, st
             "windows_tools": setup, "windows_timing": timing, "proofs": records,
             "metrics": metrics, "matched_slots": 16, "compiler_archive_sha256": DXC_ARCHIVE.digest,
             "arm_bytes": arm_bytes, "linux_worker": {"started_offset": worker_started-started,
-                                                    "work_finished_offset": replay_done-started},
+                                                    "replay_completed_offset": replay_done-started},
             "host_gxx_sha256": gxx_hash.hexdigest(), "normal_startup": "NOT_RUN", "physical": "NOT_RUN",
         }
         mark("seal")
-        raw = json.dumps(observed, sort_keys=True, allow_nan=False).encode()
-        need(len(raw) <= LOG_LIMIT and clock() < work_end, "receiver-observation-bound")
-        with (private / "observed.json").open("xb") as output:
-            output.write(raw)
-        need(clock() < work_end, "receiver-observation-deadline")
+        complete_observation(private, attempt, observed, work_end, started=started, clock=clock)
         return observed
-    except Exception as error:
-        try:
-            first_worker_cause(private, attempt, phase, closed_cause(error), started, clock)
-        except (OSError, Rejected):
-            pass
-        raise Rejected("worker-" + phase) from None
 
 
 def run_detached(attempt, private, linux_owned, command_builder, promote, *, clock):
