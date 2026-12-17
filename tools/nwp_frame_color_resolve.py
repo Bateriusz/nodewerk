@@ -1,18 +1,16 @@
 """Versioned NW-06 same-frame resolve ownership and integer RGBA8 semantics.
 
-This is the portable owner used by future package admission, not a package
-entry point. The enclosing raster/film owner must independently prove the
-producer, the two material draw rows and each cue body before projecting
-their boundaries here. BankScope is a projection of that proof, not an
-authority for it. Future admission must derive producer writes, immutable
-indirect arguments, UV0 material reads and disjoint cue boundaries from
-actual packaged records before invoking this owner.
+The stock Python package codec admits a closed, direct development package.
+The enclosing owner must independently prove the producer and the two
+material draw rows from serialized records before projecting their boundaries
+here. BankScope is a projection of that proof, not an authority for it.
+Linked cue, shipping and native admission are not provided here.
 
-The selector is metadata only. The future native and portable readers must
-exclude it from scalar/timeline parameter selection, all bounded constant
-packing (including the unprefixed fallback), and resource uploads. Any use
-as frame.set_timeline's parameter ID is rejected here. The ordinary package
-reader must still check actual DXIL payloads and capability flags.
+The selector is metadata only. Any future native path must exclude it from
+scalar/timeline parameter selection, all bounded constant packing (including
+the unprefixed fallback), and resource uploads. Any use as frame.set_timeline's
+parameter ID is rejected here. The ordinary Python package codec checks
+the actual DXIL container structure/stage and canonical capability record.
 """
 from __future__ import annotations
 
@@ -277,13 +275,11 @@ def verify_ownership(package: NwpPackage, scopes: tuple[BankScope, ...]) -> Owne
     resources = _unique(package.resources, "resource_id")
     roots = _unique(package.root_signatures, "root_signature_id")
     shaders = _unique(package.shaders, "shader_id")
-    tagged_params = {i for i, p in parameters.items()
-                     if SELECTOR in (p.type, p.name)}
+    tagged_params = {i for i, p in parameters.items() if p.type == SELECTOR}
     tagged_resources = {i for i, r in resources.items() if r.pass_family == FAMILY}
     tagged_roots = {i for i, r in roots.items()
                     if r.family == FAMILY or r.convention == CONVENTION}
-    tagged_shaders = {i for i, s in shaders.items()
-                      if s.family == FAMILY or s.entry_point in {"ResolveVS", "ResolvePS"}}
+    tagged_shaders = {i for i, s in shaders.items() if s.family == FAMILY}
     scope_by_id = _unique(scopes, "selector_id")
     _check(tagged_params == set(scope_by_id), "unowned resolve selector or missing scope")
     claimed_r, claimed_t, claimed_s, claimed_args, external_r = set(), set(), set(), set(), set()
@@ -495,15 +491,12 @@ def neutral_trial_budget() -> TrialBudget:
                        2 * bank + shared + aligned(output) + 4 * align)
 
 def present(package: NwpPackage) -> bool:
-    """Reciprocal markers: missing one marker cannot select legacy admission."""
-    return (any(SELECTOR in (p.type, p.name) for p in package.parameters)
+    """Only ABI evidence can select resolve admission, not user labels."""
+    return (any(p.type == SELECTOR for p in package.parameters)
             or any(r.pass_family == FAMILY for r in package.resources)
             or any(r.family == FAMILY or r.convention == CONVENTION
                    for r in package.root_signatures)
-            or any(s.family == FAMILY or s.entry_point in {"ResolveVS", "ResolvePS",
-                   "FrameColorMeshCS", "FrameColorArgsCS", "FrameColorProducerVS",
-                   "FrameColorProducerPS", "FrameColorMaterialVS", "FrameColorMaterialPS"}
-                   for s in package.shaders))
+            or any(s.family == FAMILY for s in package.shaders))
 
 
 def descriptor_shape(r):
@@ -539,15 +532,19 @@ def parse_neutral_package(package: NwpPackage):
 
     _check(package.flags == 0 and not package.audio_song and not package.history
            and not package.release_checkpoints and package.dev_metadata is None
-           and not package.capability.optional_profile_id
            and all(op.opcode not in {"frame.select_cue", "frame.global_clock"}
                    for op in package.frame),
            "resolve portable admission is direct, development-only and stateless")
+    cap = package.capability
+    _check((cap.profile_id, cap.requirements_digest, cap.optional_profile_id,
+            cap.optional_requirements_digest) ==
+           (nwp.COMMON_PROFILE_ID, nwp.COMMON_REQUIREMENTS_DIGEST, "", ""),
+           "neutral resolve requires the exact Common capability profile without a secondary profile")
     resources = _unique(package.resources, "resource_id")
     roots = _unique(package.root_signatures, "root_signature_id")
     shaders = _unique(package.shaders, "shader_id")
     params = _unique(package.parameters, "parameter_id")
-    selectors = [p for p in params.values() if SELECTOR in (p.type, p.name)]
+    selectors = [p for p in params.values() if p.type == SELECTOR]
     _check(len(selectors) == 1 and len(params) == 2, "exact neutral clock and one resolve selector required")
     selector = selectors[0]
     a, b = _decode_parameter(selector)

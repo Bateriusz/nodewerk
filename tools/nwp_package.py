@@ -3768,7 +3768,15 @@ def _validate_shaders(
     shaders: Sequence[ShaderRecord],
     root_signatures: Sequence[RootSignatureRecord],
     diagnostics: list[dict[str, Any]],
+    *,
+    require_dxil_validator: bool = False,
 ) -> None:
+    if require_dxil_validator and validate_dxil_container is None:
+        diagnostics.append(package_diagnostic(
+            "package_dxil_validator_unavailable",
+            "neutral frame color resolve requires the DXIL structure/stage validator",
+            section=SECTION_SHADERS,
+        ))
     seen_ids: set[int] = set()
     root_ids = {record.root_signature_id for record in root_signatures}
     root_families = {
@@ -4489,7 +4497,8 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
     cue_film = any(op.opcode == "frame.select_cue" for op in package.frame)
     raster_ownership = retained_ownership = None
     resolve_owned = False
-    if frame_color.present(package):
+    resolve_family = frame_color.present(package)
+    if resolve_family:
         try:
             raster_ownership = frame_color.parse_neutral_package(package)
             resolve_owned = True
@@ -4552,7 +4561,8 @@ def validate_package_model(package: NwpPackage) -> list[dict[str, Any]]:
         _validate_prepared_scene(package,scene_tables,diagnostics)
     _validate_root_signatures(package.root_signatures, package.resources, diagnostics,
                               raster_ownership=raster_ownership, dormant_film_prepared=dormant_film_prepared)
-    _validate_shaders(package.shaders, package.root_signatures, diagnostics)
+    _validate_shaders(package.shaders, package.root_signatures, diagnostics,
+                      require_dxil_validator=resolve_family)
     _check_decoded_blob_budget(
         (
             (package.root_signatures, SECTION_ROOT_SIGNATURES),

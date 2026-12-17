@@ -1,9 +1,11 @@
 """Portable record and integer-code controls; no compiled/rendered witness."""
 from dataclasses import replace
+import hashlib
 from pathlib import Path
 import struct
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
@@ -325,9 +327,7 @@ class ByteResolveTests(unittest.TestCase):
 
 
 def _structural_dxil(stage):
-    """Test-only stage container, not compiled or executable shader evidence."""
-    import hashlib
-
+    """Recognized synthetic stage test container, never compiled or executable."""
     kind = {"ps_6_0": 0, "vs_6_0": 1, "cs_6_0": 5}[stage]
     info = bytearray(36)
     struct.pack_into("<III", info, 12, 1, 1, 1)
@@ -340,7 +340,7 @@ def _structural_dxil(stage):
               for key, val in zip((b"SFI0", b"PSV0", b"DXIL"), payloads)]
     offs = (44, 44 + len(chunks[0]), 44 + len(chunks[0]) + len(chunks[1]))
     data = b"".join(chunks)
-    return (b"DXBC" + hashlib.blake2s(b"test-stage:" + data, digest_size=16).digest()
+    return (b"DXBC" + hashlib.blake2s(b"dxc-retail-sig:" + data, digest_size=16).digest()
             + struct.pack("<HHII3I", 1, 0, 44 + len(data), 3, *offs) + data)
 
 
@@ -431,23 +431,34 @@ def neutral_package():
 
 
 def changed_section(blob, name, payload):
-    """One same-length serialized section replacement with checksum repaired."""
-    import hashlib
-
-    out = bytearray(blob)
-    section_count = struct.unpack_from("<I", out, 40)[0]
-    for i in range(section_count):
-        at = nwp.HEADER_SIZE + i * nwp.SECTION_ENTRY_SIZE
-        if out[at:at+4] == name:
-            offset, length = struct.unpack_from("<QQ", out, at+12)
-            if length != len(payload):
-                raise AssertionError("mutation changed binary section size")
-            out[offset:offset+length] = payload
-            break
-    else:
-        raise AssertionError("missing section")
-    out[-nwp.CHECKSUM_SIZE:] = hashlib.sha256(out[:-nwp.CHECKSUM_SIZE]).digest()
+    """Replace one section, repairing directory offsets, header and checksum only."""
+    section_count, entry_size = struct.unpack_from("<II", blob, 40)
+    first = nwp.HEADER_SIZE + section_count * entry_size
+    out = bytearray(blob[:first])
+    found = False
+    for at in range(nwp.HEADER_SIZE, first, entry_size):
+        key, _, _, offset, length, _ = struct.unpack_from("<4sIIQQI", blob, at)
+        found |= key == name
+        section = payload if key == name else blob[offset:offset+length]
+        struct.pack_into("<QQ", out, at+12, len(out), len(section))
+        out.extend(section)
+    assert found, "missing section"
+    struct.pack_into("<Q", out, 32, len(out) + nwp.CHECKSUM_SIZE)
+    struct.pack_into("<Q", out, 48, len(out))
+    out.extend(hashlib.sha256(out).digest())
     return bytes(out)
+
+
+def legacy_same_names(capability=None):
+    legacy = nwp.make_test_package(shader_blob=_structural_dxil("cs_6_0"), capability=capability)
+    legacy.parameters[0] = replace(legacy.parameters[0], name=resolve.SELECTOR)
+    legacy.shaders[0] = replace(legacy.shaders[0], entry_point="ResolveVS")
+    return legacy
+
+
+def reprofile(capability, **changes):
+    updated = replace(capability, **changes)
+    return replace(updated, profile_fingerprint=updated.computed_profile_fingerprint())
 
 
 class SerializedNeutralTests(unittest.TestCase):
@@ -459,11 +470,121 @@ class SerializedNeutralTests(unittest.TestCase):
         self.assertEqual(len(proof.shader_ids), 13)
         self.assertEqual(nwp.encode_package(model), blob)
 
-    def test_legacy_codec_does_not_enter_neutral_path(self):
-        legacy = nwp.make_test_package(shader_blob=_structural_dxil("cs_6_0"))
+    def assert_rejected(self, data, code, message=None):
+        with self.assertRaises(nwp.PackageValidationError) as found:
+            nwp.decode_package(data)
+        items = [d for d in found.exception.diagnostics if d["code"] == code]
+        self.assertTrue(items, found.exception.diagnostics)
+        if message is not None:
+            self.assertTrue(any(message in d["message"] for d in items), items)
+
+    def test_legacy_names_are_not_abi_markers(self):
+        legacy = legacy_same_names()
         blob = nwp.encode_package(legacy)
-        self.assertFalse(resolve.present(nwp.decode_package(blob)))
-        self.assertEqual(nwp.encode_package(nwp.decode_package(blob)), blob)
+        model = nwp.decode_package(blob)
+        self.assertFalse(resolve.present(model))
+        self.assertEqual(model.parameters, legacy.parameters)
+        self.assertEqual(model.shaders, legacy.shaders)
+        self.assertEqual(nwp.encode_package(model), blob)
+
+    def test_each_closed_marker_is_reciprocal_not_a_bare_name(self):
+        legacy = legacy_same_names()
+        changes = (
+            {"parameters": [replace(legacy.parameters[0], type=resolve.SELECTOR)]},
+            {"resources": [replace(legacy.resources[0], pass_family=resolve.FAMILY)]},
+            {"shaders": [replace(legacy.shaders[0], family=resolve.FAMILY)]},
+            {"root_signatures": [replace(legacy.root_signatures[0], family=resolve.FAMILY)]},
+            {"root_signatures": [replace(legacy.root_signatures[0], convention=resolve.CONVENTION)]},
+        )
+        for mutation in changes:
+            with self.subTest(mutation=mutation):
+                self.assertTrue(resolve.present(replace(legacy, **mutation)))
+
+    def test_reader_rejects_missing_or_malformed_abi_markers(self):
+        neutral = neutral_package()
+        data = nwp.encode_package(neutral)
+        parm = neutral.parameters
+        changes = (
+            (b"PARM", nwp._encode_parameters([parm[0], replace(parm[1], type="uint")]),
+             "one resolve selector required"),
+            (b"PARM", nwp._encode_parameters([parm[0], replace(parm[1], name="legacy_label")]),
+             "resolve parameter flags or encoding are not canonical"),
+            (b"RES ", nwp._encode_resources([replace(r, pass_family="graphics.nw06.raster_surface")
+               if r.resource_id == 20 else r for r in neutral.resources]), "wrong resolve attachment"),
+            (b"SHDR", nwp._encode_shaders([replace(s, family="graphics.nw06.raster_surface")
+               if s.shader_id == 30 else s for s in neutral.shaders]), "wrong or repeated neutral shader role"),
+            (b"RSIG", nwp._encode_root_signatures([replace(r, convention="graphics.nw06.raster_surface.v1")
+               if r.root_signature_id == 40 else r for r in neutral.root_signatures]), "resolve root requires"),
+        )
+        for section, payload, message in changes:
+            with self.subTest(section=section, message=message):
+                self.assert_rejected(changed_section(data, section, payload),
+                                     "package_frame_color_resolve", message)
+
+    def test_neutral_requires_exact_primary_common_and_no_optional_profile(self):
+        data = nwp.encode_package(neutral_package())
+        common = nwp.decode_package(data).capability
+        wave = nwp.OPTIONAL_PROFILE_WAVE_OPS
+        digest = nwp.OPTIONAL_PROFILE_WAVE_OPS_DIGEST
+        self.assertEqual((common.profile_id, common.requirements_digest, common.optional_profile_id,
+                          common.optional_requirements_digest, common.profile_fingerprint),
+                         (nwp.COMMON_PROFILE_ID, nwp.COMMON_REQUIREMENTS_DIGEST, "", "",
+                          common.computed_profile_fingerprint()))
+        for kind, change in (
+                ("optional-primary", dict(profile_id=wave, requirements_digest=digest)),
+                ("optional-secondary", dict(optional_profile_id=wave, optional_requirements_digest=digest)),
+                ("invalid-common-digest", dict(requirements_digest=digest)),
+        ):
+            with self.subTest(kind=kind):
+                cap = reprofile(common, **change)
+                if kind != "invalid-common-digest":
+                    # Stock accepts this recognized capability identity and its matching digest.
+                    legacy = legacy_same_names(nwp.CapabilityRecord(
+                        compiler_fingerprint=common.compiler_fingerprint, **change))
+                    legacy_bytes = nwp.encode_package(legacy)
+                    self.assertEqual(nwp.encode_package(nwp.decode_package(legacy_bytes)), legacy_bytes)
+                    identity_errors = []
+                    nwp._validate_capability_identity(cap, identity_errors)
+                    self.assertEqual(identity_errors, [])
+                mutated = changed_section(data, b"CAP ", nwp._encode_capability(cap))
+                if kind == "invalid-common-digest":
+                    self.assert_rejected(mutated, "package_profile_digest_mismatch")
+                else:
+                    self.assert_rejected(mutated, "package_frame_color_resolve",
+                                         "exact Common capability profile")
+        bad_fingerprint = replace(common, profile_fingerprint="sha256:v1:" + "0" * 64)
+        self.assert_rejected(changed_section(data, b"CAP ", nwp._encode_capability(bad_fingerprint)),
+                             "package_profile_fingerprint_mismatch")
+
+    def test_missing_dxil_validator_rejects_neutral_but_not_legacy(self):
+        from offline_shader_pack import validate_dxil_container
+
+        neutral = neutral_package()
+        self.assertIs(nwp.validate_dxil_container, validate_dxil_container)
+        with patch.object(nwp, "validate_dxil_container", wraps=validate_dxil_container) as validator:
+            data = nwp.encode_package(neutral)
+            model = nwp.decode_package(data)
+            self.assertEqual(validator.call_count, 2 * len(model.shaders))
+        self.assertTrue(all(validate_dxil_container(s.blob)["is_test_container"]
+                            for s in model.shaders))
+        legacy = legacy_same_names()
+        legacy_data = nwp.encode_package(legacy)
+        with patch.object(nwp, "validate_dxil_container", None):
+            self.assert_rejected(data, "package_dxil_validator_unavailable")
+            with self.assertRaises(nwp.PackageValidationError) as found:
+                nwp.encode_package(neutral)
+            self.assertIn("package_dxil_validator_unavailable", {d["code"] for d in found.exception.diagnostics})
+            self.assertEqual(nwp.encode_package(nwp.decode_package(legacy_data)), legacy_data)
+
+    def test_available_dxil_validator_rejects_bad_container_and_wrong_stage(self):
+        neutral = neutral_package()
+        data = nwp.encode_package(neutral)
+        vs = next(s for s in neutral.shaders if s.shader_id == 30)
+        for payload, code in ((b"XXXX" + vs.blob[4:], "package_shader_payload_invalid"),
+                              (_structural_dxil("ps_6_0"), "package_shader_target_mismatch")):
+            with self.subTest(code=code):
+                shaders = [replace(s, blob=payload) if s.shader_id == 30 else s for s in neutral.shaders]
+                self.assert_rejected(changed_section(data, b"SHDR", nwp._encode_shaders(shaders)), code)
 
     def test_reader_rejects_checksummed_single_field_mutations(self):
         valid = neutral_package()
