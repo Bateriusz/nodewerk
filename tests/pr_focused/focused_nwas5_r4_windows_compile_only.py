@@ -15,9 +15,9 @@ import threading
 import time
 
 REPO = "Bateriusz/nodewerk"
-BASE = "4daebf81f4f40dd4d0b458f957b759ad70b4e2f0"
+BASE = "0e5b217d37f90580ee031e30d8067962355563b3"
 PR = 316
-R1 = "9a887d13560cf49577b4fa54f8510646f7e75323"
+R2 = "7cc89777d3cabcd66ba467d46a2a68dff4055dfc"
 REF = "refs/heads/dot/nw42-r4-windows-abi-only"
 FILE = "tests/pr_focused/focused_nwas5_r4_windows_compile_only.py"
 NODE = FILE + "::test_nwas5_r4_windows_compile_only"
@@ -295,8 +295,8 @@ def pinned_checkout(root, raw, end):
          and inputs["pr"] == str(PR) and inputs["source"] == raw["head_sha"]
          and inputs["runner"] == "windows" and object_json(inputs["tests"]) == [NODE],
          "foreign workflow dispatch inputs")
-    need(git(root, end, "rev-list", "--parents", BASE+"..HEAD").splitlines()
-         == [raw["head_sha"]+" "+R1, R1+" "+BASE], "wrong parents")
+    need(git(root,end,"rev-list","--parents","-n1","HEAD").split()==[raw["head_sha"],R2,BASE],
+         "wrong carry parents")
     need(not git(root, end, "status", "--porcelain=v1", "--untracked-files=no").strip()
          and not git(root, end, "ls-files", "--others", "--", "src").strip(),
          "modified checkout or shadow source")
