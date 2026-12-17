@@ -563,6 +563,56 @@ def changed_section(blob, name, payload):
     return bytes(out)
 
 
+def blob_inventory_wire_controls(package, include_counts=True):
+    """Same bytes with correct directory counts and illegal embedded ownership."""
+    def put_count(payload, offset, count):
+        changed = bytearray(payload)
+        struct.pack_into("<I", changed, offset, count)
+        return bytes(changed)
+
+    if include_counts:
+        for section, stream in ((b"INIT", package.initialization), (b"FRAM", package.frame)):
+            raw = nwp._encode_instructions(stream)
+            for label, count in (("too-many", 4096), ("too-few", len(stream) - 1)):
+                yield f"{section.decode().lower()}-{label}-actual-records", section, put_count(raw, 2, count), "wire-inst"
+
+    root_blob = nwp.make_root_signature_blob("compute.math_noise", (nwp.RootBinding("control", "cbv", 6, 0, 0),))
+    _, stage_blob = shader_structure_cases(package.shaders[0].blob)["shader-psv-exact-minimum"]
+    tables = (
+        (b"RSIG", package.root_signatures, nwp._encode_root_signatures, root_blob),
+        (b"SHDR", package.shaders, nwp._encode_shaders, stage_blob),
+    )
+    for section, records, serialize, orphan in tables:
+        name = section.decode().lower()
+        raw = serialize(records)
+        slots, = struct.unpack_from("<I", raw, 2)
+        end = 6
+        for _ in range(slots):
+            length, = struct.unpack_from("<I", raw, end)
+            assert raw[end+4:end+4+length] != orphan
+            end += 4 + length
+        assert slots < len(records) or not include_counts
+        orphan_wire = put_count(raw[:end], 2, slots + 1) + struct.pack("<I", len(orphan)) + orphan + raw[end:]
+        yield f"{name}-unreferenced-valid-blob", section, orphan_wire, "wire-orphan"
+        if include_counts:
+            yield f"{name}-too-many-blob-slots", section, put_count(raw, 2, len(records) + 1), "wire-slots"
+            for label, count in (("too-many", 4096), ("too-few", len(records) - 1)):
+                yield f"{name}-{label}-actual-records", section, put_count(raw, end, count), "wire-records"
+            # Locate the first owner slot after ID, two string fields and
+            # (RSIG only) cost. Leave all other wire bytes and outer counts fixed.
+            offset = end + 8
+            for _ in range(2):
+                size, = struct.unpack_from("<H", raw, offset)
+                offset += 2 + size
+            if section == b"RSIG":
+                offset += 4
+            yield f"{name}-first-owner-missing-slot", section, put_count(raw, offset, slots), "wire-index"
+            peer_id = records[1].root_signature_id if section == b"RSIG" else records[1].shader_id
+            yield f"{name}-duplicate-owner-id", section, put_count(raw, end + 4, peer_id), "wire-id"
+            if section == b"RSIG":
+                yield "rsig-oversized-embedded-bindings", section, put_count(raw, offset + 4, 4096), "wire-bindings"
+
+
 def legacy_same_names(capability=None):
     legacy = nwp.make_test_package(shader_blob=_structural_dxil("cs_6_0"), capability=capability)
     legacy.parameters[0] = replace(legacy.parameters[0], name=resolve.SELECTOR)
@@ -768,6 +818,33 @@ class SerializedNeutralTests(unittest.TestCase):
                 legacy.shaders[0] = replace(original, blob=payload)
                 wire = nwp.encode_package(legacy)
                 self.assertEqual(nwp.encode_package(nwp.decode_package(wire)), wire)
+
+    def test_neutral_raw_owners_rejected_before_stock_blob_or_instruction_workers(self):
+        package = neutral_package()
+        data = nwp.encode_package(package)
+        messages = {
+            "wire-inst": "embedded instruction count",
+            "wire-slots": "blob table count",
+            "wire-records": "embedded blob-owner record count",
+            "wire-orphan": "unreferenced neutral blob slot",
+            "wire-index": "blob owner references a missing slot",
+            "wire-id": "blob owner ID is zero or repeated",
+            "wire-bindings": "root binding count outside its closed contract",
+        }
+        for name, section, payload, kind in blob_inventory_wire_controls(package):
+            with self.subTest(name=name), patch.object(nwp, "_decode_root_signatures") as rsig, \
+                    patch.object(nwp, "_decode_shaders") as shdr, patch.object(nwp, "_decode_instructions") as ins:
+                self.assert_rejected(changed_section(data, section, payload),
+                                     "package_frame_color_resolve_wire", messages[kind])
+                for worker in (ins, rsig, shdr):
+                    worker.assert_not_called()
+        legacy = legacy_same_names()
+        original = nwp.encode_package(legacy)
+        for name, section, payload, _ in blob_inventory_wire_controls(legacy, include_counts=False):
+            with self.subTest(legacy=name):
+                edited = changed_section(original, section, payload)
+                self.assertNotEqual(edited, original)
+                self.assertEqual(nwp.encode_package(nwp.decode_package(edited)), original)
 
     def test_reader_rejects_checksummed_single_field_mutations(self):
         valid = neutral_package()

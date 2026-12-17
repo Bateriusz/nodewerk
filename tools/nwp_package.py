@@ -1873,6 +1873,68 @@ def _encode_root_signatures(
     return bytes(writer.buffer)
 
 
+def _preflight_neutral_blob_wires(payloads) -> None:
+    """Check neutral wire ownership without materializing either blob table."""
+    for section, owners in ((SECTION_ROOT_SIGNATURES, 6), (SECTION_SHADERS, 13)):
+        reader = _Reader(payloads[section], [], section)
+        roots = section == SECTION_ROOT_SIGNATURES
+
+        def fail(reason):
+            raise PackageValidationError(package_diagnostic(
+                "package_frame_color_resolve_wire", reason, section=section))
+
+        def skip(size):
+            return reader._take(size) is not None
+
+        def skip_label():
+            size = reader.u16()
+            return size is not None and size <= MAX_STRING_BYTES and skip(size)
+
+        version, slots = reader.u16(), reader.u32()
+        if version != 1 or slots is None or not 1 <= slots <= owners:
+            fail("neutral blob table count exceeds its owning record inventory")
+        for _ in range(slots):
+            size = reader.u32()
+            if size is None or not 1 <= size <= MAX_BLOB_BYTES or not skip(size):
+                fail("neutral blob length outside bounds before payload decode")
+        count = reader.u32()
+        if count != owners:
+            fail("wrong neutral embedded blob-owner record count")
+        ids, used = set(), set()
+        for _ in range(count):
+            identity = reader.u32()
+            if identity is None or not skip_label() or not skip_label() or (roots and not skip(4)):
+                fail("malformed neutral blob owner before payload decode")
+            if not identity or identity in ids:
+                fail("neutral blob owner ID is zero or repeated")
+            ids.add(identity)
+            slot = reader.u32()
+            if slot is None or not 0 <= slot < slots:
+                fail("neutral blob owner references a missing slot")
+            used.add(slot)
+            if roots:
+                bindings = reader.u32()
+                if bindings is None or not 1 <= bindings <= 3:
+                    fail("neutral root binding count outside its closed contract")
+                for _ in range(bindings):
+                    if not skip_label() or not skip_label() or not skip(12):
+                        fail("malformed neutral root binding before payload decode")
+            elif not skip(8) or not skip_label() or not skip(12):
+                fail("malformed neutral shader record before payload decode")
+        if not reader.at_end():
+            fail("trailing bytes in neutral blob table")
+        if len(used) != slots:
+            fail("unreferenced neutral blob slot before payload decode")
+
+
+def _preflight_neutral_instruction_wire(payload, section, expected) -> None:
+    reader = _Reader(payload, [], section)
+    if reader.u16() != 1 or reader.u32() != expected:
+        raise PackageValidationError(package_diagnostic(
+            "package_frame_color_resolve_wire",
+            "wrong neutral embedded instruction count before record decode", section=section))
+
+
 def _decode_root_signatures(
     payload: bytes, diagnostics: list[dict[str, Any]]
 ) -> list[RootSignatureRecord] | None:
@@ -5813,6 +5875,11 @@ def decode_package(
                         defer_raster_bindings=nwp_raster.advertised(capability))
     if resource_diagnostics:
         raise PackageValidationError(resource_diagnostics)
+    neutral_attachments = any(resource.pass_family == frame_color.FAMILY for resource in resources)
+    if neutral_attachments:
+        _preflight_neutral_instruction_wire(payloads[SECTION_INITIALIZATION], SECTION_INITIALIZATION, 50)
+        _preflight_neutral_instruction_wire(payloads[SECTION_FRAME], SECTION_FRAME, 43)
+        _preflight_neutral_blob_wires(payloads)
     initialization = _decode_instructions(
         payloads[SECTION_INITIALIZATION], diagnostics, SECTION_INITIALIZATION
     )
@@ -5820,6 +5887,8 @@ def decode_package(
         payloads[SECTION_FRAME], diagnostics, SECTION_FRAME
     )
     parameters = _decode_parameters(payloads[SECTION_PARAMETERS], diagnostics)
+    if not neutral_attachments and parameters and any(p.type == frame_color.SELECTOR for p in parameters):
+        _preflight_neutral_blob_wires(payloads)
     root_signatures = _decode_root_signatures(
         payloads[SECTION_ROOT_SIGNATURES], diagnostics
     )

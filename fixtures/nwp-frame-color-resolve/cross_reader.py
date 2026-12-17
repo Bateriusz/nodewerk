@@ -123,6 +123,12 @@ def cases():
     _, duplicate = fixture["shader_structure_cases"](stock_cs.blob)["shader-duplicate-dxil"]
     legacy_duplicate.shaders[0] = replace(stock_cs, blob=duplicate)
     verified["legacy-duplicate-dxil"] = ("legacy", nwp.encode_package(legacy_duplicate))
+    for name, section, payload, kind in fixture["blob_inventory_wire_controls"](package):
+        verified[name] = (kind, fixture["changed_section"](blob, section, payload))
+    ordinary = fixture["legacy_same_names"]()
+    ordinary_wire = nwp.encode_package(ordinary)
+    for name, section, payload, _ in fixture["blob_inventory_wire_controls"](ordinary, include_counts=False):
+        verified["legacy-" + name] = ("legacy-orphan", fixture["changed_section"](ordinary_wire, section, payload))
     verified["bad-cap-fingerprint"] = ("early-cap", wire(b"CAP ", bad_fingerprint, nwp._encode_capability))
     for title, changes in (
             ("rehashed-cap-resource-limit", dict(limit_max_buffer_bytes=model.capability.limit_max_buffer_bytes + 4)),
@@ -142,12 +148,12 @@ def cases():
         try:
             decoded = nwp.decode_package(data)
         except nwp.PackageValidationError:
-            if expected not in ("invalid", "checksum", "early-cap", "overlap", "cap-closure", "envelope"):
+            if expected not in ("invalid", "checksum", "early-cap", "overlap", "cap-closure", "envelope") and not expected.startswith("wire-"):
                 raise
         else:
-            assert expected in ("legacy", "neutral"), name
+            assert expected in ("legacy", "neutral", "legacy-orphan"), name
             assert resolve.present(decoded) == (expected == "neutral"), name
-            assert nwp.encode_package(decoded) == data, name
+            assert nwp.encode_package(decoded) == (ordinary_wire if expected == "legacy-orphan" else data), name
     return verified
 
 

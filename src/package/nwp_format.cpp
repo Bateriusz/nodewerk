@@ -6776,6 +6776,14 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(section));
             return false;
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (neutral && count != (section == kSectionInitialization
+                ? frame_color_resolve::kInitRecords : frame_color_resolve::kFrameRecords)) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve_wire",
+                "wrong neutral embedded instruction count before record decode", std::string(section));
+            return false;
+        }
+#endif
         for (std::uint32_t i = 0; i < count; ++i) {
             Instruction instruction;
             std::uint32_t operand_count = 0;
@@ -7038,6 +7046,86 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         decoded_bytes += bytes;
         return true;
     };
+#endif
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral) {
+        // Both tables must pass before either stock decoder allocates or
+        // hashes a payload. Walk only bounded scalar fields and skip ranges.
+        std::uint64_t projected_bytes = 0;
+        const auto preflight_owners = [&](std::string_view section, std::uint32_t owners) {
+            Reader wire{payloads[std::string(section)], payload_sizes[std::string(section)],
+                        0, &diagnostics, std::string(section)};
+            const bool roots = section == kSectionRootSignatures;
+            auto fail = [&](std::string_view reason) {
+                AddDiagnostic(diagnostics, "package_frame_color_resolve_wire", std::string(reason),
+                              std::string(section));
+                return false;
+            };
+            auto skip = [&](std::size_t length) {
+                const std::uint8_t* ignored = nullptr;
+                return wire.Take(length, ignored);
+            };
+            auto skip_label = [&]() {
+                std::uint16_t size = 0;
+                return wire.U16(size) && size <= kMaxStringBytes && skip(size);
+            };
+            auto charge = [&](std::uint32_t length) {
+                if (length > decoded_limit - projected_bytes)
+                    return fail("neutral blob owner budget exceeded before payload decode");
+                projected_bytes += length;
+                return true;
+            };
+            std::uint16_t version = 0;
+            std::uint32_t slots = 0;
+            if (!wire.U16(version) || !wire.U32(slots)) return false;
+            if (version != 1u || !slots || slots > owners)
+                return fail("neutral blob table count exceeds its owning record inventory");
+            std::array<std::uint32_t, frame_color_resolve::kShaderRecords> bytes{};
+            std::array<std::uint32_t, frame_color_resolve::kShaderRecords> ids{};
+            std::array<bool, frame_color_resolve::kShaderRecords> owned{};
+            static_assert(frame_color_resolve::kShaderRecords >= frame_color_resolve::kRootRecords);
+            for (std::uint32_t slot = 0; slot < slots; ++slot) {
+                auto& length = bytes[slot];
+                if (!wire.U32(length)) return false;
+                if (!length || length > kMaxBlobBytes)
+                    return fail("neutral blob length outside bounds before payload decode");
+                if (!skip(length) || !charge(length)) return false;
+            }
+            std::uint32_t count = 0;
+            if (!wire.U32(count)) return false;
+            if (count != owners) return fail("wrong neutral embedded blob-owner record count");
+            for (std::uint32_t i = 0; i < count; ++i) {
+                std::uint32_t id = 0, slot = 0;
+                if (!wire.U32(id) || !skip_label() || !skip_label() ||
+                    (roots && !skip(4u)) || !wire.U32(slot))
+                    return fail("malformed neutral blob owner before payload decode");
+                if (!id || std::find(ids.begin(), ids.begin() + i, id) != ids.begin() + i)
+                    return fail("neutral blob owner ID is zero or repeated");
+                ids[i] = id;
+                if (slot >= slots) return fail("neutral blob owner references a missing slot");
+                owned[slot] = true;
+                if (!charge(bytes[slot])) return false;
+                if (roots) {
+                    std::uint32_t bindings = 0;
+                    if (!wire.U32(bindings)) return false;
+                    if (!bindings || bindings > 3u)
+                        return fail("neutral root binding count outside its closed contract");
+                    for (std::uint32_t j = 0; j < bindings; ++j) {
+                        if (!skip_label() || !skip_label() || !skip(12u))
+                            return fail("malformed neutral root binding before payload decode");
+                    }
+                } else if (!skip(8u) || !skip_label() || !skip(12u)) {
+                    return fail("malformed neutral shader record before payload decode");
+                }
+            }
+            if (!wire.AtEnd()) return fail("trailing bytes in neutral blob table");
+            if (std::find(owned.begin(), owned.begin() + slots, false) != owned.begin() + slots)
+                return fail("unreferenced neutral blob slot before payload decode");
+            return true;
+        };
+        if (!preflight_owners(kSectionRootSignatures, frame_color_resolve::kRootRecords) ||
+            !preflight_owners(kSectionShaders, frame_color_resolve::kShaderRecords)) return false;
+    }
 #endif
     const auto decode_root_signatures = [&]() {
         Reader reader{payloads[std::string(kSectionRootSignatures)],

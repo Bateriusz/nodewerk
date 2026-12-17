@@ -45,8 +45,9 @@ int main(int argc, char** argv) {
     std::cout << "Published MD5/SHA-256 check vectors: 6 passed\n";
     for (int i = 1; i < argc; i += 2) {
         const std::string_view expected = argv[i];
-        if (expected != "neutral" && expected != "legacy" && expected != "invalid" && expected != "checksum" &&
-            expected != "early-cap" && expected != "overlap" && expected != "cap-closure" && expected != "envelope") return 2;
+        if (expected != "neutral" && expected != "legacy" && expected != "legacy-orphan" &&
+            expected != "invalid" && expected != "checksum" && expected != "early-cap" && expected != "overlap" &&
+            expected != "cap-closure" && expected != "envelope" && !expected.starts_with("wire-")) return 2;
         std::ifstream input(argv[i + 1], std::ios::binary | std::ios::ate);
         const auto size = input.tellg();
         if (size <= 0 || size > static_cast<std::streamoff>(nwpk::kMaxPackageBytes)) return 2;
@@ -76,12 +77,27 @@ int main(int argc, char** argv) {
                 contains(development_diagnostics, "package_pass_family_unknown") &&
                 development_model.parameters.empty() && blocked_write.empty() &&
                 contains(ordinary_write_diagnostics, "package_pass_family_unknown");
-        } else if (expected == "legacy") {
+        } else if (expected == "legacy" || expected == "legacy-orphan") {
             valid = !tools && !tools_diagnostics.empty() && stock_release && stock_development &&
                 !resolve::HasMarkers(release_model);
+            if (expected == "legacy-orphan") {
+                std::vector<nwpk::Diagnostic> write_diagnostics;
+                const auto canonical = nwpk::EncodePackage(release_model, write_diagnostics);
+                valid = valid && !canonical.empty() && canonical.size() < bytes.size() && write_diagnostics.empty();
+            }
         } else {
             valid = !tools && !tools_diagnostics.empty() && !stock_release && !stock_development;
-            if (expected == "cap-closure") {
+            if (expected.starts_with("wire-")) {
+                const auto reason = expected == "wire-inst" ? "embedded instruction count" :
+                    expected == "wire-slots" ? "blob table count" :
+                    expected == "wire-records" ? "embedded blob-owner record count" :
+                    expected == "wire-index" ? "blob owner references a missing slot" :
+                    expected == "wire-id" ? "blob owner ID is zero or repeated" :
+                    expected == "wire-bindings" ? "root binding count outside its closed contract" :
+                    "unreferenced neutral blob slot";
+                valid = valid && tools_diagnostics.size() == 1 &&
+                    contains(tools_diagnostics, "package_frame_color_resolve_wire", reason);
+            } else if (expected == "cap-closure") {
                 valid = valid && (contains(tools_diagnostics, "package_capability_contradictory") ||
                                   contains(tools_diagnostics, "package_capability_instruction_mismatch"));
             } else if (expected == "overlap") {
