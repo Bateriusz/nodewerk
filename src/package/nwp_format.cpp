@@ -11,6 +11,9 @@
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
 #include "film_scene_wire.h"
 #include "film_glare_wire.h"
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#include "nwp_frame_color_resolve.h"
+#endif
 #endif
 
 #include <algorithm>
@@ -1748,7 +1751,11 @@ bool IsKnownPassFamily(std::string_view family);
 
 bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
                        std::vector<Diagnostic>& diagnostics, bool extended_cue_buffers,
-                       bool native_uhd, const RasterOwnership* raster, bool defer_raster) {
+                       bool native_uhd, const RasterOwnership* raster, bool defer_raster
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                       , bool neutral_ingress = false
+#endif
+                       ) {
     const std::size_t before = diagnostics.size();
     std::set<std::uint32_t> ids;
     std::set<std::string> bindings;
@@ -1975,6 +1982,13 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
             error("package_resource_binding",
                   "resource binding slot/space is out of range");
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        const bool neutral_attachment = neutral_ingress &&
+            resource.pass_family == frame_color_resolve::kFamily;
+        if (neutral_attachment && !frame_color_resolve::IsIngressAttachment(resource)) {
+            error("package_frame_color_resolve", "wrong declared neutral resolve attachment shape");
+        }
+#endif
         bool transient_shared_range = resource.usage == "uav" || resource.usage == "srv";
         const bool retained = IsRetainedFamily(resource.pass_family);
         if (retained || IsRasterFamily(resource.pass_family)) {
@@ -2015,7 +2029,11 @@ bool ValidateResources(const std::vector<ResourceDescriptor>& resources,
             }
             has_params = has_params || params;
             has_output = has_output || output;
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        } else if (!neutral_attachment && !IsKnownPassFamily(resource.pass_family)) {
+#else
         } else if (!IsKnownPassFamily(resource.pass_family)) {
+#endif
             error("package_pass_family_unknown",
                   "resource uses an unknown pass family");
         }
@@ -6309,10 +6327,21 @@ std::vector<std::uint8_t> EncodePackage(
 #define NW_NWP_DECODE_DIAGNOSTIC(...) AddDiagnostic(__VA_ARGS__)
 #endif
 
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+enum class NativeReadPurpose { Ordinary, ValidateNeutralResolveDevelopment };
+
+static bool DecodePackageImpl(const std::uint8_t* data, std::size_t size_bytes,
+                              Package& package, std::vector<Diagnostic>& diagnostics,
+                              bool allow_dev, std::size_t max_total_bytes,
+                              std::size_t max_section_bytes, bool verify_integrity,
+                              NativeReadPurpose purpose) {
+    const bool neutral = purpose == NativeReadPurpose::ValidateNeutralResolveDevelopment;
+#else
 bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                    Package& package, std::vector<Diagnostic>& diagnostics,
                    bool allow_dev, std::size_t max_total_bytes,
                    std::size_t max_section_bytes, bool verify_integrity) {
+#endif
     package = Package{};
     if (size_bytes < kHeaderSize + kChecksumSize) {
         NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_truncated",
@@ -6340,6 +6369,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     const std::uint32_t entry_size = ReadU32(data + 44);
     const std::uint64_t checksum_offset = ReadU64(data + 48);
     const std::uint64_t reserved2 = ReadU64(data + 56);
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral && (major != kVersionMajor || minor != kVersionMinor || flags != 0u)) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+            "neutral verification requires unextended NWP 1.0 development bytes", {}, 10, true);
+        return false;
+    }
+#endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     if (major != kVersionMajor ||
         (minor != kVersionMinor && minor != kVersionMinorStateful
@@ -6518,6 +6554,28 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             return false;
         }
     }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral) {
+        constexpr std::pair<std::string_view, std::uint32_t> inventory[]{
+            {kSectionCapability, 1u}, {kSectionResources, frame_color_resolve::kResourceRecords},
+            {kSectionInitialization, frame_color_resolve::kInitRecords},
+            {kSectionFrame, frame_color_resolve::kFrameRecords},
+            {kSectionParameters, frame_color_resolve::kParameterRecords},
+            {kSectionRootSignatures, frame_color_resolve::kRootRecords},
+            {kSectionShaders, frame_color_resolve::kShaderRecords},
+        };
+        if (entries.size() != std::size(inventory) ||
+            !std::all_of(entries.begin(), entries.end(), [&](const Entry& entry) {
+                return std::any_of(std::begin(inventory), std::end(inventory), [&](const auto& wanted) {
+                    return wanted.first == entry.name && wanted.second == entry.record_count;
+                });
+            })) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                "neutral directory must declare the exact direct development record inventory");
+            return false;
+        }
+    }
+#endif
     // Canonical v1 payloads are packed contiguously in directory order.  A
     // checksum-correct package with inserted padding before a section must not
     // be accepted and then re-written differently on round-trip.
@@ -6683,6 +6741,23 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             }
         }
     }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral && (package.capability.profile_id != kCommonProfileId ||
+                    package.capability.requirements_digest != kCommonRequirementsDigest ||
+                    !package.capability.optional_profile_id.empty() ||
+                    !package.capability.optional_requirements_digest.empty())) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+            "neutral verification requires exact Common capability without a secondary profile",
+            std::string(kSectionCapability));
+        return false;
+    }
+    if (!ValidateCapabilityStatic(
+            package.capability, diagnostics, (flags & 1u) != 0u,
+            !neutral && AdvertisesCueBuffers(package.capability),
+            !neutral && AdvertisesNativeUhdBuffers(package.capability))) {
+        return false;
+    }
+#else
     // Reject unknown profiles/digests before decoding bulk payloads.  The full
     // capability contract is checked again after the package is decoded.
     if (!ValidateCapabilityStatic(
@@ -6690,6 +6765,7 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             AdvertisesNativeUhdBuffers(package.capability))) {
         return false;
     }
+#endif
 #endif
     // Decode RES.
     {
@@ -6712,6 +6788,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(kSectionResources));
             return false;
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (neutral && count != frame_color_resolve::kResourceRecords) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                "neutral RES count does not match the direct bank inventory", std::string(kSectionResources));
+            return false;
+        }
+#endif
         for (std::uint32_t i = 0; i < count; ++i) {
             ResourceDescriptor resource;
             if (!reader.U32(resource.resource_id) ||
@@ -6737,11 +6820,26 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         }
     }
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral && std::count_if(package.resources.begin(), package.resources.end(),
+        [](const ResourceDescriptor& r) { return r.pass_family == frame_color_resolve::kFamily; }) != 4) {
+        NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+            "neutral verification requires two tagged color/depth attachment pairs", std::string(kSectionResources));
+        return false;
+    }
+    if (!ValidateResources(package.resources, diagnostics,
+                           !neutral && AdvertisesCueBuffers(package.capability),
+                           !neutral && AdvertisesNativeUhdBuffers(package.capability), nullptr,
+                           AdvertisesRaster(package.capability), neutral)) {
+        return false;
+    }
+#else
     if (!ValidateResources(package.resources, diagnostics, AdvertisesCueBuffers(package.capability),
                            AdvertisesNativeUhdBuffers(package.capability), nullptr,
                            AdvertisesRaster(package.capability))) {
         return false;
     }
+#endif
 #else
     // Frozen linkage omits the full semantic validator. It still cannot
     // consume the new native large-buffer role, including an AUDIO-free NWP.
@@ -6773,6 +6871,14 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(section));
             return false;
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (neutral && count != (section == kSectionInitialization
+                ? frame_color_resolve::kInitRecords : frame_color_resolve::kFrameRecords)) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve_wire",
+                "wrong neutral embedded instruction count before record decode", std::string(section));
+            return false;
+        }
+#endif
         for (std::uint32_t i = 0; i < count; ++i) {
             Instruction instruction;
             std::uint32_t operand_count = 0;
@@ -6864,6 +6970,13 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                           std::string(kSectionParameters));
             return false;
         }
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+        if (neutral && count != frame_color_resolve::kParameterRecords) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                "neutral PARM must contain only the clock and selector", std::string(kSectionParameters));
+            return false;
+        }
+#endif
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
         std::uint32_t remaining_cage_bytes = kMaxCageBankBytes;
 #endif
@@ -6909,6 +7022,12 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             if (parameter.type == kRasterMeshTopologyType) value_limit = kMaxRasterMeshTopologyBytes;
 #else
             if (parameter.type == kRasterSubdivisionStencilType || parameter.type == kRasterMeshTopologyType) return false;
+#endif
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            if (neutral) {
+                value_limit = frame_color_resolve::IsMetadataOnly(parameter)
+                    ? frame_color_resolve::kSelectorBytes : 4u;
+            }
 #endif
             if (!reader.Blob(parameter.value, value_limit)) return false;
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -7023,6 +7142,86 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
         decoded_bytes += bytes;
         return true;
     };
+#endif
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+    if (neutral) {
+        // Both tables must pass before either stock decoder allocates or
+        // hashes a payload. Walk only bounded scalar fields and skip ranges.
+        std::uint64_t projected_bytes = 0;
+        const auto preflight_owners = [&](std::string_view section, std::uint32_t owners) {
+            Reader wire{payloads[std::string(section)], payload_sizes[std::string(section)],
+                        0, &diagnostics, std::string(section)};
+            const bool roots = section == kSectionRootSignatures;
+            auto fail = [&](std::string_view reason) {
+                AddDiagnostic(diagnostics, "package_frame_color_resolve_wire", std::string(reason),
+                              std::string(section));
+                return false;
+            };
+            auto skip = [&](std::size_t length) {
+                const std::uint8_t* ignored = nullptr;
+                return wire.Take(length, ignored);
+            };
+            auto skip_label = [&]() {
+                std::uint16_t size = 0;
+                return wire.U16(size) && size <= kMaxStringBytes && skip(size);
+            };
+            auto charge = [&](std::uint32_t length) {
+                if (length > decoded_limit - projected_bytes)
+                    return fail("neutral blob owner budget exceeded before payload decode");
+                projected_bytes += length;
+                return true;
+            };
+            std::uint16_t version = 0;
+            std::uint32_t slots = 0;
+            if (!wire.U16(version) || !wire.U32(slots)) return false;
+            if (version != 1u || !slots || slots > owners)
+                return fail("neutral blob table count exceeds its owning record inventory");
+            std::array<std::uint32_t, frame_color_resolve::kShaderRecords> bytes{};
+            std::array<std::uint32_t, frame_color_resolve::kShaderRecords> ids{};
+            std::array<bool, frame_color_resolve::kShaderRecords> owned{};
+            static_assert(frame_color_resolve::kShaderRecords >= frame_color_resolve::kRootRecords);
+            for (std::uint32_t slot = 0; slot < slots; ++slot) {
+                auto& length = bytes[slot];
+                if (!wire.U32(length)) return false;
+                if (!length || length > kMaxBlobBytes)
+                    return fail("neutral blob length outside bounds before payload decode");
+                if (!skip(length) || !charge(length)) return false;
+            }
+            std::uint32_t count = 0;
+            if (!wire.U32(count)) return false;
+            if (count != owners) return fail("wrong neutral embedded blob-owner record count");
+            for (std::uint32_t i = 0; i < count; ++i) {
+                std::uint32_t id = 0, slot = 0;
+                if (!wire.U32(id) || !skip_label() || !skip_label() ||
+                    (roots && !skip(4u)) || !wire.U32(slot))
+                    return fail("malformed neutral blob owner before payload decode");
+                if (!id || std::find(ids.begin(), ids.begin() + i, id) != ids.begin() + i)
+                    return fail("neutral blob owner ID is zero or repeated");
+                ids[i] = id;
+                if (slot >= slots) return fail("neutral blob owner references a missing slot");
+                owned[slot] = true;
+                if (!charge(bytes[slot])) return false;
+                if (roots) {
+                    std::uint32_t bindings = 0;
+                    if (!wire.U32(bindings)) return false;
+                    if (!bindings || bindings > 3u)
+                        return fail("neutral root binding count outside its closed contract");
+                    for (std::uint32_t j = 0; j < bindings; ++j) {
+                        if (!skip_label() || !skip_label() || !skip(12u))
+                            return fail("malformed neutral root binding before payload decode");
+                    }
+                } else if (!skip(8u) || !skip_label() || !skip(12u)) {
+                    return fail("malformed neutral shader record before payload decode");
+                }
+            }
+            if (!wire.AtEnd()) return fail("trailing bytes in neutral blob table");
+            if (std::find(owned.begin(), owned.begin() + slots, false) != owned.begin() + slots)
+                return fail("unreferenced neutral blob slot before payload decode");
+            return true;
+        };
+        if (!preflight_owners(kSectionRootSignatures, frame_color_resolve::kRootRecords) ||
+            !preflight_owners(kSectionShaders, frame_color_resolve::kShaderRecords)) return false;
+    }
 #endif
     const auto decode_root_signatures = [&]() {
         Reader reader{payloads[std::string(kSectionRootSignatures)],
@@ -7348,11 +7547,55 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
     (void)allow_dev;
     return diagnostics.empty();
 #else
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS
+    if (neutral) {
+        frame_color_resolve::NeutralOwnership proof{};
+        std::string reason;
+        if (frame_color_resolve::ValidateNeutral(package, proof, reason) !=
+            frame_color_resolve::Admission::Neutral) {
+            NW_NWP_DECODE_DIAGNOSTIC(diagnostics, "package_frame_color_resolve",
+                reason.empty() ? "not a closed neutral development package" : reason, std::string(kSectionFrame));
+            return false;
+        }
+        // The companion proves every record, exact role/root/stage, immutable
+        // INIT owner and the full FRAME schedule. Legacy raster-family hooks
+        // do not understand that bank. Still derive and compare the ordinary
+        // CAP requirements and native cross references from those records.
+        ValidateCapability(package.capability, package.resources, package.initialization,
+                           package.frame, package.shaders, package.root_signatures, diagnostics,
+                           false, false, false);
+        ValidateCrossReferences(package.capability, package.initialization, package.frame,
+                                package.shaders, package.parameters, diagnostics);
+        return diagnostics.empty();
+    }
+#endif
     return ValidatePackage(package, diagnostics, allow_dev);
 #endif
 }
 
 #undef NW_NWP_DECODE_DIAGNOSTIC
+
+#if defined(NW_PACKAGE_FRAME_RESOLVE_TOOLS) && NW_PACKAGE_FRAME_RESOLVE_TOOLS && !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
+                   Package& package, std::vector<Diagnostic>& diagnostics,
+                   bool allow_dev, std::size_t max_total_bytes,
+                   std::size_t max_section_bytes, bool verify_integrity) {
+    return DecodePackageImpl(data, size_bytes, package, diagnostics, allow_dev,
+                             max_total_bytes, max_section_bytes, verify_integrity, NativeReadPurpose::Ordinary);
+}
+
+bool frame_color_resolve::ValidateDevelopmentBytes(const std::uint8_t* data, std::size_t size_bytes,
+                                                   std::vector<Diagnostic>& diagnostics) {
+    if (!data) {
+        AddDiagnostic(diagnostics, "package_truncated", "neutral package bytes are missing");
+        return false;
+    }
+    Package scratch;
+    return DecodePackageImpl(data, size_bytes, scratch, diagnostics, /*allow_dev=*/false,
+                             kMaxPackageBytes, kMaxSectionBytes, /*verify_integrity=*/true,
+                             NativeReadPurpose::ValidateNeutralResolveDevelopment);
+}
+#endif
 
 std::vector<std::string> CheckReleaseLeakage(
     const std::vector<std::uint8_t>& package_bytes) {
