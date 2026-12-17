@@ -25,8 +25,15 @@ There are no imported visual or audio assets.
 | 2484000–2708000 | Pass the fixed frame of the separate sc.en03i placement | wood-side.nwgraph |
 | 2708000–2976000 | Circle the Endlight chamber's basin and stationary grate | wood-side.nwgraph |
 
-The first seven windows and all three previous child graphs are unchanged
-from the [34-second author checkpoint](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7465820588).
+The first seven windows retain the timing of the
+[34-second author checkpoint](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7465820588).
+At the `sc.es02` landing, the third shot now uses the incoming fourth
+shot's 56° vertical field of view instead of 53°. The same north pier
+and lamp appear in both children. After the camera rebase `(x+32,y−10,z)`
+at tick 576000, their framing no longer jumps in scale due to the lens.
+This is an authored match cut, not an original GameCam setting or a claim
+of identical shading or visibility on the two sides of the cut.
+
 The fourth child starts at the same camera point and direction after rebase
 `(x+32,y−10,z)` from the third child's coordinates. Camera paths, lens,
 cut timing and the final look up are the new cinematic choreography, not
