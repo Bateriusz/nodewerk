@@ -9,6 +9,7 @@ import struct
 from types import SimpleNamespace
 
 import nw06_retained as retained
+import nw06_ramp15 as ramp15
 import nw06_retained_layout as abi
 import nw06_retained_mesh as mesh
 from nw06_raster import effective_render_extent, integer, object_exact, strict_json, vector
@@ -184,7 +185,7 @@ class StaticScene:
     duration: int
     aspect: tuple
     assembly: dict
-    image: dict
+    image: dict | ramp15.Ramp
     camera: dict
     lights: dict
     grade: dict
@@ -225,7 +226,9 @@ def read(document, *, _independent_lights=False):
     render = upstream(present, "image", "nw.render.retained_passes", "3.0.0", "image")
     if set(render.inputs) != {"texture", "mesh"} or render.frequency != "frame":
         retained.fail("render", "static consumer requires exactly texture/mesh and frame frequency")
-    image = upstream(render, "texture", "nw.texture.channels15", "2.0.0", "out")
+    ramp = ramp15.owned_source(document)
+    image = upstream(render, "texture", ramp.operator_id if ramp else "nw.texture.channels15",
+                     "1.0.0" if ramp else "2.0.0", "out")
     assembly = upstream(render, "mesh", "nw.mesh.assembly", "2.0.0", "out")
     if image.inputs or assembly.inputs or reached != set(nodes):
         retained.fail("closure", "dead side source or undeclared dependency")
@@ -234,7 +237,8 @@ def read(document, *, _independent_lights=False):
     rv = retained.node_values(render)
     if rv["sampling"] != "uv0_wrap_aniso4_v1" or rv["output_view"] != "receiver":
         retained.fail("sampling", "expected the static UV0 receiver contract")
-    im = image_recipe(strict_json(raster_values(image)["recipe"], image.node_id), image.version)
+    im = ramp15.read(image) if ramp else image_recipe(
+        strict_json(raster_values(image)["recipe"], image.node_id), image.version)
     recipe = retained.assembly(strict_json(retained.node_values(assembly)["recipe"], assembly.node_id), version=2)
     bindings = retained.receiver_materials(strict_json(rv["receiver_materials"], render.node_id), 1)
     material, ambient = bindings[0]
@@ -295,8 +299,15 @@ def lower_program(document, scene, extent=None):
     paired = scene.version == 6
     deformed = paired and scene.deformed
     banks = scene.image if paired else (scene.image,)
-    dimensions = tuple((im["width"], im["height"], len(im["branches"])) for im in banks)
-    chains = tuple(tuple(images.source15_stages(im)) for im in banks)
+    def image_pipeline(im):
+        if isinstance(im, ramp15.Ramp):
+            if paired:
+                retained.fail("image", "ramp15 belongs only to the RDL3 image bank")
+            return (im.width, im.height, 1), (
+                ramp15.work_stage(im), *images.source15_finalize(im.width, im.height, 6))
+        return (im["width"], im["height"], len(im["branches"])), tuple(images.source15_stages(im))
+
+    dimensions, chains = zip(*(image_pipeline(im) for im in banks), strict=True)
     recipes = {}
     if paired:
         from nw06_static_group import payload
