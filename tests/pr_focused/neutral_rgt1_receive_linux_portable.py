@@ -835,7 +835,8 @@ def test_stock_validator_spawn_failure_and_controlled_process_rejection(tmp_path
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="exact stock LinuxOwner lifecycle")
-def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, monkeypatch):
+@pytest.mark.parametrize("launch_error", ["private spawn details", "neutral fixture: command exited 7"])
+def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, monkeypatch, launch_error):
     from types import SimpleNamespace
     import subprocess
 
@@ -848,7 +849,7 @@ def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, mo
         # No process was admitted; a same-attempt file is not launch evidence.
         r.first_worker_cause(tmp_path, A, "reader", "wrong-bootstrap-clock", start, clock)
         fake_records.append(r.bounded_private_record(tmp_path/"first.json"))
-        raise PermissionError("private spawn details")
+        raise PermissionError(launch_error)
 
     monkeypatch.setattr(stock, "subprocess", SimpleNamespace(Popen=fail_after_start, DEVNULL=subprocess.DEVNULL))
     with pytest.raises(r.DetachedFailure) as err:
@@ -859,3 +860,57 @@ def test_stock_owner_launch_error_beats_record_written_during_popen(tmp_path, mo
     assert observed["first"] == observed["owner"]
     assert observed["owner"]["cause"] == "owner-admission" and not observed["retirement_confirmed"]
     assert "private spawn details" not in str(observed)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="exact stock LinuxOwner active table")
+def test_real_immediate_exit_keeps_worker_record_before_first_live_check(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    stock = exact_linux_owner()
+    code = f"""import sys,time
+from pathlib import Path
+sys.path.insert(0, {str(Path(__file__).resolve().parent)!r})
+import neutral_rgt1_receive_linux as r
+a=r.Attempt({A.head!r},{A.base!r},{A.tree!r},{A.workflow_id},{A.run},{A.number},{A.job},{A.artifact})
+try:
+ with r.worker_failure_boundary(Path.cwd(), a, lambda: 'arm-11',
+                                __OWNER_ZERO__, time.monotonic):
+  raise r.Rejected("independent-program-mismatch")
+except r.Rejected:
+ raise SystemExit(7) from None
+"""
+    owner, command, start, clock = own(stock, tmp_path, code)
+    launched, checked_live = [], []
+    real_check = r.OwnerTrace.check_live
+
+    def watch_check(tape):
+        if tape.launch_requested is not None:
+            checked_live.append(clock())
+        return real_check(tape)
+
+    def launched_but_already_exited(*args, **kwargs):
+        child = subprocess.Popen(*args, **kwargs)
+        try:
+            # Synchronize the parent on the actual short child's exit before
+            # returning from the launch hook. No sleeps or fake poll result.
+            assert child.wait(timeout=1.5) == 7
+            launched.append(child.pid)
+            return child
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=1)
+
+    monkeypatch.setattr(r.OwnerTrace, "check_live", watch_check)
+    monkeypatch.setattr(stock, "subprocess",
+                        SimpleNamespace(Popen=launched_but_already_exited, DEVNULL=subprocess.DEVNULL))
+    with pytest.raises(r.DetachedFailure, match="owned-arm-11") as err:
+        r.owned_result(A, tmp_path, owner, command, lambda *_: pytest.fail("no promotion"),
+                       started=start, clock=clock)
+    evidence = err.value.failure
+    assert len(launched) == 1 and checked_live == []
+    assert evidence["retirement_confirmed"]
+    assert evidence["first"]["cause"] == "independent-program-mismatch"
+    assert evidence["owner"]["cause"] == "owner-exit"
+    assert 0 < evidence["first"]["offset"] < evidence["owner"]["offset"]

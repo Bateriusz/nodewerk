@@ -875,6 +875,7 @@ class OwnerTrace:
     def __init__(self, name, clock):
         self.name, self.clock = name, clock
         self.launch_requested = self.admitted = self.retired = self.first = self.fault_retired = None
+        self.active_exit = None
 
     def check_live(self):
         # The stock owner's pre-launch checks precede START. A check after
@@ -910,7 +911,9 @@ class OwnerTrace:
                 phase, cause = "deadline", "time-bound"
             elif reason == self.name + ": descendants remain after exit":
                 phase, cause = "retire", "owner-retirement"
-            elif reason.startswith(self.name + ": command exited "):
+            elif re.fullmatch(re.escape(self.name) + r": command exited -?[1-9][0-9]{0,9}", reason):
+                # Store only the closed integer status from LinuxOwner.poll().
+                self.active_exit = int(reason.rsplit(" ", 1)[1])
                 phase, cause = "owner-exit", "owner-exit"
             else:
                 phase, cause = "owner-exit", "owner-admission"
@@ -1056,13 +1059,27 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
     except Exception as error:
         # On owner failure its first observation predates cleanup. Without an
         # authenticated first owner clock, no worker file wins the ordering.
+        admitted_floor = tape.admitted
         if tape.first is not None:
             when, phase, cause = tape.first
+            if tape.active_exit is not None:
+                stock_error = f"{command.name}: command exited {tape.active_exit}"
+                if type(error) is RuntimeError and str(error) == stock_error:
+                    # The stock nonzero branch is reached only for an actual
+                    # active child, and can run before the first live check.
+                    # It proves launch occurred, not precisely when Popen
+                    # returned. Bound the first record by START and poll.
+                    admitted_floor = tape.launch_requested
+                else:
+                    # A Popen OSError must not gain authority even if its
+                    # untrusted text resembles the stock active-exit event.
+                    admitted_floor = None
+                    cause = "owner-admission"
         else:
             when, phase, cause = clock(), parent_phase, closed_cause(error)
         first = {"phase": phase, "cause": cause, "offset": max(0, when-started)}
         parent = dict(first)
-        if tape.first is not None and tape.admitted is not None:
+        if tape.first is not None and admitted_floor is not None:
             try:
                 failure = bounded_private_record(private / "first.json")
                 offset = failure.get("offset")
@@ -1070,7 +1087,7 @@ def owned_result(attempt, private, owner, command, promote, *, started, clock):
                     and failure.get("phase") in PHASES and failure.get("cause") in CAUSE_CODES
                     and type(offset) in (int, float)
                     and 0 <= offset < min(owner.work_end-started, when-started)
-                    and tape.admitted-started <= offset):
+                    and admitted_floor-started <= offset):
                     first = {key: failure[key] for key in ("phase", "cause", "offset")}
             except (OSError, Rejected):
                 pass
