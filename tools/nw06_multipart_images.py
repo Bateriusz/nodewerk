@@ -274,10 +274,15 @@ def source15_stages(recipe):
     if old_store.entry != "RasterStoreCS":
         raise ValueError("channels15 source prefix differs from RDL3 grammar")
     source_slot = old_store.slots[0]
-    destination_slot = 13 - source_slot
     # Reuse the old producer's exact invariance decision. Its Store source
     # names the source index explicitly, avoiding a second geometric rule.
     source_index = "uint(pixel.x)" if "uint j=2*uint(pixel.x);" in old_store.source else "i"
+    yield from source15_finalize(w, h, source_slot, source_index)
+
+
+def source15_finalize(w, h, source_slot, source_index="i"):
+    """Common RDL3 Store/full-level mip tail for an admitted packed-15 producer."""
+    destination_slot = 13 - source_slot
     entry = "RetainedImageStore15CS"
     helpers = declaration(source_slot, "Src") + declaration(destination_slot, "Dst") + declaration(8, "Image") + PACK
     body = f"""uint j=2u*{source_index};uint4 c=Decode15(uint2(Src[j],Src[j+1u]));
@@ -285,7 +290,7 @@ def source15_stages(recipe):
     Image[i]=Pack8(c>>7);"""
     yield make_stage(entry, (6, 7, 8), w*h, shader(entry, (w, h), body, helpers))
     source_slot = destination_slot
-    levels = source15_layout(recipe)
+    levels = source15_layout({"width": w, "height": h})
     for (_, pw, ph), (offset, width, height) in zip(levels, levels[1:]):
         destination_slot = 13 - source_slot
         entry = "RetainedImageMip15CS"
