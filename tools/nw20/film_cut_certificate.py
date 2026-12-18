@@ -196,12 +196,13 @@ class Charge(NamedTuple):
 
 
 def charge(static: tuple[Envelope, ...], prepared: tuple[Envelope, ...],
-           *, strips: int = STRIPS, extra: int = 0) -> Charge:
+           *, strips: int = STRIPS, extra: int = 0, halo: int = 0) -> Charge:
     """Charge both possible packed routes; leaf rows are in the same rank order."""
     n = len(static)
     if (type(static) is not tuple or type(prepared) is not tuple
             or not 1 <= n == len(prepared) <= RANK_LIMIT
             or type(strips) is not int or not 1 <= strips <= STRIPS
+            or type(halo) is not int or not 0 <= halo < strips
             or type(extra) is not int or not 0 <= extra <= PIXEL_LIMIT):
         raise ValueError("certificate precharge limit")
     diff = [0]*(strips+1)
@@ -225,6 +226,11 @@ def charge(static: tuple[Envelope, ...], prepared: tuple[Envelope, ...],
             first = max(0,math.ceil(min(sl)*strips/TOP-2))
             last = min(strips-1,math.floor(max(sl)*strips/TOP+1))
         if first <= last:
+            # A consumer evaluating a union of neighboring strip lists pays
+            # once per distinct rank. Expand its contiguous coverage before
+            # accumulating, never sum overlapping histogram entries.
+            first = max(0, first - halo)
+            last = min(strips - 1, last + halo)
             diff[first] += 1
             diff[last+1] -= 1
     count, histogram = 0, []
@@ -236,3 +242,49 @@ def charge(static: tuple[Envelope, ...], prepared: tuple[Envelope, ...],
     modeled = (max(histogram)*CANDIDATE_WORK+(2*n-1)*SLAB_WORK
                + n*SELECTOR_WORK+n+1+16+extra)
     return Charge(tuple(histogram),horizons,behind,modeled,PIXEL_LIMIT-modeled)
+
+
+def slab_excluded(bounds: Envelope, eye: Envelope, ray: Envelope) -> bool:
+    """Offline only: packed XYZ intervals, round-to-nearest f32 sub then div.
+
+    Caller must enclose all origins and normalized directions for the cell.
+    Never use a host-double gap, an unsupported ray or a possible FTZ as
+    evidence of a miss. No near/far clipping or occlusion discount.
+    """
+    tiny = 2.0**-126
+
+    def normal_interval(lo, hi):
+        return hi <= -tiny or lo >= tiny
+
+    try:
+        for box in (bounds, eye, ray):
+            box.validate()
+            if any(f32(x) != x or 0 < abs(x) < tiny for x in (*box.lo, *box.hi)):
+                return False
+        entry, exit_ = -math.inf, math.inf
+        for axis in range(3):
+            d, e = ray.lo[axis], ray.hi[axis]
+            if not normal_interval(d, e):
+                return False
+            # For either direction sign, bound all possible slab times.
+            # Outward neighbors also cover host division double rounding.
+            low = f32(bounds.lo[axis] - eye.hi[axis])
+            high = f32(bounds.hi[axis] - eye.lo[axis])
+            if not normal_interval(low, high):
+                return False
+            low = fvalue(fword(low) + (1 if low < 0 else -1))
+            high = fvalue(fword(high) + (-1 if high < 0 else 1))
+            if not normal_interval(low, high):
+                return False
+            times = [f32(x/y) for x in (low, high) for y in (d, e)]
+            if not normal_interval(min(times), max(times)):
+                return False
+            left, right = min(times), max(times)
+            left = fvalue(fword(left) + (1 if left < 0 else -1))
+            right = fvalue(fword(right) + (-1 if right < 0 else 1))
+            if not math.isfinite(left) or not math.isfinite(right):
+                return False
+            entry, exit_ = max(entry, left), min(exit_, right)
+        return entry > exit_
+    except (ValueError, OverflowError):
+        return False

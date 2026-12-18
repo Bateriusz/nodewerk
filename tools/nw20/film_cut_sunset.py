@@ -345,7 +345,7 @@ class Receipt:
     two_unit_reserve_control: cert.Charge
 
 
-def run(raw: bytes, *, reflected=True, extra=0) -> Receipt:
+def run(raw: bytes, *, reflected=True, extra=0, halo=0) -> Receipt:
     if type(reflected) is not bool or type(extra) is not int or not 0 <= extra <= cert.PIXEL_LIMIT:
         raise ValueError("invalid portable precharge")
     optic = camera(raw)  # Reject bad length/identity before mesh allocation.
@@ -393,7 +393,7 @@ def run(raw: bytes, *, reflected=True, extra=0) -> Receipt:
             or frozen[0][1:4] != (4061,2717,3)):
         raise ControlError("original moving/frozen or reflected winding discriminator disagrees")
     static,swept,wider = tuple(static),tuple(swept),tuple(wider)
-    cost = cert.charge(static,swept,extra=extra)
+    cost = cert.charge(static,swept,extra=extra,halo=halo)
     # Negative controls deliberately leave the production-facing guard alone.
     # All three runs reuse the same authenticated mesh and unchanged motion.
     coarse = cert.charge(static,swept,strips=48)
@@ -413,3 +413,4 @@ if __name__ == "__main__":
     print(json.dumps({"disposition":"SOURCE_EVIDENCE" if result.charge.remaining >= 0 else "HOLD",
                       "graph_admitted":False,**asdict(result)},sort_keys=True))
     raise SystemExit(int(result.charge.remaining < 0))
+

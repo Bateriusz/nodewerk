@@ -127,9 +127,37 @@ def test_opposite_reflection_must_not_qualify_the_source_hit():
         sunset.run(sunset.canonical_capsule(),reflected=False)
 
 
+def test_endpoint_and_union_cost():
+    def xyz(words):
+        return tuple(cert.fvalue(int(x,16)) for x in words.split())
+
+    def point(v):
+        return cert.Envelope(v,v)
+
+    # Rank 1300 at tick 7050972. Exact division would wrongly exclude it.
+    eye = point(xyz("bed899ab 3d892f00 bfb6751d"))
+    ray = point(xyz("bf2fab3f 3ee026b3 3f14b679"))
+    box = cert.Envelope(xyz("c06efcdd 400b7c62 3fab22a9"),
+                        xyz("c05dd96b 40186b4a 3fdbe0f4"))
+    assert not cert.slab_excluded(box,eye,ray)
+    origin = point((0.,0.,0.))
+    miss = cert.Envelope((1.,4.,1.),(2.,5.,2.))
+    assert cert.slab_excluded(miss,origin,point((1.,1.,1.)))
+    assert cert.slab_excluded(miss,origin,point((-1.,-1.,-1.)))
+    for z in (0.,-0.,2**-140,math.nan,math.inf):
+        assert not cert.slab_excluded(miss,origin,point((1.,1.,z)))
+    assert not cert.slab_excluded(miss,origin,cert.Envelope((1.,1.,-1.),(1.,1.,1.)))
+    for h in (True,-1,64):
+        with checks.assertRaises(ValueError):
+            cert.charge((box,),(box,),halo=h)
+    result = sunset.run(sunset.canonical_capsule(),halo=1).charge
+    assert (max(result.histogram),result.remaining) == (727,-408081)
+
+
 if __name__ == "__main__":
     import time
     source_checks = (
+        test_endpoint_and_union_cost,
         test_exact_source_clock_and_half_open_cut,
         test_release_rounding_cell_normal_zero_wrong_words_and_ties,
         test_all_63_closed_boundaries_charge_both_and_adjacent_strips,
@@ -142,3 +170,4 @@ if __name__ == "__main__":
         check()
         print(f"PASS {check.__name__}",flush=True)
     print(f"{len(source_checks)} explicit source-cut checks passed ({time.monotonic()-started:.2f} s)")
+
