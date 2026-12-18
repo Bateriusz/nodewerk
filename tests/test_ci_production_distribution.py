@@ -1190,7 +1190,139 @@ else:
     assert len(constructors) == 1
 
 
+def _check_film_local_campaign_ordered_peer_bindings(monkeypatch):
+    """Source stand-ins are neutral; the real projectors and retired join run."""
+    from copy import deepcopy
+    from time import monotonic
+    from types import SimpleNamespace
+    import film_point_shadow_casters as casters
+    import film_quad_fracture as fracture
+    import point_shadow_shader_verify as point
+    import quad_fracture_shader_verify as quad
+    import retained_sampling_shader_verify as sampled
+
+    source = "sha256:v1:"+"f"*64
+    PEER = (shipping.POINT_SHADOW_PROGRAMS, shipping.QUAD_FRACTURE_PROGRAMS,
+            shipping.RETAINED_SAMPLING_PROGRAMS)
+    profile = shipping.PROFILES[0]
+    extent = profile["extent"]
+    authority = {"target":"sample.neutral","profile":"FHD"}
+    digest = lambda n: format(n,"064x")
+    point_feature = SimpleNamespace(name=casters.KEY,marker=casters.MARKER,version=1,binding_digest=digest(100))
+    quad_feature = SimpleNamespace(name=fracture.KEY,version=1,binding_digest=digest(200))
+
+    def authored(cue,feature):
+        return SimpleNamespace(begin=cue*10,end=(cue+1)*10,local_start=2,
+                               child_digest=digest(300+cue),root=f"scene_{cue}",features=[feature])
+
+    labels = ["FilmPrepare","FilmRefit","CSMain","FilmCompose","CSMain","RetainedSampleCS","RetainedSampleCS"]
+    codes = [SimpleNamespace(hlsl_sha256=digest(min(i,6)),entry_point=entry,target="cs_6_0",
+                           family="neutral-film",thread_group=(8,8,1)) for i,entry in enumerate(labels,1)]
+    shaders = [SimpleNamespace(shader_id=i,root_signature_id=100+i,entry_point=code.entry_point,target=code.target,
+                family=code.family,thread_group_x=8,thread_group_y=8,thread_group_z=1,
+                blob=f"neutral slot {i}".encode()) for i,code in enumerate(codes,1)]
+    point_demand = [SimpleNamespace(slot=i,cue=1,entry=labels[i-1],authored=authored(1,point_feature))
+                    for i in (3,1)]
+    quad_demand = [SimpleNamespace(slot=i,cue=2,entry=labels[i-1],authored=authored(2,quad_feature))
+                   for i in (5,2)]
+    occurrences = [[0,digest(400)],[4,digest(400)]]
+    selected = [(75,occurrences,8,codes[6],shaders[6]),(76,[[3,digest(500)]],9,codes[5],shaders[5])]
+    film = SimpleNamespace(digest=source)
+    doc = object()
+    lowered = (None,None,None,(),None,codes)
+    model = SimpleNamespace(shaders=shaders)
+    inputs = (doc,film,model,lowered,tuple(extent))
+    calls = []
+
+    def owned_source(name,expected,result):
+        def read(*actual):
+            assert actual == expected
+            calls.append(name)
+            return result
+        return read
+
+    def cue_binding(cue,tag,value):
+        return dict(cue=cue,begin=cue*10,end=(cue+1)*10,local_start=2,scene_resource=16+cue,
+                    child_digest=digest(300+cue),root=f"scene_{cue}",**{tag:digest(value)})
+
+    def common_row(i,binding,**extra):
+        return dict(slot=i, entry=labels[i-1],binding=binding,hlsl_sha256=digest(min(i,6)),
+                    windows_dxil_sha256=rs.sha(f"neutral slot {i}".encode()),**extra)
+
+    def sample_row(i,owner,local,visits):
+        return dict(slot=i,local_slot=local,root=100+i,table=owner,occurrences=visits,expected_program=0,
+                    entry="RetainedSampleCS",family="neutral-film",target="cs_6_0",group=[8,8,1],
+                    hlsl_sha256=digest(6),windows_dxil_sha256=rs.sha(f"neutral slot {i}".encode()))
+
+    light = cue_binding(1,"policy_digest",100)
+    split = cue_binding(2,"recipe_sha256",200)
+    expected = {PEER[0]: [common_row(3,light,expected_program=0),common_row(1,light,expected_program=1),
+                          common_row(4,None,expected_program=2)],
+                PEER[1]: [common_row(5,split),common_row(2,split)],
+                PEER[2]: [sample_row(7,75,8,occurrences),sample_row(6,76,9,[[3,digest(500)]])]}
+    deadline = monotonic()+10
+    target = {"id":"sample.neutral"}
+    folder = Path("/neutral")
+    opened = (doc,film,model,tuple(extent),lowered,[],[],b"neutral package",b"neutral PE",folder,None)
+    with monkeypatch.context() as m:
+        common_inputs = (film,lowered[3],codes)
+        m.setattr(point,"source_demands",owned_source("point",common_inputs,(point_demand,4)))
+        m.setattr(quad,"source_demands",owned_source("quad",common_inputs,quad_demand))
+        m.setattr(sampled,"demands",owned_source("sampled",inputs,selected))
+        m.setattr(shipping,"film_source",lambda *_: b"neutral source")
+        m.setattr(shipping,"members",SimpleNamespace(sha=rs.sha,member=lambda *_: b"neutral manifest"))
+        prepared = shipping._campaign_profile_demand(target,folder,profile,{},authority,opened,deadline,object())
+    assert sorted(calls) == ["point","quad","sampled"]
+    assert prepared["demand"]["peers"] == expected
+
+    def receipts(role):
+        entries = [dict(row,linux_dxil_sha256=digest(601),canonical_ir_sha256=digest(602)) for row in expected[role]]
+        metrics = dict(distinct_compiles=len(entries),matched_slots=len(entries),
+                       wall_seconds_since_first_replay=0.1,peak_single_tool_rss_kib=1)
+        if role == PEER[2]:
+            return dict(extent=extent,source=source,records=entries,metrics=dict(metrics,distinct_compiles=1),seconds=0.1)
+        family = "point-shadow" if role == PEER[0] else "quad-fracture"
+        primary = dict(primary_compiles=1,primary_comparisons=1) if role == PEER[0] else {}
+        return dict(format=f"nodewerk.{family}-program-replay",version=1,extent=extent,
+                    source_digest=source,programs=entries,metrics=metrics,**primary)
+
+    def join(candidate,proof,*,qualification=True):
+        return shipping.join_profile_stencil_proof(candidate,proof,qualification=qualification,
+                                                    candidate=not qualification,expires=deadline)
+
+    proof = {role:receipts(role) for role in PEER}
+    assert join(prepared,proof) == proof
+    for role in PEER:
+        key = "records" if role == PEER[2] else "programs"
+        for change in ("reorder","binding","actual-digest"):
+            bad = deepcopy(proof)
+            rows = bad[role][key]
+            if change == "reorder":
+                rows.reverse()
+            elif change == "actual-digest":
+                rows[0]["windows_dxil_sha256"] = digest(601)
+            elif role == PEER[2]:
+                rows[0].update(local_slot=24,root=99,table=300,occurrences=[[8,digest(700)]],expected_program=19)
+            else:
+                tag = "policy_digest" if role == PEER[0] else "recipe_sha256"
+                rows[0]["binding"] = cue_binding(6,tag,800)
+            with pytest.raises(ValueError,match="campaign ordered source binding or actual slot differs"):
+                join(prepared,bad)
+
+    # Ordinary/candidate v1/v2 reductions keep their existing normalized slot
+    # semantics: this new campaign rule is deliberately not applied to them.
+    ordinary = {k:v for k,v in prepared.items() if k != "rgt1"}
+    ordinary["demand"] = dict(prepared["demand"],peers={
+        role: sorted(({k:row[k] for k in ("slot","entry","hlsl_sha256","windows_dxil_sha256")} for row in rows),
+                     key=lambda row:(row["slot"],row["entry"])) for role,rows in expected.items()})
+    reversed_proof = deepcopy(proof)
+    for role in PEER:
+        reversed_proof[role]["records" if role == PEER[2] else "programs"].reverse()
+    assert join(ordinary,reversed_proof,qualification=False) is None
+
+
 def test_film_local_campaign_seals_before_replaying_one_reopen(monkeypatch):
+    _check_film_local_campaign_ordered_peer_bindings(monkeypatch)
     import time
     import ci.film_local_delivery as local
     from hashlib import sha256

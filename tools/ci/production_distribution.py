@@ -1810,6 +1810,19 @@ def verify_profile_rgt1_join(target,root,profile,row,proof,authority,expires):
     raise ValueError("linked source demand not active outside the owned Film-local campaign")
 
 
+def _campaign_ordered_peers(document,film,model,lowered,extent,authority,expires):
+    """Reuse the source-only projectors, with the original order of each peer role."""
+    from retained_sampling_shader_verify import demands
+    from retained_v12_delivery import prepare_join, project_common
+    source = prepare_join(authority=authority,binding=None,film=film,extent=extent,
+        selected=demands(document,film,model,lowered,extent),typed=(),expires=expires,
+        common=project_common(film,model,lowered))
+    peers = {role: entry["programs"] for role,entry in source["common"].items()}
+    if source["sampled"]:
+        peers[RETAINED_SAMPLING_PROGRAMS] = source["sampled"]
+    return peers
+
+
 def _campaign_profile_demand(target,root,profile,row,authority,opened,expires,request):
     """Seal both the presence and absence of roles from the one authenticated reopen."""
     document,film,model,extent,lowered,stencils,topology,raw,image,directory,binding = opened
@@ -1821,14 +1834,12 @@ def _campaign_profile_demand(target,root,profile,row,authority,opened,expires,re
         identity = {**authority, "graph_sha256": members.sha(film_source(target,root)),
                     "package_sha256": rs.sha(raw), "pe_sha256": rs.sha(image),
                     "manifest_sha256": members.sha(members.member(directory,"composition.json"))}
-        peers = _source_typed_peer_slots(document,film,model,lowered,extent)
         shaders, sources = {r.shader_id:r for r in model.shaders}, lowered[5]
         def hashes(slot):
             return {"hlsl_sha256":sources[slot-1].hlsl_sha256,"windows_dxil_sha256":rs.sha(shaders[slot].blob)}
         result["demand"] = dict(binding=identity,source_digest=film.digest,
             stencils=[{**entry,**hashes(entry["shader"])} for entry in stencils],
-            peers={role:[dict(slot=slot,entry=entry,**hashes(slot)) for slot,entry in sorted(slots)]
-                   for role,slots in peers.items() if slots})
+            peers=_campaign_ordered_peers(document,film,model,lowered,extent,authority,expires))
         if topology:
             result["demand"]["topology"] = [{**entry,**hashes(entry["shader"])} for entry in topology]
     need(time.monotonic() < expires, "campaign source demand expired")
@@ -1905,11 +1916,20 @@ def join_profile_stencil_proof(prepared, proof, *, candidate=False, qualificatio
     for role,expected in demand["peers"].items():
         peer = roles[role]
         rows = _validate_typed_peer(role,peer) if candidate or qualification else peer.get("programs", peer.get("records"))
-        sorted_rows = sorted(rows,key=lambda row:(row["slot"],row["entry"]))
-        need(peer["extent"] == prepared["extent"] and peer.get("source_digest",peer.get("source")) == demand["source_digest"]
-             and len(sorted_rows) == len(expected) and all(projected(row,entry) == entry
-             for row,entry in zip(sorted_rows,expected,strict=True)),
-             "typed peer source, extent or sealed actual slot roster differs at verifier join")
+        same_owner = (peer["extent"] == prepared["extent"] and
+                      peer.get("source_digest",peer.get("source")) == demand["source_digest"])
+        if qualification:
+            # These two replay-derived digests are validated above, but cannot
+            # be produced by the independent source projection before replay.
+            seen = [{k:v for k,v in row.items() if k not in {"linux_dxil_sha256","canonical_ir_sha256"}}
+                    for row in rows]
+            need(same_owner and seen == expected,
+                 "campaign ordered source binding or actual slot differs at verifier join")
+        else:
+            sorted_rows = sorted(rows,key=lambda row:(row["slot"],row["entry"]))
+            need(same_owner and len(sorted_rows) == len(expected) and all(projected(row,entry) == entry
+                 for row,entry in zip(sorted_rows,expected,strict=True)),
+                 "typed peer source, extent or sealed actual slot roster differs at verifier join")
     if qualification:
         return roles
 
