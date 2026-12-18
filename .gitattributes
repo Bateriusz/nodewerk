@@ -268,6 +268,7 @@ tests/test_nw13_finite_patches.py text eol=lf
 samples/debris-village-study/tumble-hund-source-map.json text eol=lf
 samples/debris-village-study/silent-clock.song.json text eol=lf
 samples/debris-village-study/delivery.json text eol=lf
+samples/nw45-stairwell/passage.song.json text eol=lf
 # Source hierarchy helpers participate in authenticated source/reader closure.
 tools/nw06_exact_float.py text eol=lf
 tools/nw06_source_tcb.py text eol=lf
@@ -281,6 +282,9 @@ tests/test_nw06_raster_hierarchy*.py text eol=lf
 tools/ci/rpt7_hierarchy_native.py text eol=lf
 tools/ci/rpt7_hierarchy_reference.py text eol=lf
 tests/focused_windows_rpt7_hierarchy.py text eol=lf
+tools/film_quad_radial.py text eol=lf
+tools/film_quad_radial_math.py text eol=lf
+src/package/film_quad_radial.h text eol=lf
 tools/nw06_raster_skin*.py text eol=lf
 tools/nwp_raster_skin.py text eol=lf
 tests/test_nw06_raster_skin*.py text eol=lf

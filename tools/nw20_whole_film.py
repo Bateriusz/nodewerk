@@ -373,6 +373,7 @@ def _check_linked_parameters(parameters, *, mixed_glare):
             f"complete linked-film PARM exceeds its selected {bound}-byte format bound")
     nwp.check_geometry_recipe_parameter_budget(parameters, linked_film=linked_film)
     nwp.check_cage_parameter_budget(parameters, linked_film=linked_film)
+    nwp.check_stencil_parameter_budget(parameters, linked_film=linked_film)
 
 def _glare_prefix(extent):
     width, height = extent
@@ -553,6 +554,19 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
                     parameters.append(replace(parameter, parameter_id=recipe_id,
                                               name=f"{nwp_retained.PREFIX}{recipe_id}",
                                               value=recipe.relocate(parameter.value, resource_ids)))
+                    continue
+                import nwp_raster_mesh_topology as topology
+                if parameter.type == topology.TYPE:
+                    payload_id = resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id] = payload_id
+                    parameters.append(replace(parameter, parameter_id=payload_id,
+                        name=topology.PREFIX + str(payload_id), value=topology.relocate(parameter, resource_ids)))
+                    continue
+                if parameter.type == grouped.STENCIL_TYPE:
+                    payload_id = resource_ids[parameter.parameter_id]
+                    parameter_ids[parameter.parameter_id] = payload_id
+                    parameters.append(replace(parameter, parameter_id=payload_id,
+                        name=f"{grouped.PREFIX}{payload_id}", value=grouped.relocate_stencil(parameter, resource_ids)))
                     continue
                 if parameter.type in cage.TYPES:
                     payload_id = resource_ids[parameter.parameter_id]
@@ -772,6 +786,14 @@ def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinne
     if any(p.type==nwp_retained.abi.V12_TABLE_TYPE for p in parameters):
         from nw06_retained_v12_program import fingerprint_entries, FINGERPRINT_KEY
         fingerprint[FINGERPRINT_KEY]=fingerprint_entries(parameters)
+    import nwp_raster_grouped as grouped
+    stencils = grouped.stencil_fingerprints(parameters, roots, init)
+    if stencils:
+        fingerprint[grouped.STENCIL_FINGERPRINT] = stencils
+    import nwp_raster_mesh_topology as topology
+    mesh_tables = topology.fingerprints(parameters, roots, init)
+    if mesh_tables:
+        fingerprint[topology.FINGERPRINT] = mesh_tables
     promoted=False
     if reference and render_extent==RENDER_PROFILES["2160p"] and optimization=="O2":
         import nw21_whole_uhd_promotion as measured

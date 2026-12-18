@@ -82,7 +82,7 @@ def prepare(document, mode: str):
     extent = (1280, 720) if mode == "dlss-quality" else FULL_HD
     product = nw13_film.film_solid_surface.strict_production(root.params["production"][0],
         extra_keys=(*nw13_film.COMMON_SOURCE_KEYS,nw13_film.film_convex_fields.KEY))
-    for feature in nw13_film.COMMON_SOURCE_KEYS:
+    for feature in nw13_film.common_keys(product):
         if feature in product:
             raise ValueError(f"{feature} requires the ordinary Common renderer without reconstruction")
     if nw13_film.film_solid_surface.KEY in product:

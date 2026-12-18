@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import math
 
 from film_convex_runtime import _add as add, _div as div, _mul as mul, _sub as sub, f32
-from film_quad_fracture import DOMAIN, HIT_PAD, MAX_REACH, NONE
+from film_quad_fracture import DOMAIN, HIT_PAD, MAX_REACH, NONE, RADIAL_VERSION
 from film_quad_source import TAU, sincos as source_sincos
 from nw06_retained_geometry_wire import GRADIENTS, permutation
 
@@ -131,8 +131,58 @@ class PreparedRank:
     elapsed: float
 
 
+def radial_clock(phase, motion, offset):
+    """The job input and the per-rank elapsed time have distinct lower clamps."""
+    raw = add(mul(phase, motion[7]), motion[8])
+    return raw, max(0., add(max(0., raw), offset))
+
+
+def radial_pose(center, motion, phase, release, seed, index):
+    from film_quad_radial_math import IDENTITY, compose, euler as rotation
+
+    _, elapsed = radial_clock(phase, motion, release)
+    vx, vy, vz, _, rz, ry, rx = draws(seed, index)
+    velocity = tuple(mul(sub(mul(2., u), 1.), motion[14]) for u in (vx, vy, vz))
+    rates = tuple(mul(sub(mul(2., u), 1.), rate) for u, rate in
+                  zip((rx, ry, rz), motion[11:14], strict=True))
+    axes = rotation(tuple(mul(mul(rate, TAU), elapsed) for rate in rates))
+    x, y, z = vadd(center, scale(velocity, elapsed))
+    travel = (x, add(y, mul(motion[18], mul(elapsed, elapsed))), z)
+    bone = compose((IDENTITY, tuple(-v for v in center)), (axes, travel))
+    return elapsed, axes, bone
+
+
+def _prepare_radial(recipe, phase):
+    from film_quad_radial_math import SIDES, back_points, normals, pivot, transform, vector
+
+    output = []
+    for rank, row in enumerate(recipe.ranks):
+        place = recipe.placements[row[0]]
+        group = recipe.groups[place[0]]
+        motion = group[4:23]
+        records = [recipe.binds[i] for i in row[4:8]]
+        front = tuple(r[2:5] for r in records)
+        uv = tuple(r[5:7] for r in records)
+        fan = tuple((0., r[7], 0.) for r in records)
+        center = pivot(front)
+        points = front + back_points(front, fan, center, motion)
+        elapsed, axes, bone = radial_pose(center, motion, phase, recipe.releases[rank][1],
+                                          group[2], row[1])
+        outer = place[120:132]
+        posed = [affine(outer, transform(bone, p)) for p in points]
+        ids = (*range(8), *(v for polygon in SIDES for v in polygon))
+        vertices = tuple(Vertex(posed[i], affine(outer, vector(axes, n), False), uv[i % 4])
+                         for i, n in zip(ids, normals(points), strict=True))
+        output.append(PreparedRank(False, vertices, elapsed))
+    return tuple(output)
+
+
 def prepare(recipe, action):
     """One bounded preparation per action tick, sharing unposed input normals."""
+    if recipe.version == RADIAL_VERSION:
+        if type(action) is not int or action < 0:
+            raise ValueError("radial preparation requires nonnegative integer ticks")
+        return _prepare_radial(recipe, div(min(action, recipe.duration), recipe.duration))
     action = min(action,recipe.duration)
     inputs = []
     for row in recipe.ranks:
@@ -203,6 +253,19 @@ TRIANGLES = ((0,1,2),(0,2,3),(6,5,4),(7,6,4),
              *((i,i+a,i+b) for i in (8,12,16,20) for a,b in ((1,2),(2,3))))
 
 
+TRIANGULAR_PRISM = ((0, 1, 2), (5, 4, 3),
+                    *((i, i+a, i+b) for i in (6, 10, 14) for a, b in ((1, 2), (2, 3))))
+
+
+def prism_triangles(rank):
+    """Select a prepared layout only. Packed quad recipes still emit 24 vertices."""
+    if len(rank.vertices) == 24:
+        return TRIANGLES
+    if len(rank.vertices) == 18:
+        return TRIANGULAR_PRISM
+    raise ValueError("invalid prepared prism layout")
+
+
 @dataclass(frozen=True)
 class Hit:
     distance: float
@@ -225,7 +288,7 @@ def intersect(rank, origin, ray, begin, end, *, occlusion=False):
     reciprocal=div(1,d)
     reverse=(d<0)!= (not rank.reflected)
     winner=None
-    for ordinal,ids in enumerate(TRIANGLES):
+    for ordinal,ids in enumerate(prism_triangles(rank)):
         vertices=tuple(rank.vertices[i] for i in ids)
         corners=tuple(vsub(v.position,origin) for v in vertices)
         p,q,r=((sub(v[x],mul(v[axis],shear[0])),sub(v[y],mul(v[axis],shear[1]))) for v in corners)

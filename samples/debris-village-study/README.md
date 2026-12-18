@@ -528,7 +528,7 @@ performance, capture timing and fidelity remain untested.
 
 ## Additional greeting cameras [944,1008) — authored base-camera increment
 
-The pinned CC BY 3.0 author project `debris_9241.k` (blob `c325456c7fd64acc471aae210107ad9aaa168f01`) schedules 9416 [944,968) and 9423 [968,1008), each with local [0,1]. Their separate viewport and camera routes are 9416 → 9406 → 9389 → 9361 (four active Euler pose keys, nonuniform timing, mode 0), and 9423 → 9413 → 9404 → 9350 (fourteen active keys, uniform-tangent mode 0). Camera 9361 is fixed-eye; 9350 translates and has materially varying zoom. Both mode-0x23 Shakers have zero translation amplitude; the first has two nonzero rotation components (0.016 rad), the second three (0.024 rad). The authored camera rows sample the source base splines with the seed-1 vector-noise model and reverse normalized open-event-time hypothesis. The event-to-Shaker clock binding, float rounding, exact compact camera identity and raster output are not independently replayed here. The original source is analysis-only; no legacy implementation or original geometry/media is packaged.
+The pinned CC BY 3.0 author project `debris_9241.k` (blob `c325456c7fd64acc471aae210107ad9aaa168f01`) schedules 9416 [944,968) and 9423 [968,1008), each with local [0,1]. Their separate viewport and camera routes are 9416 → 9406 → 9389 → 9361 (four active Euler pose keys, nonuniform timing, mode 0), and 9423 → 9413 → 9404 → 9350 (fourteen active keys, uniform-tangent mode 0). Camera 9361 is fixed-eye; 9350 translates and has materially varying zoom. Both mode-0x23 Shakers have zero translation amplitude; the first has two nonzero rotation components (0.016 rad), the second three (0.024 rad). The `greet-04` rows use the forward source event phase: active event 54 targets Store 9416, not Shaker 9389, so the Shaker inherits `KV_TIME` and applies seed-1 vector noise only in the open interval. This changes its camera target and held up vectors, keeping its fixed eye, lens, 277 row boundaries and linked cue clock. These orientation and landmark checks do not establish raster pixels or historic x87 behavior. For `greet-lines-04`, event row 63 targets Event operator 9423 (`cam.greet.lines.04`), not Shaker 9404. The Event operator forwards its clock to Viewport 9413; Shaker 9404 has no amplitude-spline input and inherits that forward phase. Its seed-1 vector noise uses frequency 11.125 and 0.024-radian amplitude on all three rotation axes, only in the open interval. The 1,195 rows update aim and held up only; the moving eye, variable lens and linked fade boundary stay unchanged. The original source is analysis-only; no legacy implementation or original geometry/media is packaged.
 
 Both roots reach the same `s.clothes.lines` store 15867 through 3136, also used in 9422. Reuse all 336 previously authored capsule segments, retaining their dimensions and rotation to numerical precision, with a pure coordinate-origin translation of the earlier reflected-X, 0.255-unit basis. No dynamic cloth or original raster ribbons are claimed. 9416 reaches store 9836, with Font3D 9690 (`smashdesigns.`) and the seven separate letter roots 9664–9669 and 9659 (Equinox). 9423 reaches 9873, with Font3D 9816, 9823 and 9824 (Traction, Neuro, MFX). The new solid-stroke labels are independent, centered geometric uppercase drawings, not the original font outlines. Their explicit position/rotation tracks approximate distance-staggered release, local time multiplication, velocity, gravity and tumbling; individual Equinox letter lifts and exact face/seed timings remain unqualified. Source transforms guide the new placements; light positions/range/colors are adapted from 9346 and 9321/9349. Stock bloom approximates 10514 and glare-only 10480; the legacy sunflare and pre-glare grade remain unimplemented.
 
@@ -613,11 +613,24 @@ with tension, continuity and roll zero. [Original spline evaluation](https://git
 and the [viewport spline binding](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1070-L1091)
 support that fixed-eye pan and tilt. This child translates to the camera eye,
 reflects X and scales source distances by 0.35. Its edit-ready camera rows
-linearly approximate the base direction with a held row-midpoint up vector;
-the FHD lens preserves the centered 1920×960 comparison canvas without
-letterboxing. **Not represented:** the 8415 mode-0x23 Perlin pitch/yaw
-(0.013/0.009 rad controls) and 10517's independently scheduled Glare 10509
-and Color Correction 10510.
+sample the pan and tilt **with** 8415's local optical shake. The FHD
+lens preserves the centered 1920×960 comparison canvas without letterboxing.
+
+In the [pinned author graph](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k),
+event 34 targets store 8431, not Shaker 8415. No direct event targets 8415.
+The [unlinked-event path](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genblobspline.cpp#L454-L562)
+therefore samples [forward local time](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L697-L708),
+not time remaining. For this child use phase `t = local_tick / 235032`.
+Mode `0x23` applies [seed-1 vector Perlin](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.cpp#L1641-L1719)
+at (8.375t, 9.875t, 0) with unit ramp and pitch/yaw gains of approximately
+0.013/0.009 radians, no translation or roll input. Compose this local
+rotation with the Hermite base before reflecting X. Keep shake off at
+the two endpoints; extra target keys at 1 and 235031 distinguish the
+first and last active ticks from those endpoints. The 128 editable shots
+retain linear target interpolation and a held midpoint up vector per row.
+This is sampled authoring, not a replay of the original floating-point
+implementation, exact audio clock or raster. Independent Glare 10509
+and Color Correction 10510 under 10517 are still absent.
 
 Scene input 8416 applies a −9.375 Y parent translation and reaches
 `whund` 8535. This is a typographic cue, not a dog model: the frontal
@@ -1169,7 +1182,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |
-| [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
+| [1020,1036) | Hund street camera with sampled optical shake and wordmark study added; post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout with base lens, intact translating wordmark and 1,280 tapered pieces with seeded motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, all four ordered radial wall/stair assemblies and 640 tapered ground fragments. Other branches, original materials, post effects and matched captures remain open. |

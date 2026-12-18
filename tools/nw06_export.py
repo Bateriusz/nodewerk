@@ -28,6 +28,7 @@ import nw05_schedule as schedule
 import nw06_timeline as timeline
 import nw06_raster_contract as raster_contract
 import nw06_retained_contract as retained_contract
+import nw06_frame_color_source as frame_color_source
 
 try:  # Script-style imports from tools/.
     import nw06_procedural as procedural
@@ -57,12 +58,14 @@ NW06_OPERATORS = frozenset(
         "nw.residency.generate_texture",
         "nw.residency.generate_mesh",
         "nw.residency.generate_instances",
-    } | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS
+    } | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS | frame_color_source.SPECS.keys()
 )
 RENDER_OPERATORS = raster_contract.RENDER_OPERATORS | retained_contract.RENDER_OPERATORS
 
 
 def raster_backend(document):
+    if frame_color_source.marked(document):
+        return frame_color_source
     if any(n.operator_id in retained_contract.RENDER_OPERATORS for n in document.nodes.values()):
         import nw06_retained
         return nw06_retained
@@ -561,6 +564,7 @@ def build_package(
     height: int,
     allow_test_payloads: bool,
 ) -> nwp.NwpPackage:
+    frame_color_source.refuse_consumer(document, nw03.CompilerError)
     if any(n.operator_id in RENDER_OPERATORS for n in document.nodes.values()):
         raster=raster_backend(document)
         return raster.build_package(document,shader_rows,(width,height),semantic_digest=optimized.ir_sha256(),
@@ -1229,6 +1233,7 @@ def compile_profile_package(
     width: int = 256,
     height: int = 256,
 ) -> tuple[bytes, nwp.NwpPackage, dict[str, Any]]:
+    frame_color_source.refuse_consumer(document, nw03.CompilerError)
     raster_path=any(n.operator_id in RENDER_OPERATORS for n in document.nodes.values())
     # Validate direct callers before creating outputs or invoking DXC.
     _admit_raster_settings(document, width, height)

@@ -17,6 +17,12 @@ name: Build and verify one production demo
       artifact_key:
         type: string
         required: true
+      shared_artifact_id:
+        type: string
+        required: true
+      shared_digest:
+        type: string
+        required: true
 permissions:
   contents: read
   actions: read
@@ -68,13 +74,26 @@ jobs:
             raise SystemExit('Production plan transfer differs from the original planner')
         Path('production-plan.json').write_bytes(raw)
         PY
+    - name: Download the immutable shared production preparation
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ inputs.shared_artifact_id }}
+        path: build/production-preparation
+        merge-multiple: true
+    - name: Verify shared preparation before Windows setup
+      shell: bash
+      env:
+        EXPECTED_PREPARATION: ${{ inputs.shared_digest }}
+      run: |
+        python tools/ci/production_distribution.py verify-preparation --plan production-plan.json --root build/production-preparation --expected-digest "$EXPECTED_PREPARATION"
     - uses: ./.github/actions/windows-build
     - name: Build the three-resolution demo with bounded independent native arms
       shell: pwsh
       env:
         PRODUCTION_TARGET: ${{ inputs.target }}
+        SHARED_PREPARATION_DIGEST: ${{ inputs.shared_digest }}
       run: |
-        python tools/ci/production_distribution.py build --plan production-plan.json --target $env:PRODUCTION_TARGET --out build/production-distribution --dxc (Get-Command dxc).Source --owned
+        python tools/ci/production_distribution.py build --plan production-plan.json --target $env:PRODUCTION_TARGET --out build/production-distribution --dxc (Get-Command dxc).Source --owned --shared-preparation build/production-preparation --shared-digest $env:SHARED_PREPARATION_DIGEST
         exit $LASTEXITCODE
     - name: Reject a superseded main before transferring inputs
       uses: actions/github-script@v7
@@ -182,6 +201,8 @@ jobs:
       env:
         PRODUCTION_TARGET: ${{ inputs.target }}
         EXPECTED_RECEIPT: ${{ needs.build.outputs.receipt_digest }}
+        PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+        PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_digest }}
       run: |
         python - <<'PY'
         import hashlib, os, re

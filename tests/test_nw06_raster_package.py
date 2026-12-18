@@ -73,6 +73,46 @@ int main(int argc,char** argv){
         source = tmp_path / (Path(name).stem + ".nwp")
         source.write_bytes(nwp.encode_package(raster_source_model(name)))
         sources.append(source)
+    from dataclasses import replace
+    import struct
+    import nw03_compiler as compiler
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    from nwp_raster_grouped import STENCIL_TYPE
+    stencil_model = structural_model(compiler.load_graph(SOURCE))
+    valid_stencil = tmp_path / "rpt5-stencils.nwp"
+    valid_stencil.write_bytes(nwp.encode_package(stencil_model))
+    stencil, = (parameter for parameter in stencil_model.parameters if parameter.type == STENCIL_TYPE)
+    mutated = bytearray(stencil.value)
+    struct.pack_into("<I", mutated, len(mutated) - 8, 113)  # substitute the destination for the prior position owner
+    invalid_stencil = tmp_path / "rpt5-foreign-stencil.nwp"
+    invalid_model = replace(stencil_model, parameters=[
+        replace(p, value=bytes(mutated)) if p == stencil else p for p in stencil_model.parameters])
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        invalid_stencil.write_bytes(encode_invalid(invalid_model, monkeypatch))
+    import nwp_raster_mesh_topology as topology_wire
+    topology_only = compiler.load_graph(SOURCE)
+    topology_only.nodes["room_surface"].params["iterations"] = ["0"]
+    topology_only.nodes["room_box"].params["tessellation"] = ["11","13","13"]
+    topology_only.nodes["room_box"].params["uv_layout"] = ["position"]
+    topology_model = structural_model(topology_only)
+    assert not any(p.type == STENCIL_TYPE for p in topology_model.parameters)
+    topology, = (p for p in topology_model.parameters if p.type == topology_wire.TYPE)
+    valid_topology = tmp_path / "rpt5-topology-only.nwp"
+    valid_topology.write_bytes(nwp.encode_package(topology_model))
+    storage, position, vertex, index, mode = topology_wire.owner(topology.value)
+    descriptors = {r.resource_id:r for r in topology_model.resources}
+    foreign_position = next(r.resource_id for r in descriptors.values() if
+                            r.resource_id not in {storage, position, vertex, index} and
+                            r.pass_family == topology_wire.INIT and r.name == descriptors[position].name)
+    foreign = bytearray(topology.value)
+    struct.pack_into("<I", foreign, len(foreign) - 16, foreign_position)
+    assert bytes(foreign) != topology.value and topology_wire.owner(foreign) == (
+        storage, foreign_position, vertex, index, mode)
+    invalid_topology = tmp_path / "rpt5-foreign-topology.nwp"
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        invalid_topology.write_bytes(encode_invalid(replace(topology_model, parameters=[
+            replace(p,value=bytes(foreign)) if p == topology else p for p in topology_model.parameters]), monkeypatch))
+    assert invalid_topology.read_bytes() != valid_topology.read_bytes()
     for frozen,enabled in ((0,0),(0,1),(1,0),(1,1)):
         binary=tmp_path/f"reader-{frozen}-{enabled}"
         result=subprocess.run([cxx,"-std=c++20","-O1",f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}",
@@ -87,6 +127,10 @@ int main(int argc,char** argv){
             # The frozen feature-off decoder keeps its 16-byte scalar payload cap.
             expected = 3 if frozen and not enabled and source.stem == "wormhole" else 1 - enabled
             assert result.returncode == expected, (source.name, result.stderr)
+        for source in (valid_stencil, invalid_stencil, valid_topology, invalid_topology):
+            result = subprocess.run([str(binary), str(source)], capture_output=True, text=True, timeout=20)
+            assert (result.returncode == 0) == bool(enabled and source in (valid_stencil,valid_topology)), (
+                source.name, frozen, enabled, result.returncode, result.stderr)
 
 
 def primitive_diagnostics(init, frame, resources, shaders, roots):

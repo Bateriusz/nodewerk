@@ -296,7 +296,12 @@ def _direct_bound(scene, assignments, lights, world, rendering, consumer):
 
 
 def certify(scene,settings,dispatch,packed):
-    """Accept only the conditional magnitude claim in this module's premise."""
+    """Conditional magnitude bound for layered materials or finite effects.
+
+    The finite consumer reuses this complete mixed-scene/effects proof even
+    without a postlight assignment. Its static receiver and normalization
+    premises are unchanged; this is not a geometry or hit-parity certificate.
+    """
     from nw13_film import _literal as emitted
     rendering=settings["rendering"]
     effects=settings.get("effects",{})
@@ -304,7 +309,7 @@ def certify(scene,settings,dispatch,packed):
     limit=float(rendering["max_distance"])
     native_eps=fp32(float(emitted(eps)))
     native_limit=fp32(float(emitted(limit)))
-    assignments=scene.film_solid_surfaces
+    assignments=scene.film_solid_surfaces or {}
     slots=tuple((obj,assignments[obj.material].postlight)
                 for obj in scene.objects.values()
                 if obj.material in assignments and assignments[obj.material].postlight is not None)
@@ -339,8 +344,9 @@ def certify(scene,settings,dispatch,packed):
             prove_effects(consumer,upper,samples=rendering["samples"],width=dispatch.width,height=dispatch.height,
                           bloom=effects.get("bloom"),tone=effects.get("tonemap"))
     except (OverflowError,ValueError,TypeError) as error:
-        version=settings["solid_surface"]["version"]
-        raise ValueError(f"solid_surface v{version}: {error}") from None
+        context=(f"solid_surface v{settings['solid_surface']['version']}"
+                 if "solid_surface" in settings else "finite_patches effects")
+        raise ValueError(f"{context}: {error}") from None
     # Keep every v1/v2 report byte unchanged. This new report is conditional
     # material arithmetic, not hit parity, image error or fidelity acceptance.
     return rounded_bounds or None

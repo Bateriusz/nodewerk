@@ -129,7 +129,7 @@
       "end": 128,
       "scene": "cp2a + alternating cp2b/c",
       "start": 112,
-      "status": "The authored Interlock uses the incoming [112,114) and outgoing [126,128) subtractive fades. Original camera and rotation splines, UVs, material and particles remain open."
+      "status": "Interlock has ten source-spaced hinges per alternating branch, source-clock X-rotation endpoints interpolated linearly across each of the sixteen one-beat gates, and sampled cp2 camera anchors. The [112,114) and [126,128) subtract fades are unchanged. Exact per-tick phase quantization, continuous camera and roll, cp2jump, echo2, other scene branches, UVs, materials, lights, particles and source post remain open."
     },
     {
       "end": 160,
