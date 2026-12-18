@@ -455,10 +455,16 @@ def test_skin_catalog_and_complete_parameter_limits(monkeypatch):
         nwp.check_cage_parameter_budget(records)
 
 
-def test_skin_minimal_two_pass_program_and_reservations():
+def test_skin_minimal_two_pass_program_and_reservations(tmp_path):
+    import re
+    from copy import deepcopy
+    from fractions import Fraction
+
+    import nw03_compiler as compiler
     import nw06_raster as raster
     import nwp_package as nwp
     import nwp_raster as parser
+    import nwp_raster_hierarchy as hierarchy
     from test_nw06_raster_hierarchy import structural_model
 
     document = skin_document()
@@ -469,6 +475,261 @@ def test_skin_minimal_two_pass_program_and_reservations():
                          scene_0=("instances3","out"))
     keep = {"screen", "render", "camera", "cage1", "cage_gpu1", "light0", "instances3", "local3", "common"}
     document.nodes = {k:v for k,v in document.nodes.items() if k in keep or k.startswith("material0_pass")}
+
+    # Clip-18 material semantics on neutral generated textures and the existing
+    # two-bone cube only. No original mesh, score, texture pixels, or lighting.
+    shift = Fraction(-105985, 65536)
+    names = ("material0_pass0", "material0_pass1")
+    identities = tuple((name, name + "_image", name + "_texture") for name in names)
+    for ordinal, (name, _, owner) in enumerate(identities):
+        node = document.nodes[owner]
+        node.version = "2.0.0"
+        recipe = json.loads(document.nodes[identities[0][2]].params["recipe"][0])
+        recipe["base"]["rgba8"] = ([32, 96, 64, 255], [128, 64, 96, 255])[ordinal]
+        recipe["layers"][0]["alpha"] = 0
+        node.params["recipe"] = [json.dumps(recipe, sort_keys=True)]
+        document.nodes[name].params.update(
+            coordinates=["camera_normal"], normal_mode=["unit"],
+            uv_scale=["0.5" if ordinal == 0 else "1"]*3, uv_rotation=["0"]*3,
+            uv_translation=["0.5"]*3 if ordinal == 0 else ["0", str(float(shift)), "0"],
+            light_mask=["0"], emissive=["1"]*3,
+        )
+    camera = document.nodes["camera"]
+    view = json.loads(camera.params["recipe"][0])
+    view["euler_radians"]["base_q16"] = [0, 0, 32768]  # 0.5 rad, independent of the actor clock.
+    camera.params["recipe"] = [json.dumps(view)]
+
+    def saved(label, graph):
+        path = tmp_path / (label + ".nwgraph")
+        path.write_bytes(compiler.emit_semantic_graph_text(graph).encode("utf-8"))
+        parsed = compiler.load_graph(path)
+        leaf = raster.lower_program(parsed)
+        raw = next(p.value for p in leaf.parameters if p.type == wire.TABLE)
+        return parsed, leaf, raw, sha256(path.read_bytes()).hexdigest()
+
+    def source_roles(parsed):
+        # Follow the saved authored edges, independently of lowerer order or
+        # texture deduplication. Retain the bridge and logical owner identities.
+        nodes = parsed.nodes
+        terminal, port = nodes["render"].inputs["material_0"]
+        assert port == "out"
+        first, port = nodes[terminal].inputs["previous"]
+        assert port == "out" and "previous" not in nodes[first].inputs
+        roles = []
+        for material in (first, terminal):
+            bridge, output = nodes[material].inputs["texture"]
+            assert output == "out" and nodes[bridge].operator_id == "nw.residency.generate_texture"
+            owner, output = nodes[bridge].inputs["texture"]
+            assert output == "out" and nodes[owner].operator_id == "nw.texture.layered"
+            recipe = json.dumps(json.loads(nodes[owner].params["recipe"][0]), sort_keys=True, separators=(",", ":"))
+            roles.append((material, bridge, owner, sha256(recipe.encode()).hexdigest()))
+        return tuple(roles)
+
+    parsed, leaf, raw, graph_digest = saved("actor-material", document)
+    table = hierarchy.decode(raw, skinned=True)
+    draws = table.draws
+    assert tuple((d.group, d.prototype, d.scene, d.pass_ordinal, d.material_id) for d in draws) == (
+        (0, 0, 1, 0, 0), (0, 0, 1, 1, 1))
+    assert tuple(d.geometry for d in draws) == ((200, 60, 61, 0, 144, 0, 26, 100, 0, 1),)*2
+    assert tuple(d.material for d in draws) == (300, 301)
+    assert tuple(role[:3] for role in source_roles(parsed)) == identities
+    assert len({role[3] for role in source_roles(parsed)}) == 2
+    skin_recipe, = [p for p in leaf.parameters if p.type == wire.RECIPE]
+    skin_indices, = [p for p in leaf.parameters if p.type == wire.INDICES]
+    assert (skin_recipe.parameter_id, skin_indices.parameter_id) == (table.header[37], draws[0].index)
+    assert len(skin_recipe.value) + len(skin_indices.value) == 2776
+    window = wire.decode(skin_recipe.value, skin_indices.value, wire.Layout(*table.header[45:50]))
+    window.occurrence(0, 65536, 0)
+    assert leaf.projection_windows == (Window(0, 65536, 0, 0, 131072),)
+
+    def operands(op):
+        return tuple(arg.value for arg in op.operands)
+
+    target_flags = (12, 14)  # replace/smooth, read+write depth and back cull.
+    assert tuple(operands(op) for op in leaf.initialization
+                 if op.opcode == "init.create_graphics_pipeline_state") == tuple(
+        (d.vs, d.ps, d.root, 20, 21, flags) for d, flags in zip(draws, target_flags, strict=True))
+    ia, = (i for i, op in enumerate(leaf.frame_body) if op.opcode == "frame.set_indexed_mesh")
+    assert operands(leaf.frame_body[ia]) == (60, 61)  # native IA op transitions UAV vertex output.
+    steps = [(i, operands(op)) for i, op in enumerate(leaf.frame_body[:ia]) if op.opcode == "frame.dispatch"]
+    roles = {row.shader_id: row.generated for row in leaf.shaders}
+    assert tuple(x[-1] for _, x in steps) == table.header[39:44]
+    assert tuple(roles[x[-1]].entry_point for _, x in steps) == wire.ENTRIES
+    for (begin, _), (end, _) in zip(steps, steps[1:]):
+        assert any(op.opcode == "frame.barrier" and operands(op) == (4, table.header[38])
+                   for op in leaf.frame_body[begin+1:end])
+    active = {}
+    scheduled = []
+    for op in leaf.frame_body[ia+1:]:
+        args = operands(op)
+        if op.opcode == "frame.set_graphics_root_signature":
+            active = {"root": args[0]}
+        elif op.opcode == "frame.set_graphics_descriptor_table":
+            active[args[0]] = args[2]
+        elif op.opcode == "frame.set_graphics_pipeline":
+            active["shader"] = args[0]
+        elif op.opcode == "frame.execute_indirect":
+            scheduled.append((active["root"], active["shader"], active[1], active[2], *args))
+    assert scheduled == [(d.root, d.vs, d.material, d.instance, d.arguments, 1) for d in draws]
+
+    # Bind independent neutral RGB literals to actual INIT root/UAV writers,
+    # not just to the authored recipes or the consumer's FRAME descriptor IDs.
+    rgba = ((32, 96, 64, 255), (128, 64, 96, 255))
+    seed = r"int4 color=int4\(uint4\((\d+)u,(\d+)u,(\d+)u,(\d+)u\)\);"
+
+    def image_writes(program):
+        compiled = {row.shader_id: row.generated for row in program.shaders}
+        roots = {r.root_signature_id: r for r in program.roots}
+        resources = {r.resource_id: r for r in program.resources}
+        pipelines = {a: b for op in program.initialization if op.opcode == "init.create_pipeline"
+                     for a, b in (operands(op),)}
+        writers, mips = {}, {}
+        for op in program.initialization:
+            args = operands(op)
+            if op.opcode == "init.set_root_signature":
+                root, = args
+                slots = {}
+            elif op.opcode == "init.set_descriptor_table":
+                assert args[1] == "cbv_srv_uav"
+                slots[args[0]] = args[2]
+            elif op.opcode == "init.upload_resource":
+                assert args[0] not in {d.material for d in draws}
+            elif op.opcode == "init.dispatch":
+                shader = compiled[args[-1]]
+                if shader.entry_point not in ("RasterImageCS", "RasterMipCS"):
+                    continue
+                assert pipelines[args[-1]] == root and args[:3] == (1, 1, 1)
+                assert shader.thread_group == (64, 1, 1) and shader.target == "cs_6_0"
+                slot, = map(int, re.findall(r"RWBuffer<uint> Image : register\(u(\d+)\);", shader.hlsl))
+                binding, = roots[root].bindings
+                assert (binding.usage, binding.space, binding.slot) == ("uav", 0, slot)
+                diagnostics = []
+                layout = nwp._decode_root_signature_blob(roots[root].blob, diagnostics)
+                assert not diagnostics and layout == (((0, 0, 0, 1, 0),), ((1, 1, slot, 0, 0),))
+                rid = slots[binding.root_parameter]
+                resource = resources[rid]
+                assert (resource.binding_slot, resource.binding_space, resource.usage,
+                        resource.format, resource.size_bytes) == (slot, 0, "uav_srv", "DXGI_FORMAT_R32_UINT", 340)
+                if shader.entry_point == "RasterMipCS":
+                    assert rid in writers
+                    bounds, = re.findall(r"i>=(\d+)u", shader.hlsl)
+                    read, = re.findall(r"uint code=Image\[(\d+)u\+q\.x\+", shader.hlsl)
+                    write, = re.findall(r"Image\[(\d+)u\+i\]=", shader.hlsl)
+                    mips.setdefault(rid, []).append(tuple(map(int, (bounds, read, write))))
+                    continue
+                assert rid not in writers
+                text = shader.hlsl
+                assert "if(i>=64u)return;uint2 pixel=uint2(i%8u,i/8u);" in text
+                assert "center=asfloat(uint2(0x3f000000u,0x3f000000u))*float2(8,8)" in text
+                assert "radius=max(asfloat(uint2(0x3ecccccdu,0x3ecccccdu))*float2(8,8)" in text
+                assert "halfSize=asfloat(uint2(0x00000000u,0x00000000u))*float2(8,8)" in text
+                assert "a=1.0-(d.x*d.x/square.x+d.y*d.y/square.y)" in text and "if(a>0.0)" in text
+                assert "coverage=pow(saturate(a),exponent)*asfloat(0x00000000u)" in text
+                assert "away=clamp(32768-halfFade,-32768,32767)" in text
+                assert "((old*away)>>16)+((target*toward)>>16)" in text and "((words*2+32768)&65535)-32768" in text
+                assert re.findall(r"Image\[[^]]+\]", text) == ["Image[i]"]
+                assert "Image[i]=Pack(uint4(color>>7)&255u);" in text
+                words, = re.findall(seed, text)
+                q7 = tuple(map(int, words))
+                # Corner (0,0) misses the glow; at (4,4) zero coverage still
+                # hits the checked legacy Fade64 signed clamp, losing one code.
+                corner = tuple(w >> 7 for w in q7)
+                center = tuple(((w*32767 >> 16)*2 >> 7) & 255 for w in q7)
+                writers[rid] = (q7, corner, center)
+        assert set(writers) == set(mips) == {d.material for d in draws}
+        assert all(levels == [(16, 0, 64), (4, 64, 80), (1, 80, 84)] for levels in mips.values())
+        return writers
+
+    def require_image_custody(writes):
+        assert [writes[row[2]] for row in scheduled] == [
+            (tuple(x*128 for x in color), color, tuple(x-1 for x in color)) for color in rgba
+        ], "ordered image producer RGBA differs from authored pass"
+
+    assert tuple(tuple(json.loads(parsed.nodes[owner].params["recipe"][0])["base"]["rgba8"])
+                 for _, _, owner in identities) == rgba
+    correct_writes = image_writes(leaf)
+    require_image_custody(correct_writes)
+    # Model an incorrect lowerer crossing only the two actual Q7 output bodies.
+    # Keep the admitted saved graph, RPT8 table, all pipeline/descriptor operands
+    # and UAV registers. The real INIT walker must expose the reversed colors.
+    producers = [r for r in leaf.shaders if r.generated.entry_point == "RasterImageCS"]
+    crossed_seeds = {a.shader_id: re.search(seed, b.generated.hlsl)[0]
+                     for a, b in zip(producers, reversed(producers), strict=True)}
+    crossed = replace(leaf, shaders=tuple(
+        replace(r, generated=replace(r.generated, hlsl=re.sub(seed, lambda _: crossed_seeds[r.shader_id], r.generated.hlsl)))
+        if r.shader_id in crossed_seeds else r for r in leaf.shaders))
+    assert (crossed.parameters, crossed.initialization, crossed.frame_body) == (leaf.parameters, leaf.initialization, leaf.frame_body)
+    crossed_writes = image_writes(crossed)
+    assert crossed_writes == {300: correct_writes[301], 301: correct_writes[300]}
+    with pytest.raises(AssertionError, match="ordered image producer RGBA differs"):
+        require_image_custody(crossed_writes)
+
+    q = Fraction
+    basis = (q(3, 5), q(-4, 5), q(0))  # analytic camera-space input, not a sampled actor normal.
+    identity = (1, 0, 0, 0, 1, 0, 0, 0, 1)
+    for i, draw in enumerate(draws):
+        vs, ps = roles[draw.vs], roles[draw.ps]
+        assert (vs.entry_point, ps.entry_point) == ("RasterVS", "RasterPS")
+        assert "cameraNormal=mul(normal,viewRotation)" in vs.hlsl
+        assert "viewBasis=EulerRasterMatrix(ViewAngles(viewPhase))" in vs.hlsl
+        assert "normal=FiniteUnit(normal);" in vs.hlsl
+        line, = [l.strip() for l in vs.hlsl.splitlines() if "outv.uv=" in l]
+        assert line.startswith("outv.uv=(mul((cameraNormal)*")
+        words = tuple(int(word, 16) for word in re.findall(r"0x([0-9a-f]{8})u", line))
+        scale, matrix, move = words[:3], words[3:12], words[12:]
+        f = lambda n: struct.unpack("<f", struct.pack("<I", n))[0]
+        values = tuple(map(f, matrix))
+        assert values == identity
+        assert tuple(map(f, scale)) == ((0.5,)*3, (1.,)*3)[i]
+        assert move == ((0x3f000000,)*3, (0, 0xbfcf0080, 0))[i]
+        transformed = tuple(sum(basis[j]*q(f(scale[j]))*q(values[j*3+k]) for j in range(3))
+                            + q(f(move[k])) for k in range(2))
+        assert transformed == ((q(4, 5), q(1, 10)), (q(3, 5), q(-792069, 327680)))[i]
+        assert "wrapped=uv-floor(uv)" in ps.hlsl and "a+(b-a)*(lod-float(lo))" in ps.hlsl
+
+    additive = deepcopy(document)
+    additive.nodes[names[1]].params["blend"] = ["add"]
+    _, additive_leaf, _, _ = saved("wrong-additive", additive)
+    assert tuple(operands(op)[-1] for op in additive_leaf.initialization
+                 if op.opcode == "init.create_graphics_pipeline_state") == (12, 13)
+    assert [r.generated.hlsl_sha256 for r in additive_leaf.shaders] == [r.generated.hlsl_sha256 for r in leaf.shaders]
+
+    equal = deepcopy(document)
+    names0, names1 = identities
+    equal.nodes[names1[2]].params["recipe"] = list(equal.nodes[names0[2]].params["recipe"])
+    accepted, original, original_table, original_digest = saved("equal-distinct", equal)
+    accepted_roles = source_roles(accepted)
+    assert tuple(role[:3] for role in accepted_roles) == identities
+    assert accepted_roles[0][3] == accepted_roles[1][3]
+    swapped = deepcopy(equal)
+    for this, other in ((names0, names1), (names1, names0)):
+        swapped.nodes[this[0]].inputs["texture"] = (other[1], "out")
+    swapped_graph, swapped_leaf, swapped_table, swapped_digest = saved("equal-swapped", swapped)
+    assert swapped_table == original_table
+    assert [r.generated.hlsl_sha256 for r in swapped_leaf.shaders] == [r.generated.hlsl_sha256 for r in original.shaders]
+    assert (swapped_leaf.initialization, swapped_leaf.frame_body) == (original.initialization, original.frame_body)
+    assert swapped_digest != original_digest != graph_digest
+    assert tuple(r[:3] for r in source_roles(swapped_graph)) == (
+        (names0[0], names1[1], names1[2]), (names1[0], names0[1], names0[2]))
+
+    def require_source_receipt(candidate, digest):
+        assert source_roles(candidate) == accepted_roles, "wrong ordered texture owners"
+        assert digest == original_digest, "wrong saved graph"
+
+    require_source_receipt(accepted, original_digest)
+    with pytest.raises(AssertionError, match="wrong ordered texture owners"):
+        require_source_receipt(swapped_graph, original_digest)
+    with pytest.raises(AssertionError, match="wrong saved graph"):
+        require_source_receipt(accepted, swapped_digest)
+    collapsed = deepcopy(equal)
+    collapsed.nodes[names1[0]].inputs["texture"] = (names0[1], "out")
+    del collapsed.nodes[names1[1]], collapsed.nodes[names1[2]]
+    collapsed_graph, _, collapsed_table, collapsed_digest = saved("equal-collapsed", collapsed)
+    assert tuple(d.material for d in hierarchy.decode(collapsed_table, skinned=True).draws) == (300, 300)
+    with pytest.raises(AssertionError, match="wrong ordered texture owners"):
+        require_source_receipt(collapsed_graph, collapsed_digest)
+
+    document = parsed
     model = structural_model(document)
     bank, = parser.parse_ownership(model).banks
     assert len(bank.shaders) == len(model.shaders)
