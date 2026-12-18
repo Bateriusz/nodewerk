@@ -183,7 +183,8 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     assert "verification_policy == 'engine-only-v1'" in raster_owner
     assert raster_owner.index("tools/ci/neutral_spatial_native.py") < raster_owner.index("receipt --job windows-native-raster-base")
     assert "tools/ci/bunt_raster_native.py" not in raster_owner
-    assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs",
+    assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs","native-artifacts",
+                                       "generated-artifacts","legacy-native-producer",
                                    "windows-authoring-compact","windows-production-native","windows-native-work-graphs",
                                    "windows-release-samples-extra"),1)
     assert owners["windows-nw23-proof"]==owners[product_plan.WHOLE_FILM_JOB]==owners[product_plan.release_samples.JOB]==1
@@ -191,7 +192,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
                                nw23_head="d"*40)
     # The bounded WARP fixture now qualifies the independent stock-film
     # opt-in too; do not drop the historical NW-23 owner.
-    assert {job for job in owners if optional["jobs"][job]}=={
+    assert {job for job in owners if optional["jobs"].get(job)}=={
         "windows-production","windows-nw23-proof",product_plan.WHOLE_FILM_JOB}
     assert "portable_cache_key.py" in setup and "NW01_DOWNLOAD_CACHE" in setup
     assert "actions/cache/restore@v4" in setup and "actions/cache/save@v4" in setup
@@ -270,7 +271,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     for label, overrides, preceding_success, expected in cases:
         actual = preceding_success and evaluate(tree, {**context, **overrides})
         assert actual is expected, label
-    for job in (*owners,"gpu-runtime","generated-runtime"):
+    for job in (*(job for job in owners if job != "legacy-native-producer"),"gpu-runtime","generated-runtime"):
         assert f".jobs['{job}']" in ci
     case_path=ROOT/"benchmarks/ci/product-ci.v1.json"
     cases=json.loads(case_path.read_text(encoding="utf-8"))["planned_cases"]
@@ -318,7 +319,7 @@ def test_nw01_splits_build_and_runtime_by_host_capability():
 
 def test_runtime_sensitive_workflows_use_windows_2025():
     ci = (ROOT/".github/workflows/ci.yml").read_text()
-    for j in ("windows-native-proofs","windows-production","generated-runtime","gpu-runtime"):
+    for j in ("windows-native-proofs","native-artifacts","generated-artifacts","legacy-native-producer","windows-production","generated-runtime","gpu-runtime"):
         section=ci.split("  "+j+":",1)[1].split("    steps:",1)[0]
         assert "runs-on: windows-2025" in section
 

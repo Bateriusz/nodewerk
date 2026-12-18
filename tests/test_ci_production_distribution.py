@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 import zlib
 
 import pytest
@@ -103,6 +104,210 @@ def test_sample_enrollment_includes_public_only(monkeypatch, plan):
     samples = [t for t in catalog if t["kind"] == "sample"]
     assert [t["id"] for t in samples] == ["sample.theta"]
     assert samples[0]["inputs"] == public["inputs"]
+
+
+def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, tmp_path, monkeypatch):
+    from ci import release_inputs
+    root = tmp_path / "preparation"
+    producer=tmp_path/"producer"
+    consumer=tmp_path/"consumer"
+    vc=consumer/"vc"
+    bin_dir=vc/"bin/Hostx64/x64"
+    producer.mkdir(); bin_dir.mkdir(parents=True)
+    names={"CMAKE_COMMAND":"cmake.exe","CMAKE_CXX_COMPILER":"cl.exe","CMAKE_LINKER":"link.exe",
+           "CMAKE_MAKE_PROGRAM":"ninja.exe","NW_DXC_EXECUTABLE":"dxc.exe",
+           "CMAKE_TOOLCHAIN_FILE":"msvc-x64.cmake"}
+    for key,name in names.items():
+        data=(ROOT/"cmake/toolchains"/name).read_bytes() if key=="CMAKE_TOOLCHAIN_FILE" else name.encode()
+        for directory in (producer,bin_dir):
+            (directory/name).write_bytes(data); (directory/name).chmod(0o755)
+    monkeypatch.setenv("VCToolsInstallDir",str(vc))
+    monkeypatch.setenv("PATH",str(bin_dir)+os.pathsep+os.environ["PATH"])
+    cache="".join(f"{key}:STRING={value}\n" for key,value in release_inputs.EXPECTED.items())
+    cache+="".join(f"{key}:FILEPATH={producer/name}\n" for key,name in names.items())
+    (producer/"CMakeCache.txt").write_text(cache)
+    signature=release_inputs.configuration(producer)
+    for relative,raw in ((release_inputs.MEMBERS[0],b"MZtemplate"),
+         (release_inputs.MEMBERS[1],b"compute header"),(release_inputs.MEMBERS[2],b"display header"),
+         (release_inputs.SHARED_DIGEST,b"MZhelper"),("CMakeCache.txt",cache.encode()),
+         ("cmake.sha256",rs.sha(b"cmake.exe").encode()),("release-signature.json",shipping.encode(signature))):
+        shipping.write_new(root,relative,raw)
+    receipt = {"version": 1, "role": shipping.SHARED_ROLE, "plan": plan["id"],
+               **{key: plan[key] for key in ("source", "tree", "repository", "run", "attempt")},
+               "toolchain": plan["toolchain"], "build_facts": signature,
+               "files": shipping.inventory(root)}
+    raw = shipping.encode(receipt)
+    shipping.write_new(root, "preparation.json", raw)
+    digest = rs.sha(raw)
+
+    assert shipping.authenticate_preparation(plan, root, digest) == receipt
+    work=tmp_path/"consumer-work"
+    work.mkdir()
+    dxc=bin_dir/"dxc.exe"
+    installed=shipping.install_shared_preparation(plan,root,work,digest,dxc)
+    assert release_inputs.configuration(installed)==signature
+    assert str(producer) not in (installed/"CMakeCache.txt").read_text()
+    assert release_inputs.cache_entries(installed)["CMAKE_COMMAND"][1]==(bin_dir/"cmake.exe").as_posix()
+    for relative in (*release_inputs.MEMBERS,release_inputs.SHARED_DIGEST):
+        assert (installed/relative).read_bytes()==(root/relative).read_bytes()
+    # Authentic receipt and all producer paths remain unchanged; both stock
+    # consumer entry points must reject the local tool before doing any work.
+    with monkeypatch.context() as m:
+        m.setattr(shipping,"os",SimpleNamespace(name="nt",environ=os.environ))
+        for tool in ("cl.exe","link.exe","dxc.exe","ninja.exe","cmake.exe"):
+            path=bin_dir/tool
+            path.write_bytes(b"changed")
+            for kind in ("native","film"):
+                target=next(t for t in plan["targets"] if t["kind"]==kind)
+                out=tmp_path/("invalid-"+tool+"-"+kind)
+                with pytest.raises(ValueError,match="activated consumer tools"):
+                    shipping.build(plan,target["id"],out,dxc,owned=True,shared=root,shared_digest=digest)
+                assert not (out/shipping.RECEIPT).exists()
+            path.write_bytes(tool.encode())
+    with pytest.raises(ValueError, match="authenticated producer"):
+        shipping.authenticate_preparation(plan, root, "0" * 64)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZchanged")
+    with pytest.raises(ValueError, match="inventory differs"):
+        shipping.authenticate_preparation(plan, root, digest)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZhelper")
+    changed = {**receipt, "attempt": "9"}
+    changed_raw = shipping.encode(changed)
+    (root / "preparation.json").write_bytes(changed_raw)
+    with pytest.raises(ValueError, match="source/run/attempt/role"):
+        shipping.authenticate_preparation(plan, root, rs.sha(changed_raw))
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_prepare_shared_stages_before_cleanup_and_preserves_owned_failure_scratch(
+        plan, tmp_path, monkeypatch, owned):
+    from ci import release_inputs, runner_budget
+    monkeypatch.setattr(shipping, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if owned else "false")
+    import time
+    monkeypatch.setenv("NW_PREPARE_HARD_END",str(time.monotonic()+500))
+    monkeypatch.setattr(runner_budget,"hosted_build_slots",lambda:2)
+    def stage_command(owner,family,name,cmd,repo,slots,phase):
+        assert owner.hard_end==float(os.environ["NW_PREPARE_HARD_END"])
+        assert owner.work_end+20<=owner.hard_end
+        shipping._preparation_stage(Path(cmd[cmd.index("--request")+1]),cmd[-1],repo)
+    monkeypatch.setattr(shipping,"_owned_production_command",stage_command)
+    cmake=tmp_path/"cmake.exe"
+    cmake.write_bytes(b"CMake")
+    cache="CMAKE_COMMAND:FILEPATH="+str(cmake)+"\n"
+    if owned:
+        import io
+        from ci import wait_oracle
+        from email.utils import formatdate
+        from datetime import datetime, timezone
+        clock=[50000.]
+        beginning=1700000000
+        env={**os.environ,"GITHUB_JOB":"prepare","RUNNER_NAME":"test runner","RUNNER_OS":"Windows","GH_TOKEN":"fixture"}
+        row={"id":123,"name":"prepare","status":"in_progress","conclusion":None,
+             "head_sha":plan["source"],"run_id":int(plan["run"]),"run_attempt":int(plan["attempt"]),
+             "runner_name":env["RUNNER_NAME"],"started_at":datetime.fromtimestamp(beginning,timezone.utc).isoformat()}
+        class Response(io.BytesIO):
+            headers={"Date":formatdate(beginning+60,usegmt=True)}
+        count=[1]
+        def urlopen(request,timeout):
+            assert "/attempts/"+plan["attempt"]+"/jobs" in request.full_url and timeout<=20
+            clock[0]+=2
+            return Response(json.dumps({"jobs":[row]*count[0],"total_count":count[0]}).encode())
+        with monkeypatch.context() as m:
+            m.setattr(wait_oracle,"urlopen",urlopen)
+            m.setattr(wait_oracle,"_bounded_open",lambda req,timeout,end:wait_oracle.urlopen(req,timeout))
+            m.setattr(time,"monotonic",lambda:clock[0])
+            m.setattr(time,"time",lambda:beginning+60)
+            assert shipping.preparation_cutoff(env)==50000+1200-61-120
+            row["runner_name"]="foreign"
+            with pytest.raises(ValueError,match="identity"):shipping.preparation_cutoff(env)
+            row["runner_name"]=env["RUNNER_NAME"]
+            Response.headers["Age"]="1"
+            with pytest.raises(ValueError,match="cached"):shipping.preparation_cutoff(env)
+            Response.headers.pop("Age")
+            Response.headers["Date"]=formatdate(beginning,usegmt=True)
+            with pytest.raises(ValueError,match="stale"):shipping.preparation_cutoff(env)
+            Response.headers["Date"]=formatdate(beginning+60,usegmt=True)
+            count[0]=0
+            with pytest.raises(ValueError,match="ambiguous"):shipping.preparation_cutoff(env)
+    builds, staged = [], []
+
+    def build(repo, work, dxc, owner=None, *, measure=True):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_bytes(cache.encode("utf-8"))
+        (tree / "template.bin").write_bytes(b"template")
+        builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def stage(tree, out, *, shared_digest):
+        assert shared_digest and tree.is_dir()
+        assert (tree / "CMakeCache.txt").read_text(encoding="utf-8") == cache
+        assert (tree / "template.bin").read_bytes() == b"template"
+        staged.append(tree)
+        shipping.write_new(out, "release-signature.json", b"{}")
+        shipping.write_new(out, "payload.bin", b"payload")
+
+    monkeypatch.setattr(shipping, "_build_release_template", build)
+    monkeypatch.setattr(release_inputs, "stage", stage)
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"dxc")
+    out = tmp_path / "prepared"
+    receipt = shipping.prepare_shared(plan, out, dxc, owned=owned)
+    assert staged == builds and not builds[0].exists()
+    assert receipt["role"] == shipping.SHARED_ROLE
+    assert (out / "CMakeCache.txt").read_bytes() == cache.encode()
+
+    if owned:
+        # Expiry inside a slow final rename must not leave the upload path.
+        with monkeypatch.context() as m:
+            clock=[time.monotonic()]
+            end=clock[0]+300
+            m.setenv("NW_PREPARE_HARD_END",str(end))
+            owner_type=runner_budget.OwnedBuilds
+            m.setattr(runner_budget,"OwnedBuilds",lambda *a,**kw:owner_type(*a,clock=lambda:clock[0],**kw))
+            rename=Path.rename
+            def during_promotion(path,dest):
+                result=rename(path,dest)
+                if Path(dest).name=="late-promotion":clock[0]=end
+                return result
+            m.setattr(Path,"rename",during_promotion)
+            with pytest.raises(ValueError,match="during promotion"):
+                shipping.prepare_shared(plan,tmp_path/"late-promotion",dxc,owned=True)
+            assert not (tmp_path/"late-promotion").exists()
+        def unretired(owner,family,name,cmd,repo,slots,phase):
+            if name.endswith("-retire"):
+                raise RuntimeError("retirement unconfirmed")
+            stage_command(owner,family,name,cmd,repo,slots,phase)
+        with monkeypatch.context() as m:
+            m.setattr(shipping,"_owned_production_command",unretired)
+            with pytest.raises(RuntimeError,match="retirement unconfirmed"):
+                shipping.prepare_shared(plan,tmp_path/"unretired",dxc,owned=True)
+        assert not (tmp_path/"unretired").exists()
+        with monkeypatch.context() as m:
+            m.setenv("NW_PREPARE_HARD_END",str(time.monotonic()+5))
+            with pytest.raises(ValueError,match="cutoff"):
+                shipping.prepare_shared(plan,tmp_path/"exhausted",dxc,owned=True)
+        assert not (tmp_path/"exhausted").exists()
+    failed_builds = []
+
+    def failing_build(repo, work, dxc, owner=None, *, measure=True):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_text(cache, encoding="utf-8")
+        failed_builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def failing_stage(tree, out, *, shared_digest):
+        assert tree.is_dir()
+        raise RuntimeError("injected staging failure")
+
+    monkeypatch.setattr(shipping, "_build_release_template", failing_build)
+    monkeypatch.setattr(release_inputs, "stage", failing_stage)
+    failed_out = tmp_path / "failed-preparation"
+    with pytest.raises(RuntimeError, match="injected staging failure"):
+        shipping.prepare_shared(plan, failed_out, dxc, owned=owned)
+    assert failed_builds[0].is_dir() == owned
+    assert not failed_out.exists()
 
 
 def test_real_public_samples_preserve_catalog_and_fixture_exclusions(plan):
@@ -812,6 +1017,30 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
                        ["production/film-FHD/link", "production/film-QHD/prepare"],
                        ["production/film-QHD/link", "production/film-UHD/prepare"],
                        ["production/film-UHD/link"]]
+
+    # Post-link facts are checked for each actual profile, not just for
+    # inter-profile consistency after the mutable shared tree is reused.
+    link_tools={"CMAKE_LINKER":"1"*64}
+    for selected_profile in ("FHD","QHD","UHD",None):
+        class ProfileTools(Owner):
+            def call(self,name,family,command,**kw):
+                super().call(name,family,command,**kw)
+                if name.endswith("/link"):
+                    local=Path(command[-1]).parent
+                    (local/"link-facts.json").write_text(json.dumps({"tools":link_tools}))
+                    (local/"link-cmake.sha256").write_text(("3" if local.name==selected_profile else "2")*64)
+        suffix=selected_profile or "all-match"
+        w,o=tmp_path/("tool-work-"+suffix),tmp_path/("tool-out-"+suffix)
+        w.mkdir(); o.mkdir()
+        shipping.stage_sources(ROOT,target,o)
+        args=(ROOT,plan,target,o,w,tmp_path/"dxc.exe")
+        kw={"owner":ProfileTools(),"expected_tools":{**link_tools,"CMAKE_COMMAND":"2"*64}}
+        if selected_profile:
+            with pytest.raises(ValueError,match="actual film link tools"):
+                shipping.build_film(*args,**kw)
+            assert not (o/shipping.RECEIPT).exists()
+        else:
+            assert len(shipping.build_film(*args,**kw)[0])==3
 
     failed_out, failed_work = tmp_path / "failed-out", tmp_path / "failed-work"
     failed_out.mkdir(); failed_work.mkdir()
