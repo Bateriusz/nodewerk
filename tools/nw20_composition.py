@@ -181,6 +181,8 @@ def _linked_graph(read_peer, name, width, height):
         if child is None or diagnostics:
             reason = diagnostics[0]["message"] if diagnostics else "invalid document"
             raise ValueError(reason)
+        import nw06_frame_color_source
+        nw06_frame_color_source.refuse_consumer(child, ValueError)
         # Compositions are not leaf clips. In particular a self or mutual
         # composition link is rejected before resolving another filename.
         if is_composition(child):

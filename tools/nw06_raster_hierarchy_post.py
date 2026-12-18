@@ -20,6 +20,7 @@ class Recipe:
     subtract_rgb8: tuple
     tint_gain_code: int
     merge: str
+    seed_subtract_rgb8: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -39,8 +40,12 @@ def rectangle(raw, label):
 
 def read_recipe(raw, label="rgb_filter"):
     from nw06_raster import object_exact, integer, vector, fail
-    object_exact(raw, ("version", "pool_extent", "seed_gain_code", "passes", "subtract_rgb8", "tint_gain_code", "merge"), label)
-    integer(raw["version"], 4, 4, label + ".version")
+    fields = ("version", "pool_extent", "seed_gain_code", "passes", "subtract_rgb8", "tint_gain_code", "merge")
+    v5 = type(raw) is dict and type(raw.get("version")) is int and raw["version"] == 5
+    object_exact(raw, fields + (("seed_subtract_rgb8",) if v5 else ()), label)
+    integer(raw["version"], 4, 5 if v5 else 4, label + ".version")
+    seed_subtract = (vector(raw["seed_subtract_rgb8"], 3, 0, 255, label + ".seed_subtract_rgb8", True)
+                     if v5 else None)
     pool = vector(raw["pool_extent"], 2, 2, 512, label + ".pool_extent", True)
     if any(n & (n - 1) for n in pool):
         fail(label, "pool axes must be powers of two")
@@ -62,6 +67,13 @@ def read_recipe(raw, label="rgb_filter"):
                 fail(label, "quarter axis must be x or y")
             clean = dict(kind=kind, axis=row["axis"],
                          offsets_q2=vector(row["offsets_q2"], 4, -32768, 32767, label, True))
+        elif v5 and kind == "xy_eighth":
+            object_exact(row, ("kind", "offsets_q3", "weight_code"), label)
+            pairs = row["offsets_q3"]
+            if type(pairs) is not list or len(pairs) != 4:
+                fail(label, "expected four XY eighth offsets")
+            clean = dict(kind=kind, offsets_q3=tuple(vector(pair, 2, -32768, 32767, label, True)
+                                                     for pair in pairs))
         elif kind == "rects":
             object_exact(row, ("kind", "rects_q16", "weight_code"), label)
             if type(row["rects_q16"]) is not list or len(row["rects_q16"]) != 4:
@@ -70,7 +82,7 @@ def read_recipe(raw, label="rgb_filter"):
         else:
             fail(label, "unsupported tap kind")
         rows.append({**clean, "weight_code": integer(row["weight_code"], 0, 255, label + ".weight_code")})
-    return Recipe(pool, seed, tuple(rows), subtract, tint, raw["merge"])
+    return Recipe(pool, seed, tuple(rows), subtract, tint, raw["merge"], seed_subtract)
 
 
 def read_layers(raw, label="screen_layers"):
@@ -161,12 +173,18 @@ RWTexture2D<float4> SpatialOutput:register(u0);
 
 def seed(recipe):
     pw, ph = recipe.pool_extent
+    # The bilinear numerator is at most 255 * 4 * 512**2, entirely in the
+    # low limb. Subtract after sampling and before gain, with no intermediate store.
+    adjust = ""
+    if recipe.seed_subtract_rgb8 is not None:
+        thresholds = ",".join(f"{v * 4 * pw * ph}u" for v in recipe.seed_subtract_rgb8)
+        adjust = f"\n    sample.lo-=min(sample.lo,uint3({thresholds}));"
     return POST_HEADER + WIDE_HLSL + f"""
 [numthreads(8,8,1)]
 void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
     uint2 pixel=id.xy;if(pixel.x>={pw}u||pixel.y>={ph}u)return;
     int2 n=int2((2u*pixel+1u)*1024u)-int2({pw},{ph});
-    RptColor sample=RptBilinear(SpatialInput,n,uint2({2*pw}u,{2*ph}u),int2(1024,1024));
+    RptColor sample=RptBilinear(SpatialInput,n,uint2({2*pw}u,{2*ph}u),int2(1024,1024));{adjust}
     uint3 code=RptStore(RptColorScale(sample,{recipe.seed_gain_code}u),RptMul({4*pw*ph}u,255u));
     SpatialOutput[pixel]=float4(float3(code)/255.0,1.0);
 }}
@@ -181,6 +199,10 @@ def tap(recipe, index):
         for offset in row["offsets_q2"]:
             x, y = (offset, 0) if row["axis"] == "x" else (0, offset)
             expressions.append(f"int2(pixel)*131072+int2({x*32768},{y*32768})")
+    elif row["kind"] == "xy_eighth":
+        # Convert signed eighths to Q17. Even 511*2**17 + 32767*2**14 fits i32.
+        for x, y in row["offsets_q3"]:
+            expressions.append(f"int2(pixel)*131072+int2({x*16384},{y*16384})")
     else:
         for left, top, right, bottom in row["rects_q16"]:
             expressions.append(f"int2({2*pw*left},{2*ph*top})+(2*int2(pixel)+1)*int2({right-left},{bottom-top})-65536")

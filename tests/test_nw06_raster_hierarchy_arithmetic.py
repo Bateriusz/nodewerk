@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import subprocess
+import json
 
 import pytest
 from test_nw02_graph_semantics import _find_cxx
@@ -86,3 +87,59 @@ def test_generated_hierarchy_products_smooth_numerator_and_negative_floors(hiera
     assert maximum**2 == 18302910360610406400 < 1<<64
     floors = [(n, 131072) for n in (-1073741824, -131073, -131072, -131071, -1, 0, 1, 131071, 131072, 1140719616)]
     assert results(hierarchy_arithmetic, "f", floors) == [a//b for a, b in floors]
+    _check_eighth_recipe(hierarchy_arithmetic)
+
+
+def _check_eighth_recipe(binary):
+    from test_nw06_raster_hierarchy import compiler, hierarchy_document, wire
+    from nw20_composition import Clip, Composition
+    import nw20_whole_film as whole
+
+    first = hierarchy_document()
+    render = first.nodes["render"]
+    legacy = json.loads(render.params["rgb_filter"][0])
+    pairs = [[-9, -18], [9, -18], [-9, 18], [9, 18]]
+    stage = dict(kind="xy_eighth", offsets_q3=pairs, weight_code=67)
+    raw = dict(legacy, version=5, seed_subtract_rgb8=[37, 19, 255], passes=legacy["passes"] + [stage])
+    recipe = post.read_recipe(raw)
+    old = post.read_recipe(legacy)
+    assert post.tap(recipe, 0) == post.tap(old, 0)
+    adjustment = "\n    sample.lo-=min(sample.lo,uint3(4736u,2432u,32640u));"
+    seed = post.seed(recipe)
+    assert seed.count(adjustment) == 1 and seed.replace(adjustment, "") == post.seed(old)
+    assert seed.index("RptColor sample=") < seed.index(adjustment) < seed.index("RptColorScale(sample,")
+    tap = post.tap(recipe, 1)
+    for i, (x, y) in enumerate(pairs):
+        assert f"s{i}=RptBilinear(SpatialInput,int2(pixel)*131072+int2({x*16384},{y*16384})" in tap
+    assert "RptColorAdd(s0,s1),67u" in tap and "RptColorAdd(s2,s3),67u" in tap
+    # Code-space subtraction follows bilinear filtering. Alternating 0/80
+    # gives 40 before subtraction, not the mean of individually clipped taps.
+    samples = [36, 37, 38, 112, 255, 40]
+    assert results(binary, "q", [(max(0, v-37)*128*256, 128*255) for v in samples]) == [0, 0, 1, 75, 219, 3]
+    scale = 1 << 34
+    first_pair, fused = results(binary, "q", [(n*67*scale, 255*scale) for n in (2, 4)])
+    assert results(binary, "q", [((first_pair*255+2*67)*scale, 255*scale)]) == [2]
+    assert fused == 1
+    for bad in (dict(legacy, version=5), dict(legacy, passes=[stage]), dict(raw, version=4),
+                dict(raw, seed_subtract_rgb8=[0, True, 2]), dict(raw, seed_subtract_rgb8=[0, 256, 0]),
+                dict(raw, passes=[dict(stage, axis="x")]), dict(raw, passes=[dict(stage, weight_code=-1)])):
+        with pytest.raises(ValueError):
+            post.read_recipe(bad)
+    for offsets in (pairs[:3], pairs + pairs, [[0, 1, 2]]*4, [[0, -32769]]*4, [[32768, 0]]*4, [[0.0, 0]]*4):
+        with pytest.raises(ValueError):
+            post.read_recipe(dict(raw, passes=[dict(stage, offsets_q3=offsets)]))
+
+    # One neutral selection exercises the actual saved graph, shader emission
+    # and relocation together, without repeating a bake or compiling a score.
+    render.params["rgb_filter"] = [json.dumps(raw)]
+    graph = compiler.emit_semantic_graph_text(first)
+    clip = Clip("clip", "Neutral", "neutral.nwgraph", 0, 4800, 0, graph, {})
+    extent = (1920, 1080)
+    film = Composition("neutral", 48000, *extent, (clip,), (), b"", 4800, 4800, None)
+    atlas = whole.overlay_atlas(film, extent)
+    _, parameters, _, frame, _, generated, _ = whole.lower_program(first, film, atlas, extent)
+    shaders = [s.hlsl for s in generated]
+    assert seed in shaders and tap in shaders
+    table, = [wire.decode(p.value) for p in parameters if p.type == wire.TYPE]
+    assert table.header[13:15] == extent
+    assert sum(op.opcode == "frame.present" for op in frame) == 1
