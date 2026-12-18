@@ -232,6 +232,17 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(ROOT / path, target)
+    # The fixture represents a reviewed historical planner that predates the
+    # split native artifact owners. Remove those declarations from the copied
+    # current planner so this exercises the real legacy producer/readiness path.
+    planner = repo / "tools/ci/product_plan.py"
+    planner_text = planner.read_text(encoding="utf-8")
+    split_declaration = '        "native-artifacts": ("gpu",), "generated-artifacts": ("core",),\n'
+    assert planner_text.count(split_declaration) == 1
+    planner_text = planner_text.replace(split_declaration, "")
+    split_selection = '    jobs["native-artifacts"] = groups["gpu"]\n    jobs["generated-artifacts"] = groups["core"]\n'
+    assert planner_text.count(split_selection) == 1
+    planner.write_text(planner_text.replace(split_selection, ""), encoding="utf-8")
     # These admitted revisions predate both film roles. Do not copy new
     # declarations for files the historical source tree never contained.
     historical_registry = {key: registry[key] for key in ("version", "current", "native", "reference_sources")}

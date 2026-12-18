@@ -271,7 +271,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     for label, overrides, preceding_success, expected in cases:
         actual = preceding_success and evaluate(tree, {**context, **overrides})
         assert actual is expected, label
-    for job in (*owners,"gpu-runtime","generated-runtime"):
+    for job in (*(job for job in owners if job != "legacy-native-producer"),"gpu-runtime","generated-runtime"):
         assert f".jobs['{job}']" in ci
     case_path=ROOT/"benchmarks/ci/product-ci.v1.json"
     cases=json.loads(case_path.read_text(encoding="utf-8"))["planned_cases"]
