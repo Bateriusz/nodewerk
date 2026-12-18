@@ -159,10 +159,19 @@ def admit(settings, scene, dispatch, feedback, emitter, recipes, bounds, graph_s
     if KEY not in settings:
         return None
     if (dispatch.profile != "production-v1" or feedback is not None or emitter is not None
-            or settings.get("effects") or settings["rendering"]["reflection_bounces"]
+            or settings["rendering"]["reflection_bounces"]
             or settings["rendering"]["samples"] != 1
-            or any(k in settings for k in ("analytic_surfaces", "solid_surface", "projected_surface", "screen_layers", "media"))):
-        fail("requires stateless single-sample Common without effects or reflections")
+            or any(k in settings for k in ("analytic_surfaces", "projected_surface", "screen_layers", "media"))):
+        fail("requires stateless single-sample Common without reflections")
+    effects = settings.get("effects", {})
+    if effects and (type(effects) is not dict or set(effects)-{"bloom", "tonemap"}):
+        fail("only ordinary bloom and Reinhard effects can coexist")
+    # The CPU shadow dispatch selects finite two-sided occlusion through the
+    # admitted policy. Keep the legacy finite-only route unchanged; new
+    # material/effects combinations must select that explicit shared contract.
+    if (("solid_surface" in settings or effects) and settings["rendering"]["shadows"]
+            and scene.film_point_shadow_casters is None):
+        fail("shadows with solid_surface or effects require explicit point_shadow_casters")
     compile_options(graph_settings.get("optimization", "O2"), "cs_"+graph_settings.get("shader_model", "6_0"))
     raw = record(settings[KEY], "version prototypes")
     if type(raw["version"]) is not int or raw["version"] != 1:
@@ -177,6 +186,9 @@ def admit(settings, scene, dispatch, feedback, emitter, recipes, bounds, graph_s
         conflicting.update(o.geometry for o in scene.objects.values() if o.material in scene.film_unlit_uv.materials)
     if scene.film_quad_fracture:
         conflicting.update(scene.objects[k].geometry for k in scene.film_quad_fracture.boxes)
+    surfaces = scene.film_solid_surfaces or {}
+    postlight = {o.geometry for o in scene.objects.values()
+                 if o.material in surfaces and surfaces[o.material].postlight is not None}
     names, total = set(), 0
     for row in rows:
         record(row, "geometry faces")
@@ -185,6 +197,8 @@ def admit(settings, scene, dispatch, feedback, emitter, recipes, bounds, graph_s
             fail("each unique geometry selector must name a used ordinary field")
         if name in conflicting or recipes[name]["operator"] != "nw.geom.box":
             fail("selected geometry must be a disjoint ordinary box enclosure")
+        if name in postlight:
+            fail("selected finite objects cannot use postlight; retain it on disjoint ordinary peers")
         if type(faces) is not list or not faces:
             fail("prototype requires a nonempty face array")
         total += len(faces)

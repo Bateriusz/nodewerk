@@ -18,7 +18,7 @@ import nw03_compiler as compiler
 import nw08_editor as editor
 import nw08_studio as studio
 import nw13_film as film
-from finite_patch_cases import document,edit,cube_faces,skew_face,source_control
+from finite_patch_cases import document,edit,cube_faces,skew_face,source_control,material_effects_document
 
 
 def admit(doc):
@@ -84,6 +84,111 @@ def test_finite_closed_exterior_inside_origin_casters_and_mirrored_winding():
     edit(doc,"production",lambda p:p["point_shadow_casters"].update(exclude=[]))
     oracle = film.FrameOracle(doc,doc.nodes["film"])
     assert oracle.renderer.trace((0,0,0),(0,0,1),point_occlusion=True).distance==1
+
+
+@pytest.mark.parametrize("material,effects",[(True,False),(False,True),(True,True)])
+def test_finite_material_effects_require_explicit_shadow_policy_and_use_actual_shadow_path(material,effects):
+    doc=material_effects_document(material=material,effects=effects,policy=False)
+    with pytest.raises(ValueError,match="require explicit point_shadow_casters"):
+        admit(doc)
+    edit(doc,"production",lambda p:p.update(point_shadow_casters=dict(version=2,exclude=[],lights=["lamp"])))
+    renderer=film.FrameOracle(doc,doc.nodes["film"]).renderer
+    # From the back side a primary ray misses, but the actual point-shadow
+    # call tests both sides. Ignoring the ordinary owner ignores every face.
+    assert renderer.trace((0,0,-1),(0,0,1)) is None
+    assert renderer._shadowed((0,0,-1),(0,0,1),"peer")
+    assert not renderer._shadowed((0,0,-1),(0,0,1),"selected")
+    source=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+    assert patches.MARKER in source and "NW_POINT_SHADOW_CASTERS_V2" in source
+    assert "stateBase,true,occluder" in source
+    edit(doc,"production",lambda p:p["point_shadow_casters"].update(exclude=["selected"]))
+    renderer=film.FrameOracle(doc,doc.nodes["film"]).renderer
+    assert not renderer._shadowed((0,0,-1),(0,0,1),"peer")
+    assert renderer.trace((0,0,1),(0,0,-1)).object_id=="selected"
+    edit(doc,"production",lambda p:(p.pop("point_shadow_casters"),p["rendering"].update(shadows=False)))
+    renderer=film.FrameOracle(doc,doc.nodes["film"]).renderer
+    assert not renderer._shadowed((0,0,-1),(0,0,1),"peer")
+    assert renderer.trace((0,0,1),(0,0,-1)).object_id=="selected"
+
+
+def test_finite_stationary_color_bump_v3_peer_postlight_and_nearest_hit():
+    import film_solid_surface as surface
+    doc=material_effects_document(postlight=True)
+    oracle=film.FrameOracle(doc,doc.nodes["film"])
+    hit=oracle.renderer.trace((0,0,2),(0,0,-1))
+    assert hit.object_id=="selected" and hit.normal==(0,0,1)
+    inverse=oracle.scene.film_portable_transforms[hit.object_id]
+    field=oracle.scene.film_solid_surfaces[hit.material]
+    base,normal=surface.response(field,inverse,surface.material_point(inverse,hit.position),hit.normal,(.2,.3,.4))
+    assert base!=(.2,.3,.4) and normal!=hit.normal
+    plain=deepcopy(doc);edit(plain,"production",lambda p:p.pop("solid_surface"))
+    assert film.FrameOracle(plain,plain.nodes["film"]).renderer.trace((0,0,2),(0,0,-1))==hit
+    source=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+    assert patches.MARKER in source and "solidSurface(hit,stateBase,m.base,shadingNormal);" in source
+    assert "postlightFactor" in source and "hit.finitePatch!=0u" in source
+    for z,expected in ((1,"peer"),(-1,"selected")):
+        moved=deepcopy(doc)
+        edit(moved,"scene",lambda s:s["objects"][1]["transform"].update(position=[0,0,z]))
+        winner=film.FrameOracle(moved,moved.nodes["film"]).renderer.trace((0,0,2),(0,0,-1))
+        assert winner.object_id==expected
+    wrong=deepcopy(doc)
+    edit(wrong,"production",lambda p:p["solid_surface"]["materials"]["solid"].update(
+        postlight=deepcopy(p["solid_surface"]["materials"]["receiver"]["postlight"])))
+    with pytest.raises(ValueError,match="selected finite objects cannot use postlight"):
+        admit(wrong)
+    tracked=deepcopy(doc)
+    edit(tracked,"scene",lambda s:s["objects"][0].update(tracks=[dict(channel="transform.position",value_type="vec3",
+        keys=[dict(tick=0,value=[0,0,0]),dict(tick=2400,value=[.25,0,0])])]))
+    with pytest.raises(ValueError,match="world-static"):
+        admit(tracked)
+
+
+@pytest.mark.parametrize("material,postlight",[(False,False),(True,False),(True,True)])
+def test_finite_effects_reuse_one_complete_conditional_radiance_proof(monkeypatch,material,postlight):
+    import film_solid_postlight_proof as proof
+    calls=[];consumers=[]
+    certify=proof.certify;effects=proof.prove_effects
+    def receive(*args,**kwargs):
+        calls.append(args[0])
+        return certify(*args,**kwargs)
+    def complete(consumer,*args,**kwargs):
+        consumers.append(consumer)
+        return effects(consumer,*args,**kwargs)
+    monkeypatch.setattr(proof,"certify",receive)
+    monkeypatch.setattr(proof,"prove_effects",complete)
+    admit(material_effects_document(material=material,postlight=postlight))
+    assert len(calls)==1 and consumers==["Common","CPU"]
+
+
+def test_finite_effects_keep_static_receiver_and_overflow_proof_boundaries():
+    doc=material_effects_document(material=False)
+    hot=deepcopy(doc)
+    edit(hot,"scene",lambda s:s["materials"][0].update(emission=[1e20]*3))
+    with pytest.raises(ValueError,match="finite_patches effects:.*bloom"):
+        admit(hot)
+    animated=deepcopy(doc)
+    edit(animated,"scene",lambda s:s["objects"][0].update(tracks=[dict(channel="transform.position",value_type="vec3",
+        keys=[dict(tick=0,value=[0,0,0]),dict(tick=2400,value=[.25,0,0])])]))
+    with pytest.raises(ValueError,match="finite_patches effects:.*animated stock receiver"):
+        admit(animated)
+    unsupported=deepcopy(doc)
+    edit(unsupported,"production",lambda p:p["effects"].update(unknown={}))
+    with pytest.raises(ValueError):
+        admit(unsupported)
+
+
+def test_finite_legacy_no_policy_empty_effects_preserve_source_and_shadow_behavior(monkeypatch):
+    import film_solid_postlight_proof as proof
+    def unused(*args,**kwargs):
+        raise AssertionError("legacy finite-only route must not select the radiance proof")
+    monkeypatch.setattr(proof,"certify",unused)
+    doc=document(closed=False)
+    renderer=film.FrameOracle(doc,doc.nodes["film"]).renderer
+    assert renderer.scene.film_point_shadow_casters is None
+    assert not renderer._shadowed((0,0,-1),(0,0,1),"peer")
+    original=film.emit(doc,doc.nodes["film"],entry_point="CSMain")
+    edit(doc,"production",lambda p:p.update(effects={}))
+    assert film.emit(doc,doc.nodes["film"],entry_point="CSMain")==original
 
 
 def test_finite_packed_reflected_parent_positive_animation_and_refused_scale():
