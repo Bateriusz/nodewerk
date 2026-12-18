@@ -269,18 +269,28 @@ def _directional(light, receiver, n, v):
         result.append(_f(_f(_f(a + d) + s) * light.amplitude))
     return tuple(result)
 
+# At the packed component limit every square and addition is exact. The
+# monotone rounded three-axis length is the outward bound on the scalar d.
+_MAX_POINT_DISTANCE = _f(math.sqrt(3.0 * 2.0**120))
+# This is the conservative coefficient in the selected 16*abs(base)+2
+# envelope, not a normalization tolerance or a clamp on the stock cosine.
+_MAX_POINT_COSINE = 16.0
+
 
 def point_term(base, rgb, *, distance, radius, intensity, cosine, shine, specular, metallic):
     """Accepted point at its stock arithmetic boundary, after cull/phase/cone gates.
 
-    Geometry and point-half construction are outside this source-only layer.
-    Intensity includes any already-admitted strength factor.
+    The caller checks finite packed hit-to-light components, the stock
+    distance epsilon, and the full scene accumulation/work bounds. Geometry
+    and point-half construction are external; intensity includes any
+    already-admitted strength factor.
     """
     base, rgb = _vec3(base), _vec3(rgb)
     d, radius, intensity = map(_packed, (distance, radius, intensity))
     cosine, shine, specular, metallic = map(_packed, (cosine, shine, specular, metallic))
-    if (not 0 <= d <= 2.0**60 or radius <= 0 or intensity < 0
-            or not all(0 <= x <= 1 for x in (cosine, shine, specular, metallic))):
+    if (not 0 < d <= _MAX_POINT_DISTANCE or radius <= 0 or intensity < 0
+            or not 0 < cosine <= _MAX_POINT_COSINE
+            or not all(0 <= x <= 1 for x in (shine, specular, metallic))):
         _fail("point stage operand outside its domain")
     if d >= radius:
         return (0., 0., 0.)

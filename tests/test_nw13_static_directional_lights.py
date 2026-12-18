@@ -203,3 +203,55 @@ class TestSourceRecipe(unittest.TestCase):
         result = run(parse(recipe([row], [recv])), v=v)
         # sqrt, reciprocal, multiplication; component / length gives 0x3f7ffd81.
         self.assertEqual(bits(result[1]), 0x3f7ffd82)
+
+    def test_point_norm_of_valid_two_and_three_axis_deltas(self):
+        def f32(x):
+            return struct.unpack("<f", struct.pack("<f", x))[0]
+
+        def length(delta):
+            a, b, c = (f32(x * x) for x in delta)
+            return f32(math.sqrt(f32(f32(a + b) + c)))
+
+        axis = 2.0**60
+        for delta, radius, length_word, attenuation_word in [
+            ((axis, axis, 0.), 2.0**61, 0x5db504f3, 0x012fb0cf),
+            ((axis, axis, axis), 2.0**62, 0x5dddb3d7, 0x01db75c1),
+        ]:
+            d = length(delta)
+            self.assertEqual(bits(d), length_word)
+            attenuation = lights.point_term((1, 0, 0), (1, 1, 1), distance=d,
+                                            radius=radius, intensity=1, cosine=1,
+                                            shine=0, specular=0, metallic=0)
+            self.assertEqual(tuple(map(bits, attenuation)), (attenuation_word, 0, 0))
+
+    def test_point_cosine_packed_overshoot_is_preserved(self):
+        def f32(x):
+            return struct.unpack("<f", struct.pack("<f", x))[0]
+
+        d = f32(math.sqrt(18))
+        toward = tuple(f32(x / d) for x in (1, 1, 4))
+        a, b, c = (f32(x * x) for x in toward)
+        cosine = f32(f32(a + b) + c)
+        self.assertEqual(bits(cosine), 0x3f800001)
+        result = lights.point_term((1, 0, 0), (1, 1, 1), distance=d, radius=8,
+                                   intensity=1, cosine=cosine, shine=0, specular=0, metallic=0)
+        self.assertEqual(tuple(map(bits, result)), (0x3c3e37d8, 0, 0))
+
+    def test_point_excess_and_overflow_rejected(self):
+        def positive_word(w):
+            return struct.unpack("<f", struct.pack("<I", w))[0]
+
+        valid = dict(distance=1, radius=2, intensity=1, cosine=1,
+                     shine=0, specular=0, metallic=0)
+        for override in [
+            {"distance": positive_word(0x5dddb3d8), "radius": 2.0**62},
+            {"distance": 1e100, "radius": 2.0**62},
+            {"distance": 0}, {"radius": 0}, {"radius": -1},
+            {"cosine": 0}, {"cosine": positive_word(0x41800001)},
+            {"cosine": float("inf")}, {"shine": positive_word(0x3f800001)},
+        ]:
+            with self.assertRaises(ValueError):
+                lights.point_term((1, 0, 0), (1, 1, 1), **(valid | override))
+        with self.assertRaisesRegex(ValueError, "binary32 overflow"):
+            lights.point_term((positive_word(0x7f7fffff), 0, 0), (1, 1, 1),
+                              **(valid | {"cosine": 2}))
