@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
+import subprocess
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
@@ -10,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from nw08_export_form import ExportSettingsForm, SettingsSnapshot, show_export_settings  # noqa: E402
+from nw08_gui import StudioWindow  # noqa: E402
 from nw08_export_request import (  # noqa: E402
     DeveloperPreflight,
     ExportAction,
@@ -24,6 +26,105 @@ from nw08_export_request import (  # noqa: E402
 
 def settings(kind, status=None):
     return ExportSettingsForm(SettingsSnapshot(kind), status)
+
+
+class _FileMenu:
+    def __init__(self):
+        self.items = {}
+
+    def add_command(self, *, label, command):
+        self.items[label] = command
+
+    def add_separator(self):
+        pass
+
+    def add_cascade(self, *, label, menu):
+        self.items[label] = menu
+
+
+class ExportAvailabilityMenuTests(unittest.TestCase):
+    def test_cold_gui_import_does_not_load_export_availability_dependencies(self):
+        tools = Path(__file__).resolve().parents[1] / "tools"
+        script = "\n".join((
+            "import sys",
+            "sys.path.insert(0, sys.argv[1])",
+            "import nw08_gui",
+            "deferred = {'nw08_export_form', 'nw08_export_request', 'nw20_composition'}",
+            "assert not deferred & sys.modules.keys(), sorted(deferred & sys.modules.keys())",
+        ))
+        run = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(tools)],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def _invoke(self, operator_id, exposed_preflight=None, planner=plan_export):
+        window = StudioWindow.__new__(StudioWindow)
+        document = (None if operator_id is None else SimpleNamespace(
+            nodes={"root": SimpleNamespace(operator_id=operator_id)}))
+        session = SimpleNamespace(document=document)
+        window.application = SimpleNamespace(session=session, developer_preflight=exposed_preflight)
+        messages = []
+
+        def forbidden(*args, **kwargs):
+            self.fail("informational command started an export, tool, or file operation")
+
+        window.root = SimpleNamespace(destroy=forbidden)
+        window.tk = SimpleNamespace(Menu=lambda parent, *, tearoff: _FileMenu())
+        for name in ("new_proof", "open_graph", "save_graph", "edit_export_settings",
+                     "export", "stop_audio", "preview"):
+            setattr(window, name, forbidden)
+        window.actions = SimpleNamespace(export_to=forbidden)
+        tk = ModuleType("tkinter")
+        tk.filedialog = SimpleNamespace(askdirectory=forbidden, asksaveasfilename=forbidden)
+        tk.messagebox = SimpleNamespace(showinfo=lambda title, message, *, parent:
+                                       messages.append((title, message, parent)))
+        menubar = _FileMenu()
+        window._build_file_menu(menubar)
+        file_menu = menubar.items["File"]
+        self.assertIs(file_menu.items["Export…"], window.export)
+        self.assertIs(file_menu.items["Export Settings…"], window.edit_export_settings)
+        with (patch.dict(sys.modules, {"tkinter": tk}),
+              patch("builtins.open", forbidden),
+              patch("os.open", forbidden),
+              patch("pathlib.Path.open", forbidden),
+              patch("pathlib.Path.mkdir", forbidden),
+              patch("os.replace", forbidden),
+              patch("os.rename", forbidden),
+              patch("shutil.which", forbidden),
+              patch("subprocess.Popen", forbidden),
+              patch("nw08_export_form.plan_export", wraps=planner) as call):
+            file_menu.items["EXE export availability…"]()
+        self.assertEqual(len(messages), 1)
+        title, message, parent = messages[0]
+        self.assertEqual(title, "EXE export availability")
+        self.assertIs(parent, window.root)
+        self.assertIs(session.document, document)
+        self.assertEqual(window.application.developer_preflight, exposed_preflight)
+        self.assertIn("No developer tools were checked or started", message)
+        self.assertIn("activated, pinned x64 developer toolchain", message)
+        self.assertIn("Package export is separate", message)
+        self.assertNotIn("preflight is available", message)
+        return message, call
+
+    def test_registered_command_is_informational_for_live_composition_and_scene(self):
+        for operator_id, graph_kind, expected_note in (
+            ("nw.film.compose", GraphKind.COMPOSITION, "linked score"),
+            ("nw.shader.film", GraphKind.SCENE, "scene exe uses the selected template"),
+        ):
+            with self.subTest(graph_kind=graph_kind):
+                message, call = self._invoke(operator_id, exposed_preflight=DeveloperPreflight.READY)
+                call.assert_called_once_with(ExportAction.EXE, graph_kind,
+                                             developer_preflight=DeveloperPreflight.NOT_CHECKED)
+                self.assertIn(expected_note, message.lower())
+                if graph_kind is GraphKind.COMPOSITION:
+                    self.assertNotIn("empty external score", message.lower())
+
+    def test_no_document_and_unexpected_positive_policy_remain_non_authorizing(self):
+        _, call = self._invoke(None)
+        call.assert_not_called()
+        message, call = self._invoke("nw.shader.film", planner=lambda *args, **kwargs: object())
+        call.assert_called_once_with(ExportAction.EXE, GraphKind.SCENE,
+                                     developer_preflight=DeveloperPreflight.NOT_CHECKED)
+        self.assertNotIn("READY", message)
 
 
 class ExportSettingsFormTests(unittest.TestCase):

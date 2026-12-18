@@ -468,20 +468,24 @@ class StudioWindow:
         self._schedule_preview_poll()
 
     # -- construction -----------------------------------------------------
-    def _build(self) -> None:
-        tk, ttk = self.tk, self.ttk
-        self.root.title("Nodewerk Studio — NW-08 Authoring")
-        self.root.geometry("1280x820")
-        menubar = tk.Menu(self.root)
-        file_menu = tk.Menu(menubar, tearoff=False)
+    def _build_file_menu(self, menubar: Any) -> None:
+        file_menu = self.tk.Menu(menubar, tearoff=False)
         file_menu.add_command(label="New NW-07 Proof", command=self.new_proof)
         file_menu.add_command(label="Open…", command=self.open_graph)
         file_menu.add_command(label="Save As…", command=self.save_graph)
         file_menu.add_command(label="Export Settings…", command=self.edit_export_settings)
         file_menu.add_command(label="Export…", command=self.export)
+        file_menu.add_command(label="EXE export availability…", command=self.show_exe_export_availability)
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.root.destroy)
         menubar.add_cascade(label="File", menu=file_menu)
+
+    def _build(self) -> None:
+        tk, ttk = self.tk, self.ttk
+        self.root.title("Nodewerk Studio — NW-08 Authoring")
+        self.root.geometry("1280x820")
+        menubar = tk.Menu(self.root)
+        self._build_file_menu(menubar)
         edit_menu = tk.Menu(menubar, tearoff=False)
         edit_menu.add_command(label="Undo", command=self.undo)
         edit_menu.add_command(label="Redo", command=self.redo)
@@ -1380,6 +1384,29 @@ class StudioWindow:
             self.refresh_state()
         except (EditorError, ValueError, TypeError) as exc:
             self.status.configure(text=f"score budget edit rejected: {exc}")
+
+    def show_exe_export_availability(self) -> None:
+        from tkinter import messagebox
+
+        notes = ["No developer tools were checked or started."]
+        document = self.application.session.document
+        if document is not None:
+            from nw08_export_form import ExportSettingsForm, SettingsSnapshot
+            from nw08_export_request import DeveloperPreflight, ExportAction, GraphKind
+            from nw20_composition import is_composition
+
+            kind = GraphKind.COMPOSITION if is_composition(document) else GraphKind.SCENE
+            form = ExportSettingsForm(SettingsSnapshot(kind), DeveloperPreflight.NOT_CHECKED)
+            availability = form.availability(ExportAction.EXE)
+            if not availability.apply_allowed:
+                notes.append(availability.message)
+            notes.append(form.media_note(ExportAction.EXE))
+        notes.append(
+            "Creating a standalone EXE requires an activated, pinned x64 developer "
+            "toolchain and the canonical digest helper in a Nodewerk checkout. "
+            "Package export is separate and does not require the developer EXE toolchain."
+        )
+        messagebox.showinfo("EXE export availability", "\n\n".join(notes), parent=self.root)
 
     def edit_export_settings(self) -> None:
         from tkinter import simpledialog

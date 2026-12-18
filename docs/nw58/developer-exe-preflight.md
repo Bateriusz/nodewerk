@@ -278,3 +278,25 @@ this handoff using fake typed observations:
   mechanism evidence. Physical/display, native writer and overwrite tests,
   CI/Ready/merge, coordinated user tasks, and changes to #241 are all
   outside this addendum.
+
+
+## 4. Informational Studio command (independent increment)
+
+**File > EXE export availability…** explains the developer handoff without
+running a Check. It reads only the current document kind and the request
+policy's `NOT_CHECKED` presentation state. It cannot grant `READY`, choose
+a write target, start or discover tools, mutate project/settings, or call either
+export route. A composition keeps its linked score. Package and preview remain
+independent; the existing export actions, including legacy directory behavior,
+are unchanged. Cold GUI import does not load the export policy or composition
+reader for this command. On an open document the callback uses the same
+composition predicate as the existing timeline; it does not duplicate the
+graph-kind rules.
+
+The registered callback has neutral, display-free tests for scene, composition,
+no document and a positive result from a substituted planner. Test doubles
+refuse tool discovery, file operations and export calls. These controls do not
+qualify native Tk/DPI behavior, installed-host authority, no-clobber publication,
+actual Package export on a clean Windows host, or developer EXE creation. The
+positive Check and publication gates above remain separate. No workflow,
+compiler, or distribution changes are needed for this command.
