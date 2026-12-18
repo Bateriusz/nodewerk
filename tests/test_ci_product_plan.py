@@ -1411,9 +1411,11 @@ def _filtered_verdict_needs(p, needs, *, mode="v2", explicit=True):
 
 
 def test_historical_v2_verdict_keeps_legacy_native_protocol_and_strips_new_owners():
+    portable_roles = ("portable-prep", "portable-ancillary", "portable-debris", "portable-theta", "portable-stairwell")
     current = plan([], "workflow_dispatch")
     assert current["jobs"]["native-artifacts"] and current["jobs"]["generated-artifacts"]
     current_needs = states(current)
+    current_needs.update({role: {"result": "success"} for role in portable_roles})
     current_needs["legacy-native-producer"] = {"result": "skipped"}
     accepted = _filtered_verdict_needs(current, current_needs, explicit=False)
     assert accepted.returncode == 0, accepted.stderr
@@ -1427,6 +1429,7 @@ def test_historical_v2_verdict_keeps_legacy_native_protocol_and_strips_new_owner
     historical["jobs"].pop("native-artifacts", None)
     historical["jobs"].pop("generated-artifacts", None)
     historical_needs = states(historical)
+    historical_needs.update({role: {"result": "success"} for role in portable_roles})
     historical_needs.update({"native-artifacts": {"result": "skipped"},
                              "generated-artifacts": {"result": "skipped"},
                              "legacy-native-producer": {"result": "success"}})

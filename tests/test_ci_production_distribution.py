@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 import zlib
 
 import pytest
@@ -151,7 +152,7 @@ def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, t
 def test_prepare_shared_stages_before_cleanup_and_preserves_owned_failure_scratch(
         plan, tmp_path, monkeypatch, owned):
     from ci import release_inputs, runner_budget
-    monkeypatch.setattr(shipping.os, "name", "nt")
+    monkeypatch.setattr(shipping, "os", SimpleNamespace(name="nt", environ=os.environ))
     monkeypatch.setenv("GITHUB_ACTIONS", "true" if owned else "false")
     monkeypatch.setattr(runner_budget, "OwnedBuilds", lambda *args: object())
     builds, staged = [], []

@@ -192,7 +192,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
                                nw23_head="d"*40)
     # The bounded WARP fixture now qualifies the independent stock-film
     # opt-in too; do not drop the historical NW-23 owner.
-    assert {job for job in owners if optional["jobs"][job]}=={
+    assert {job for job in owners if optional["jobs"].get(job)}=={
         "windows-production","windows-nw23-proof",product_plan.WHOLE_FILM_JOB}
     assert "portable_cache_key.py" in setup and "NW01_DOWNLOAD_CACHE" in setup
     assert "actions/cache/restore@v4" in setup and "actions/cache/save@v4" in setup

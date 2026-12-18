@@ -284,7 +284,8 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
     assert not planning["cube_player"] and planning["cube_target"] is None
     assert planning["jobs"]["windows-whole-film-proof"] is False
     assert planning["revision"] == revision and planning["tree"] == git("rev-parse", "HEAD^{tree}")
-    assert all(planning["jobs"][j] for j in ("windows-native-proofs", "native-artifacts", "generated-artifacts", "generated-ready", "generated-runtime"))
+    assert all(planning["jobs"][j] for j in ("windows-native-proofs", "generated-ready", "generated-runtime"))
+    assert "native-artifacts" not in planning["jobs"] and "generated-artifacts" not in planning["jobs"]
     subprocess.run([*command, "check"], cwd=repo, env=env, check=True)
 
     for argv in ([str(proof), "one path with spaces"],
