@@ -74,20 +74,21 @@ def test_workflow_progress_never_replaces_selected_proofs():
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     film = ci.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
     native = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  native-artifacts:\n", 1)[0]
-    early = ci.split("\n  native-artifacts:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    gpu = ci.split("\n  native-artifacts:\n", 1)[1].split("\n  generated-artifacts:\n", 1)[0]
+    generated = ci.split("\n  generated-artifacts:\n", 1)[1].split("\n  legacy-native-producer:\n", 1)[0]
     verdict = ci.split("\n  ci-verdict:\n", 1)[1]
     assert film.index("Verify release-template source") < film.index("Validate release film shader profiles")
     assert film.index("Exercise actual Windows C++ geometry and audio contracts") < film.index("Locate authenticated film capability probe")
     assert film.index("Verify independent CPU payload") < film.index("Independently export, smoke-test")
-    for marker in ("Ready gpu ", "Build current-head runtime-smoke inputs", "Seal generated payload",
+    assert gpu.count("Ready gpu ") == 1
+    for marker in ("Build current-head runtime-smoke inputs", "Seal generated payload",
                    "Upload current-head runtime-smoke inputs", "Ready generated "):
-        assert early.count(marker) == 1
-    assert early.index("Ready gpu ") < early.index("Build current-head runtime-smoke inputs")
-    assert early.index("Upload current-head runtime-smoke inputs") < early.index("Ready generated ")
+        assert generated.count(marker) == 1
+    assert generated.index("Upload current-head runtime-smoke inputs") < generated.index("Ready generated ")
     assert native.index("Run NW-01 Windows harness behaviour tests") < native.index("Verify NW-01 concrete build")
     assert native.index("Verify NW-01 concrete build") < native.index("Record exact-source completion")
-    assert '"nw01-generated-clang-release"' in early
-    for required in ("windows-native-proofs", "native-artifacts", "generated-runtime", "gpu-runtime"):
+    assert '"nw01-generated-clang-release"' in generated
+    for required in ("windows-native-proofs", "native-artifacts", "generated-artifacts", "generated-runtime", "gpu-runtime"):
         assert f"    - {required}" in verdict
 
 
@@ -193,7 +194,7 @@ def test_unprofiled_studio_worker_keeps_native_subprocess_results(tmp_path, monk
 
 def actual_workflow_bridge():
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    native = ci.split("\n  native-artifacts:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    native = ci.split("\n  generated-artifacts:\n", 1)[1].split("\n  legacy-native-producer:\n", 1)[0]
     source = native.split("        @'\n", 1)[1].split("\n        '@ | Set-Content", 1)[0]
     return "\n".join(line[8:] for line in source.splitlines()) + "\n"
 
@@ -283,7 +284,7 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
     assert not planning["cube_player"] and planning["cube_target"] is None
     assert planning["jobs"]["windows-whole-film-proof"] is False
     assert planning["revision"] == revision and planning["tree"] == git("rev-parse", "HEAD^{tree}")
-    assert all(planning["jobs"][j] for j in ("windows-native-proofs", "native-artifacts", "generated-ready", "generated-runtime"))
+    assert all(planning["jobs"][j] for j in ("windows-native-proofs", "native-artifacts", "generated-artifacts", "generated-ready", "generated-runtime"))
     subprocess.run([*command, "check"], cwd=repo, env=env, check=True)
 
     for argv in ([str(proof), "one path with spaces"],

@@ -4092,10 +4092,360 @@ jobs:
       NODEWERK_STRICT_NATIVE: '1'
     outputs:
       receipt: ${{ steps.receipt.outputs.receipt }}
-      generated: ${{ steps.generated.outputs.digest }}
-      generated_id: ${{ steps.uploaded_generated.outputs.artifact-id }}
       gpu: ${{ steps.gpu.outputs.digest }}
       gpu_id: ${{ steps.uploaded_gpu.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      id: planned_native_source
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
+    - name: Confirm pinned offline DXC is available
+      shell: pwsh
+      run: |
+        $dxc = Get-Command dxc.exe -ErrorAction Stop
+        & $dxc.Source --version
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Configure optional-profile experiment tools
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw11-experiments -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
+    - name: Build capability probe and experiment executables
+      run: cmake --build build/nw11-experiments --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
+    - name: Independently rebuild native artifacts with the pinned toolchain
+      shell: pwsh
+      run: |
+        $cl = (Get-Command cl.exe -ErrorAction Stop).Source
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        $ninja = (Get-Command ninja.exe -ErrorAction Stop).Source
+        cmake -S src/nw11 -B build/nw11-rebuild -G Ninja "-DCMAKE_BUILD_TYPE=Release" "-DCMAKE_CXX_COMPILER=$cl" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DNW11_DXC_EXECUTABLE=$dxc"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/nw11-rebuild --target nw11_capability_probe nw11_common_baseline nw11_common_analytic nw11_fallback_common nw11_fallback_analytic nw11_optional_mesh nw11_optional_ray
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (inputs.source != '' || fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1')
+    - name: Build both independent NW-11 arms under the shared runner budget
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1'
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: 'true'
+      run: python tools/ci/independent_builds.py nw11 --owned-build-window 600 180 420 20
+    - name: Launch every artifact in self-check mode
+      shell: pwsh
+      run: |
+        $root = "build/nw11-experiments"
+        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
+          $exe = Get-ChildItem -Recurse $root -Filter "$name.exe" | Select-Object -First 1
+          if (-not $exe) { throw "missing $name.exe" }
+          & $exe.FullName --self-check
+          if ($LASTEXITCODE -ne 0) { throw "$name self-check failed" }
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Stage same-revision executables
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path build/nw11-artifacts | Out-Null
+        foreach ($name in @("nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic", "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray")) {
+          $exe = Get-ChildItem -Recurse "build/nw11-experiments" -Filter "$name.exe" | Select-Object -First 1
+          if (-not $exe) { throw "missing $name.exe" }
+          Copy-Item $exe.FullName "build/nw11-artifacts/$name.exe"
+        }
+        Copy-Item "build/nw11-experiments/generated/nw11_scene_generated.json" "build/nw11-artifacts/nw11_scene_generated.json"
+        New-Item -ItemType Directory -Force -Path "build/nw11-artifacts/compiled-specializations" | Out-Null
+        foreach ($name in @("nw11_torus_amplification_as_dxil", "nw11_torus_meshlet_ms_dxil", "nw11_scene_rayquery_ps_dxil", "nw11_deform_cs_dxil", "nw11_analytic_reflection_ps_dxil")) {
+          Copy-Item "build/nw11-experiments/shaders/$name.dxil" "build/nw11-artifacts/compiled-specializations/$name.dxil" -ErrorAction Stop
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Record measured toolchain, DXIL payloads, and PE dependencies
+      shell: pwsh
+      run: |
+        $dxc = Get-Command dxc.exe -ErrorAction Stop
+        $cache = Get-Content "build/nw11-experiments/CMakeCache.txt"
+        $compilerLine = $cache | Where-Object { $_ -like "CMAKE_CXX_COMPILER:*" } | Select-Object -First 1
+        $compiler = $compilerLine.Split("=", 2)[1]
+        if (-not $compiler) { throw "CMake compiler identity missing" }
+        $activeCl = (Get-Command cl.exe -ErrorAction Stop).Source
+        if ((Resolve-Path $compiler).Path -ne (Resolve-Path $activeCl).Path) { throw "CMake did not use pinned active MSVC" }
+        if (-not $env:WindowsSDKVersion) { throw "Pinned SDK environment is missing" }
+        $sdkVersion = $env:WindowsSDKVersion.TrimEnd('\')
+        $pins = Get-Content "benchmarks/toolchain-manifest.v1.json" -Raw | ConvertFrom-Json
+        if ($sdkVersion -ne $pins.pinned_dependencies.windows_sdk_version) { throw "Active SDK does not match pinned SDK" }
+        python tools/nw11_toolchain_identity.py `
+          --dxc $dxc.Source `
+          --cl $compiler `
+          --cmake cmake `
+          --ninja ninja `
+          --windows-sdk-version $sdkVersion `
+          --out "build/nw11-artifacts/nw11-toolchain-identity.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw11_shader_payloads.py `
+          --directory "build/nw11-experiments/shaders" `
+          --out "build/nw11-artifacts/nw11-shader-payloads.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        python tools/nw11_pe_dependencies.py `
+          --exe "build/nw11-artifacts/nw11_capability_probe.exe" `
+          --exe "build/nw11-artifacts/nw11_common_baseline.exe" `
+          --exe "build/nw11-artifacts/nw11_common_analytic.exe" `
+          --exe "build/nw11-artifacts/nw11_fallback_common.exe" `
+          --exe "build/nw11-artifacts/nw11_fallback_analytic.exe" `
+          --exe "build/nw11-artifacts/nw11_optional_mesh.exe" `
+          --exe "build/nw11-artifacts/nw11_optional_ray.exe" `
+          --out "build/nw11-artifacts/nw11-pe-dependencies.json"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Compare and stage independent native rebuild
+      shell: pwsh
+      run: |
+        $primary = "build/nw11-artifacts"
+        $second = Join-Path $primary "independent"
+        New-Item -ItemType Directory -Path $second, "$second/compiled-specializations" | Out-Null
+        foreach ($exe in Get-ChildItem $primary -Filter "*.exe") {
+          $rebuild = Join-Path "build/nw11-rebuild" $exe.Name
+          if ((Get-FileHash $exe.FullName).Hash -ne (Get-FileHash $rebuild).Hash) {
+            throw "Native rebuild changed $($exe.Name)"
+          }
+          Copy-Item $rebuild $second
+        }
+        foreach ($file in Get-ChildItem "build/nw11-experiments/shaders" -Filter "*.dxil") {
+          if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash "build/nw11-rebuild/shaders/$($file.Name)").Hash) {
+            throw "Independent shader rebuild changed $($file.Name)"
+          }
+        }
+        foreach ($file in Get-ChildItem "$primary/compiled-specializations") {
+          Copy-Item "build/nw11-rebuild/shaders/$($file.Name)" "$second/compiled-specializations"
+        }
+        Copy-Item "build/nw11-rebuild/generated/nw11_scene_generated.json" $second
+        foreach ($record in @("nw11-toolchain-identity.json", "nw11-shader-payloads.json", "nw11-pe-dependencies.json")) {
+          Copy-Item "$primary/$record" $second
+        }
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Stage reproducible capability probe for film consumer
+      shell: pwsh
+      run: |-
+        New-Item -ItemType Directory -Force build/ci-capability-probe | Out-Null
+        Copy-Item build/nw11-artifacts/nw11_capability_probe.exe build/ci-capability-probe/nw11_capability_probe.exe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Seal capability-probe payload
+      run: python tools/ci/payload.py seal capability-probe "build/ci-capability-probe"
+      id: film_probe
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('capability-probe-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.film_probe.outputs.digest) }}
+        path: build/ci-capability-probe/
+        if-no-files-found: error
+        retention-days: 7
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+      id: uploaded_film_probe
+    - name: Ready capability-probe ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_film_probe.outputs.artifact-id }} ${{ steps.film_probe.outputs.digest }}
+      run: python tools/ci/product_plan.py check
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu && (fromJSON(needs.plan.outputs.plan).groups.film || fromJSON(needs.plan.outputs.plan).delivery == 'film-native' || fromJSON(needs.plan.outputs.plan).delivery == 'film-inspection')
+    - name: Seal gpu-independent payload
+      run: python tools/ci/payload.py seal gpu-independent "build/nw11-artifacts"
+      id: gpu
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    - name: Upload same-revision build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('nw11-executables-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.gpu.outputs.digest) }}
+        path: build/nw11-artifacts/**
+        if-no-files-found: error
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+      id: uploaded_gpu
+    - name: Ready gpu ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_gpu.outputs.artifact-id }} ${{ steps.gpu.outputs.digest }}
+      run: python tools/ci/product_plan.py check
+      if: fromJSON(needs.plan.outputs.plan).groups.gpu
+    # Seal generated peers in their own build root before independent checks.
+    # An early handoff cannot satisfy the native-proofs receipt or final verdict.
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-native-artifacts
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job native-artifacts
+      id: receipt
+  generated-artifacts:
+    needs:
+    - plan
+    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['generated-artifacts']
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      generated: ${{ steps.generated.outputs.digest }}
+      generated_id: ${{ steps.uploaded_generated.outputs.artifact-id }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Verify planned revision and tree
+      id: planned_native_source
+      run: python tools/ci/product_plan.py check
+    - name: Install test runner
+      run: python -m pip install pytest
+    - uses: ./.github/actions/windows-build
+      id: pinned_native_setup
+    - name: Build current-head runtime-smoke inputs without launching
+      shell: pwsh
+      env:
+        NW_CI_CURRENT_BUILD_SCHEDULE: ${{ inputs.source == '' && fromJSON(needs.plan.outputs.plan).hosted_render_policy == 'bounded-v1' }}
+      run: |
+        # This bridge belongs to the workflow, not the optional source profiler.
+        # Existing delivery targets can be exact reachable revisions without it.
+        $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
+        @'
+        from pathlib import Path
+        import subprocess
+        import sys
+
+        args = sys.argv[1:]
+        if Path("tools/ci/profiling.py").is_file():
+            command = [sys.executable, "tools/ci/profile_command.py", *args]
+        elif args[0] == "--exec":
+            command = args[2:]
+        else:
+            command = [sys.executable, *args]
+        # Never retry with different arguments after an instrumented proof fails.
+        sys.exit(subprocess.run(command, check=False).returncode)
+        '@ | Set-Content -LiteralPath $proofLauncher -Encoding utf8NoBOM
+
+        $generatedBuild = Join-Path $env:RUNNER_TEMP "nw01-generated-clang-release"
+        if (Test-Path -LiteralPath $generatedBuild) { throw "Generated build root was not fresh" }
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
+          python tools/ci/independent_builds.py runtime-template --build-root "$generatedBuild" --owned-build-window 600 180 420 20
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+          python "$proofLauncher" --exec generated.configure cmake --preset clang-cl-release -B "$generatedBuild"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python "$proofLauncher" --exec generated.player-build cmake --build "$generatedBuild" --target nw_procedural_image_player
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+
+        $root = Join-Path $env:RUNNER_TEMP "nw01-runtime-smoke-inputs"
+        $playerDir = Join-Path $root "player"
+        $dxcDir = Join-Path $root "dxc"
+        $nw05Dir = Join-Path $root "nw05"
+        $nw09Dir = Join-Path $root "nw09"
+        $examplesDir = Join-Path $root "examples"
+        New-Item -ItemType Directory -Force -Path $playerDir,$dxcDir,$nw05Dir,$nw09Dir | Out-Null
+
+        $template = (Resolve-Path (Join-Path $generatedBuild "staging/procedural_image_player/nw_procedural_image_player.exe")).Path
+        $env:NW05_REAL_PLAYER_TEMPLATE = $template
+        Copy-Item $template (Join-Path $playerDir "nw_procedural_image_player.exe") -Force
+
+        $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
+        Copy-Item (Join-Path (Split-Path $dxc -Parent) "*") $dxcDir -Recurse -Force
+
+        $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
+        $env:NW09_REQUIRE_REAL_PLAYER = "1"
+        $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
+        if ($env:NW_CI_CURRENT_BUILD_SCHEDULE -eq "true") {
+          python tools/ci/independent_builds.py runtime-smoke --examples $examplesDir --dxc $dxc --nw02-predecessor-window 120 20 --owned-build-window 900 180 600 20
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        } else {
+          $env:NW05_RUNTIME_BUNDLE_OUTPUT = $nw05Dir
+          python "$proofLauncher" --exec generated.nw05-real-pe python -m pytest tests/test_nw05_real_export.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $env:NW09_REQUIRE_REAL_PLAYER = "1"
+          $env:NW09_REAL_PLAYER_BUILD_OUTPUT = (Join-Path $nw09Dir "stateful.exe")
+          python "$proofLauncher" --exec generated.nw09-real-pe python -m pytest -v tests/test_nw09_review_fixes.py::test_real_generated_stateful_player_launches_with_link_metadata
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $exampleScope = @()
+          if (($env:PLAN | ConvertFrom-Json).hosted_render_policy -eq 'bounded-v1') { $exampleScope += '--engine-only' }
+          python "$proofLauncher" tools/nw09_ci_examples.py --player-template $env:NW05_REAL_PLAYER_TEMPLATE --output-dir $examplesDir --dxc $dxc --skip-smoke-launch @exampleScope
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        }
+
+        $manifestFiles = @()
+        foreach ($file in @(Get-ChildItem $root -File -Recurse | Sort-Object FullName)) {
+          $manifestFiles += [ordered]@{
+            path = [System.IO.Path]::GetRelativePath($root, $file.FullName)
+            sha256 = (Get-FileHash -Algorithm SHA256 $file.FullName).Hash.ToLowerInvariant()
+          }
+        }
+        [ordered]@{
+          schema_version = 1
+          source_commit = (git rev-parse HEAD).Trim()
+          files = $manifestFiles
+        } | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $root "manifest.json")
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Seal generated payload
+      run: python tools/ci/payload.py seal generated "$env:RUNNER_TEMP/nw01-runtime-smoke-inputs"
+      id: generated
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload current-head runtime-smoke inputs
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ format('nw01-runtime-smoke-inputs-{0}-{1}-{2}', github.run_attempt, fromJSON(needs.plan.outputs.plan).id, steps.generated.outputs.digest) }}
+        path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/
+        if-no-files-found: error
+        retention-days: 1
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+      id: uploaded_generated
+    - name: Ready generated ${{ fromJSON(needs.plan.outputs.plan).id }} ${{ steps.uploaded_generated.outputs.artifact-id }} ${{ steps.generated.outputs.digest }}
+      run: python tools/ci/product_plan.py check
+      if: fromJSON(needs.plan.outputs.plan).groups.core
+    - name: Upload exact production audio inputs for desktop validation
+      uses: actions/upload-artifact@v4
+      with:
+        name: audio-physical-inputs-${{ fromJSON(needs.plan.outputs.plan).revision }}
+        path: ${{ runner.temp }}/nw01-runtime-smoke-inputs/nw05/audio-physical-inputs/
+        if-no-files-found: error
+        retention-days: 14
+      if: fromJSON(needs.plan.outputs.plan).delivery == 'audio'
+    - uses: actions/upload-artifact@v4
+      with:
+        name: profile-generated-artifacts
+        path: ${{ runner.temp }}/ci-profile/
+        if-no-files-found: ignore
+        retention-days: 7
+      if: always()
+    - name: Record exact-source completion
+      run: python tools/ci/product_plan.py receipt --job generated-artifacts
+      id: receipt
+  legacy-native-producer:
+    needs:
+    - plan
+    if: >-
+      needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-proofs'] &&
+      !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') &&
+      !contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"generated-artifacts":')
+    runs-on: windows-2025
+    env:
+      PLAN: ${{ needs.plan.outputs.plan }}
+      CI_REVISION: ${{ fromJSON(needs.plan.outputs.plan).revision }}
+      NODEWERK_STRICT_NATIVE: '1'
+    outputs:
+      receipt: ${{ steps.receipt.outputs.receipt }}
+      generated: ${{ steps.generated.outputs.digest }}
+      gpu: ${{ steps.gpu.outputs.digest }}
     steps:
     - uses: actions/checkout@v4
       with:
@@ -4385,13 +4735,13 @@ jobs:
       if: fromJSON(needs.plan.outputs.plan).delivery == 'audio'
     - uses: actions/upload-artifact@v4
       with:
-        name: profile-native-artifacts
+        name: profile-legacy-native-producer
         path: ${{ runner.temp }}/ci-profile/
         if-no-files-found: ignore
         retention-days: 7
       if: always()
     - name: Record exact-source completion
-      run: python tools/ci/product_plan.py receipt --job native-artifacts
+      run: python tools/ci/product_plan.py receipt --job legacy-native-producer
       id: receipt
   generated-runtime:
     needs:
@@ -4794,8 +5144,12 @@ jobs:
   generated-ready:
     needs:
     - plan
-    - native-artifacts
-    if: needs.plan.result == 'success' && needs.native-artifacts.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['generated-ready']
+    - generated-artifacts
+    - legacy-native-producer
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['generated-ready'] &&
+      ((contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"generated-artifacts":') && needs.generated-artifacts.result == 'success') ||
+       (!contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"generated-artifacts":') && needs.legacy-native-producer.result == 'success'))
     runs-on: ubuntu-latest
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -4831,8 +5185,12 @@ jobs:
     needs:
     - plan
     - native-artifacts
+    - legacy-native-producer
     - windows-production
-    if: needs.plan.result == 'success' && needs.native-artifacts.result == 'success' && needs.windows-production.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-ready']
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-ready'] && needs.windows-production.result == 'success' &&
+      ((contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') && needs.native-artifacts.result == 'success') ||
+       (!contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') && needs.legacy-native-producer.result == 'success'))
     runs-on: ubuntu-latest
     env:
       PLAN: ${{ needs.plan.outputs.plan }}
@@ -4887,6 +5245,8 @@ jobs:
     - windows-film
     - windows-native-proofs
     - native-artifacts
+    - generated-artifacts
+    - legacy-native-producer
     - windows-native-raster-base
     - windows-python-harness-a
     - windows-python-harness-b
@@ -4958,6 +5318,16 @@ jobs:
                 if (mode != "v1" or os.environ["EXPLICIT_SOURCE"] != "true"
                         or needs.pop(role, {}).get("result") != "skipped"):
                     sys.exit("missing current owner or unexpected historical execution: " + role)
+        current_native = ("native-artifacts" in plan["jobs"]
+                          or "generated-artifacts" in plan["jobs"])
+        for role in ("native-artifacts", "generated-artifacts"):
+            if role not in plan["jobs"] and (os.environ["EXPLICIT_SOURCE"] != "true"
+                    or needs.pop(role, {}).get("result") != "skipped"):
+                sys.exit("missing current native producer or unexpected historical execution: " + role)
+        legacy = needs.pop("legacy-native-producer", {}).get("result", "missing")
+        expected_legacy = "skipped" if current_native else "success"
+        if legacy != expected_legacy or (not current_native and os.environ["EXPLICIT_SOURCE"] != "true"):
+            sys.exit(f"legacy-native-producer: expected {expected_legacy}, actual {legacy}")
         if mode not in {"v1", "v2"}:
             sys.exit("unknown portable execution protocol")
         required = "success" if mode == "v2" and plan["jobs"]["portable-contracts"] else "skipped"

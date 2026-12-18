@@ -231,12 +231,13 @@ def test_build_commands_cover_native_tools_and_reuse_local_headers(tmp_path):
     assert not any(part in ("pytest", "--film-capture") for command in commands.values() for part in command)
 
 
-def test_owned_diagnostic_build_uses_measured_parallel_waves(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("total", "budgets"), [(4, [2, 1, 1]), (6, [2, 2, 2]), (8, [3, 3, 2])])
+def test_owned_diagnostic_build_uses_measured_parallel_waves(tmp_path, monkeypatch, total, budgets):
     from types import SimpleNamespace
     import runner_budget
 
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: 4)
+    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: total)
     calls, batches = [], []
 
     class Owner:
@@ -267,7 +268,10 @@ def test_owned_diagnostic_build_uses_measured_parallel_waves(tmp_path, monkeypat
     assert [name for name, _, _ in batches[0]] == ["release-headers", "python-checks"]
     assert [name for name, _, _ in batches[1]] == ["release", "studio", "diagnostics"]
     assert record["configuration"]["outer_workers"] == 3
-    assert record["configuration"]["child_budgets"] == [2, 1, 1]
+    assert record["configuration"]["child_budgets"] == budgets
+    assert record["configuration"]["release_link_threads"] == min(budgets)
+    configure = next(argv for name, argv, _, _ in calls if name == "release-headers/configure-release")
+    assert f"-DNW_CI_SINGLE_LINK_THREADS={min(budgets)}" in configure
     assert [entry[0] for entry in calls[-2:]] == [
         "diagnostics/configure-diagnostics", "diagnostics/build-diagnostics"]
     assert calls[-1][1][-2:] == ["--parallel", "1"]

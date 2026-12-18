@@ -184,6 +184,7 @@ def test_workflows_route_heavy_pr_jobs_and_cache_portable_payloads():
     assert raster_owner.index("tools/ci/neutral_spatial_native.py") < raster_owner.index("receipt --job windows-native-raster-base")
     assert "tools/ci/bunt_raster_native.py" not in raster_owner
     assert ordinary==dict.fromkeys(("windows-production","windows-authoring","windows-film","windows-native-proofs","native-artifacts",
+                                       "generated-artifacts","legacy-native-producer",
                                    "windows-authoring-compact","windows-production-native","windows-native-work-graphs",
                                    "windows-release-samples-extra"),1)
     assert owners["windows-nw23-proof"]==owners[product_plan.WHOLE_FILM_JOB]==owners[product_plan.release_samples.JOB]==1
@@ -318,7 +319,7 @@ def test_nw01_splits_build_and_runtime_by_host_capability():
 
 def test_runtime_sensitive_workflows_use_windows_2025():
     ci = (ROOT/".github/workflows/ci.yml").read_text()
-    for j in ("windows-native-proofs","native-artifacts","windows-production","generated-runtime","gpu-runtime"):
+    for j in ("windows-native-proofs","native-artifacts","generated-artifacts","legacy-native-producer","windows-production","generated-runtime","gpu-runtime"):
         section=ci.split("  "+j+":",1)[1].split("    steps:",1)[0]
         assert "runs-on: windows-2025" in section
 

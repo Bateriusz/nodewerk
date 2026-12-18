@@ -522,7 +522,10 @@ def run_hosted_build(output, identity, root, record, *, diagnostic=False):
     total = hosted_build_slots()
     second_workers = 3 if diagnostic else 2
     budgets = partition_slots(total, second_workers)
-    link_threads = min(partition_slots(total, 2))
+    # The Release arm may receive any budget from the second wave. Keep its
+    # configure-time LTCG cap no larger than the smallest applicable arm slot
+    # allocation (notably 2 for both 6-slot and 8-slot diagnostic runners).
+    link_threads = min(budgets)
     owner = OwnedBuilds(600, 150, 360, 20)
     lock = Lock()
     record["configuration"].update(outer_workers=len(budgets), ninja_jobs=total,

@@ -147,6 +147,63 @@ def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, t
         shipping.authenticate_preparation(plan, root, rs.sha(changed_raw))
 
 
+@pytest.mark.parametrize("owned", [False, True])
+def test_prepare_shared_stages_before_cleanup_and_preserves_owned_failure_scratch(
+        plan, tmp_path, monkeypatch, owned):
+    from ci import release_inputs, runner_budget
+    monkeypatch.setattr(shipping.os, "name", "nt")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if owned else "false")
+    monkeypatch.setattr(runner_budget, "OwnedBuilds", lambda *args: object())
+    builds, staged = [], []
+
+    def build(repo, work, dxc, owner=None):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_text("cache facts", encoding="utf-8")
+        (tree / "template.bin").write_bytes(b"template")
+        builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def stage(tree, out, *, shared_digest):
+        assert shared_digest and tree.is_dir()
+        assert (tree / "CMakeCache.txt").read_text(encoding="utf-8") == "cache facts"
+        assert (tree / "template.bin").read_bytes() == b"template"
+        staged.append(tree)
+        shipping.write_new(out, "release-signature.json", b"{}")
+        shipping.write_new(out, "payload.bin", b"payload")
+
+    monkeypatch.setattr(shipping, "_build_release_template", build)
+    monkeypatch.setattr(release_inputs, "stage", stage)
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"dxc")
+    out = tmp_path / "prepared"
+    receipt = shipping.prepare_shared(plan, out, dxc, owned=owned)
+    assert staged == builds and not builds[0].exists()
+    assert receipt["role"] == shipping.SHARED_ROLE
+    assert (out / "CMakeCache.txt").read_bytes() == b"cache facts"
+
+    failed_builds = []
+
+    def failing_build(repo, work, dxc, owner=None):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_text("cache facts", encoding="utf-8")
+        failed_builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def failing_stage(tree, out, *, shared_digest):
+        assert tree.is_dir()
+        raise RuntimeError("injected staging failure")
+
+    monkeypatch.setattr(shipping, "_build_release_template", failing_build)
+    monkeypatch.setattr(release_inputs, "stage", failing_stage)
+    failed_out = tmp_path / "failed-preparation"
+    with pytest.raises(RuntimeError, match="injected staging failure"):
+        shipping.prepare_shared(plan, failed_out, dxc, owned=owned)
+    assert failed_builds[0].is_dir() == owned
+    assert not failed_out.exists()
+
+
 def test_real_public_samples_preserve_catalog_and_fixture_exclusions(plan):
     samples = rs.catalog(ROOT, plan["source"])
     public = {slug for slug, item in samples.items()

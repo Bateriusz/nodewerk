@@ -11,32 +11,45 @@ from urllib.error import HTTPError,URLError
 from urllib.request import Request,urlopen
 
 PRODUCER={"cpu-oracle":"cpu-reference","capability-probe":"native-artifacts",
-          "generated":"native-artifacts","gpu":"native-artifacts","canonical":"windows-production",
+          "generated":"generated-artifacts","gpu":"native-artifacts","canonical":"windows-production",
           "release-template":"windows-production","local-capability-probe":"windows-production",
           "neutral-common-reader":"windows-native-raster-base"}
+LEGACY_PRODUCERS={"capability-probe":"legacy-native-producer",
+                  "generated":"legacy-native-producer","gpu":"legacy-native-producer"}
 PREFIX={"cpu-oracle":"cpu-oracle","capability-probe":"capability-probe","generated":"nw01-runtime-smoke-inputs",
         "gpu":"nw11-executables","canonical":"canonical-proof",
         "release-template":"release-template","local-capability-probe":"local-capability-probe",
         "neutral-common-reader":"neutral-common-reader"}
+def producers(role):
+    names=(PRODUCER[role],)
+    if role in LEGACY_PRODUCERS:names=(*names,LEGACY_PRODUCERS[role])
+    return names
+
 def can_wait(jobs,attempt,producer):
-    live=[j for j in jobs if j["name"].split(" / ")[-1]==producer and j.get("run_attempt")==attempt]
-    if len(live)==1 and live[0].get("status") in ("in_progress","queued","waiting","pending","requested"):return
+    names=(producer,) if isinstance(producer,str) else tuple(producer)
+    active={"in_progress","queued","waiting","pending","requested"}
+    live=[j for j in jobs if j["name"].split(" / ")[-1] in names and j.get("run_attempt")==attempt
+          and j.get("status") in active]
+    if len(live)==1:return
     if not live and attempt==1:return  # initial scheduler enumeration can be eventually consistent
-    raise ValueError(f"Current attempt has no active {producer} publishing the required artifact. Use Re-run all jobs, not Re-run failed jobs.")
+    raise ValueError(f"Current attempt has no active {'/'.join(names)} publishing the required artifact. Use Re-run all jobs, not Re-run failed jobs.")
 
 def marker(role,jobs,*,run_id,attempt,plan_id):
     """Positive admission needs the exact producer's successful step AND GitHub's archive receipt."""
-    producer=PRODUCER[role]
+    candidates=producers(role)
     owners=[j for j in jobs if j.get("run_id")==run_id and type(j.get("run_attempt")) is int
-            and j["run_attempt"]==attempt>0 and j["name"].split(" / ")[-1]==producer]
-    if len(owners)>1:raise ValueError("duplicate producer in attempt")
+            and j["run_attempt"]==attempt>0 and j["name"].split(" / ")[-1] in candidates]
     if not owners:return None
-    owner=owners[0]
-    if owner.get("conclusion") not in (None,"success"):
-        raise ValueError(f"{producer} failed/cancelled: refusing early runtime")
     start=f"Ready {role} {plan_id} "
-    markers=[s["name"][len(start):] for s in owner.get("steps",[]) if s["name"].startswith(start) and s.get("conclusion")=="success"]
-    if not markers:return None
+    attested=[]
+    for owner in owners:
+        if owner.get("conclusion") not in (None,"success","skipped"):
+            raise ValueError(f"{owner['name']} failed/cancelled: refusing early runtime")
+        markers=[s["name"][len(start):] for s in owner.get("steps",[]) if s["name"].startswith(start) and s.get("conclusion")=="success"]
+        if markers:attested.append((owner,markers))
+    if not attested:return None
+    if len(attested)!=1:raise ValueError("ambiguous producer receipt")
+    owner,markers=attested[0]
     if len(markers)!=1:raise ValueError("ambiguous producer receipt")
     match=re.fullmatch(r"([1-9][0-9]*) ([0-9a-f]{64})",markers[0])
     if not match:raise ValueError("invalid producer artifact ID/digest receipt")
@@ -175,14 +188,15 @@ def main():
                     found=authenticated(role,jobs,[artifacts[identifier]],**args)
                     if not found:raise ValueError("direct artifact response ID disagrees with producer receipt")
                     ready[role]=found;continue
-            producer=PRODUCER[role]
-            live=[j for j in jobs if j.get("run_attempt")==attempt and j["name"].split(" / ")[-1]==producer]
+            candidates=producers(role)
+            live=[j for j in jobs if j.get("run_attempt")==attempt and j["name"].split(" / ")[-1] in candidates
+                  and (j.get("status")!="completed" or j.get("conclusion")=="success")]
             state.append((role,[(j.get("status"),[(s["name"],s.get("status")) for s in j.get("steps",[]) if s.get("status")=="in_progress"]) for j in live]))
             if not live and attempt==1 and time.monotonic()-missing_since.setdefault(role+"/schedule",time.monotonic())>120:
                 raise ValueError("required initial producer never appeared in the attempt")
             if len(live)==1 and live[0].get("conclusion")=="success":
                 if time.monotonic()-missing_since.setdefault(role,time.monotonic())<90:continue
-            can_wait(jobs,attempt,producer)
+            can_wait(jobs,attempt,candidates)
         if len(ready)==len(roles):
             api.remaining()
             with open(os.environ["GITHUB_OUTPUT"],"a") as f:

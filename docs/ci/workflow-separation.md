@@ -198,15 +198,23 @@ with local toolchain, hash and golden-vector checks. Independent native arms
 never share object trees, mutable caches or generated players. The separate
 Linux verifier and its publication freshness gates are unchanged.
 
-Current Windows integration separates the common native artifact producer
-(`native-artifacts`) from the residual `windows-native-proofs` owner. The
-former publishes the GPU and generated-runtime inputs and their readiness
-markers; the latter owns neutral swatches, Windows harness/NW-01 and the
-remaining proofs. The `gpu-ready` and `generated-ready` handoffs depend
-directly on the producer that creates their input, so their runners perform
-the exact artifact authentication without occupying a hosted runner while a
-different job is still building. Runtime consumers keep their earliest
-authenticated start; `ci-verdict` requires both producer owners.
+Current Windows integration separates the GPU/capability producer
+(`native-artifacts`), the generated-runtime producer (`generated-artifacts`)
+and the residual `windows-native-proofs` owner. The residual owner keeps
+neutral swatches, Windows harness/NW-01 and the remaining proofs. The
+`gpu-ready` and `generated-ready` handoffs depend directly on the producer
+that creates their input, so their runners perform the exact artifact
+authentication without occupying a hosted runner while an unrelated or later
+build step is still executing. Runtime consumers keep their earliest
+authenticated start; `ci-verdict` requires both current producers and the
+residual owner.
+
+Explicit delivery of supported historical sources keeps its original planner
+and verdict protocol. When that planner does not declare the two new producer
+roles, `legacy-native-producer` executes the former combined early-upload
+steps under the workflow owner, and `ci-verdict` consumes that legacy result
+without presenting it as a new current-plan owner. The current plan never
+uses that compatibility path.
 
 A complete production rerun uses a new attempt identity, including in its final
 download names. Earlier independently verified peer artifacts remain immutable;

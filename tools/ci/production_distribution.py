@@ -344,6 +344,14 @@ def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
     dxc = Path(dxc).resolve(strict=True)
     need(not out.exists() and not out.is_symlink() and dxc.is_file(),
          "new production preparation output and pinned DXC required")
+    def stage_live(build):
+        # Stage from the still-live build tree. No cleanup context may exit
+        # before release_inputs has read CMakeCache and the payload bytes.
+        from ci import release_inputs
+        cache = (build / "CMakeCache.txt").read_bytes()
+        release_inputs.stage(build, out, shared_digest=True)
+        return cache
+
     if owned:
         from ci.runner_budget import OwnedBuilds
         need(os.environ.get("GITHUB_ACTIONS") == "true", "owned preparation requires hosted CI")
@@ -351,6 +359,7 @@ def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
         work = owned_scratch_root(tempfile.mkdtemp(prefix="production-preparation-"))
         try:
             build, build_facts = _build_release_template(repo, work, dxc, owner)
+            cache = stage_live(build)
         except BaseException:
             print(f"Production preparation failed; quarantined scratch: {work}", flush=True)
             raise
@@ -360,9 +369,8 @@ def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
         with tempfile.TemporaryDirectory(prefix="production-preparation-") as temporary:
             build, build_facts = _build_release_template(
                 repo, owned_scratch_root(temporary), dxc)
-    from ci import release_inputs
-    release_inputs.stage(build, out, shared_digest=True)
-    write_new(out, "CMakeCache.txt", (build / "CMakeCache.txt").read_bytes())
+            cache = stage_live(build)
+    write_new(out, "CMakeCache.txt", cache)
     receipt = {"version": 1, "role": SHARED_ROLE, "plan": plan["id"],
                **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
                "toolchain": plan["toolchain"], "build_facts": build_facts,

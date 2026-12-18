@@ -249,6 +249,10 @@ def test_production_consumers_authenticate_one_shared_preparation_before_setup()
     production = workflow("production.yml")
     prepare = production.split("\n  prepare:\n", 1)[1].split("\n  distribute:\n", 1)[0]
     distribute = production.split("\n  distribute:\n", 1)[1]
+    assert "    needs: plan\n" in prepare
+    assert "    if: needs.plan.result == 'success' && needs.plan.outputs.eligible == 'true'\n" in prepare
+    assert "needs.plan.outputs.plan_artifact_id" in prepare
+    assert "needs.plan.outputs.plan_digest" in prepare
     assert "production_distribution.py prepare" in prepare
     assert prepare.index("Reject stale production") < prepare.index("uses: actions/checkout")
     assert prepare.index("production_distribution.py prepare") < prepare.index("Bind the shared preparation receipt")

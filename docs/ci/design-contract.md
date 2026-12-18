@@ -188,10 +188,12 @@ current disjoint demo owners at once within the GitHub concurrency budget. A
 known fixed wave smaller than the catalog is not a resource bound and must not
 be kept by default. Manual current-source diagnostics follow the same adaptive
 owned-build rule as PR Build rather than the legacy serial command list.
-Current Windows integration likewise separates early native artifact
-production from the neutral/proof owner. Readiness jobs depend on the exact
-producer and attest its immutable upload promptly; they do not replace that
-dependency with a long-running poll while the producer is still executing.
+Current Windows integration likewise separates GPU/capability production,
+generated-runtime production and the neutral/proof owner. Readiness jobs
+depend on the exact producer for their own input and attest its immutable
+upload promptly; GPU readiness never waits for generated-runtime work.
+Supported historical explicit deliveries retain a legacy combined producer
+because their reviewed planners predate the split.
 
 ## Portable pytest capacity and qualification
 

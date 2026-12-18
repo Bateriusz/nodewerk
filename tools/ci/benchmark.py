@@ -20,7 +20,7 @@ def duration(a,b):
 READINESS = {
     # GPU starts only after both immutable inputs are admitted.
     "gpu": ("gpu-runtime", {"gpu": "native-artifacts", "canonical": "windows-production"}),
-    "generated": ("generated-runtime", {"generated": "native-artifacts"}),
+    "generated": ("generated-runtime", {"generated": "generated-artifacts"}),
 }
 
 

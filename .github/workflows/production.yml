@@ -121,6 +121,8 @@ jobs:
         if-no-files-found: error
         retention-days: 14
   prepare:
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.eligible == 'true'
     runs-on: windows-2025
     timeout-minutes: 20
     outputs:
