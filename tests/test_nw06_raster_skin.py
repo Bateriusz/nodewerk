@@ -111,6 +111,28 @@ def test_skin_reader_rederives_all_payload_relations():
         changed[i] = bad
         with pytest.raises(ValueError, match=reason):
             wire.decode(struct.pack(f"<{size}I", *changed), data.index_bytes, data.layout)
+    # Reconstruct the oriented normal stencil from IA quads independently
+    # of wire.derive: the triangulation diagonal is not a normal neighbor.
+    expected = [[] for _ in range(data.vertices)]
+    for i, j, k, i2, k2, l in struct.iter_unpack("<6I", data.index_bytes):
+        assert (i2, k2) == (i, k)
+        ring = (i, j, k, l)
+        for corner, vertex in enumerate(ring):
+            expected[vertex].append((ring[(corner + 1) % 4], ring[corner - 1]))
+    starts = (*words[v+2:n-1:3], words[n-1])
+    assert len(starts) == data.vertices + 1
+    assert starts[0] == 0 and n + 2 * starts[-1] == size
+    for vertex, pairs in enumerate(expected):
+        begin, end = starts[vertex:vertex+2]
+        actual = [words[n+2*t:n+2*t+2] for t in range(begin, end)]
+        assert pairs and sorted(actual) == sorted(pairs)
+
+    # A reversed pair still has two valid distinct IDs and the same valence.
+    changed = list(words)
+    changed[-2:] = changed[-2:][::-1]
+    with pytest.raises(ValueError, match="normal incidences"):
+        wire.decode(struct.pack(f"<{size}I", *changed), data.index_bytes, data.layout)
+
     indices = list(struct.unpack("<144I", data.index_bytes))
     i,j,k,_,_,l = indices[:6]
     indices[:6] = [i,j,l, j,k,l]
