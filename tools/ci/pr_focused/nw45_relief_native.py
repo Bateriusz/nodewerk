@@ -257,3 +257,58 @@ if __name__=="__main__":
         (prepare_reader if sys.argv[1]=="reader" else prepare_programs)(Path(sys.argv[2]))
     else:
         raise SystemExit("expected the owned reader/programs request")
+
+# Offline ABI discriminator only. Never dispatch these arms via produce().
+def abi_oracle(words):
+    """Three raw uint outputs, using original global lane indices."""
+    if len(words) != 25 or any(type(w) is not int or not 0 <= w < 2**32 for w in words):
+        raise ValueError("expected 25 unsigned 32-bit words")
+    result = [0, 0, 0]
+    for lane, word in enumerate(words):
+        for channel in range(3):
+            term = (word * (2 * (lane + channel) + 1) + 5 * lane + channel) % 2**32
+            result[channel] ^= ((term << lane) | (term >> (32 - lane))) % 2**32
+    return tuple(result)
+
+
+def abi_source(*, narrow, scalar):
+    """Emit one detached CSMain. Only the call shape changes across arms."""
+    if type(narrow) is not bool or type(scalar) is not bool:
+        raise ValueError("select narrow and scalar explicitly")
+    groups = ((0, 9), (9, 17), (17, 25)) if narrow else ((0, 25),)
+    lines = ["Buffer<uint> src : register(t0);", "RWBuffer<uint> dst : register(u0);"]
+    body = ["[numthreads(1,1,1)] void CSMain() {", "  uint3 result = uint3(0,0,0);"]
+    for first, stop in groups:
+        params = ", ".join(f"uint w{i}" for i in range(first, stop))
+        args = ", ".join(f"src[{i}]" for i in range(first, stop))
+        if not scalar:
+            params += ", out uint x, out uint y, out uint z"
+            body.append("  { uint x, y, z;")
+            body.append(f"    mix{first}({args}, x, y, z);")
+            body.append("    result ^= uint3(x,y,z); }")
+            lines.append(f"[noinline] void mix{first}({params}) {{")
+        for s, component in enumerate("xyz"):
+            if scalar:
+                name = f"mix{first}_{s}"
+                lines.append(f"[noinline] uint {name}({params}) {{")
+                body.append(f"  result.{component} ^= {name}({args});")
+            terms = []
+            for i in range(first, stop):
+                var = f"a{i}_{s}"
+                lines.append(f"  uint {var} = w{i} * {2*i+2*s+1}u + {5*i+s}u;")
+                terms.append(f"(({var} << {i}) | ({var} >> {32-i}))" if i else var)
+            lines.append("  " + ("return " if scalar else component + " = ") + " ^ ".join(terms) + ";")
+            if scalar:
+                lines.append("}")
+        if not scalar:
+            lines.append("}")
+    body.extend(["  dst[0] = result.x; dst[1] = result.y; dst[2] = result.z;", "}"])
+    return "\n".join(lines + body) + "\n"
+
+
+def require_abi_readback(words, raw):
+    """Accept only the complete little-endian uint triple from a retired arm."""
+    import struct
+    expected = struct.pack("<3I", *abi_oracle(words))
+    if type(raw) is not bytes or raw != expected:
+        raise ValueError("neutral ABI raw word mismatch")
