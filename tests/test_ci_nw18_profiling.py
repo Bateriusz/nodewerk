@@ -73,22 +73,22 @@ def test_failed_telemetry_neither_hides_exception_nor_changes_exit(tmp_path, mon
 def test_workflow_progress_never_replaces_selected_proofs():
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     film = ci.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
-    native = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    native = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  native-artifacts:\n", 1)[0]
+    gpu = ci.split("\n  native-artifacts:\n", 1)[1].split("\n  generated-artifacts:\n", 1)[0]
+    generated = ci.split("\n  generated-artifacts:\n", 1)[1].split("\n  legacy-native-producer:\n", 1)[0]
     verdict = ci.split("\n  ci-verdict:\n", 1)[1]
     assert film.index("Verify release-template source") < film.index("Validate release film shader profiles")
     assert film.index("Exercise actual Windows C++ geometry and audio contracts") < film.index("Locate authenticated film capability probe")
     assert film.index("Verify independent CPU payload") < film.index("Independently export, smoke-test")
-    for marker in ("Ready gpu ", "Build current-head runtime-smoke inputs", "Seal generated payload",
-                   "Upload current-head runtime-smoke inputs", "Ready generated ",
-                   "Run NW-01 Windows harness behaviour tests", "Verify NW-01 concrete build",
-                   "Record exact-source completion"):
-        assert native.count(marker) == 1
-    assert native.index("Ready gpu ") < native.index("Build current-head runtime-smoke inputs")
-    assert native.index("Upload current-head runtime-smoke inputs") < native.index("Ready generated ")
-    assert native.index("Ready generated ") < native.index("Run NW-01 Windows harness behaviour tests")
+    assert gpu.count("Ready gpu ") == 1
+    for marker in ("Build current-head runtime-smoke inputs", "Seal generated payload",
+                   "Upload current-head runtime-smoke inputs", "Ready generated "):
+        assert generated.count(marker) == 1
+    assert generated.index("Upload current-head runtime-smoke inputs") < generated.index("Ready generated ")
+    assert native.index("Run NW-01 Windows harness behaviour tests") < native.index("Verify NW-01 concrete build")
     assert native.index("Verify NW-01 concrete build") < native.index("Record exact-source completion")
-    assert '"nw01-generated-clang-release"' in native
-    for required in ("windows-native-proofs", "generated-runtime", "gpu-runtime"):
+    assert '"nw01-generated-clang-release"' in generated
+    for required in ("windows-native-proofs", "native-artifacts", "generated-artifacts", "generated-runtime", "gpu-runtime"):
         assert f"    - {required}" in verdict
 
 
@@ -102,7 +102,7 @@ def test_readiness_benchmark_reports_later_required_marker_and_keeps_lag_distinc
              "conclusion": "success", "completed_at": stamp(marker)},
         ]}
 
-    jobs = {"windows-native-proofs": producer("gpu", 21, 54),
+    jobs = {"native-artifacts": producer("gpu", 21, 54),
             "windows-production": producer("canonical", 24, 43),
             "gpu-runtime": {"started_at": stamp(25), "completed_at": stamp(33)}}
     result = benchmark.readiness_timeline(jobs)["gpu"]
@@ -194,7 +194,7 @@ def test_unprofiled_studio_worker_keeps_native_subprocess_results(tmp_path, monk
 
 def actual_workflow_bridge():
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    native = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    native = ci.split("\n  generated-artifacts:\n", 1)[1].split("\n  legacy-native-producer:\n", 1)[0]
     source = native.split("        @'\n", 1)[1].split("\n        '@ | Set-Content", 1)[0]
     return "\n".join(line[8:] for line in source.splitlines()) + "\n"
 
@@ -232,6 +232,17 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
         target = repo / path
         target.parent.mkdir(parents=True, exist_ok=True)
         copyfile(ROOT / path, target)
+    # The fixture represents a reviewed historical planner that predates the
+    # split native artifact owners. Remove those declarations from the copied
+    # current planner so this exercises the real legacy producer/readiness path.
+    planner = repo / "tools/ci/product_plan.py"
+    planner_text = planner.read_text(encoding="utf-8")
+    split_declaration = '        "native-artifacts": ("gpu",), "generated-artifacts": ("core",),\n'
+    assert planner_text.count(split_declaration) == 1
+    planner_text = planner_text.replace(split_declaration, "")
+    split_selection = '    jobs["native-artifacts"] = groups["gpu"]\n    jobs["generated-artifacts"] = groups["core"]\n'
+    assert planner_text.count(split_selection) == 1
+    planner.write_text(planner_text.replace(split_selection, ""), encoding="utf-8")
     # These admitted revisions predate both film roles. Do not copy new
     # declarations for files the historical source tree never contained.
     historical_registry = {key: registry[key] for key in ("version", "current", "native", "reference_sources")}
@@ -285,6 +296,7 @@ def test_authorized_legacy_delivery_executes_real_workflow_bridge(tmp_path, monk
     assert planning["jobs"]["windows-whole-film-proof"] is False
     assert planning["revision"] == revision and planning["tree"] == git("rev-parse", "HEAD^{tree}")
     assert all(planning["jobs"][j] for j in ("windows-native-proofs", "generated-ready", "generated-runtime"))
+    assert "native-artifacts" not in planning["jobs"] and "generated-artifacts" not in planning["jobs"]
     subprocess.run([*command, "check"], cwd=repo, env=env, check=True)
 
     for argv in ([str(proof), "one path with spaces"],

@@ -243,8 +243,29 @@ def test_production_freshness_is_rechecked_immediately_before_final_upload():
     assert text.index("production_distribution.py verify") < text.index("Reject a superseded main before publication") < text.index("id: delivered")
     assert "artifact-ids: ${{ needs.build.outputs.artifact_id }}" in text
     assert "receipt_digest: ${{ steps.receipt.outputs.digest }}" in text
-    assert "max-parallel: 4" in workflow("production.yml")
+    assert "max-parallel: 13" in workflow("production.yml")
     assert "fail-fast: false" in workflow("production.yml")
+
+
+def test_production_consumers_authenticate_one_shared_preparation_before_setup():
+    production = workflow("production.yml")
+    prepare = production.split("\n  prepare:\n", 1)[1].split("\n  distribute:\n", 1)[0]
+    distribute = production.split("\n  distribute:\n", 1)[1]
+    assert "    needs: plan\n" in prepare
+    assert "    if: needs.plan.result == 'success' && needs.plan.outputs.eligible == 'true'\n" in prepare
+    assert "needs.plan.outputs.plan_artifact_id" in prepare
+    assert "needs.plan.outputs.plan_digest" in prepare
+    assert "production_distribution.py prepare" in prepare
+    assert prepare.index("Reject stale production") < prepare.index("uses: actions/checkout")
+    assert prepare.index("production_distribution.py prepare") < prepare.index("Bind the shared preparation receipt")
+    assert "name: production-preparation-${{ github.run_id }}-${{ github.run_attempt }}" in prepare
+    assert "needs: [plan, prepare]" in distribute
+    assert "shared_artifact_id: ${{ needs.prepare.outputs.artifact_id }}" in distribute
+    assert "shared_digest: ${{ needs.prepare.outputs.preparation_digest }}" in distribute
+    demo = workflow("production-demo.yml")
+    build = demo.split("  verify-and-publish:\n", 1)[0]
+    assert build.index("Download the immutable shared production preparation") < build.index("Verify shared preparation before Windows setup") < build.index("uses: ./.github/actions/windows-build")
+    assert "--shared-preparation build/production-preparation --shared-digest $env:SHARED_PREPARATION_DIGEST" in build
 
 
 def test_stale_reruns_and_delayed_shards_cannot_cancel_newer_main_work():
@@ -257,10 +278,12 @@ def test_stale_reruns_and_delayed_shards_cannot_cancel_newer_main_work():
     assert "nodewerk-production-candidate-run-{0}-attempt-{1}-{2}" in header
     assert "cancel-in-progress: ${{ " + scope in header
     shard = production.split("  distribute:\n", 1)[1].split("  candidate-plan:\n", 1)[0]
-    assert "needs: plan" in shard and scope in shard
+    assert "needs: [plan, prepare]" in shard and scope in shard
     assert "needs.plan.outputs.eligible == 'true'" in shard
     candidate = production.split("  distribute-candidate:\n", 1)[1].split("  studio-build:\n", 1)[0]
-    assert "needs: candidate-plan" in candidate and "cancel-in-progress: false" in candidate
+    assert "shared_artifact_id: ${{ needs.candidate-prepare.outputs.artifact_id }}" in candidate
+    assert "shared_digest: ${{ needs.candidate-prepare.outputs.preparation_digest }}" in candidate
+    assert "needs: [candidate-plan, candidate-prepare]" in candidate and "cancel-in-progress: false" in candidate
     assert "group: nodewerk-production-candidate-target-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-" in candidate
     assert "github.event_name == 'workflow_dispatch'" in candidate
     group = re.search(r"^      group: (.+)$", shard, re.MULTILINE).group(1)

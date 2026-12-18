@@ -132,7 +132,7 @@ def test_debris_sampled_docs_unrelated_and_failing_prerequisites_do_not_execute(
 
 def _start004_steps():
     ci = (ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
-    job = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    job = re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", ci.split("\n  windows-native-proofs:\n", 1)[1], maxsplit=1)[0]
     steps = job.split("\n    - ")[1:]
     observe, = [step for step in steps if "id: start004_projection_observation\n" in step]
     upload, = [step for step in steps if "name: Retain start004 projection observations" in step]
@@ -1040,7 +1040,8 @@ def test_windows_fanout_requires_a_successful_linux_plan():
     blocks = dict(zip(jobs[::2], jobs[1::2], strict=True))
     assert "runs-on: ubuntu-latest" in blocks["plan"]
     assert "python tools/ci/product_plan.py plan" in blocks["plan"]
-    for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs",
+    for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs", "native-artifacts",
+                 "generated-artifacts", "legacy-native-producer",
                  "gpu-runtime", "generated-runtime"):
         assert "    - plan\n" in blocks[lane]
         assert "needs.plan.result == 'success'" in blocks[lane]
@@ -1372,15 +1373,81 @@ def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
     # Slice top-level jobs only, not indented fields.
     import re
     def block(name):return re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$",text.split("\n  "+name+":\n",1)[1],maxsplit=1)[0]
-    for host,short,roles in (("generated-runtime","generated",["generated"]),("gpu-runtime","gpu",["gpu","canonical"])):
+    for host,short,roles,producer,legacy in (("generated-runtime","generated",["generated"],"generated-artifacts",True),
+                                              ("gpu-runtime","gpu",["gpu","canonical"],"native-artifacts",True)):
         runtime=block(host);ready=block(short+"-ready")
         assert "    - "+short+"-ready" in runtime and "    - windows-production" not in runtime and "    - windows-native-proofs" not in runtime
         assert "runs-on: ubuntu-latest" in ready and "wait_oracle.py "+" ".join(roles) in ready and "permissions:" in ready
+        assert "    - "+producer in ready and "    - legacy-native-producer" in ready
+        assert ("    - windows-production" in ready)==(short=="gpu")
         assert all(short+"-ready.outputs."+r+"_id" in runtime and short+"-ready.outputs."+r+"_digest" in runtime for r in roles)
         assert "artifact-ids:" in runtime and "Verify planned revision and tree" in runtime
         assert "    - "+short+"-ready" in block("ci-verdict") and "    - "+host in block("ci-verdict")
-    assert "Ready generated " in block("windows-native-proofs") and "Ready canonical " in block("windows-production")
+    assert "Ready generated " in block("generated-artifacts") and "Ready gpu " in block("native-artifacts")
+    assert "Ready canonical " in block("windows-production")
+    legacy = block("legacy-native-producer")
+    assert legacy.count("receipt --job windows-native-proofs") == 1
+    assert "|| 'windows-native-proofs'" in legacy
+    assert "|| 'historical-native-checks'" in block("windows-native-proofs")
+    assert block("legacy-native-producer").count("Ready generated ") == 1
+    assert block("legacy-native-producer").count("Ready gpu ") == 1
+    assert "    - generated-artifacts" in block("ci-verdict") and "    - legacy-native-producer" in block("ci-verdict")
     assert block("windows-production").split("runs-on:")[0].count("    - ")==1  # only plan; no all-producer barrier
+
+
+def test_work_graphs_delivery_does_not_select_unused_native_payload_producers():
+    p = plan([], "workflow_dispatch", "work-graphs")
+    assert p["groups"]["work_graphs"]
+    assert not p["groups"]["core"] and not p["groups"]["gpu"]
+    assert p["jobs"]["windows-native-proofs"]
+    assert not p["jobs"]["native-artifacts"] and not p["jobs"]["generated-artifacts"]
+
+
+def _filtered_verdict_needs(p, needs, *, mode="v2", explicit=True):
+    verdict = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8").split("\n  ci-verdict:\n", 1)[1]
+    marker = '        NEEDS="$(python - <<\'PY\'\n'
+    tail = verdict.split(marker, 1)[1]
+    code = tail.split('        PY\n        )"', 1)[0]
+    code = "\n".join(line[8:] if line.startswith("        ") else line for line in code.splitlines())
+    env = {**os.environ, "NEEDS": json.dumps(needs), "PLAN": json.dumps(p), "PORTABLE_MODE": mode,
+           "EXPLICIT_SOURCE": "true" if explicit else "false"}
+    return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+
+
+def test_historical_v2_verdict_keeps_legacy_native_protocol_and_strips_new_owners():
+    portable_roles = ("portable-prep", "portable-ancillary", "portable-debris", "portable-theta", "portable-stairwell")
+    current = plan([], "workflow_dispatch")
+    assert current["jobs"]["native-artifacts"] and current["jobs"]["generated-artifacts"]
+    current_needs = states(current)
+    current_needs.update({role: {"result": "success"} for role in portable_roles})
+    current_needs["legacy-native-producer"] = {"result": "skipped"}
+    accepted = _filtered_verdict_needs(current, current_needs, explicit=False)
+    assert accepted.returncode == 0, accepted.stderr
+    projected = json.loads(accepted.stdout)
+    assert "native-artifacts" in projected and "generated-artifacts" in projected
+    assert "legacy-native-producer" not in projected
+    current_needs["legacy-native-producer"] = {"result": "success"}
+    assert _filtered_verdict_needs(current, current_needs, explicit=False).returncode != 0
+
+    for profile, selected in (("production", False), ("compact", False), ("gpu", True), ("audio", True)):
+        historical = legacy_plan([], "workflow_dispatch", profile)
+        assert historical["jobs"]["windows-native-proofs"] is selected
+        for role in ("native-artifacts", "generated-artifacts"):
+            historical["jobs"].pop(role)
+        old = states(historical)
+        old.update({role: {"result": "success"} for role in portable_roles})
+        old.update({role: {"result": "skipped"} for role in ("native-artifacts", "generated-artifacts")})
+        old["legacy-native-producer"] = dict(old["windows-native-proofs"])
+        accepted = _filtered_verdict_needs(historical, old)
+        assert accepted.returncode == 0, accepted.stderr
+        assert set(json.loads(accepted.stdout)) == {"plan", *historical["jobs"]}
+        assert _filtered_verdict_needs(historical, old, explicit=False).returncode != 0
+        for bad in ("failure", "cancelled", "skipped" if selected else "success"):
+            changed = {**old, "legacy-native-producer": {"result": bad}}
+            assert _filtered_verdict_needs(historical, changed).returncode != 0
+        if selected:
+            old["legacy-native-producer"]["outputs"] = {"receipt": "foreign"}
+            assert _filtered_verdict_needs(historical, old).returncode != 0
 
 def test_nw11_specialized_execution_is_physical_only_on_current_sources():
     current = (plan(["src/nw11/render/nw11_scene_harness.cpp"]),
@@ -1445,7 +1512,7 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
     import io
     import wait_oracle as wait
     a="a"*64;p="b"*64;rid=131;attempt=1
-    roles=[("gpu",31,"windows-native-proofs"),("canonical",32,"windows-production")]
+    roles=[("gpu",31,"native-artifacts"),("canonical",32,"windows-production")]
     jobs=[{"id":100+i,"name":job,"run_id":rid,"run_attempt":attempt,"status":"in_progress","conclusion":None,
            "steps":[{"name":f"Ready {role} {p} {i} {a}","conclusion":"success"}]} for role,i,job in roles]
     artifacts=[{"id":i,"name":f"{wait.PREFIX[role]}-{attempt}-{p}-{a}","expired":False,"digest":"sha256:"+"d"*64,"workflow_run":{"id":rid}} for role,i,job in roles]

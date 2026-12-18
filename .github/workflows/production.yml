@@ -140,16 +140,103 @@ jobs:
         path: production-plan.json
         if-no-files-found: error
         retention-days: 14
+  prepare:
+    needs: plan
+    if: needs.plan.result == 'success' && needs.plan.outputs.eligible == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      preparation_digest: ${{ steps.receipt.outputs.digest }}
+    steps:
+    - name: Reject stale production before shared preparation setup
+      uses: actions/github-script@v7
+      env:
+        PRODUCTION_SOURCE: ${{ github.sha }}
+      with:
+        script: |
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (context.eventName !== 'push' || context.ref !== 'refs/heads/main' ||
+              context.sha !== process.env.PRODUCTION_SOURCE || main.sha !== process.env.PRODUCTION_SOURCE) {
+            throw new Error('Main moved; delayed shared preparation must not provision Windows tools');
+          }
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Download the immutable production plan
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.plan.outputs.plan_artifact_id }}
+        path: build/production-plan
+        merge-multiple: true
+    - name: Authenticate the plan before Windows setup
+      shell: bash
+      env:
+        EXPECTED_PLAN: ${{ needs.plan.outputs.plan_digest }}
+      run: |
+        python - <<'PY'
+        import hashlib, os, re
+        from pathlib import Path
+        raw = Path('build/production-plan/production-plan.json').read_bytes()
+        expected = os.environ['EXPECTED_PLAN']
+        if not re.fullmatch('[0-9a-f]{64}', expected) or hashlib.sha256(raw).hexdigest() != expected:
+            raise SystemExit('Production plan transfer differs from the original planner')
+        Path('production-plan.json').write_bytes(raw)
+        PY
+    - uses: ./.github/actions/windows-build
+    - name: Build one immutable Release template and graph digest helper
+      shell: pwsh
+      run: |
+        python tools/ci/production_distribution.py prepare --plan production-plan.json --out build/production-preparation --dxc (Get-Command dxc).Source --owned
+        exit $LASTEXITCODE
+    - name: Reject a superseded main before transferring shared inputs
+      uses: actions/github-script@v7
+      env:
+        PRODUCTION_SOURCE: ${{ github.sha }}
+      with:
+        script: |
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          if (main.sha !== process.env.PRODUCTION_SOURCE || context.sha !== process.env.PRODUCTION_SOURCE) {
+            throw new Error('Main moved; superseded shared preparation must not be transferred');
+          }
+    - name: Bind the shared preparation receipt before transfer
+      id: receipt
+      shell: bash
+      run: |
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        digest = hashlib.sha256(Path('build/production-preparation/preparation.json').read_bytes()).hexdigest()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + digest, file=output)
+        PY
+    - name: Upload immutable shared production preparation
+      id: upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: production-preparation-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/production-preparation/
+        if-no-files-found: error
+        retention-days: 3
+        include-hidden-files: true
   distribute:
     name: demo-${{ matrix.id }}
-    needs: plan
+    needs: [plan, prepare]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' && needs.plan.outputs.eligible == 'true'
     concurrency:
       group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' && format('nodewerk-production-{0}-{1}', github.sha, matrix.artifact_key) || format('nodewerk-production-candidate-inert-main-caller-run-{0}-attempt-{1}-{2}-{3}', github.run_id, github.run_attempt, github.sha, matrix.artifact_key) }}
       cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Bateriusz/nodewerk' }}
     strategy:
       fail-fast: false
-      max-parallel: 4
+      # Every catalog demo is a disjoint owner with its own ephemeral runner.
+      # Admitting the whole current catalog removes artificial wave latency;
+      # update this bound deliberately when the registered catalog grows.
+      max-parallel: 13
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     uses: ./.github/workflows/production-demo.yml
     with:
@@ -158,6 +245,8 @@ jobs:
       plan_digest: ${{ needs.plan.outputs.plan_digest }}
       target: ${{ matrix.id }}
       artifact_key: ${{ matrix.artifact_key }}
+      shared_artifact_id: ${{ needs.prepare.outputs.artifact_id }}
+      shared_digest: ${{ needs.prepare.outputs.preparation_digest }}
 
   candidate-plan:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'Bateriusz/nodewerk' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
@@ -243,9 +332,142 @@ jobs:
         path: production-plan.json
         if-no-files-found: error
         retention-days: 3
+  candidate-prepare:
+    needs: candidate-plan
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'Bateriusz/nodewerk' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      preparation_digest: ${{ steps.receipt.outputs.digest }}
+    steps:
+    - name: Reject stale production for candidate preparation
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const input = context.payload.inputs || {};
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          if (!/^[0-9a-f]{40}$/.test(input.source || '') ||
+              input.source !== context.sha || !/^[1-9][0-9]{0,9}$/.test(input.pr || '') ||
+              !context.ref.startsWith('refs/heads/') || context.ref === 'refs/heads/main') {
+            throw new Error('Select an open PR source branch, full current SHA and PR number');
+          }
+          const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(input.pr)});
+          if (pr.state !== 'open' || pr.head.repo?.full_name !== repository ||
+              pr.base.ref !== 'main' || pr.base.repo?.full_name !== repository ||
+              pr.head.sha !== context.sha || context.ref !== `refs/heads/${pr.head.ref}`) {
+            throw new Error('Closed, foreign, stale or mismatched PR source');
+          }
+          const selection = (value, label, max) => {
+            if (typeof value !== 'string' || value.length > 8192) throw Error('Invalid ' + label);
+            const rows = JSON.parse(value);
+            if (!Array.isArray(rows) || !rows.length || rows.length > max ||
+                rows.some(x => typeof x !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(x)) ||
+                new Set(rows).size !== rows.length) throw Error('Invalid or duplicate ' + label);
+            return rows;
+          };
+          selection(input.targets, 'demo selection', 512);
+          if (selection(input.profiles, 'extent selection', 3).some(x => !['FHD','QHD','UHD'].includes(x))) {
+            throw Error('Unknown extent');
+          }
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          const {data: relation} = await github.rest.repos.compareCommitsWithBasehead({...context.repo,
+            basehead: `${main.sha}...${context.sha}`, per_page: 1});
+          if (relation.merge_base_commit?.sha !== main.sha || !['ahead','identical'].includes(relation.status)) {
+            throw Error('Candidate no longer includes current main');
+          }
+    - uses: actions/checkout@v4
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Download the immutable production plan
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        artifact-ids: ${{ needs.candidate-plan.outputs.plan_artifact_id }}
+        path: build/production-plan
+        merge-multiple: true
+    - name: Authenticate the plan before Windows setup
+      shell: bash
+      env:
+        EXPECTED_PLAN: ${{ needs.candidate-plan.outputs.plan_digest }}
+      run: |
+        python - <<'PY'
+        import hashlib, os, re
+        from pathlib import Path
+        raw = Path('build/production-plan/production-plan.json').read_bytes()
+        expected = os.environ['EXPECTED_PLAN']
+        if not re.fullmatch('[0-9a-f]{64}', expected) or hashlib.sha256(raw).hexdigest() != expected:
+            raise SystemExit('Production plan transfer differs from the original planner')
+        Path('production-plan.json').write_bytes(raw)
+        PY
+    - uses: ./.github/actions/windows-build
+    - name: Build only the admitted shared inputs
+      shell: pwsh
+      run: |
+        python tools/ci/production_distribution.py prepare --plan production-plan.json --out build/production-preparation --dxc (Get-Command dxc).Source --owned
+        exit $LASTEXITCODE
+    - name: Reject a superseded main for candidate preparation
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const input = context.payload.inputs || {};
+          const repository = `${context.repo.owner}/${context.repo.repo}`;
+          if (!/^[0-9a-f]{40}$/.test(input.source || '') ||
+              input.source !== context.sha || !/^[1-9][0-9]{0,9}$/.test(input.pr || '') ||
+              !context.ref.startsWith('refs/heads/') || context.ref === 'refs/heads/main') {
+            throw new Error('Select an open PR source branch, full current SHA and PR number');
+          }
+          const {data: pr} = await github.rest.pulls.get({...context.repo, pull_number: Number(input.pr)});
+          if (pr.state !== 'open' || pr.head.repo?.full_name !== repository ||
+              pr.base.ref !== 'main' || pr.base.repo?.full_name !== repository ||
+              pr.head.sha !== context.sha || context.ref !== `refs/heads/${pr.head.ref}`) {
+            throw new Error('Closed, foreign, stale or mismatched PR source');
+          }
+          const selection = (value, label, max) => {
+            if (typeof value !== 'string' || value.length > 8192) throw Error('Invalid ' + label);
+            const rows = JSON.parse(value);
+            if (!Array.isArray(rows) || !rows.length || rows.length > max ||
+                rows.some(x => typeof x !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(x)) ||
+                new Set(rows).size !== rows.length) throw Error('Invalid or duplicate ' + label);
+            return rows;
+          };
+          selection(input.targets, 'demo selection', 512);
+          if (selection(input.profiles, 'extent selection', 3).some(x => !['FHD','QHD','UHD'].includes(x))) {
+            throw Error('Unknown extent');
+          }
+          const {data: main} = await github.rest.repos.getCommit({...context.repo, ref: 'main'});
+          const {data: relation} = await github.rest.repos.compareCommitsWithBasehead({...context.repo,
+            basehead: `${main.sha}...${context.sha}`, per_page: 1});
+          if (relation.merge_base_commit?.sha !== main.sha || !['ahead','identical'].includes(relation.status)) {
+            throw Error('Candidate no longer includes current main');
+          }
+    - name: Bind the shared preparation receipt before transfer
+      id: receipt
+      shell: bash
+      run: |
+        python - <<'PY'
+        import hashlib, os
+        from pathlib import Path
+        digest = hashlib.sha256(Path('build/production-preparation/preparation.json').read_bytes()).hexdigest()
+        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+            print('digest=' + digest, file=output)
+        PY
+    - name: Upload immutable shared production preparation
+      id: upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: production-candidate-preparation-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/production-preparation/
+        if-no-files-found: error
+        retention-days: 3
+        include-hidden-files: true
   distribute-candidate:
     name: candidate-demo-${{ matrix.id }}
-    needs: candidate-plan
+    needs: [candidate-plan, candidate-prepare]
     if: github.event_name == 'workflow_dispatch' && github.repository == 'Bateriusz/nodewerk' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'
     concurrency:
       group: nodewerk-production-candidate-target-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}-${{ matrix.artifact_key }}
@@ -263,6 +485,8 @@ jobs:
       artifact_key: ${{ matrix.artifact_key }}
       pr: ${{ needs.candidate-plan.outputs.pr }}
       extents: ${{ needs.candidate-plan.outputs.extents }}
+      shared_artifact_id: ${{ needs.candidate-prepare.outputs.artifact_id }}
+      shared_digest: ${{ needs.candidate-prepare.outputs.preparation_digest }}
 
   studio-build:
     name: studio-build

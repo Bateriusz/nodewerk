@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 import zlib
 
 import pytest
@@ -103,6 +104,113 @@ def test_sample_enrollment_includes_public_only(monkeypatch, plan):
     samples = [t for t in catalog if t["kind"] == "sample"]
     assert [t["id"] for t in samples] == ["sample.theta"]
     assert samples[0]["inputs"] == public["inputs"]
+
+
+def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, tmp_path, monkeypatch):
+    from ci import release_inputs
+    root = tmp_path / "preparation"
+    signature = {"effective": {"CMAKE_BUILD_TYPE": "MinSizeRel"}, "tools": {}}
+    for relative, raw in ((
+        "staging/procedural_image_player/nw_procedural_image_player.exe", b"MZtemplate"),
+        ("shaders/generated/compute_fixture_dxil.h", b"compute header"),
+        ("shaders/generated/display_fixture_dxil.h", b"display header"),
+        ("nw_graph_cli.exe", b"MZhelper"),
+        ("CMakeCache.txt", b"# immutable producer cache facts\n"),
+        ("release-signature.json", shipping.encode(signature)),
+    ):
+        shipping.write_new(root, relative, raw)
+    receipt = {"version": 2, "mode": "full", "role": shipping.SHARED_ROLE, "plan": plan["id"],
+               **{key: plan[key] for key in ("source", "tree", "repository", "run", "attempt")},
+               "toolchain": plan["toolchain"], "build_facts": signature,
+               "files": shipping.inventory(root)}
+    raw = shipping.encode(receipt)
+    shipping.write_new(root, "preparation.json", raw)
+    digest = rs.sha(raw)
+
+    assert shipping.authenticate_preparation(plan, root, digest) == receipt
+    for kinds, expected in ((["film"], "helper"), (["sample", "film"], "helper"),
+                            (["native"], "full"), (["native", "film"], "full")):
+        subset = dict(plan, role=shipping.CANDIDATE_ROLE, profiles=shipping.PROFILES[:1],
+                      targets=[{"kind": kind} for kind in kinds])
+        assert shipping.preparation_mode(subset) == expected
+    for kinds in ([], ["unknown"]):
+        with pytest.raises(ValueError, match="selection"):
+            shipping.preparation_mode(dict(plan, targets=[{"kind": kind} for kind in kinds]))
+    monkeypatch.setattr(release_inputs, "configuration", lambda *_: signature)
+    work = tmp_path / "consumer-work"
+    work.mkdir()
+    installed = shipping.install_shared_preparation(plan, root, work, digest)
+    assert installed == work / "release-template"
+    for relative in (*release_inputs.MEMBERS, release_inputs.SHARED_DIGEST, "CMakeCache.txt"):
+        assert (installed / relative).read_bytes() == (root / relative).read_bytes()
+    with pytest.raises(ValueError, match="authenticated producer"):
+        shipping.authenticate_preparation(plan, root, "0" * 64)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZchanged")
+    with pytest.raises(ValueError, match="inventory differs"):
+        shipping.authenticate_preparation(plan, root, digest)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZhelper")
+    changed = {**receipt, "attempt": "9"}
+    changed_raw = shipping.encode(changed)
+    (root / "preparation.json").write_bytes(changed_raw)
+    with pytest.raises(ValueError, match="source/run/attempt/role"):
+        shipping.authenticate_preparation(plan, root, rs.sha(changed_raw))
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_prepare_shared_stages_before_cleanup_and_preserves_owned_failure_scratch(
+        plan, tmp_path, monkeypatch, owned):
+    from ci import release_inputs, runner_budget
+    monkeypatch.setattr(shipping, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if owned else "false")
+    monkeypatch.setattr(runner_budget, "OwnedBuilds", lambda *args: object())
+    builds, staged = [], []
+
+    def build(repo, work, dxc, owner=None):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_text("cache facts", encoding="utf-8")
+        (tree / "template.bin").write_bytes(b"template")
+        builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def stage(tree, out, *, shared_digest):
+        assert shared_digest and tree.is_dir()
+        assert (tree / "CMakeCache.txt").read_text(encoding="utf-8") == "cache facts"
+        assert (tree / "template.bin").read_bytes() == b"template"
+        staged.append(tree)
+        shipping.write_new(out, "release-signature.json", b"{}")
+        shipping.write_new(out, "payload.bin", b"payload")
+
+    monkeypatch.setattr(shipping, "_build_release_template", build)
+    monkeypatch.setattr(release_inputs, "stage", stage)
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"dxc")
+    out = tmp_path / "prepared"
+    receipt = shipping.prepare_shared(plan, out, dxc, owned=owned)
+    assert staged == builds and not builds[0].exists()
+    assert receipt["role"] == shipping.SHARED_ROLE
+    assert (out / "CMakeCache.txt").read_bytes() == b"cache facts"
+
+    failed_builds = []
+
+    def failing_build(repo, work, dxc, owner=None):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_text("cache facts", encoding="utf-8")
+        failed_builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def failing_stage(tree, out, *, shared_digest):
+        assert tree.is_dir()
+        raise RuntimeError("injected staging failure")
+
+    monkeypatch.setattr(shipping, "_build_release_template", failing_build)
+    monkeypatch.setattr(release_inputs, "stage", failing_stage)
+    failed_out = tmp_path / "failed-preparation"
+    with pytest.raises(RuntimeError, match="injected staging failure"):
+        shipping.prepare_shared(plan, failed_out, dxc, owned=owned)
+    assert failed_builds[0].is_dir() == owned
+    assert not failed_out.exists()
 
 
 def test_real_public_samples_preserve_catalog_and_fixture_exclusions(plan):
@@ -1823,6 +1931,23 @@ def test_candidate_plan_and_subset_are_replayed_from_dispatch(event, plan, tmp_p
     changed["id"] = shipping.digest({k: v for k, v in changed.items() if k != "id"})
     with pytest.raises(ValueError, match="exact source"):
         shipping.validate_plan(changed, ROOT)
+    if shipping.preparation_mode(candidate) == "helper":
+        root = tmp_path / "helper"
+        shipping.write_new(root, "nw_graph_cli.exe", b"MZhelper")
+        def authenticate(mode):
+            receipt = {"version": 2, "mode": mode, "role": shipping.SHARED_ROLE,
+                       "plan": candidate["id"], "build_facts": None,
+                       **{k: candidate[k] for k in ("source", "tree", "repository", "run", "attempt", "toolchain")},
+                       "files": shipping.inventory(root, excluded=("preparation.json",))}
+            raw = shipping.encode(receipt)
+            (root / "preparation.json").write_bytes(raw)
+            return shipping.authenticate_preparation(candidate, root, rs.sha(raw))
+        assert authenticate("helper")["mode"] == "helper"
+        with pytest.raises(ValueError, match="source/run/attempt/role"):
+            authenticate("full")
+        shipping.write_new(root, "CMakeCache.txt", b"surplus")
+        with pytest.raises(ValueError, match="inventory"):
+            authenticate("helper")
     names = shipping.expected_files(candidate, selected, ROOT)
     assert any(p.startswith("FHD/") for p in names)
     assert any(p.startswith("UHD/") for p in names)
