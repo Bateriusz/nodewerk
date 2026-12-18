@@ -1424,3 +1424,158 @@ def test_phase_a_does_not_interpret_an_unreviewed_workflow_logs_as_stock_authori
     gate, _, meta, _ = acquisition_fixture(workflow_case="changed")
     assert not gate.complete(gate.next_effect(), meta)
     assert gate.terminal_cause == "unreviewed-producer-log-workflow" and gate.next_effect() is None
+
+
+# R6 is a same-host model: this fixture never asks for a real artifact.
+def r6_fixture(*, times=(1, 2, 3), change=lambda _meta: None, original=None):
+    from copy import deepcopy
+    import neutral_rgt1_receive_r6_inert as model
+
+    gate, clock, meta, _ = acquisition_fixture()
+    clock.armed.clear()  # The fixture's unused R4 timer is not an R6 authority.
+    raw = b"neutral R6 in-memory original"
+    meta["pull"]["draft"] = True
+    meta["artifact"].update(size_in_bytes=len(raw), digest="sha256:" + r.sha(raw))
+    source = model.Snapshot("a"*40, "b"*64, meta["source_archive_sha256"])
+    closing = {"pull": deepcopy(meta["pull"]), "current_main": gate.attempt.base, "source": source}
+    # Independent job-list response, not taken from the mutable job detail.
+    a = gate.attempt
+    jobs = model.JobPage(a.run, a.number, 1, 1, None, (deepcopy(meta["job"]),))
+    change(meta)
+    return (model, a, model.FixtureProvider(
+        clock, meta, source, raw if original is None else original, closing, jobs=jobs, times=times), source)
+
+
+def test_r6_exact_fixture_closes_once_with_original_t0_and_no_launch():
+    model, attempt, fake, frozen = r6_fixture()
+    receipt = model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140)
+    assert receipt.rehearsal is True and r.hex_id(receipt.handoff_sha256, 64)
+    assert (receipt.work_end, receipt.hard_end) == (1180, 1200)
+    assert fake.calls == [(step, attempt.run, attempt.number, attempt.artifact) for step in (0, 1, 2)]
+    def must_not_call(*_):
+        raise AssertionError("an inert receipt was treated as launch authority")
+    with pytest.raises(r.Rejected, match="no-admitted-deadline-controlled-transport"):
+        r.run_detached(attempt, None, must_not_call, must_not_call, must_not_call,
+                       clock=must_not_call, handoff=receipt)
+
+
+@pytest.mark.parametrize("target,field", [("run", "run_attempt"), ("job", "run_attempt")])
+def test_r6_old_or_ambiguous_attempt_cannot_request_original(target, field):
+    model, attempt, fake, frozen = r6_fixture(change=lambda m: m[target].update({field: 1}))
+    with pytest.raises(r.Rejected, match="foreign-(run-attempt|windows-job)|r6-foreign-attempt-job-roster"):
+        model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140)
+    assert [i[0] for i in fake.calls] == [0]
+
+
+def test_r6_wrong_digest_burns_once_across_model_reopen():
+    model, attempt, fake, frozen = r6_fixture(
+        change=lambda m: m["artifact"].update(digest="sha256:" + "f"*64))
+    journal = model.JournalModel()
+    with pytest.raises(r.Rejected, match="original-bytes-differ"):
+        model.simulate(attempt, fake, journal, frozen, minimum_work=140)
+    assert [i[0] for i in fake.calls] == [0, 1]
+    _, _, fresh_fake, _ = r6_fixture()
+    with pytest.raises(r.Rejected, match="r6-attempt-consumed"):
+        model.simulate(attempt, fresh_fake, journal, frozen, minimum_work=140)
+    assert not fresh_fake.calls
+
+
+def test_r6_racing_parents_share_one_model_reservation():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    model, attempt, first, frozen = r6_fixture()
+    _, _, second, _ = r6_fixture()
+    journal, barrier = model.JournalModel(), Barrier(2)
+
+    def invoke(fake):
+        barrier.wait(timeout=2)
+        try:
+            return model.simulate(attempt, fake, journal, frozen, minimum_work=140)
+        except r.Rejected as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(invoke, (first, second)))
+    assert results.count("r6-attempt-consumed") == 1
+    assert sum(type(result) is r.LinuxBudget and result.rehearsal is True for result in results) == 1
+    assert sorted((len(first.calls), len(second.calls))) == [0, 3]
+
+
+@pytest.mark.parametrize("times,work,stages", [
+    ((30, 30, 30), 140, [0]), ((1, 30, 31), 140, [0, 1]),
+    ((1, 2, 30), 140, [0, 1, 2]), ((1, 2, 3), 178, [0, 1]),
+])
+def test_r6_clock_and_remaining_budget_fail_closed(times, work, stages):
+    model, attempt, fake, frozen = r6_fixture(times=times)
+    with pytest.raises(r.Rejected, match="r6-budget"):
+        model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=work)
+    assert [i[0] for i in fake.calls] == stages
+
+
+def test_r6_missing_capability_has_no_provider_effect_and_does_not_consume():
+    model, attempt, fake, frozen = r6_fixture()
+    journal = model.JournalModel()
+    for inputs in ((None, journal, frozen), (fake, None, frozen), (fake, journal, None)):
+        with pytest.raises(r.Rejected, match="r6-no-admitted-inert-capability"):
+            model.simulate(attempt, *inputs, minimum_work=140)
+        assert not fake.calls
+    assert model.simulate(attempt, fake, journal, frozen, minimum_work=140).rehearsal
+
+
+@pytest.mark.parametrize("field,value", [
+    ("source", "different reviewed roster"), ("current_main", "f"*40),
+])
+def test_r6_late_head_or_roster_change_cannot_close(field, value):
+    model, attempt, fake, frozen = r6_fixture()
+    fake.closing[field] = value
+    with pytest.raises(r.Rejected, match="r6-stale-closing-snapshot|stale-or-foreign-candidate"):
+        model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140)
+    assert [i[0] for i in fake.calls] == [0, 1, 2]
+
+
+def test_r6_lower_and_upper_utc_bounds_are_not_interchangeable():
+    model, attempt, fake, frozen = r6_fixture(times=(0, 1, 2))
+    # Lower read bound = 24.375 s: greater than reported 24 s, but
+    # earlier than its conservative completion upper edge of 25 s.
+    reported = datetime(2026, 12, 17, 5, 0, 24, tzinfo=timezone.utc).timestamp()
+    fake.clock.base, fake.clock.error = reported + .5, .125
+    with pytest.raises(r.Rejected, match="r6-boundary-time"):
+        model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140)
+    assert len(fake.calls) == 1
+
+    model, attempt, fake, frozen = r6_fixture(change=lambda m: m["artifact"].update(
+        expires_at="2026-12-17T05:01:02.025Z"))
+    with pytest.raises(r.Rejected, match="r6-boundary-time"):
+        model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140)
+    assert len(fake.calls) == 2
+
+
+def test_r6_first_read_lower_bound_equal_to_upload_upper_edge_passes():
+    model, attempt, fake, frozen = r6_fixture(times=(0, 1, 2))
+    reported = datetime(2026, 12, 17, 5, 0, 24, tzinfo=timezone.utc).timestamp()
+    fake.clock.base, fake.clock.error = reported + 1.125, .125
+    assert fake.clock().utc - fake.clock().error == reported + 1
+    assert model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140).rehearsal
+    assert len(fake.calls) == 3
+
+
+@pytest.mark.parametrize("kind", ["absent", "missing", "duplicate", "partial", "wrong-page",
+                                 "wrong-attempt-page", "wrong-attempt-job", "wrong-job"])
+def test_r6_requires_one_complete_exact_attempt_job_before_original(kind):
+    model, attempt, fake, frozen = r6_fixture()
+    page = fake.jobs
+    row, = page.rows
+    fake.jobs = {
+        "absent": None,
+        "missing": replace(page, rows=()),
+        "duplicate": replace(page, rows=(row, row)),
+        "partial": replace(page, next_page=2),
+        "wrong-page": replace(page, number=2),
+        "wrong-attempt-page": replace(page, attempt=attempt.number-1),
+        "wrong-attempt-job": replace(page, rows=({**row, "run_attempt": attempt.number-1},)),
+        "wrong-job": replace(page, rows=({**row, "id": attempt.job+1},)),
+    }[kind]
+    with pytest.raises(r.Rejected, match="r6-(incomplete|foreign)-attempt-job-roster"):
+        model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140)
+    assert [i[0] for i in fake.calls] == [0]
