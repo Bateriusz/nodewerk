@@ -27,6 +27,10 @@ ETA = Q(1, 2**126)
 BETA = 32*U
 SAFE = Q(2**120)
 _GRID = 2**192
+# Host proof accounting includes prospective arithmetic storage, not a
+# serialized field. Keep a finite host ceiling independent of blob sizes;
+# smaller authored geometry budgets remain controlling.
+MAX_PROOF_MEMORY_BYTES = 64 * 1024 * 1024
 
 
 def _fail(message):
@@ -45,7 +49,7 @@ class _Proof:
     """Charge prospective rational limbs and retained analysis storage."""
     def __init__(self, fields, budget, rendering):
         resource = film_resources.policy(rendering)
-        self.memory_limit = min(budget.max_memory_bytes, resource["max_scene_bytes"], MAX_BLOB_BYTES)
+        self.memory_limit = min(budget.max_memory_bytes, MAX_PROOF_MEMORY_BYTES)
         self.work_limit = budget.max_evaluation_steps
         self.visit_limit = min(resource["max_scene_bytes"], MAX_BLOB_BYTES)//table.KEY.size
         self.work = sum(f.rational_work for f in fields.values())
@@ -771,6 +775,10 @@ def certify(fields,recipes,bounds,scene,rendering,*,budget,portable=False):
     """
     if not fields: return {},{}
     p=_Proof(fields,budget,rendering)
+    if scene.film_finite_patches:
+        # Coexisting consumers share the actual host construction allowance.
+        p.work += scene.film_finite_patches.construction_work
+        p.reserve(scene.film_finite_patches.construction_bytes)
     epsilon=Q(rendering["epsilon"]);native_epsilon=_shader_word(rendering["epsilon"])
     if epsilon <= 0 or native_epsilon <= 0: _fail("epsilon must be positive")
     pi=_pi(p)

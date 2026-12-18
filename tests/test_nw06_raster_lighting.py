@@ -494,6 +494,200 @@ def two_point_document():
     return compiler.load_graph(ROOT / "fixtures/nw06/indexed-cage/two-points.nwgraph")
 
 
+def two_directional_document():
+    document = two_point_document()
+    document.nodes["render"].version = "8.0.0"
+    for node_id, direction in (("light", ["0", "0", "1"]), ("light_b", ["3", "0", "4"])):
+        point = document.nodes[node_id]
+        document.nodes[node_id] = replace(
+            point, operator_id="nw.light.directional", version="3.0.0",
+            params={"direction": direction, "color": point.params["diffuse"],
+                    **{name: point.params[name] for name in ("ambient", "specular", "amplitude")}},
+        )
+    return document
+
+
+def ordered_light_document():
+    document = two_directional_document()
+    points = two_point_document().nodes
+    document.nodes["light_b"] = points["light_b"]
+    document.nodes["light_c"] = replace(points["light"], node_id="light_c")
+    render = document.nodes["render"]
+    render.version = "9.0.0"
+    render.inputs["light_extra"] = ("light_c", "out")
+    render.params["rgb_filter"] = [json.dumps({
+        "version": 2, "pool_extent": [32, 32], "input_gain_code": 256,
+        "input_add_rgb8": [11, 0, 0],
+        "passes": [{"offsets_q2": [[0, 0]] * 4, "weight_code": 64}],
+        "subtract_rgb8": [0, 0, 0], "output_gain_code": 256,
+    })]
+    return document
+
+
+def test_grouped_v9_orders_mixed_lights_and_prefilters_both_groups(native_helper, tmp_path):
+    document = ordered_light_document()
+    path = tmp_path / "ordered-lights.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert compiler.validate_graph_document(document) == []
+    scene = raster.read(document)
+    assert [kind for kind, _ in scene.ordered_lights] == ["directional", "point", "point"]
+    assert scene.rgb_filter.input_add_rgb8 == (11, 0, 0)
+    lowered = raster.lower_program(document)
+    vertex_shaders = [row.generated.hlsl for row in lowered.shaders if row.generated.entry_point == "RasterVS"]
+    direction = scene.ordered_lights[0][1]["direction"]
+    tokens = [shaders.v(tuple(-value for value in direction)),
+              *(shaders.v(row["position"]) for _, row in scene.ordered_lights[1:])]
+    assert len(vertex_shaders) == 2
+    for source in vertex_shaders:
+        offsets = [source.index("toward=" + token) for token in tokens]
+        assert offsets == sorted(offsets)
+    seed, = [row.generated.hlsl for row in lowered.shaders if row.generated.entry_point == "RasterSpatialSeedCS"]
+    assert "SpatialPreAdd" in seed and "uint3(11u,0u,0u)" in seed
+
+    editor_session = editor.GraphEditorSession.open(path)
+    old_digest = editor_session.semantic_digest
+    assert editor_session.set_parameter("light_c", "amplitude", ["0"]).valid
+    reopened = editor.GraphEditorSession.open(editor_session.save(tmp_path / "disabled-point.nwgraph"))
+    assert reopened.semantic_digest != old_digest
+    assert raster.read(reopened.document).ordered_lights[2][1]["amplitude"] == 0
+
+
+def test_grouped_v9_rejects_gapped_duplicate_and_unowned_lights(native_helper, tmp_path):
+    path = tmp_path / "invalid-v9.nwgraph"
+    for case, reason in (
+        ("gap", "contiguous inputs"), ("shared", "distinct light producers"),
+        ("unowned", "unowned"), ("wrong-version", "requires point@2.0.0 or directional@3.0.0"),
+    ):
+        document = ordered_light_document()
+        render = document.nodes["render"]
+        if case == "gap":
+            del render.inputs["light_aux"]
+            del document.nodes["light_b"]
+        elif case == "shared":
+            render.inputs["light_extra"] = render.inputs["light_aux"]
+            del document.nodes["light_c"]
+        elif case == "unowned":
+            del render.inputs["light_extra"]
+        else:
+            document.nodes["light_c"].version = "1.0.0"
+            del document.nodes["light_c"].params["specular"]
+        with pytest.raises(ValueError, match=reason):
+            raster.read(document)
+        path.write_text(compiler.emit_semantic_graph_text(document))
+        result = native(native_helper, "validate", path)
+        assert result.returncode == 1 and reason in result.stdout + result.stderr
+
+
+def test_grouped_v9_tracks_look_at_with_source_clock_and_rejects_world_up(native_helper, tmp_path):
+    document = ordered_light_document()
+    recipe = {
+        "clock": {"numerator": 1, "denominator": 1, "samples_per_beat": 4800},
+        "windows": [{"local_begin": 0, "local_end": 4800, "master_begin": 0,
+                     "cut_begin_q16": 0, "cut_end_q16": 65536}],
+        "position": [[0, [0, 0, -6]], [32768, [1, .25, -5]], [65536, [2, .5, -4]]],
+        "target": [0, 0, 0], "projection_scale": [1.5, 2], "near": .03125, "far": 64,
+    }
+    node = document.nodes["camera"]
+    document.nodes["camera"] = replace(node, operator_id="nw.camera.tracked", version="2.0.0",
+                                       params={"recipe": [json.dumps(recipe)]})
+    path = tmp_path / "look-at.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert compiler.validate_graph_document(document) == []
+    scene = raster.read(document)
+    assert (scene.camera["near"], scene.camera["far"]) == (.03125, 64)
+    lowered = raster.lower_program(document)
+    assert lowered.projection_windows == scene.camera["look_at"].windows
+    vertices = [row.generated.hlsl for row in lowered.shaders if row.generated.entry_point == "RasterVS"]
+    assert len(vertices) == 2 and all("ViewPhaseQ16(min(Tick,4799u))" in source and
+                                      "cross(float3(0,1,0),forward)" in source
+                                      for source in vertices)
+    recipe["position"] = [[0, [0, -3, 0]], [65536, [0, -2, 0]]]
+    document.nodes["camera"].params["recipe"] = [json.dumps(recipe)]
+    with pytest.raises(ValueError, match="world-up axis or the target"):
+        raster.read(document)
+
+
+def test_grouped_v8_two_directionals_keep_existing_program_shape(native_helper, tmp_path):
+    document = two_directional_document()
+    path = tmp_path / "directionals.nwgraph"
+    path.write_text(compiler.emit_semantic_graph_text(document))
+    result = native(native_helper, "validate", path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert compiler.validate_graph_document(document) == []
+    scene = raster.read(document)
+    first, second = scene.directional_pair
+    assert scene.light is scene.light_aux is scene.directional is None
+    assert first["direction"] == (0, 0, 1)
+    assert second["direction"] == pytest.approx((.6, 0, .8))
+    current = raster.lower_program(document)
+    legacy = raster.lower_program(two_point_document())
+    for field in ("resources", "parameters", "roots", "initialization", "frame_body"):
+        assert getattr(current, field) == getattr(legacy, field)
+    changed = [a.generated for a, b in zip(current.shaders, legacy.shaders, strict=True)
+               if a.generated.hlsl != b.generated.hlsl]
+    primary, room = (source.hlsl for source in changed if source.entry_point == "RasterVS")
+    assert len(changed) == 2
+    for hlsl in (primary, room):
+        assert hlsl.index(shaders.v(tuple(-v for v in first["direction"]))) < hlsl.index(
+            shaders.v(tuple(-v for v in second["direction"])))
+        assert "inRange" not in hlsl
+    assert primary.count("highlights+=") == 2 and primary.count("saturate(highlights)") == 1
+    assert room.count("outv.color0=saturate(") == 1
+    assert "directionalLambert0" in room and "directionalLambert1" in room
+
+    swapped = deepcopy(document)
+    ports = swapped.nodes["render"].inputs
+    ports["light"], ports["light_aux"] = ports["light_aux"], ports["light"]
+    assert raster.read(swapped).directional_pair == (second, first)
+
+    session = editor.GraphEditorSession.open(path)
+    original = session.semantic_digest
+    assert session.set_parameter("light_b", "amplitude", ["0"]).valid
+    reopened = editor.GraphEditorSession.open(session.save(tmp_path / "zero-b.nwgraph"))
+    assert reopened.semantic_digest != original
+    assert raster.read(reopened.document).directional_pair[1]["amplitude"] == 0
+    assert reopened.set_parameter("light_b", "amplitude", [".5"]).valid
+    assert reopened.semantic_digest == original
+
+
+def test_grouped_v8_rejects_misbound_lights_in_native_and_python(native_helper, tmp_path):
+    path = tmp_path / "invalid.nwgraph"
+    for mutation, reason in (
+        ("missing", "missing a connection"),
+        ("shared", "distinct directional producers"),
+        ("point", "requires a directional@3.0.0 producer"),
+        ("old-directional", "requires a directional@3.0.0 producer"),
+        ("third", "unowned light producer"),
+        ("old-renderer", "complementary point and directional classes"),
+    ):
+        document = two_directional_document()
+        render = document.nodes["render"]
+        if mutation == "missing":
+            del render.inputs["light_aux"]
+        elif mutation == "shared":
+            render.inputs["light_aux"] = render.inputs["light"]
+            del document.nodes["light_b"]
+        elif mutation == "point":
+            document.nodes["light_b"] = two_point_document().nodes["light_b"]
+        elif mutation == "old-directional":
+            document.nodes["light_b"].version = "2.0.0"
+            del document.nodes["light_b"].params["specular"]
+        elif mutation == "third":
+            document.nodes["light_c"] = replace(document.nodes["light_b"], node_id="light_c")
+        else:
+            render.version = "5.0.0"
+        with pytest.raises(ValueError):
+            raster.read(document)
+        path.write_text(compiler.emit_semantic_graph_text(document))
+        result = native(native_helper, "validate", path)
+        assert result.returncode == 1 and reason in result.stdout + result.stderr, (
+            mutation, result.stdout, result.stderr)
+
+
 def test_grouped_v6_binds_two_points_in_both_vertex_paths(native_helper, tmp_path):
     document = two_point_document()
     assert compiler.validate_graph_document(document) == []

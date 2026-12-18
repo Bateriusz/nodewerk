@@ -20,27 +20,80 @@ sys.path.insert(0,str(ROOT/"tools/ci"))
 import nw45_rounded_rect_native as native
 
 
-@pytest.fixture(scope="module")
-def source_control():
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    before, after = native.source_pair(ROOT, revision)
+HISTORICAL_AFTER_REVISION = "a875904884f52fc455e301bd6efb0287c161e6c7"
+HISTORICAL_AFTER_BLOB = "ccd87c76fec99577d6afba09387ce737b54fc155"
+HISTORICAL_REGISTERED_REVISION = "103c4ea34ad31d09fbcc56ab13a8f8606fe01bea"
+
+
+def _historical_after():
+    # Portable protocol controls use the reviewed material comparison, not
+    # the current authored gallery. Keep both the Git identity and the bytes.
+    ref = f"{HISTORICAL_AFTER_REVISION}:{native.SOURCE}"
+    blob = subprocess.check_output(["git", "rev-parse", "--verify", ref], cwd=ROOT).decode().strip()
+    assert blob == HISTORICAL_AFTER_BLOB, "historical Stairwell After Git blob differs"
+    after = subprocess.check_output(["git", "cat-file", "blob", blob], cwd=ROOT)
+    assert native.digest(after) == native.LIVE_AFTER_SHA, "historical Stairwell After bytes differ"
+    return after
+
+
+def _source_controls(after):
+    before = subprocess.check_output(["git", "cat-file", "blob", native.BEFORE_BLOB], cwd=ROOT)
+    assert native.digest(before) == native.BEFORE_SHA
     control, old_course = native.swatch_source(before, native.material_comparison_after(after))
     rows = native.intervals(control,old_course)
     return before,after,control,rows
 
 
-def test_live_gallery_target_preserves_frozen_material_witnesses(source_control, monkeypatch):
-    before, after, control, _ = source_control
-    from nw45_point_shadow_source import LIVE_SHA, PREVIOUS_SHA, RELIEF_SHA, prior_gallery, projection_record
+@pytest.fixture(scope="module")
+def source_control():
+    return _source_controls(_historical_after())
+
+
+@pytest.fixture(scope="module")
+def live_source_control():
+    from nw45_point_shadow_source import calibration_source, current_relief_projection, historical_projection
+
+    # Current relief and archived material/camera calibration are distinct.
+    current_relief_projection((ROOT/native.SOURCE).read_bytes())
+    return _source_controls(historical_projection(calibration_source()))
+
+
+def _stage_historical_cli_source(tmp_path, monkeypatch):
+    from nw45_point_shadow_source import LIVE_SHA
+
+    # The CLI independently reopens the checkout gallery when recording its
+    # source projection. Give the mocked CLI an exact historical checkout input.
+    ref = f"{HISTORICAL_REGISTERED_REVISION}:{native.SOURCE}"
+    raw = subprocess.check_output(["git", "show", ref], cwd=ROOT)
+    assert native.digest(raw) == LIVE_SHA
+    for name, data in ((native.SOURCE, raw),
+                       (native.ISOLATED_ROI_PATH, (ROOT / native.ISOLATED_ROI_PATH).read_bytes())):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    monkeypatch.setattr(native, "ROOT", tmp_path)
+
+
+def test_live_gallery_target_preserves_frozen_material_witnesses(live_source_control, monkeypatch):
+    before, after, control, _ = live_source_control
+    from nw45_point_shadow_source import CURRENT_BASE_SHA, CURRENT_RELIEF_SHA, current_relief_projection
+
     live = (ROOT/native.SOURCE).read_bytes()
-    receipt = projection_record(live)
-    assert receipt["live_source_sha256"] == native.digest(live) == RELIEF_SHA
-    assert receipt["prior_source_sha256"] == native.digest(prior_gallery(live)) == LIVE_SHA
-    assert receipt["historical_source_sha256"] == native.digest(after) == PREVIOUS_SHA
-    old_receipt = projection_record(prior_gallery(live))
-    assert old_receipt == dict(live_source_sha256=LIVE_SHA, historical_source_sha256=PREVIOUS_SHA,
-                               removed_member="point_shadow_casters", restored_course_fields=["axes","phase"],
-                               scope="historical material/camera comparison only")
+    base = current_relief_projection(live)
+    assert native.digest(live) == CURRENT_RELIEF_SHA
+    assert native.digest(base) == CURRENT_BASE_SHA
+    _, _, current_scene, current_prod = native.parsed(live)
+    _, _, base_scene, base_prod = native.parsed(base)
+    assert current_scene == base_scene
+    current_solid = current_prod["solid_surface"]
+    assert current_solid["version"] == 4
+    current_solid["version"] = 3
+    north = current_solid["materials"]["brick_terminal_north"]
+    assert north["postlight"]["course"]["phase"] == [.09375,0]
+    assert north.pop("rounded_relief") == dict(flat_half=[0,0],height=.45,inverse_edge=[3,5],phase_offset=[0,.03125])
+    assert current_prod == base_prod
+    with pytest.raises(ValueError, match="current relief source drift"):
+        current_relief_projection(live.replace(b"hotel_screen", b"hotel_screen_changed", 1))
     historical = subprocess.check_output(
         ["git", "show", f"f34a48da10bf7c118a6ff5a118e65a49961279cf:{native.SOURCE}"], cwd=ROOT)
     assert native.digest(after) == "35f903f6c1739a428852acdab7a516a511fe54ef4a9f6deeb4a5171dff167b41"
@@ -377,6 +430,7 @@ def test_diagnostic_refuses_changed_recompiled_package(tmp_path,source_control,m
 
 def test_diagnostic_frame_does_not_replace_failed_qualification(tmp_path,source_control,monkeypatch):
     before,after,*_ = source_control
+    _stage_historical_cli_source(tmp_path, monkeypatch)
     out,scratch,dxc = (tmp_path/name for name in ("out","scratch","dxc.exe"))
     for path in (dxc,dxc.with_name("dxcompiler.dll"),dxc.with_name("dxil.dll")):
         path.write_bytes(b"mock pinned tool")
@@ -409,7 +463,7 @@ def test_diagnostic_frame_does_not_replace_failed_qualification(tmp_path,source_
 
 def test_isolated_witness_keeps_peer_steps_and_required_completion():
     workflow = (ROOT/".github/workflows/ci.yml").read_text()
-    job = workflow.split("\n  windows-native-proofs:\n",1)[1].split("\n  generated-runtime:\n",1)[0]
+    job = workflow.split("\n  windows-native-proofs:\n",1)[1].split("\n  native-artifacts:\n",1)[0]
     steps = job.split("\n    - ")
     def step_index(label):
         matches = [i for i,block in enumerate(steps) if label in block]
@@ -430,13 +484,12 @@ def test_isolated_witness_keeps_peer_steps_and_required_completion():
     assert "always()" in steps[upload] and "nw45_isolated_observation.outcome == 'failure'" in steps[upload]
     assert "github.run_attempt" in steps[upload] and "steps.isolated_wall.outputs.artifact-id" in job
     assert "NW45_INFOQUEUE_DIAGNOSTIC" not in job and "--diagnose-room-before" not in job
-    for name in ("Seal generated payload", "Run required NW-04 native lifecycle", "Anchor Work Graphs delivery digest"):
+    assert "Seal generated payload" in workflow.split("\n  native-artifacts:\n",1)[1]
+    for name in ("Run required NW-04 native lifecycle", "Anchor Work Graphs delivery digest"):
         assert job.index(name) < job.index("id: nw45_isolated_observation")
 
 
-@pytest.fixture(scope="module")
-def isolated_wall_frames(source_control):
-    before,after,*_ = source_control
+def _isolated_wall_frames(before, after):
     raw_roi = (ROOT/native.ISOLATED_ROI_PATH).read_bytes()
     roi = native.frozen_wall_roi(raw_roi)
     sources = {"before": native.isolated_wall_source(before,"before",roi),
@@ -455,8 +508,14 @@ def isolated_wall_frames(source_control):
     return roi, sources, frames
 
 
-def test_isolated_wall_filter_preserves_actual_context_and_rejects_source_drift(source_control):
-    before,after,*_ = source_control
+@pytest.fixture(scope="module")
+def isolated_wall_frames(source_control):
+    before, after, *_ = source_control
+    return _isolated_wall_frames(before, after)
+
+
+def test_isolated_wall_filter_preserves_actual_context_and_rejects_source_drift(live_source_control):
+    before,after,*_ = live_source_control
     raw_roi = (ROOT/native.ISOLATED_ROI_PATH).read_bytes()
     roi = native.frozen_wall_roi(raw_roi)
     assert roi["point_count"] == 8 and roi["absolute_rgb_tolerance"] == .005 and roi["alpha"] == 1
@@ -489,8 +548,9 @@ def test_isolated_wall_filter_preserves_actual_context_and_rejects_source_drift(
         native.frozen_wall_roi(raw_roi.replace(b"0.005",b"0.1",1))
 
 
-def test_isolated_wall_actual_cpu_rays_and_stale_v2_and_zero_rows(isolated_wall_frames,tmp_path):
-    roi,_,frames = isolated_wall_frames
+def test_isolated_wall_actual_cpu_rays_and_stale_v2_and_zero_rows(live_source_control,tmp_path):
+    before, after, *_ = live_source_control
+    roi, _, frames = _isolated_wall_frames(before, after)
     for arm in ("before","after"):
         folder = tmp_path/f"room-{arm}"
         folder.mkdir()
@@ -566,6 +626,7 @@ def test_isolated_wall_retains_exact_existing_reader_artifacts(tmp_path):
 
 def test_isolated_wall_cli_binds_receipt_to_current_plan_and_reader(tmp_path,source_control,monkeypatch):
     before,after,*_ = source_control
+    _stage_historical_cli_source(tmp_path, monkeypatch)
     directory,scratch,dxc = (tmp_path/name for name in ("observation","scratch","dxc.exe"))
     for path in (dxc,dxc.with_name("dxcompiler.dll"),dxc.with_name("dxil.dll")):
         path.write_bytes(b"fixture tool")

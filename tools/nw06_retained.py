@@ -27,7 +27,8 @@ def node_values(node):
     if node.operator_id not in specs:
         fail(node.node_id, "unsupported retained operator version")
     output, residency, _, spec = specs[node.operator_id]
-    optional = contract.V10_OPTIONAL_PARAMETERS if node.version == contract.V10 else frozenset()
+    optional = (contract.V12_OPTIONAL_PARAMETERS if node.version in (*contract.COMPOSITION_VERSIONS, contract.V16) else
+                contract.V10_OPTIONAL_PARAMETERS if node.version == contract.V10 else frozenset())
     object_exact(node.params, tuple(key for key in spec if key not in optional or key in node.params), node.node_id)
     if node.residency != residency: fail(node.node_id, "incorrect typed residency")
     if node.operator_id in contract.INITIALIZATION_ONLY and node.frequency != "initialization":
@@ -41,7 +42,7 @@ def node_values(node):
         if typ in ("enum", "string"):
             if len(raw) != 1: fail(key, "expected one quoted value")
             result[key] = raw[0]
-        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10, contract.V11):
+        elif node.version in (contract.V5, contract.V6, contract.V7, contract.V10, contract.V11, contract.V12, contract.V13, contract.V14, contract.V15, contract.V16):
             # These source versions follow the native Vec2 / Int readers.
             # Quoted whitespace cannot become extra vector components, and
             # a scalar never splits commas. Leave legacy version spelling intact.
@@ -279,14 +280,19 @@ def rgb_curve(raw, at="rgb_curve"):
 
 
 @lru_cache(maxsize=32)
-def curve_lut(contrast, brightness):
+def curve_table(contrast, brightness):
     """Wz3 GetGamma table, evaluated with the v2 binary32/Decimal80 rule."""
     squared = f32(contrast * contrast, .125**2, 16, "rgb_curve.contrast squared")
     with localcontext(Context(prec=80, rounding=ROUND_HALF_EVEN)):
         exponent = Decimal.from_float(squared)
         gain = Decimal.from_float(brightness)
-        table = tuple(int(((Decimal(i * 32) + Decimal("0.01")) / 32768)**exponent * 32768 * gain)
-                      for i in range(1025))
+        return tuple(int(((Decimal(i * 32) + Decimal("0.01")) / 32768)**exponent * 32768 * gain)
+                     for i in range(1025))
+
+
+@lru_cache(maxsize=32)
+def curve_lut(contrast, brightness):
+    table = curve_table(contrast, brightness)
     result = []
     for byte in range(256):
         value = (byte << 7) | (byte >> 1)
@@ -372,6 +378,12 @@ def read(document, *, _sampled=False):
     render_node=nodes.get(render_port[0]) if render_port else None
     if render_node is None or render_node.operator_id not in contract.RENDER_OPERATORS:
         fail("closure", "Present needs the retained renderer")
+    if render_node.version == contract.V16:
+        import nw06_retained_composition_v12
+        return nw06_retained_composition_v12.read(document)
+    if render_node.version in contract.COMPOSITION_VERSIONS:
+        import nw06_retained_composition
+        return nw06_retained_composition.read(document)
     if render_node.version == contract.V10:
         import nw06_retained_surfaces
         return nw06_retained_surfaces.read(document)
@@ -509,6 +521,12 @@ def read(document, *, _sampled=False):
 def lower_program(document, extent=None):
     """Ordinary relocatable INIT producer and stateless FRAME receiver leaf."""
     scene=read(document)
+    if scene.version == 12:
+        import nw06_retained_v12_program
+        return nw06_retained_v12_program.lower(document, scene, extent)
+    if scene.version in (8, 9, 10):
+        import nw06_retained_composition_program
+        return nw06_retained_composition_program.lower(document, scene, extent)
     if scene.version == 7:
         import nw06_retained_surfaces
         return nw06_retained_surfaces.lower_program(document, scene, extent)
@@ -761,6 +779,12 @@ def build_package(document,shader_rows,extent,*,semantic_digest,allow_test_paylo
     if any(p.type == nwp.nwp_retained.PROTOTYPE_TYPE for p in leaf.parameters):
         from nw06_retained_surface_program import fingerprint_entries
         fingerprint["retained_prototypes_v1"] = fingerprint_entries(leaf.parameters, leaf.roots, leaf.initialization)
+    if any(p.type in ("retained_draws_v8", "retained_draws_v9", "retained_draws_v10", "retained_draws_v11") for p in leaf.parameters):
+        from nw06_retained_composition_program import fingerprint_entries, FINGERPRINT_KEY
+        fingerprint[FINGERPRINT_KEY] = fingerprint_entries(leaf.parameters)
+    if any(p.type==abi.V12_TABLE_TYPE for p in leaf.parameters):
+        from nw06_retained_v12_program import fingerprint_entries, FINGERPRINT_KEY
+        fingerprint[FINGERPRINT_KEY]=fingerprint_entries(leaf.parameters)
     cap=nwp.CapabilityRecord(**derived,emitted_shader_targets=tuple(sorted({s.target for s in records})),
         required_init_instructions=tuple(sorted({op.opcode for op in leaf.initialization})),
         required_frame_instructions=tuple(sorted({op.opcode for op in frame})),toolchain_dxc_version=version,toolchain_identity="dxc:"+version,

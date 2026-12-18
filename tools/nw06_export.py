@@ -28,6 +28,7 @@ import nw05_schedule as schedule
 import nw06_timeline as timeline
 import nw06_raster_contract as raster_contract
 import nw06_retained_contract as retained_contract
+import nw06_frame_color_source as frame_color_source
 
 try:  # Script-style imports from tools/.
     import nw06_procedural as procedural
@@ -57,12 +58,14 @@ NW06_OPERATORS = frozenset(
         "nw.residency.generate_texture",
         "nw.residency.generate_mesh",
         "nw.residency.generate_instances",
-    } | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS
+    } | raster_contract.RASTER_OPERATORS | retained_contract.RETAINED_OPERATORS | frame_color_source.SPECS.keys()
 )
 RENDER_OPERATORS = raster_contract.RENDER_OPERATORS | retained_contract.RENDER_OPERATORS
 
 
 def raster_backend(document):
+    if frame_color_source.marked(document):
+        return frame_color_source
     if any(n.operator_id in retained_contract.RENDER_OPERATORS for n in document.nodes.values()):
         import nw06_retained
         return nw06_retained
@@ -288,11 +291,17 @@ def _compile_raster_shaders(document, extent, *, dxc_executable, optimization,
                             allow_unpinned_dxc, allow_test_payloads, working_directory):
     raster=raster_backend(document)
     leaf=raster.lower_program(document,extent)
-    if any(p.type == "retained_draws_v7" for p in leaf.parameters):
+    draw_versions = {"retained_draws_v7": 7, "retained_draws_v8": 8, "retained_draws_v9": 9, "retained_draws_v10": 10, "retained_draws_v11": 11, "retained_draws_v12": 12}
+    version = next((draw_versions[p.type] for p in leaf.parameters if p.type in draw_versions), None)
+    if version is not None:
         # Direct output retains the ordinary 64 MiB common-profile limit.
         # Linked-film lowering has its separate existing cue-buffer authority.
-        if any(r.resource_id == leaf.output_id and r.size_bytes > 64*1024*1024 for r in leaf.resources):
-            raise nw03.CompilerError("RDL7 direct output exceeds the existing 64 MiB buffer limit")
+        if (any(r.size_bytes > nwp.MAX_BUFFER_BYTES for r in leaf.resources)
+                and (version!=12 or extent!=nwp.NATIVE_UHD_EXTENT or any(
+                    r.size_bytes > nwp.MAX_BUFFER_BYTES and
+                    (r.resource_id!=leaf.output_id or r.size_bytes!=nwp.NATIVE_UHD_SURFACE_BYTES)
+                    for r in leaf.resources))):
+            raise nw03.CompilerError(f"RDL{version} direct output exceeds the existing 64 MiB buffer limit")
     binary=None if allow_test_payloads else nw03.resolve_dxc(dxc_executable)
     if not allow_test_payloads and not binary:
         raise nw03.CompilerError("procedural raster export requires offline DXC")
@@ -552,6 +561,7 @@ def build_package(
     height: int,
     allow_test_payloads: bool,
 ) -> nwp.NwpPackage:
+    frame_color_source.refuse_consumer(document, nw03.CompilerError)
     if any(n.operator_id in RENDER_OPERATORS for n in document.nodes.values()):
         raster=raster_backend(document)
         return raster.build_package(document,shader_rows,(width,height),semantic_digest=optimized.ir_sha256(),
@@ -1220,6 +1230,7 @@ def compile_profile_package(
     width: int = 256,
     height: int = 256,
 ) -> tuple[bytes, nwp.NwpPackage, dict[str, Any]]:
+    frame_color_source.refuse_consumer(document, nw03.CompilerError)
     raster_path=any(n.operator_id in RENDER_OPERATORS for n in document.nodes.values())
     # Validate direct callers before creating outputs or invoking DXC.
     _admit_raster_settings(document, width, height)

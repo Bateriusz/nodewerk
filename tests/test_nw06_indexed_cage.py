@@ -137,6 +137,101 @@ def test_uv_crease_preserves_geometry_and_stencil_sides():
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/nw06/indexed-cage"
 
 
+def ordered_recipe(raw):
+    ranks = [None] * len(raw["twins"])
+    next_rank = 0
+    for corner, twin in enumerate(raw["twins"]):
+        if ranks[corner] is None:
+            ranks[corner], ranks[twin] = next_rank, next_rank + 1
+            next_rank += 2
+    return {**raw, "version": 2, "source_halfedges": ranks}
+
+
+def test_source_ordered_fans_preserve_vertices_and_change_only_triangle_order():
+    from hashlib import sha256
+
+    index_digests = (
+        "0846a8f2130a48caeee089c57b8c377d1713b91fca74bcdaac143284e991e3e2",
+        "78e24ebd4726711f4bf0550c335588271de89e224fdf29ca3ce3d576eaaedaff",
+    )
+    for passes, digest in enumerate(index_digests, 1):
+        legacy = neutral(passes)
+        raw = ordered_recipe(legacy)
+        exact = cage.bake(json.dumps(raw), version=2)
+        reference = baked(legacy)
+        assert exact.vertex_bytes == reference.vertex_bytes
+        assert exact.index_bytes != reference.index_bytes
+        assert sha256(exact.index_bytes).hexdigest() == digest
+        rotated = [(rank + 2) % len(raw["twins"]) for rank in raw["source_halfedges"]]
+        wrong = cage.bake(json.dumps({**raw, "source_halfedges": rotated}), version=2)
+        assert wrong.vertex_bytes == exact.vertex_bytes and wrong.index_bytes != exact.index_bytes
+    scrambled = raw["source_halfedges"].copy()
+    scrambled[0], scrambled[1] = scrambled[1], scrambled[0]
+    with pytest.raises(ValueError, match="ranks disagree with the reciprocal cage twins"):
+        cage.bake(json.dumps({**raw, "source_halfedges": scrambled}), version=2)
+    with pytest.raises(ValueError, match="unexpected recipe fields"):
+        baked(raw)
+
+
+def test_post_position_scale_preserves_normal_uv_and_ordered_index_words():
+    source = ordered_recipe(neutral(1, hard=True))
+    before = cage.bake(json.dumps(source), version=2)
+    identity = {**source, "version": 3, "post_scale_q16": [65536] * 3}
+    assert cage.bake(json.dumps(identity), version=3) == before
+    # One negative axis reverses handedness; no winding or normal repair is allowed.
+    scale = [-98303, 32769, 65537]
+    after = cage.bake(json.dumps({**identity, "post_scale_q16": scale}), version=3)
+    assert after.index_bytes == before.index_bytes and after.uv_radius == before.uv_radius
+    assert after.vertices == before.vertices and after.index_count == before.index_count
+    for offset in range(0, len(before.vertex_bytes), 32):
+        assert after.vertex_bytes[offset + 12:offset + 32] == before.vertex_bytes[offset + 12:offset + 32]
+        old = struct.unpack_from("<3f", before.vertex_bytes, offset)
+        # 24-bit significand × <=23-bit scale is exact in binary64; division is a
+        # power of two. Packing independently supplies the single binary32 RNE.
+        expected = struct.pack("<3f", *(x * s / 65536 for x, s in zip(old, scale, strict=True)))
+        assert after.vertex_bytes[offset:offset + 12] == expected
+        stored = struct.unpack("<3f", expected)
+        square = sum(Fraction(x)**2 for x in stored)
+        assert Fraction(after.radius**2, cage.Q**2) >= square
+
+
+def test_post_position_scale_rounds_final_bits_without_q40_requantization():
+    scale = cage._scale_position_word
+    assert scale(0x3f800001, 98304) == 0x3fc00002  # tie goes to the even upper code
+    assert scale(0x3f800003, 98304) == 0x3fc00004  # tie goes to the even lower code
+    assert scale(0x3f800001, -98304) == 0xbfc00002
+    assert scale(0x80000000, -1) == 0
+    tiny = cage.binary32(1)
+    actual = scale(tiny, 32769)
+    assert actual == struct.unpack("<I", struct.pack("<f", 2**-40 * 32769 / 65536))[0]
+    assert actual != cage.binary32(cage.round_ratio(32769, 65536))
+    assert cage._position_upper_fixed(struct.unpack("<f", struct.pack("<I", actual))[0]) == 1
+    for word, amount, error in (
+            (0x42800000, 65537, "signed 64-unit"),
+            (0x00800000, 1, "finite normal"),
+            (0x7f7fffff, 64 * 65536, "finite normal"),
+            (0x7f800000, 65536, "finite normal"),
+            (1, 65536, "finite normal")):
+        with pytest.raises(ValueError, match=error):
+            scale(word, amount)
+
+
+def test_post_position_scale_has_closed_versioned_recipe_domain():
+    raw = {**ordered_recipe(neutral(1)), "version": 3, "post_scale_q16": [65536] * 3}
+    for scale in ([0, 65536, 65536], [1, 2], [1, 2, 3, 4], [True, 1, 1],
+                  [1.0, 1, 1], [64 * 65536 + 1, 1, 1], [-64 * 65536 - 1, 1, 1]):
+        with pytest.raises(ValueError):
+            cage.read(json.dumps({**raw, "post_scale_q16": scale}), version=3)
+    for edit in ({"subdivisions": 0}, {"normal_mode": "zero"}, {"version": 2}):
+        with pytest.raises(ValueError):
+            cage.read(json.dumps({**raw, **edit}), version=3)
+    missing = {key: value for key, value in raw.items() if key != "post_scale_q16"}
+    with pytest.raises(ValueError, match="unexpected recipe fields"):
+        cage.read(json.dumps(missing), version=3)
+    with pytest.raises(ValueError, match="unexpected recipe fields"):
+        cage.read(json.dumps(raw), version=2)
+
+
 def paired_face_recipe(positions, rings, twins, subdivisions):
     return {"version": 1, "subdivisions": subdivisions, "positions": positions, "uv0": [[0, 0]],
             "faces": [[[position, 0] for position in face] for face in rings],
@@ -226,7 +321,7 @@ def test_linked_cage_record_budget_counts_reentry_before_dxc(tmp_path, monkeypat
         whole.compile_whole(*legal, **options)
 
 
-def structural_model(name):
+def structural_model(name, *, graph=None):
     """Use ordinary source lowering; synthetic DXIL only exercises the package readers."""
     from hashlib import sha256
     import nw03_compiler as compiler
@@ -237,7 +332,11 @@ def structural_model(name):
     from test_nw06_raster_spatial_package import with_capability, STAGES, op
     from test_nw03_package_contract import make_dxil_container
 
-    graph = compiler.load_graph(FIXTURE / (name + ".nwgraph"))
+    if name == "two-directionals":
+        from test_nw06_raster_lighting import two_directional_document
+        graph = two_directional_document()
+    elif graph is None:
+        graph = compiler.load_graph(FIXTURE / (name + ".nwgraph"))
     kwargs = {}
     if name == "cage-film":
         film = composition.read(graph)
@@ -261,6 +360,34 @@ def structural_model(name):
     return with_capability(model), graph, film, lowered
 
 
+def test_source_ordered_cage_normal_entrypoint_and_reader_roundtrip(native_reader, tmp_path):
+    import subprocess
+
+    import nw03_compiler as compiler
+    import nwp_package as nwp
+    from nw08_editor import GraphEditorSession
+    from nwp_raster_cage import INDEX_TYPE
+
+    graph = compiler.load_graph(FIXTURE / "smooth.nwgraph")
+    node = graph.nodes["cage"]
+    raw = ordered_recipe(json.loads(node.params["recipe"][0]))
+    raw["subdivisions"] = 1
+    node.version = "2.0.0"
+    node.params["recipe"] = [json.dumps(raw, separators=(",", ":"))]
+    graph_file = tmp_path / "ordered-cage.nwgraph"
+    graph_file.write_text(compiler.emit_semantic_graph_text(graph))
+    session = GraphEditorSession.open(graph_file)
+    model, _, _, _ = structural_model("ordered-cage", graph=session.document)
+    index, = (parameter.value for parameter in model.parameters if parameter.type == INDEX_TYPE)
+    assert index == cage.bake(node.params["recipe"][0], version=2).index_bytes
+    original = nwp.encode_package(model)
+    source, result = tmp_path / "ordered.nwp", tmp_path / "roundtrip.nwp"
+    source.write_bytes(original)
+    assert nwp.encode_package(nwp.decode_package(original, allow_dev=True)) == original
+    subprocess.run([native_reader, source, result, "roundtrip"], check=True, capture_output=True, timeout=10)
+    assert result.read_bytes() == original
+
+
 def test_ordinary_direct_and_linked_cage_bank_roundtrip(native_reader, tmp_path):
     import nwp_raster
     import nwp_raster_cage as wire
@@ -269,7 +396,8 @@ def test_ordinary_direct_and_linked_cage_bank_roundtrip(native_reader, tmp_path)
 
     direct, _, _, _ = structural_model("smooth")
     linked, graph, film, lowered = structural_model("cage-film")
-    for model in (direct, linked):
+    directional, _, _, _ = structural_model("two-directionals")
+    for model in (direct, linked, directional):
         roundtrip(native_reader, tmp_path, model)
     proof = nwp_raster.parse_ownership(linked)
     assert len(proof.banks) == 2 and len(proof.body_spans) == 3

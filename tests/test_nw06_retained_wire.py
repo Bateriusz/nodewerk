@@ -14,7 +14,7 @@ import pytest
 from test_nw06_raster_package import encode_invalid, op, with_capability
 from test_nw03_package_contract import make_dxil_container
 from test_nw06_retained_lowering import two_producers, node, clothing_graph
-from test_nw06_retained_film import FOLDER, mixed_program, structural_program
+from test_nw06_retained_film import FOLDER, mixed_parent, mixed_program, mixed_score, structural_program
 
 import nw03_compiler as compiler
 import nw05_schedule as schedule
@@ -538,7 +538,7 @@ def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypat
     film = SimpleNamespace(
         clips=(composition.Clip("retained", "retained", source.name, 0, 12000, 0,
                                 source.read_text(encoding="utf-8"), {}),),
-        credit=None, titles=(), width=160, height=90, score_end=12000, end=12000,
+        credit=None, titles=(), glare=None, width=160, height=90, score_end=12000, end=12000,
         score=nw13_audio.compile_to_nwas(score))
     document = compiler.load_graph(FOLDER / "debris-village-study.nwgraph")
     cases = []
@@ -564,19 +564,24 @@ def test_retained_cue_cannot_use_private_sdf_observer_extent(tmp_path, monkeypat
     _exercise_readers(tmp_path, cases)
 
 
-def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path):
+def test_frozen_reader_retains_bounded_draw_metadata_only_with_indexed_feature(tmp_path, monkeypatch):
     cxx = shutil.which("c++") or shutil.which("clang++")
     if not cxx or sys.platform == "win32":
         pytest.skip("portable C++20 frozen feature check")
     nwp = tmp_path / "retained.nwp"
     from test_nw06_retained_sampled_wire import sampled_document, maximum_rows_document
+    from retained_composition_cases import composition_document
+    from test_nw06_retained_source_window import source_window_document
+    from retained_shell_cases import shell_document
     cases = (standalone(), standalone(document=single_receiver_graph()),
              standalone(document=clothing_graph()), standalone(document=sampled_document()),
              standalone(document=maximum_rows_document()),
              standalone(document=compiler.load_graph(
                  ROOT / "fixtures/nw06/retained-sampled-recipe/neutral-raw.nwgraph")),
              standalone(document=static_document("neutral-two-group")),
-             standalone(document=static_document("neutral-ordered-surfaces")))
+             standalone(document=static_document("neutral-ordered-surfaces")),
+             standalone(document=composition_document()), standalone(document=source_window_document()),
+             standalone(document=shell_document()))
     src = tmp_path / "frozen.cpp"
     src.write_text(r'''
 #include "package/nwp_format.h"
@@ -616,9 +621,25 @@ int main(int argc, char** argv) {
         for model in cases:
             nwp.write_bytes(wire.encode_package(model))
             bank, = nwp_retained.parse_ownership(model).banks
-            # RDL6 runs both groups entirely in the frame phase.
-            first_phase = 1 if bank.version in (6, 7) else 0
+            # Grouped and composition geometry initializes with compute; all
+            # of its raster draws belong to the frame phase.
+            first_phase = 1 if bank.version in (6, 7, 8, 9, 10) else 0
             subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)], check=True, timeout=20)
+            if enabled and bank.version == 10:
+                # The frozen feature still authenticates typed recipes before
+                # interpreting the source-free directory or copying its data.
+                for kind, word, value in (("retained_subdivided_shell_v1", 2, 0),
+                                           ("retained_subdivided_shell_v1", 16, 0xffffffff),
+                                           ("retained_ordered_dots_v1", 11, 0xffffffff)):
+                    selected = next(p for p in model.parameters if p.type == kind)
+                    data = bytearray(selected.value)
+                    struct.pack_into("<I", data, 4*word, value)
+                    changed = replace(model, parameters=[replace(p,value=bytes(data)) if p == selected else p
+                                                        for p in model.parameters])
+                    nwp.write_bytes(encode_invalid(changed, monkeypatch))
+                    rejected = subprocess.run([str(reader), str(nwp), str(len(bank.rows)), str(first_phase)],
+                                              capture_output=True, timeout=20)
+                    assert rejected.returncode == 3, (kind,word,rejected.stderr)
 
 
 def static_document(name="neutral-static-lit"):
@@ -639,7 +660,7 @@ def static_mixed_program(tmp_path):
     from copy import deepcopy
     from hashlib import sha256
     import nw13_audio
-    source=compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
+    source=mixed_parent()
     template=source.nodes["shot"]
     source.nodes={key:node for key,node in source.nodes.items() if node.operator_id!="nw.film.clip"}
     child=static_document();child.nodes["render"].params["duration_ticks"]=["1000"]
@@ -652,7 +673,7 @@ def static_mixed_program(tmp_path):
         clip.params={"duration":["1000"],"local_start":["0"],"label":[name],"production":[target]}
         clip.inputs={"previous":(previous,"out")};source.nodes[name]=clip;previous=name
     source.nodes["sequence"].inputs["clips"]=(previous,"out")
-    song=json.loads((FOLDER/"silent-clock.song.json").read_bytes());song["duration_ticks"]=3000
+    song=mixed_score(3000)
     score=nw13_audio.compile_to_nwas(song)
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song),encoding="utf-8")
     source.nodes["score"].params["sha256"]=[sha256(score).hexdigest()]

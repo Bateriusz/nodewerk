@@ -216,7 +216,7 @@ int InspectCommand(const std::string& path) {
     std::vector<nw::package::Diagnostic> diagnostics;
     const bool valid = nw::package::DecodePackage(
         data.data(), data.size(), package, diagnostics, false,
-        nw::package::kMaxPackageBytes, nw::package::kMaxSectionBytes, true);
+        nw::package::kMaxPackageBytes, nw::package::kMaxSupportedSectionBytes, true);
     const std::uint64_t checksum_offset =
         data.size() >= nw::package::kChecksumSize
             ? data.size() - nw::package::kChecksumSize

@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 
 import pytest
@@ -18,7 +19,10 @@ import point_shadow_shader_verify as programs
 
 
 def test_exact_gallery_adoption_reverses_one_member_and_keeps_all_content(monkeypatch):
-    live = (ROOT / authority.SOURCE).read_bytes()
+    # This is the original relief-era child, not today's gallery. Its
+    # historical material, BVH and caster ordinals must remain exact.
+    live = subprocess.check_output(
+        ["git","show",f"bfd64449e6911b46b04df84849cd8bc96cee015c:{authority.SOURCE}"], cwd=ROOT)
     raw = authority.prior_gallery(live)
     assert sha256(live).hexdigest() == authority.RELIEF_SHA
     for change in (
@@ -87,7 +91,9 @@ def test_thirteen_cue_source_changes_only_three_scheduled_primary_programs(tmp_p
     shutil.copytree(current, historical)
     shutil.copytree(current, selected_source)
     child = historical / "end-gallery.nwgraph"
-    registered = authority.prior_gallery(child.read_bytes())
+    # Both arms use the separately authenticated registration fixture.
+    # Do not back-project the current geometry/lights into this proof.
+    registered = authority.calibration_source()
     (selected_source / child.name).write_bytes(registered)
     child.write_bytes(authority.stock_projection(registered))
     def lower(folder):

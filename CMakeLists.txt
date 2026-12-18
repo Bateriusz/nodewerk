@@ -103,6 +103,16 @@ nw_add_offline_compute_shader(
     "kDisplayFixtureDxil"
 )
 
+# The ordinary bootstrap embeds only compute and display.  Share the existing
+# compute output through one ordered target so named player builds do not pull
+# in the unrelated NW-06 headers.  Keep the original declarations above stable
+# for readers that authenticate their fixed-header recipe.
+add_custom_target(nw_offline_bootstrap_shaders
+    DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/shaders/compute_fixture.dxil"
+            "${CMAKE_CURRENT_BINARY_DIR}/shaders/generated/compute_fixture_dxil.h"
+)
+add_dependencies(nw_offline_shaders nw_offline_bootstrap_shaders)
+
 # NW-06 fixed procedural generation/raster/post shaders.  They are compiled by
 # the same pinned offline DXC as the rest of the player payloads; the exporter
 # also compiles the exact same sources into the emitted .nwp package.  Runtime
@@ -133,10 +143,15 @@ foreach(_nw06_shader
     )
     add_dependencies(nw_offline_shaders "nw_offline_${_nw06_name}")
 endforeach()
+# Preserve the complete fixed-shader coverage of the default Windows build.
+# Explicit player targets use only the headers their bootstrap consumes.
+add_custom_target(nw_offline_shader_coverage ALL)
+add_dependencies(nw_offline_shader_coverage nw_offline_shaders nw_offline_display_shader)
 else()
     # Non-Windows configuration does not need offline D3D12 payloads.
     add_custom_target(nw_offline_shaders)
     add_custom_target(nw_offline_display_shader)
+    add_custom_target(nw_offline_bootstrap_shaders)
 endif()
 
 set(NW_PLAYER_BOOTSTRAP_SOURCES
@@ -239,7 +254,7 @@ nw_apply_player_profile(nw_player_bootstrap)
 target_compile_definitions(nw_player_bootstrap PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
 )
-add_dependencies(nw_player_bootstrap nw_offline_shaders)
+add_dependencies(nw_player_bootstrap nw_offline_bootstrap_shaders)
 add_dependencies(nw_player_bootstrap nw_offline_display_shader)
 
 if(WIN32)
@@ -307,7 +322,9 @@ endif()
 add_library(nw_package STATIC ${NW_NATIVE_TOOL_EXCLUDE_FROM_ALL}
     ${NW_COMPACT_PACKAGE_SOURCES}
     src/package/nwp_format.cpp
+    src/package/nwp_frame_color_resolve.cpp
 )
+target_compile_definitions(nw_package PRIVATE NW_PACKAGE_FRAME_RESOLVE_TOOLS=1)
 target_include_directories(nw_package PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/package"
 )

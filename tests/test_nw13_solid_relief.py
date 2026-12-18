@@ -417,6 +417,26 @@ def test_relief_rejects_ambiguous_inputs_and_reserves_work_before_expanding(tmp_
     assert film.admit_film(doc,doc.nodes["film"])[2]["solid_surface_relief_bounds"]
 
 
+
+@pytest.mark.parametrize("portable", (False, True), ids=("native-sources", "portable-sources"))
+def test_finite_effects_without_solid_surface_do_not_certify_relief(monkeypatch, portable):
+    """Finite effects still use conditional radiance admission without relief."""
+    from finite_patch_cases import material_effects_document
+    import film_solid_relief_precision as relief_proof
+
+    def unexpected_relief(*_args, **_kwargs):
+        pytest.fail("a graph without solid surfaces must not certify rounded relief")
+
+    monkeypatch.setattr(relief_proof, "certify", unexpected_relief)
+    doc = material_effects_document(material=False)
+    (_, _, _, scene, settings, _), _, workload = film.admit_film(
+        doc, doc.nodes["film"], portable_scene=portable)
+    assert scene.film_finite_patches is not None
+    assert settings["effects"]
+    assert scene.film_solid_surfaces is None
+    assert "solid_surface_relief_bounds" not in workload
+
+
 def test_relief_negative_shading_cosine_still_queries_the_geometric_caster(tmp_path, monkeypatch):
     template,scene,settings,enabled,_ = _documents(tmp_path)
     # The light has positive Ng cosine and negative cosine against live Ns.

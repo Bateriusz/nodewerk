@@ -225,6 +225,37 @@ def test_actual_geometry_budget_is_shared_with_construction_and_proof():
         certify(args)
 
 
+def test_host_proof_storage_is_distinct_from_serialized_blob_ceiling():
+    args=list(fixture())
+    original,baseline=certify(args)
+    # A retained conservative storage charge may exceed a serialized field
+    # ceiling without changing the field or any arithmetic certificate.
+    args[0]={"box":replace(args[0]["box"],construction_bytes=numeric.MAX_BLOB_BYTES+1024)}
+    args[-1]=replace(args[-1],max_memory_bytes=16*1024*1024)
+    fields,report=certify(args)
+    assert numeric.MAX_BLOB_BYTES < report["proof"]["peak_bytes"] < args[-1].max_memory_bytes
+    assert fields["box"].planes==original["box"].planes
+    assert report["roots"]==baseline["roots"]
+    args[-1]=replace(args[-1],max_memory_bytes=numeric.MAX_BLOB_BYTES)
+    with pytest.raises(ValueError,match="geometry memory/evaluation budget"):
+        certify(args)
+
+
+def test_larger_authored_budget_cannot_bypass_finite_host_proof_ceiling():
+    p=numeric._Proof({},geometry.Budget(max_memory_bytes=2*numeric.MAX_PROOF_MEMORY_BYTES),{})
+    # reserve charges prospective storage before any corresponding allocation.
+    p.reserve(numeric.MAX_PROOF_MEMORY_BYTES)
+    with pytest.raises(ValueError,match="geometry memory/evaluation budget"):
+        p.reserve(1)
+
+
+def test_scene_byte_policy_still_limits_proof_visits():
+    p=numeric._Proof({},geometry.Budget(),{"resource_budget":{"max_scene_bytes":numeric.table.KEY.size}})
+    p.visit()
+    with pytest.raises(ValueError,match="proof visits exceed the existing scene-byte budget"):
+        p.visit()
+
+
 def test_media_trace_limit_uses_its_actual_bit_literal(monkeypatch):
     import film_media
     args=fixture(distance=20)

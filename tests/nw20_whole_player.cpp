@@ -15,18 +15,147 @@
 using nw::package::Instruction;
 using nw::package::InstructionOperand;
 using nw::package::OperandType;
+using nw::package::Package;
+
+namespace {
+
+bool ReadDevelopmentPackage(const char* path, Package& pkg) {
+    std::ifstream input(path, std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
+    std::vector<nw::package::Diagnostic> diagnostics;
+    if (nw::package::DecodePackage(bytes.data(), bytes.size(), pkg, diagnostics, true)) {
+        return true;
+    }
+    for (const auto& diagnostic : diagnostics) {
+        std::fprintf(stderr, "%s: %s\n", diagnostic.code.c_str(), diagnostic.message.c_str());
+    }
+    return false;
+}
+
+bool CheckV12PoseBinding(const char* path) {
+    Package pkg;
+    if (!ReadDevelopmentPackage(path, pkg)) return false;
+    nw::player::PackagePlayer player;
+    if (!player.BuildFramePlanForTesting(pkg)) {
+        std::fprintf(stderr, "V12 pose plan: %s\n", player.diagnostics_json().c_str());
+        return false;
+    }
+
+    const auto pose = std::find_if(pkg.shaders.begin(), pkg.shaders.end(), [](const auto& shader) {
+        return shader.entry_point == "RetainedV12FramePoseCS";
+    });
+    assert(pose != pkg.shaders.end());
+    const auto root = std::find_if(pkg.root_signatures.begin(), pkg.root_signatures.end(),
+        [&](const auto& signature) { return signature.root_signature_id == pose->root_signature_id; });
+    assert(root != pkg.root_signatures.end());
+    const auto binding = std::find_if(root->bindings.begin(), root->bindings.end(),
+        [](const auto& item) { return item.name == "frame_pose_recipe"; });
+    assert(binding != root->bindings.end());
+    const auto root_command = std::find_if(pkg.frame.begin(), pkg.frame.end(), [&](const auto& op) {
+        return op.opcode == "frame.set_root_signature" && op.operands[0].u32 == root->root_signature_id;
+    });
+    assert(root_command != pkg.frame.end());
+    const auto dispatch = std::find_if(root_command + 1, pkg.frame.end(), [&](const auto& op) {
+        return op.opcode == "frame.dispatch" && op.operands[3].u32 == pose->shader_id;
+    });
+    assert(dispatch != pkg.frame.end());
+    const auto table = std::find_if(root_command + 1, dispatch, [&](const auto& op) {
+        return op.opcode == "frame.set_descriptor_table" && op.operands[0].u32 == binding->root_parameter;
+    });
+    assert(table != dispatch);
+    const auto resource = std::find_if(pkg.resources.begin(), pkg.resources.end(), [&](const auto& item) {
+        return item.resource_id == table->operands[2].u32;
+    });
+    assert(resource != pkg.resources.end());
+    const auto other_recipe = std::find_if(pkg.resources.begin(), pkg.resources.end(), [](const auto& item) {
+        return item.name == "procedural_geometry_recipe";
+    });
+    assert(other_recipe != pkg.resources.end());
+
+    const auto root_index = root - pkg.root_signatures.begin();
+    const auto binding_index = binding - root->bindings.begin();
+    const auto table_index = table - pkg.frame.begin();
+    const auto resource_index = resource - pkg.resources.begin();
+    const auto reject = [&](const char* label, auto mutate,
+                            std::string_view code = "package_descriptor_table_binding") {
+        Package invalid = pkg;
+        auto& changed_root = invalid.root_signatures[root_index];
+        mutate(changed_root, changed_root.bindings[binding_index],
+               invalid.frame[table_index], invalid.resources[resource_index]);
+
+        std::vector<nw::package::Diagnostic> diagnostics;
+        if (nw::package::ValidatePackage(invalid, diagnostics, true) ||
+            std::none_of(diagnostics.begin(), diagnostics.end(), [](const auto& diagnostic) {
+                return diagnostic.code == "package_retained_schedule";
+            })) {
+            std::fprintf(stderr, "V12 pose %s: expected native retained-schedule rejection\n", label);
+            return false;
+        }
+
+        // Call the live planner directly to distinguish its check from admission.
+        if (player.BuildFramePlanForTesting(invalid) || player.diagnostics().size() != 1u ||
+            player.diagnostics().front().stage != "frame_plan" ||
+            player.diagnostics().front().code != code) {
+            std::fprintf(stderr, "V12 pose %s: unexpected frame-plan result %s\n", label,
+                         player.diagnostics_json().c_str());
+            return false;
+        }
+        return true;
+    };
+
+    return reject("V8 root", [](auto& root, auto&, auto&, auto&) {
+               root.family = nw::package::kRetainedOutputV8;
+           }) &&
+           reject("V9 root", [](auto& root, auto&, auto&, auto&) {
+               root.family = nw::package::kRetainedOutputV9;
+           }) &&
+           reject("binding name", [](auto&, auto& binding, auto&, auto&) {
+               binding.name = "other_recipe";
+           }) &&
+           reject("binding usage", [](auto&, auto& binding, auto&, auto&) {
+               binding.usage = "uav";
+           }) &&
+           reject("binding register", [](auto&, auto& binding, auto&, auto&) {
+               binding.slot = 1u;
+           }) &&
+           reject("binding space", [](auto&, auto& binding, auto&, auto&) {
+               binding.space = 1u;
+           }) &&
+           reject("root parameter", [](auto&, auto& binding, auto& table, auto&) {
+               binding.root_parameter = 3u;
+               table.operands[0].u32 = binding.root_parameter;
+           }) &&
+           reject("graphics table", [](auto&, auto&, auto& table, auto&) {
+               table.opcode = "frame.set_graphics_descriptor_table";
+           }) &&
+           reject("other typed recipe", [&](auto&, auto&, auto& table, auto&) {
+               table.operands[2].u32 = other_recipe->resource_id;
+           }) &&
+           reject("storage name", [](auto&, auto&, auto&, auto& resource) {
+               resource.name = "unowned_recipe";
+           }) &&
+           reject("storage format", [](auto&, auto&, auto&, auto& resource) {
+               resource.format = "DXGI_FORMAT_R32_FLOAT";
+           }) &&
+           reject("storage slot", [](auto&, auto&, auto&, auto& resource) {
+               resource.binding_slot = 19u;
+           }) &&
+           reject("storage space", [](auto&, auto&, auto&, auto& resource) {
+               resource.binding_space = 1u;
+           }) &&
+           reject("sampler heap", [](auto&, auto&, auto& table, auto&) {
+               table.operands[1].string_value = "sampler";
+           }, "package_instruction_descriptor_target");
+}
+
+} // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2 && argc != 3) return 1;
-    nw::package::Package pkg;
+    const bool check_v12 = argc == 4 && std::string_view(argv[2]) == "--v12-package";
+    if (argc != 2 && argc != 3 && !check_v12) return 1;
+    Package pkg;
     if (argc == 3 && std::string_view(argv[2]) == "--development-plan") {
-        std::ifstream input(argv[1], std::ios::binary);
-        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(input)), {});
-        std::vector<nw::package::Diagnostic> diagnostics;
-        if (!nw::package::DecodePackage(bytes.data(), bytes.size(), pkg, diagnostics, true)) {
-            for (const auto& d : diagnostics) std::fprintf(stderr,"%s: %s\n",d.code.c_str(),d.message.c_str());
-            return 10;
-        }
+        if (!ReadDevelopmentPackage(argv[1], pkg)) return 10;
     } else {
         auto loaded = nw::player::LoadPackageFromFile(argv[1]);
         if (loaded.exit_code != nw::player::ExitCode::Success) {
@@ -121,4 +250,8 @@ int main(int argc, char** argv) {
     bad.frame.insert(bad.frame.begin(),{"frame.global_clock",{}});
     if (player.BuildFramePlanForTesting(bad)) return 9;
     std::printf("native cue clocks: %zu half-open blocks, shared global compositor, bounded seeks\n",cues.size());
+    if (check_v12) {
+        if (!CheckV12PoseBinding(argv[3])) return 11;
+        std::puts("native V12 frame pose: admitted plan and rejected binding mutations");
+    }
 }

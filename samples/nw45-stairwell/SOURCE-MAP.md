@@ -27,7 +27,7 @@ claim about final placement in every higher-level reference instance.
 | 17151 `sc.es03` ↔ `sc.es04`, then 17145 ↔ `sc.es05` | Centers X −47 and −63. `17144→17132→17126→17118→17109` places 17080 at (−48,15,0), `17137→17125→17124→17116→17108→17104` at (−64,20,0). Warm point 17117 range 10. | Two entered/photographed modules in the camera route with authored chamber dimensions and stock visual fields. |
 | 17138 `sc.es05` ↔ `sc.es06`; center X −79 | Visibility X[−79.5,−78.5], Y[21,38], Z[−8,8]. `17131→17122→17112→17106→17102→17096` places 17080 at (−80,25,0) before its eased bend. Live 17113 point is (−82,32,0), range 20. Unconnected lookalike 17100 is not used. | Local `(x+80,y−25,z)`; center ray clears and side ray hits source-aligned opening. Stock curved vault, independent timber treads, reveal perspective, and source-placed point with independent brightness/fill. |
 | 17133 `sc.es06` ↔ `sc.es07`; center X −95.5 | `17170→17168→17167→17165→17162→17158→17147→17139→17133` is a real input chain. Transform 17139 contributes (−95.5,30,0) to local portal X[−.5,.5], Y[−2,15], Z[−8,8]. Portal forwards its **input** 17127, not its linked es06 sector: the source [scene implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L1370-L1455) registers the incoming transform and keeps linked sectors as visibility references. | Store-frame bounds X[−96,−95], Y[28,45], Z[−8,8], not a second transform for es06. The independently modeled solid threshold is at local X −15.5. |
-| Terminal chamber, `sc.es07` / 17127 | `17127→17123→17114→17107→17103` unites 17097, 17098 and 17099. For 17097, 17087→17089 constructs one slab, 17090 shifts Z+8, 17093 makes its half-turn pair, 17097 shifts X−7.5. For 17098, the `o.r1.end.leddar00` branch shifts X−.5 and uses its half-turn repeat with translation −15. For 17099, the reused `o.r1.wood.roof00` / 17057 shifts X−7.5. The scene and 17115 light inherit 17139. 17115's local (−12,7,1), range 16, becomes (−107.5,37,1) in the store, or (−27.5,12,1) in the authored child. | Center and jamb openings, two separated brick sides, paired stepped fixtures and a roof arch are independently drawable, ray-traced solids. Material, slab height/thickness, opening sizes and bright end wall are authored. The visible closure is a staging choice, not source topology evidence that other routes are closed. |
+| Terminal chamber, `sc.es07` / 17127 | `17127→17123→17114→17107→17103` unites 17097, 17098 and 17099. For 17097, 17087→17089 constructs one slab, 17090 shifts Z+8, 17093 makes its half-turn pair, 17097 shifts X−7.5. For 17098, the `o.r1.end.leddar00` branch shifts X−.5 and uses its half-turn repeat with translation −15. For 17099, the reused `o.r1.wood.roof00` / 17057 shifts X−7.5. The scene and 17115 light inherit 17139. 17115's local (−12,7,1), range 16, becomes (−107.5,37,1) in the store, or (−27.5,12,1) in the authored child. | Center and jamb openings, two separated brick sides, paired stepped fixtures and a roof arch are independently drawable, ray-traced solids. The opposed masonry pair uses the source-derived envelope below. Material, opening sizes and the bright end wall remain authored. The visible closure is a staging choice, not source topology evidence that other routes are closed. |
 | `wood.01` side branch, 14790 | The authored carrier connects `sc.en03`, `sc.es07`, and `sc.en03i` through three physically separate input placements under assembly 14827. See the exact transform below. | Three extra views of the transformed side threshold, independently placed fixed door frame, and selected Endlight basin/raised platform motif. Other areas, any branch-select behavior, and original engine/game logic remain outside scope. |
 
 ## Side coda source trace and relative placement
@@ -51,9 +51,9 @@ because all three inputs below share it:
   maps stair-store (x,y,z) to assembly (z,y+.25,17−x). Inverse mapping
   of 14790 thus lands at stair-store X[−108,−97], Y[31.125,44.125],
   Z[−4,4]. The new child's published asset space is side-local
-  `(x,y−7.5,z+44.5)`. The previous last camera becomes (1.65,.415,.77),
-  with its correctly turned forward vector. That point is 1.085 units
-  below the original portal AABB; the camera gains height in the next
+  `(x,y−7.5,z+44.5)`. The current gallery terminal camera becomes
+  (1.65,.29,.77), with its correctly turned forward vector. That point
+  is 1.21 units below the original portal AABB. The camera gains height in the next
   authored motion. The camera path and new solid opening do not imply
   original continuous overlap visibility or historical collision.
 - **Interior** `14827→14814→14801→14795`. 14814 places sc.en03i at
@@ -420,14 +420,34 @@ The nominal projected coordinates in child space are
 - U = 0.375 × (8.25 − (X + 23))
 - V = 0.375 × (19 − Y)
 
-At the authored center (−23, 5.73, −8) these give (3.09375, 4.97625).
+At the earlier authored center (−23, 5.73, −8) these gave (3.09375, 4.97625).
 Removing whole periods gives phase (0.09375, 0.97625) with local axes
 (−0.375, 0, 0) and (0, −0.375, 0). The earlier axes were (−0.88, 0, 0)
-and (0, −1.32, 0) with zero phase. The new placement follows the original
-inward plane over the common XY footprint X [−31, −15], Y [3, 11.85].
-The source face lies at Z −8.125 and reaches Y 19. The authored front
-lies at Z −7.76. The field extends beyond the overlap across the authored
-box. Side faces, bitmap filtering, dirt and lighting normals remain open.
+and (0, −1.32, 0) with zero phase. The earlier registration used the overlap X [−31, −15], Y [3, 11.85]
+on the prior inward plane at Z −7.76. Side-face mapping, bitmap filtering,
+dirt and lighting normals remain open.
+
+## Terminal masonry envelope
+
+The existing box `box_north_terminal_masonry` represents both `sc.es07`
+masonry slabs. Cube 17087 supplies the bottom-origin dimensions. The local
+translation, half-turn repeat and final mesh/scene placements yield the
+nominal inward Z planes at −8.125 and +8.125 in the authored child frame.
+The common box uses half extents (8, 8, 0.125) at centers (−23, 11, ±8.25).
+It spans X [−31, −15] and Y [3, 19], with authored scene Y maximum 19.
+The source trace above establishes the box envelope. Original mesh faces,
+vertex color, wood fixtures, vault and historic material passes remain
+separate source work.
+
+At the new north center the same formula gives unwrapped course coordinates
+(3.09375, 3). Local phase (0.09375, 0) preserves the registered world-space
+course. The south slab keeps its existing `brick` recipe. The geometry
+update changes hits on the two slabs without moving any other authored
+object, camera, cut or light. [Scoped source intake](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7695054123)
+
+In the slab-only increment's fixed FHD CPU comparison, 14 rays that
+previously hit below Y 3 reached the background. Those rays clear the
+source slab envelope.
 
 ## North-wall relief adaptation
 
@@ -435,6 +455,516 @@ The selected `brick_terminal_north` material uses rounded-course relief v4
 with height 0.45, flat half-widths (0, 0), inverse edges (3, 5), and relative
 phase (0, 0.03125). The profile is an editable adaptation of the observed
 registered V-mortar response. Its phase is independent of the source-derived
-course placement above. This increment addresses local shading relief.
+course placement above. On the current north slab, keep the course phase
+(0.09375, 0), lighting and geometry unchanged. This increment addresses local shading relief.
 Original height-chain reconstruction, historical bitmap filtering, RGB
 fidelity and physical acceptance remain open.
+
+## Terminal timber supports
+
+The drawable fixture branch `17098 → 17095 → 17009 → 17003 → 16980`
+includes Cube `16952` through the `o.r1.wood.side01` and
+`o.r1.wood.block02` stores. It is a bottom-origin closed box of nominal
+dimensions (2, 4, 1). The selected path uses the 16948 offset, 16980 Z
+scale and placement, 16997 Z offset, 17003 repeat and 17098 translated
+half-turn pair under scene transform 17139. The UV transforms 16956 and
+16971, and the collision data, contribute no drawable positions. Use the
+existing `box_es07_timber_support` node with half extents (1, 2, 3) and
+four placements in source order. The two repeated placements retain a
+180-degree Y rotation. [Scoped source intake](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7697260293)
+
+| Support | Child X range | Child Z range |
+|---|---|---|
+| 0 | [−23.0009996891, −21.0009996891] | [3, 9] |
+| 1 | [−23.0009996891, −21.0009996891] | [−8.875, −2.875] |
+| 2 | [−24.9990003109, −22.9990003109] | [−9, −3] |
+| 3 | [−24.9990003109, −22.9990003109] | [2.875, 8.875] |
+
+All span Y [2.5, 6.5]. The existing analytic `timber` material represents
+the source `mat.wood.00` wood without claiming its original color, UV or
+bump response. The source's ShadowEnable(0) excludes this family from
+shadow volumes while preserving ordinary material rendering. The four
+editable instances join `outer_es07_shell` in the existing point-shadow
+exclusion. Each remains visible to primary rays. The six lights and the
+previous 200 object definitions remain as authored.
+
+The roof and es06 drawable bounds miss the fourteen previously exposed
+below-slab rays. In the four-support increment, eight of those rays
+reached the supports and six reached the background. In its full-room
+FHD CPU comparison, the supports became the first owner on 58 of 385
+rays. All 941 eligible point-light checks retained their prior shadow
+owner at the former receiver positions.
+
+### Complete terminal timber assembly
+
+The complete 36-piece drawable family follows
+`17006 → 17003 → 16997 → 16991 → {16980,16981}` and the rotated pair
+at 17098. It retains the four earlier supports and adds the 32 remaining
+members in source order. The three closed source boxes derive from Cubes
+15889, 15901 and 16952. The 15889 box carries the 15935 mode-2 shear
+`y′ = y + 1 − 0.5x` before the assembly placements. The stock graph
+factors the centered planar map into two Z rotations and a positive
+scale. Its containing intersection constrains the stock bounds. The
+constraint has no independent drawable instance. Deep companions use
+the source Z scale, and the mirrored placements retain the half-turn.
+[Scoped source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7699082981)
+
+The source assigns `mat.wood.00` to 20 members and `mat.wood.drrty01b0`
+to 16. The project uses the existing analytic `timber` material for
+all 36. They remain primary-visible and join the existing point-shadow
+exclusion under the source shadow policy. The 204 prior object rows,
+nine materials, six lights, camera and clock windows, other children,
+master cuts and score stay as authored. Ordinary and portable admission
+both report 377,502 work units and 51,180 scene-table bytes. The shared
+cap faces remain at Z ±9 after portable packing.
+
+The 385-ray FHD CPU comparison against the four-support increment
+retains 314 first owners and depths, adds six timber hits to former
+background rays and replaces 65 previous hits. Of those replacements,
+63 have a nominal nearer timber surface, one lies in a stock field
+epsilon around a timber edge, and one changes depth order within that
+epsilon. Four of the eight previous support witnesses retain their
+first owner. Nearer companion timber covers the other four. All 1,008
+eligible point-light checks from the preceding room and all 941 from
+the earlier slab room retain their shadow owner or miss at the sampled
+receivers. A caster-enabled counterfactual confirms the new geometry
+can block the tested light rays when included.
+
+The ordinary FHD master export includes all 13 cues and the same
+2,976,000-tick score. The three linked gallery windows share the
+qualified gallery program. The 60-piece timber sibling remained outside
+that earlier increment. Terminal luminaires and vault, adjacent es06 work,
+original UV and texture response, whole-scene appearance and native playback
+remain open.
+
+## Lower terminal timber and preview handoff
+
+The 36-member lower body follows `16996 → 16990 → 17002 → 17005 → 17007 →
+17008 → 17009 → 17091 → 17095 → 17098`. Its nominal gallery bounds are
+X [−31, −15], Y [2, 8.5] and Z [−3.75, 3.75]. Five editable shape recipes
+cover the body. The lower 15889 shear uses the existing centered timber
+recipe with its depth scaled by 1.5. The subdivided 15907 treads have
+affine faces and use a closed box. The remaining boxes come from 16952,
+15901 and 16958. Independent instances retain the source order, offsets
+and half-turns in both placements. [Approved source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7701013875)
+
+Six members use source `mat.wood.00` and 30 use `mat.wood.drrty01b0`.
+All use the gallery's analytic `timber` surrogate and stay visible to
+primary rays. The source disables volume shadows for the whole lower body.
+Its 36 instance IDs join the existing point-shadow exclusion. Exact source
+UV and texture response remain open. The next section maps upper branch
+16999 and tapered branch 16998.
+
+The original gameplay viewport takes the eye from the player-driven
+GameCam. The new choreography adjusts the authored eye and target by the
+same translation at each affected control. [Player camera](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kkriegergame.cpp#L1744-L1762) · [Viewport selection](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1008-L1094)
+
+| Child and local tick | Eye and target translation |
+|---|---|
+| End gallery 586000 | (0, −0.30, −0.05) |
+| End gallery 624000 | (0, −0.125, 0) |
+| Wood side 0 and first-shot defaults | (0, −0.125, 0) |
+
+At the hard cut at master tick 2256000, the gallery terminal control maps
+into the incoming side control by `(X,Y,Z) → (Z,Y−4.625,−22.5−X)`.
+Gallery local tick 623999 is the last selected pose. The outgoing and
+incoming lenses differ and keep their original clipping distances. The
+eye-path clearance concerns the new lower body. Near-plane coverage uses
+finite camera samples. Continuous frustum clearance, gameplay collision
+and historical rendering require separate evidence.
+
+## Upper and tapered terminal timber
+
+The upper `16999 → 16993` and tapered `16998 → 16992 → 16982` branches
+are the two remaining siblings of the lower body under 17002. Each
+contributes six members to each placement at 17098. Their combined
+nominal bounds in gallery space are X [−31, −15], Y [11.75, 25.21875]
+and Z [−4.21875, 4.21875]. Each branch contributes four source
+`mat.wood.00` and eight `mat.wood.drrty01b0` members. All use the gallery's
+analytic timber material. [Approved source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7705548834)
+
+The upper branch reuses the three stock lower profiles. The bypassed
+16999 shadow operation leaves the upper 12 members eligible as point
+casters. The active 16998 operation disables volume shadows, represented
+by the existing point-shadow exclusion for all 12 tapered instances.
+Both families stay visible to primary rays. [Source shadow operation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L5015-L5024)
+
+The mode-2 operation 16982 scales Z by `1 − 0.875t` across pre-taper
+Y [−0.5, 6.8125]. The six resulting source faces of each member are
+planar, including the subdivided shear faces. The 16967 Z repeat comes
+before tapering and gives the two sides distinct profiles. Six editable
+stock recipes use a containing box and rotated finite box constraints
+whose side and back caps sit beyond that box. The second 17098 placement
+uses the original half-turn. The authored gallery maximum Y is 25.3125,
+including space for the stock packed bounds. [Source taper operation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4175-L4244)
+
+The current gallery and rebased wood-side eye paths and near rectangles
+stay below the upper and tapered members. The original lights, inherited
+masks and visibility logic still require historical comparison.
+
+## Shared terminal closure in the side child
+
+The side child uses the established `(X,Y,Z) → (Z,Y−4.625,−22.5−X)` chart
+for the gallery's 96 source-derived timber owners and two terminal masonry
+slabs. The transfer retains the gallery's instance order and reuses the
+editable local shape recipes and independent transforms. The 84 excluded
+timbers remain primary surfaces. The 12 upper timbers and two masonry slabs
+participate in point-light occlusion. The existing seven side lights keep
+their authored positions, colors and other controls.
+
+The two slab materials retain their respective gallery local coordinates.
+`brick_terminal_north` carries the version 3 rounded-rectangle course.
+`brick_terminal_south` uses the ordinary gallery brick recipe under a
+separate side material ID, so the existing side `brick` receivers retain
+their previous color and bump projections.
+
+The former first side rail crosses lower timbers 35 and 33 at local ticks
+7,631–48,759 and 80,487–90,311 respectively, rounded outward. The revised
+authored rail keeps the cut pose, the tick 228000 exit pose and both lenses.
+It follows a shallow path until Z 8.7 and rises after the source treads.
+The two `side_ascent_tread` and `side_ascent_edge` pairs 06 and 07 move
+down by 0.07 and 0.23 units respectively. The later side shots and the
+2,976,000-tick master and score retain their existing timing.
+
+The placement and finite geometry are source-derived. The camera and the
+four step and edge adjustments are editorial. Probes of the nominal lamp
+bodies in the revised first view met the shared closure before reaching a
+lamp. The original glow material and fixture visibility, adjacent es06
+geometry, timber appearance and full playback remain open.
+[Approved source design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7713197501)
+
+
+## Terminal vault in the gallery
+
+The terminal path `17099 → 17094 → 17057` supplies nine drawable source
+owners. The gallery represents their finite outer forms as 34 editable
+stock CSG cells in the established `(-15.5,+5,0)` gallery coordinates.
+The original editable project reference and CC BY 3.0 attribution appear
+at the top of this map. The changed form is a Nodewerk solid representation
+with the existing authored `vault_wood` surface field and film camera.
+[Approved High design](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7715629266)
+
+| Source primitive | Owner ordinals | Stock cells |
+|---|---|---|
+| 15852 through Mesh_Bend 15928 | 01, 02, 05, 06 | Three affine cells per plate. Each middle cell spans two coplanar lattice strips. |
+| 15875 through Mesh_Bend 15973 | 00, 04 | Six finite affine cells per plate. |
+| 9323 through Mesh_Bend2 9338 | 08 | Eight annular chord cells with finite axial ends and an open inner span. |
+| 17014 | 03, 07 | One rigid box per post. |
+
+The `terminal_vault_owner_XX_cell_YY` IDs keep instance order and the
+logical owner relationship. The 25 internal interfaces share opposing
+canonical planes. The stock box constraints give finite selected
+`convex_fields` version 1 boundaries. Four sources contribute the three
+mode-3 spans, and two contribute the six mode-7 spans. The halfpipe uses
+its finite chord stations. Gallery scene Z bounds reach ±9.6, covering
+nominal vault span ±9.5625 and the measured outward swept candidate
+extent ±9.58620625.
+
+Six source owners use `mat.wood.00b` and three use `mat.wood.00`. Both are
+represented by the authored analytic material. ShadowEnable 17053 disables
+source volume shadows. All 34 gallery cell IDs participate in primary
+rays and join the existing point-shadow exclusion. The established
+96 timber owners, masonry slabs, old staging surfaces and six lights
+retain their scene roles.
+
+The full gallery and side camera screens found no first-hit vault surface
+on the bounded held-shot samples. The separate [editable inspection pose](README.md#inspect-the-terminal-vault)
+looks above those occluders. It keeps all gallery objects, materials and
+lights. The master keeps its camera rails, ship lenses, cuts, other child
+sources, and 2,976,000-tick score. The adjacent timber increment below
+extends source root `17112`; the architectural increment below also receives
+its roof, masonry, fixtures and cylinder caps. Nonplanar lamp bodies,
+original UV, bitmap and bump behavior, collision and historical GameCam
+remain independent work.
+
+## Adjacent es06 timber
+
+The gallery now represents the complete timber family under source mesh
+root `17112` (`sc.es06`). The original editable project and CC BY 3.0
+attribution at the top of this map apply to this changed solid
+representation. The root follows `17112 ← 17106 ← Mesh_Bend 17102 ←
+placement 17096 ← 17092`, including both copies of the 17077 assembly.
+The chart from the evaluated source vertices to gallery coordinates is
+`(X,Y,Z) → (X+80,Y−25,Z)`.
+
+| Source primitive | Source owners | Editable stock cells |
+|---|---:|---:|
+| 16952 | 24 | 24 |
+| 15901 | 24 | 24 |
+| 15907 | 22 | 22 |
+| 16958 | 2 | 2 |
+| 15889 | 24 | 72 |
+| Total | 96 | 144 |
+
+The `es06_source_owner_XXX_cell_YY` names preserve the drawable ordinal
+within source root 17112 and the finite strip within that owner. The
+outer Bend has fixed interval [-1,95], its authored axis and mode-5
+quartic weight `16 t²(1−t)²`. It acts on the source vertex lattice before
+the finite faces are constructed. Each 15889 profile uses its four
+original X stations and three six-plane cells. The profile's whole
+surface is nonconvex; a single enclosing hull would change its shape.
+The 48 internal interfaces use a shared dyadic coordinate vocabulary.
+The other 72 bodies have one six-plane boundary each. Existing boxes,
+translates, axis rotations and intersections supply the finite stock
+composition selected through `convex_fields` version 1.
+
+The 22 source tread bodies replace all 23 `es06_tread_XX` staging
+instances and their 23 `es06_edge_XX` strips. Their two exclusive box
+recipes and library links retire with them. The other 284 gallery objects
+remained at this timber increment, including the terminal timber, shared
+masonry closure and all 34 terminal vault cells. That increment produced
+428 objects with the same six lights; the architectural adoption below
+produced 550 objects before the later lamp increment.
+
+Source material families `mat.wood.00` and `mat.wood.drrty01b0` use the
+existing authored analytic `timber` field. Source shadow policy has
+84 noncasting and 12 casting logical owners. After finite decomposition,
+124 cell IDs join the existing point-shadow exclusion and 20 remain
+eligible. Every cell still participates in primary rays. The original
+UV coordinates, bitmap layers and bump appearance are not represented
+by that material substitution.
+
+Source owner 97 occupies the former camera boundary at gallery tick
+416000. Both adjoining shots now use eye `(-13.9,1.9,0.51)` and target
+`(-20.32,3.2,0.67)` at that shared key, a paired Y shift of −1.15.
+The direction at the key is preserved. Other keys, lenses, the first
+and last gallery poses, the three master references, gallery-to-side
+cut at 2256000, peer child sources and score are unchanged. This is the
+authored cinematic camera, not a reconstruction of historical GameCam.
+
+The original root has 175 drawable owners. This timber increment covers its
+complete 96-owner timber family. The architectural increment below adds
+15 owners and the later lamp increment adds the remaining 64. The source-derived numeric model
+evaluates original finite vertices; it does not claim retail x87 or
+historical GPU bit identity. [Approved source design and implementation
+scope](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7719700153).
+
+The timber increment selected a 16,777,216-unit geometry work budget for
+the complete host arithmetic proof. Its measured candidate required
+9,430,438 directed units; the ordinary geometry DAG has 1,702 evaluation
+units. Aggregate proof storage uses the bounded host policy described in
+[selected convex fields](../../docs/convex-fields.md). Runtime pixel work,
+scene/blob sizes and package allocation retain their existing limits.
+[Approved host-proof budget adjustment](https://github.com/Bateriusz/nodewerk/pull/279#issuecomment-7720030931).
+
+## Adjacent es06 architecture
+
+The gallery adopts the complete 15-owner architectural family at drawable
+ordinals 160–174 under source root `17112`. The source carrier, pin and
+CC BY 3.0 attribution at the top of this map apply. The path and coordinate
+chart are the same as the adjacent timber: `17112 ← 17106 ← Mesh_Bend 17102
+← placement 17096 ← 17092`, including the two 17077 copies, followed by
+`(X,Y,Z) → (X+80,Y−25,Z)`. The fixed-interval quartic Bend acts on the original
+finite source vertices before the stock boundaries are constructed.
+[Approved source design and implementation scope](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7721494015).
+
+| Source family | Owner ordinals | Owners | Editable stock cells |
+|---|---|---:|---:|
+| 15852 roof plates | 161, 162, 165, 166 | 4 | 16 |
+| 15875 roof plates | 160, 164 | 2 | 12 |
+| 17014 posts | 163, 167 | 2 | 2 |
+| 9323 roof halfpipe | 168 | 1 | 64 |
+| 17037 masonry | 169, 170 | 2 | 8 |
+| 17027 circular fixtures | 171, 173 | 2 | 32 |
+| 17039 octagonal caps | 172, 174 | 2 | 2 |
+| Total | 160–174 | 15 | 136 |
+
+The `es06_source_owner_XXX_cell_YY` IDs retain the source drawable ordinal
+and finite cell. All original X stations remain. Masonry's coplanar Y
+subdivisions coalesce; the halfpipe retains the original 1×8×8 lattice.
+Each circular fixture retains 16 finite strips, including the coincident
+end interface. Each Cylinder source has 18 vertices, including both cap
+centers. Its ordered cap fans remain in constant-Z planes after the full
+source chain, so one ten-plane convex body represents each octagonal cap.
+Existing boxes, translates, axis rotations and intersections supply these
+finite boundaries through selected `convex_fields` version 1.
+
+The source receipt contains all 592 ordered faces of these 15 owners.
+Their original first-corner fans produce 1,152 source triangles in total,
+including eight on coincident fixture interfaces. These are distinct from
+the 824 stock cell facets: 480 exterior facets and 172 opposing interface
+pairs. Independent source-bound reception checked winding, area, finite
+face support and the source cap centers. The canonical interface pairs use
+the existing shared dyadic vocabulary. Source geometry equivalence is at
+the declared finite numeric boundary, not historical x87 or GPU bit parity.
+
+All relevant MatLink operations select all source faces at pass 0. UV-only
+masks do not delete position faces; the admitted Cube flags add no
+collision-only replacement, and Cylinder mode 0 retains both caps. Every
+new owner is a noncaster under its actual ShadowEnable ancestry. All 136
+IDs join the existing point-shadow exclusion. They retain ordinary primary
+and applicable secondary-ray participation; exclusion does not make an
+internal interface invisible to those rays.
+
+| Source material | Existing gallery material | Remaining appearance work |
+|---|---|---|
+| `mat.wood.00`, `mat.wood.00b` | `vault_wood` | Original UV, bitmap and bump composition |
+| `mat.bricks.big02` | `brick` | Original UV course and layered bitmap functions |
+| `mat.glow.opaque.01c` | `porcelain` | Original environment and depth-equal material pass |
+
+The source flags are `0x20f` for wood/masonry and `0x8117` for opaque glow;
+the `0x0400` alpha gate is absent. Material shadow-pass availability and
+per-face ShadowEnable are separate source controls. The material mapping
+preserves the source assignment but retains the existing authored analytic
+appearance. Source normal interpolation, vertex colors and late material
+passes are outside this geometry increment.
+
+The 14 retired instances are `outer_es06_shell`, `gallery_rib_00` through
+`gallery_rib_06`, `north_stair_wall_1`, `south_stair_wall_1`, and north/south
+`walk_banding_1` and `walk_banding_2`. Their exclusive shell and wall recipes
+and two library links retire. Shared rib and banding recipes remain for
+the other consumers. All 414 other objects, existing camera keys and lenses,
+six lights, scene bounds, 624,000-tick gallery duration, three master windows,
+gallery-to-side cut at 2,256,000, peer sources and score are unchanged.
+This architectural increment produced 550 objects and 314 selected convex roots.
+
+The graph declares 33,554,432 units through the existing authored geometry
+budget. The actual ordinary full-gallery proof uses 23,749,894 units and
+51,191,909 charged peak bytes, below the unchanged 67,108,864-byte host
+ceiling. Runtime work is 2,810,296 of the unchanged 4,194,304-unit limit;
+the packed scene is 124,224 bytes. Global defaults, scene/blob policy and
+player resource limits are unchanged. This authored work envelope is
+separate from the proof of finite geometry equivalence.
+
+The ordinary candidate receipt checks all 824 cell-face controls, 272 finite
+misses and 172 interfaces. The maximum measured controlled depth error is
+2.400e−6 and minimum controlled normal dot is 0.999999905. All ten current
+camera path segments remain outside the new cell union, with a packed
+near-sphere clearance of at least 5.721815. This domain result applies to
+the current authored camera; it does not qualify every edited camera or ray.
+A bounded 382-ray sample at four held ticks finds eight new-source first
+hits at tick 130000, covering the halfpipe, both roof-plate families and
+masonry. The other sampled ticks have no new-source first hit. This is
+limited visibility evidence, not full-frame, whole-film or physical
+appearance acceptance.
+
+The architectural increment brought root `17112` to 111 of 175 drawable
+owners represented by adopted source geometry. The following lamp increment
+supplies the remaining 64. Its rejected stock-cell alternative had exterior
+coverage but introduced false internal ray hits; it did not qualify a lamp
+reconstruction. Original surface appearance, historical GameCam and full film
+fidelity remain separate work under the open parent.
+
+## Adjacent es06 lamps
+
+The source remains `kkrieger3383.k` SHA256
+`85be9d4da4a14be8090cc21d23a220ad81dbde218eaaf52c47ba0491d0ee71fb`
+at the original revision linked above. The retained root `17112` evaluation
+includes the final Bend `17102` after the repeated lamp placements, in the
+same local `(X+80,Y−25,Z)` gallery chart. The source boundary is nominal finite
+vertices from exact authored binary32 controls with host binary64 transforms;
+it is not retail x87 or historical GPU bit identity.
+[Approved complete finite adoption](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7725491895).
+
+| Primitive family | Source owners | Exact shared prototypes | Authored material | Casting owners |
+| --- | ---: | ---: | --- | ---: |
+| 14689 | 8 | 4 | timber | 8 |
+| 14664 | 8 | 5 | timber | 8 |
+| 14661 | 32 | 8 | vault_wood | 0 |
+| 14662 | 16 | 7 | porcelain | 0 |
+
+The 64 `es06_source_lamp_XXX` IDs preserve the original drawable ordinal.
+Their 24 `es06_lamp_exterior_XXX` geometry selectors share exact local source
+pieces and use ordinary translation-only instances. Owners 31/39 are an exact
+positive sharing control. Owners 127/135 remain distinct because their source
+coordinates differ by a retained `2^-47` residual; rounded shape hashes are
+not used to merge them. All 576 source vertices,448 original faces and192
+nonplanar quads remain accounted for. The original Engine first-corner fan
+produces 896 instanced triangles, with 368 triangles stored in the shared bank.
+No source VM, invented cap, sheet extrusion or artificial cell decomposition
+is part of this adoption.
+
+All original faces are active. MatLink uses `(0,0)`, UV channel 5-to5 edits do
+not select geometry, and the retained render pass is 0. Material base flags
+768 (`0x300`) contain depth read/write and neither double-sided nor inverse
+culling bits. Source material multipass bit `0x04` supplies the shadow pass;
+the separate owner ShadowEnable state determines the 16/48 caster split.
+Primary support is front-only with original winding. Registered point-shadow
+queries use the documented modern two-sided finite segment translation;
+this is not a claim of original stencil-shadow pixels.
+
+Each lamp keeps one material and one whole-owner exclusion identity. A primary
+ray starting inside an outward face rejects the outgoing back face; it may
+later enter another front-facing part of a concave exterior. Nearest hits use
+the finite kernel's separate binary32 operations. Ties use computed distance,
+ordinary object ordinal, then authored prototype face order. The source join
+retains the original triangle ordinal for every instance;31 owners permute
+that order when sharing a prototype. This does not claim historical raster
+edge ownership or native image parity.
+
+Admission retains the finite basis/Gram, plane, complete canonical-corner,
+winding, enclosure and packed-transform checks. The received construction
+boundary allows at most `2^-20` component error against the nominal world
+corners. The source table contains 119 shared prototype vertices with multiple
+rounded corner spellings, with maximum gap `2^-22`; these are preserved and
+are not described as an exactly welded or watertight mesh. The finite scalar
+edge rules remain the explicit boundary. Original UV bitmaps, glow and bump
+appearance are still translated to the existing authored materials.
+
+The nine retired staging objects are `lamp_housing_0`, `lamp_core_0`,
+`lamp_grille_0`, and their `_1` and `_2` counterparts. This is the approved
+editorial replacement of three es06 placeholder assemblies by the complete
+source family, not a one-to-one geometric equivalence claim. Shared recipes
+and es07 fixtures 3–5 remain. All 541 other objects, 314 convex selectors,
+original layout records, three gallery camera shots, six lights, scene bounds,
+624,000-tick duration, three master windows, peer sources and score are
+unchanged. The resulting gallery has 605 objects and 388 used fields.
+
+Finite timber and vault-wood objects retain stationary `solid_surface` color
+and bump. Their geometric normal and hit depth remain independent of the
+shading normal. The existing rounded brick postlight material stays on
+ordinary disjoint peers; selected finite postlight is refused. The existing
+bloom radius 1/intensity 0.17/threshold 1.2 and Reinhard exposure 1.35/gamma 2.2
+remain unchanged. The shared complete conditional radiance/effects proof runs
+once and keeps its existing static-receiver and normalization premises.
+The gallery already declares the explicit point-shadow policy required by
+the newly admitted finite material/effects combination.
+
+The gallery's existing local resource setting now declares 8,388,608 pixel-work
+units. This finite allowance was reviewed from the complete prospective upper
+6,232,603 before the first necessary admission; no deliberate failed 4 Mi
+materialization was used to justify it. The 64 MiB aggregate host proof ceiling,
+33,554,432 geometry-work allowance, 8 MiB source/blob limit and all other player
+limits remain unchanged.
+
+Both first complete ordinary and portable admissions pass. They report
+6,223,195 pixel-work units, 25,282,403 directed geometry-proof units and
+52,927,877 charged peak proof bytes. The finite construction charge is
+1,615,628 bytes; ordinary DAG preparation is 2,411,315 bytes. Each packed scene
+has 136,116 bytes, with distinct ordinary/portable transform encodings. These
+are accounting quantities, not measured GPU time or process RSS.
+
+Both admitted states receive all 896 instance-triangle source joins and
+896 isolated-owner ray controls. Maximum canonical world-corner error is
+4.818437986386925e-7, maximum controlled ray-depth error is
+4.7452747706927534e-7, and minimum controlled normal dot is 0.9999999340208046.
+All ten packed camera segments remain outside the padded lamp enclosures;
+minimum clearance after the conservative near-corner sphere is
+2.161946876853107. These are bounded source/geometry controls, not a rendered
+film or an all-ray error theorem.
+
+Actual ordinary linked source generation produces a 1,910,906-byte primary
+and a 1,810,224-byte shared Prepare/Refit translation unit. All three entry
+keys changed; the 2,186-byte ordinary linked compositor retains its previous
+source. Exact-source DXIL/IR checks and one child/master original export with
+both readers remain separate prerequisites before final integration. No old
+package or uncompiled source is presented as new native qualification.
+
+The rejected 576-cell alternative is retained as a semantic control, not a
+minimum-cell impossibility claim. At its received interior witness, separate
+cells hit an invented interface at 0.110664673 and ordinary minimum-union stock
+hits at 0.103785234, while the actual two-sided source exterior is 1.493776809
+away. Its synthetic interior-light witness also distinguishes per-cell from
+whole-owner exclusion. The new actual finite consumer rejects that outgoing
+primary exit, reports the two-sided exterior at 1.4937769174575806, misses the
+short interior-light segment and honors whole-owner exclusion on the longer
+segment. These are synthetic owner queries, not observed historical shadows.
+Raising the host cap would not repair the stock cells' artificial surfaces.
+The selected finite route keeps the original oriented exterior and the
+existing material/effects/owner contracts instead.
+
+Together with timber and architecture, this increment maps geometry for all
+175 source owners of `sc.es06` at the stated boundary. It does not close
+parent 114: original material/bitmap appearance, other assemblies including
+es07, source animation/camera and complete visual/audio fidelity remain
+separate obligations. No physical RTX acceptance is claimed.

@@ -72,6 +72,17 @@ epsilon. DAG expansion, rational construction and proof work are charged to
 the existing geometry budgets before expensive expansion. Track envelopes
 are reused without sampling the film duration.
 
+Aggregate directed-proof storage uses the smaller of the authored geometry
+memory budget and a fixed 64 MiB host ceiling. Its conservative charge includes
+prospective rational arithmetic storage; it is separate from the 8 MiB limit
+on a serialized shader or parameter field. Smaller authored geometry memory
+and work budgets still fail before violating their bounds. The actual scene
+byte policy continues to limit proof visits, and scene/resource admission and
+both package readers keep their existing serialized and allocation limits.
+An explicit production geometry work budget can cover a measured larger
+compiler proof without changing the global geometry defaults or the separate
+runtime candidate/pixel policy.
+
 The certificate starts at actual finite local operands supplied by the
 existing caller. It does not assert source/prepared angular identity or
 universal host-libm accuracy. Its incoming normalization premise is a finite
@@ -110,7 +121,10 @@ For field weight `w` and plane count `P`, selected candidate work is
 `(max_steps + 6)*w`. The existing spatial cohort is applied to those mixed
 per-object weights, followed by the existing ray/light/reflection/sample
 multipliers. Normal work is conservatively charged per candidate even though
-the full sampler runs for the final visible hit. No film budget is increased.
+the full sampler runs for the final visible hit. Selecting this policy does
+not increase rendering resource budgets. An authored geometry work budget
+also bounds construction and host proof; its admission does not override the
+separate runtime candidate/pixel limit.
 
 The pinned O2/O3 Common and inline-role audit bounds the completed plane path
 by 47 scalar/control operations. The 128 fixed units cover 60 for guarded

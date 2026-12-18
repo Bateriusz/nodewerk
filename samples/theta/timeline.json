@@ -117,7 +117,7 @@
       "end": 80,
       "scene": "cp1, roataiont1",
       "start": 64,
-      "status": "The authored Grid Cascade uses the incoming [64,66) and outgoing [78,80) subtractive fades. Original UV grids and rot1/camera trajectories remain open."
+      "status": "The source-derived Grid Cascade foreground uses the retained renderer with displaced UV grids, the box and bent white strip, original camera/model scalar curves, common scene translation and three shadowed point lights. The incoming [64,66) and outgoing [78,80) subtractive fades are unchanged. Stage B supplies the seeded star texture and subdivided sky shell. Stage C adds source-derived Color/Blur/Merge. The ordinary non-release FHD packages have a scoped midpoint WARP observation. Full-cue rendered fidelity, playback/audio and physical GPU acceptance remain open."
     },
     {
       "end": 112,
@@ -129,13 +129,13 @@
       "end": 128,
       "scene": "cp2a + alternating cp2b/c",
       "start": 112,
-      "status": "The authored Interlock uses the incoming [112,114) and outgoing [126,128) subtractive fades. Original camera and rotation splines, UVs, material and particles remain open."
+      "status": "Interlock has ten source-spaced hinges per alternating branch, source-clock X-rotation endpoints interpolated linearly across each of the sixteen one-beat gates, and sampled cp2 camera anchors. The [112,114) and [126,128) subtract fades are unchanged. Exact per-tick phase quantization, continuous camera and roll, cp2jump, echo2, other scene branches, UVs, materials, lights, particles and source post remain open."
     },
     {
       "end": 160,
       "scene": "cp3a",
       "start": 128,
-      "status": "The authored Tripod Array uses the incoming [128,130) and outgoing [158,160) subtractive fades. Original tetra mesh, camera splines, timed offset and surface content remain open."
+      "status": "Tripod Array carries seven editable source geometry and material owners, six generated images, the cp3 camera with its timed cp2jump term, both animated Grid groups and the source subtractive fades over [128,130) and [158,160). The retained scene uses the ordered Color, Blur and Merge chain with modern cube shadows and sampling."
     },
     {
       "end": 208,
@@ -921,5 +921,115 @@
       1.619999885559082,
       1.409999966621399
     ]
+  },
+  "grid_cascade_source": {
+    "upstream": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+    "project": "werkkzeug3/data/theta/theta_final.k",
+    "sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "event_index": 53,
+    "event_operator": 1530,
+    "event_range": [
+      244328,
+      244432
+    ],
+    "event_sha256": "2218d8d9ea852d5d924a9d77edc22b64e80ab6d847eea41880ac4654d24e6bb2",
+    "authored_graph": "grid_cascade.nwgraph",
+    "authored_graph_bytes": 30469,
+    "authored_graph_sha256": "783b79681f398051a96e0def4707d513fa14341d3c7b797503f0890d80127d5e",
+    "canonical_source_identity": "sha256:v1:ed5c9b26ef2af84fa534bf9d4922c83b75612f4876421f5ad28362fa3c484358",
+    "renderer": "nw.render.retained_passes@15.0.0",
+    "spatial_post": {
+      "select": 512,
+      "direct_route": [514, 518],
+      "color": {"record": 513, "tint_rgb8": [96, 96, 96], "gain_rgb8": [64, 64, 64]},
+      "blur": {"record": 519, "radius_word": "410e6666", "amplify_word": "40800000", "stage_limit": 4},
+      "merge": {"record": 523, "mode": "smooth", "gain_rgb8": [64, 64, 64]},
+      "source_boundary": "The modern partial-target path clamps the valid source rectangle. The full-active FHD selection has identical source and working extents.",
+      "design": "https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7720574789"
+    },
+    "master_samples": [
+      1335653,
+      1669566
+    ],
+    "local_samples": [
+      0,
+      333913
+    ],
+    "source_clock": {
+      "numerator": 5888,
+      "denominator": 1875,
+      "remainder": 1114,
+      "offset": 2,
+      "span": 1048576
+    },
+    "source_storage": [
+      1024,
+      512
+    ],
+    "output_extent": [
+      1920,
+      1080
+    ],
+    "content_aspect": [
+      2,
+      1
+    ],
+    "geometry_owners": 4,
+    "weighted_placements": 26,
+    "model_owners": 6,
+    "images": 3,
+    "materials": 3,
+    "shadowed_point_lights": 3,
+    "stored_triangles": 5036,
+    "view_triangles": 7388,
+    "submitted_triangles": 153796,
+    "draws": 71,
+    "preserved_fades": [
+      [
+        64,
+        66
+      ],
+      [
+        78,
+        80
+      ]
+    ],
+    "qualification": "https://github.com/Bateriusz/nodewerk/pull/272",
+    "source_adoption": "https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7706883002",
+    "scope": "Stage B supplies scoped Windows WARP shell/Dots initialization and compact pixel/depth/cull/lifetime evidence. Stage C adds source-derived post processing and exact typed ownership. At the ordinary non-release FHD midpoint, the v14 and v15 Scene textures matched each other. The full v15 Merge texture and both presented outputs matched the frozen reference.",
+    "stage_c_native_midpoint": {
+      "local_tick": 166956,
+      "master_sample": 1502609,
+      "qualification": "https://github.com/Bateriusz/nodewerk/pull/280#issuecomment-7724059682"
+    },
+    "remaining": [
+      "Complete-cue rendered fidelity, continuous playback, soundtrack/audio and physical GPU acceptance."
+    ],
+    "sky_shell": {
+      "operator": "nw.mesh.subdivided_shell@1.0.0",
+      "subdivision_levels": 3,
+      "position_scale": [
+        256,
+        33
+      ],
+      "uv_charts": 6,
+      "first_groups": 386,
+      "physical_aliases": 486,
+      "position_bit_tuples": 460,
+      "triangles": 768
+    },
+    "sky_dots": {
+      "operator": "nw.texture.channels15@3.0.0",
+      "extent": [
+        1024,
+        1024
+      ],
+      "density": 3,
+      "seed": 0,
+      "collision_policy": "ordered last writer",
+      "mips": "complete RGBA8 chain"
+    },
+    "stage_a_qualification": "https://github.com/Bateriusz/nodewerk/pull/265",
+    "native_attempt": "https://github.com/Bateriusz/nodewerk/actions/runs/49421266697"
   }
 }

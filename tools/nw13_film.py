@@ -11,11 +11,19 @@ import geometry_dag
 import film_effects
 import film_media
 import film_resources
+import film_quad_fracture
 import film_convex_fields
 import film_convex_hlsl
 import film_surfaces
 import film_solid_surface
 import film_point_shadow_casters
+import film_camera_optics
+import film_source_point_lights
+import film_ordered_ribbons
+import film_unlit_uv
+import film_ordered_planar
+import film_finite_receivers
+import film_finite_patches
 import film_projected_surface
 import film_projected_surface_hlsl
 import film_screen_layers
@@ -124,7 +132,12 @@ def _workload(dispatch, recipes, scene, rendering, emitter, effects, feedback):
     pixels = dispatch.width * dispatch.height
     samples = samples_on_axis(dispatch.width, gx, tx) * samples_on_axis(dispatch.height, gy, ty)
     passes = 2 if feedback else 1
-    rays_per_sample = (1 + rendering["reflection_bounces"]) * (1 + (len(scene.lights) if rendering["shadows"] else 0))
+    shadow_lights = len(scene.lights) if rendering["shadows"] else 0
+    casters = scene.film_point_shadow_casters
+    if casters is not None and casters.lights is not None:
+        schedules = scene.film_lanes[2]
+        shadow_lights = film_effects.peak((1,schedules.get(key)) for key in casters.lights)
+    rays_per_sample = (1 + rendering["reflection_bounces"]) * (1 + shadow_lights)
     steps = rendering["max_steps"]
     fields_per_step = sum(field_costs[obj.geometry] for obj in scene.objects.values())
     # A hit may evaluate six additional field samples for its gradient.
@@ -204,11 +217,45 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
     return tree, recipes
 
 
+COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY,
+                      film_source_point_lights.KEY, film_ordered_ribbons.KEY,
+                      film_unlit_uv.KEY, film_ordered_planar.KEY, film_finite_patches.KEY)
+STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
+
+
+def is_radial_grid(settings):
+    recipe = settings.get(film_quad_fracture.KEY) if isinstance(settings, dict) else None
+    return (isinstance(recipe, dict) and type(recipe.get("version")) is int
+            and recipe["version"] == film_quad_fracture.RADIAL_VERSION)
+
+
+def common_keys(settings):
+    # Legacy fracture programs keep their original compiler and receiver routes.
+    if is_radial_grid(settings):
+        return (*COMMON_SOURCE_KEYS, film_quad_fracture.KEY)
+    return COMMON_SOURCE_KEYS
+
+
 def parse_production(raw):
     # Resolve declarations from the same raw source before any opt-in
     # can materialize it. Each feature still admits the actual ordinary clip.
-    return film_projected_surface.strict_production(
-        raw, extra_keys=(film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY))
+    settings = film_projected_surface.strict_production(
+        raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
+    if isinstance(settings, dict):
+        film_camera_optics.check_authored_phase(raw, settings)
+    if is_radial_grid(settings):
+        settings = film_projected_surface.authored_production(raw, settings, key=film_quad_fracture.KEY)
+    elif film_quad_fracture.KEY in settings:
+        film_quad_fracture.check_source_json(raw)
+        # Reject the neutral-only format before an exporter stages output or writes a report.
+        recipe = settings[film_quad_fracture.KEY]
+        if isinstance(recipe, dict) and recipe.get("version") == 4:
+            film_quad_fracture.fail("version 4 is unsupported in ordinary films")
+    settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
+    settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
+    settings=film_projected_surface.authored_production(raw,settings,key=film_unlit_uv.KEY)
+    settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_planar.KEY)
+    return film_projected_surface.authored_production(raw,settings,key=film_finite_patches.KEY)
 
 
 def section_scene_inputs(document,root):
@@ -240,11 +287,24 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
     production=settings["rendering"].get("work_profile")=="production-v1"
     prepared=(geometry_dag.prepare(tree, recipes.values(), budget) if production else
               geometry.prepare({"schema_version": 1, "root": counted_tree(tree), "budget": budget},historical=True))
+    fracture = None
+    if film_quad_fracture.KEY in settings:
+        patch_fields = frozenset(film_finite_patches.selectors(settings))
+        carrier = next((o.get("geometry") for o in scene_doc.get("objects",[])
+                        if isinstance(o,dict) and o.get("geometry") in recipes
+                        and o["geometry"] not in settings.get(film_convex_fields.KEY,{}).get("roots",[])
+                        and o["geometry"] not in patch_fields),None)
+        if not production or carrier is None:
+            film_quad_fracture.fail("requires the ordinary production route and an ordinary stock field")
+        scene_doc, fracture = film_quad_fracture.lower(
+            settings[film_quad_fracture.KEY],scene_doc,carrier,prepared.budget,
+            min(film_resources.policy(settings["rendering"])["max_scene_bytes"],nwp.MAX_BLOB_BYTES))
     needed={obj.get("geometry") for obj in scene_doc.get("objects",()) if isinstance(obj,dict)}
     bounds={key:geometry.bounds_node(value) for key,value in recipes.items() if key in needed and value["operator"]!=LIBRARY}
     scene = scenes.compile_scene(scene_doc, geometry_bounds={
         key: (value.minimum, value.maximum) for key, value in bounds.items()
     })
+    scene.film_quad_fracture = fracture
     if portable_scene and production:
         # Keep the authored declaration check intact. Runtime swept volumes
         # are a distinct proof of the actual encoded transforms.
@@ -307,14 +367,26 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
     scene.film_point_shadow_casters = film_point_shadow_casters.admit(
         settings, scene, dispatch, feedback, emitter, document.settings)
-    if scene.film_point_shadow_casters is not None:
-        film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest)
+    for key in common_keys(settings):
+        if key in settings:
+            film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest, feature=key)
+    scene.film_finite_receivers = film_finite_receivers.admit(
+        settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
+    scene.film_camera_optics = film_camera_optics.admit(settings,scene,dispatch,feedback,emitter,document.settings)
+    scene.film_source_point_lights = film_source_point_lights.admit(settings,scene,dispatch,feedback,emitter,document.settings)
+    scene.film_ordered_ribbons = film_ordered_ribbons.admit(settings,scene,dispatch,feedback,emitter,document.settings)
+    scene.film_unlit_uv = film_unlit_uv.admit(settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
+    scene.film_ordered_planar = film_ordered_planar.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_projected_surfaces = film_projected_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_solid_surfaces = film_solid_surface.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_screen_layers = film_screen_layers.admit(settings, scene, dispatch, feedback, emitter)
     scene.film_media = film_media.compile_media(settings, scene, dispatch, emitter, feedback)
     scene.film_surfaces = film_surfaces.compile_surfaces(scene, recipes, settings, dispatch, emitter, feedback)
     scene.film_convex_fields = film_convex_fields.prepare(settings, scene, dispatch, prepared, recipes)
+    scene.film_finite_patches = film_finite_patches.admit(
+        settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings,prepared.budget)
+    if fracture:
+        film_quad_fracture.admit(scene,settings,feedback,emitter,document.settings)
     if scene.film_convex_fields:
         film_convex_fields.compile_options(optimization=document.settings.get("optimization", "O2"),
                                           target="cs_" + document.settings.get("shader_model", "6_0"))
@@ -349,8 +421,20 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         # The v2 radiance envelope counts ordinary light contributions under
         # its explicit legacy operand premise; it does not exclude stock
         # receivers geometrically or substitute their canonical transforms.
+        sky_objects=scene.film_unlit_uv.sky_objects if scene.film_unlit_uv else ()
         packed=scene_table.validate_authored_transforms(scene,cpu_check,portable=portable_scene,
-                                                         material_instances=patterned)
+                        material_instances=(*patterned,*sky_objects),receiver_instances=scene.film_finite_receivers)
+        if scene.film_finite_patches:
+            workload["finite_patch_proof"] = scene.film_finite_patches.certificate
+        if scene.film_unlit_uv:
+            workload["unlit_sky_proof"]=film_unlit_uv.certify(scene.film_unlit_uv,scene,packed,epsilon)
+        if scene.film_ordered_planar:
+            workload["ordered_planar_proof"]=film_ordered_planar.certify(scene.film_ordered_planar,scene,rendering)
+        if scene.film_finite_receivers or scene.film_camera_optics:
+            swept=tuple(_swept_candidate_bounds(scene,bounds,epsilon))
+            film_finite_receivers.certify(scene.film_finite_receivers,scene,packed,swept)
+            if scene.film_camera_optics:
+                film_camera_optics.certify(scene,swept,ray_length)
         if scene.film_convex_fields:
             import film_convex_numeric
             scene.film_convex_fields, certificate = film_convex_numeric.certify(
@@ -359,18 +443,21 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
             scene.film_convex_inverse_norms = {
                 name:certificate["roots"][name]["inverse_norm_upper"] for name in scene.film_convex_fields}
             workload["convex_field_certificates"] = certificate
+        if fracture:
+            workload["quad_fracture_proof"] = film_quad_fracture.proof(
+                fracture,prepared,rendering,workload.get("convex_field_certificates",{}).get("proof",{}))
         if patterned:
             import film_solid_precision
             film_solid_precision.certify(scene,rendering,{key:packed[key] for key in patterned},
                 scene.film_portable_transforms,
                 native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
-        if layered:
+        if layered or (scene.film_finite_patches and settings.get("effects")):
             import film_solid_postlight_proof
             rounded_bounds=film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
             if rounded_bounds:
                 workload["solid_surface_rounded_rect_bounds"]=rounded_bounds
-            if any(recipe.relief is not None for recipe in scene.film_solid_surfaces.values()):
+            if any(recipe.relief is not None for recipe in (scene.film_solid_surfaces or {}).values()):
                 import film_solid_relief_precision
                 relief_bounds = film_solid_relief_precision.certify(
                     scene, rendering, dispatch, packed,
@@ -664,6 +751,9 @@ def _packed_functions(scene,names):
 def _swept_candidate_bounds(scene, bounds, epsilon):
     """Shared outward-padded authored-order bounds for both broad phases."""
     for obj in scene.objects.values():
+        if scene.film_quad_fracture and obj.id in scene.film_quad_fracture.boxes:
+            yield scene.film_quad_fracture.boxes[obj.id]
+            continue
         local = bounds[obj.geometry].expanded(8 * epsilon)
         box=(local.minimum,local.maximum)
         matrix=(scene.film_portable_transforms or {}).get(obj.id)
@@ -951,6 +1041,13 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         "" if production else _qualification_particle_code(emitter,scene),
     ))).replace("/* FILM_PREPARATION */",TEMPLATE.with_name("film_prepare.hlsl").read_text(encoding="utf-8") if production else "").replace("/* TILE_PARTICLES */",TEMPLATE.with_name("film_tile_particles.hlsl").read_text(encoding="utf-8")
                  if emitter else "void applyDust(uint lane,uint2 group,int2 corner,uint t,uint stateBase,Camera cam){}").replace("FILM_ENTRY", entry_point)
+    if scene.film_quad_fracture:
+        source=film_quad_fracture.specialize(source,scene.film_quad_fracture,TEMPLATE.parent)
+        if scene.film_ordered_ribbons:
+            source=_specialize_once(source,"uint fractureBase(){return word(112)+4u*word(116);}",
+                                     "uint fractureBase(){return word(112)+4u*word(116)+32u;}")
+        film_resources.require("quad fracture generated shader bytes",len(source.encode("utf-8")),
+                               nwp.MAX_BLOB_BYTES,"reuse geometry or split the film")
     source=film_media.specialize(source,scene.film_media)
     source=film_surfaces.specialize(source,scene.film_surfaces,_literal,entry_point)
     source=film_solid_surface.specialize(source,scene)
@@ -962,11 +1059,23 @@ def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None
         film_resources.require("screen-layer full generated shader source bytes",len(source.encode("utf-8")),
                                nwp.MAX_BLOB_BYTES,"reuse keys or split the film")
     if point_shadow_primary:
-        source=film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry_point)
+        source=specialize_common_role(source,scene,entry_point,dispatch.extent)
     if scene.film_convex_fields:
         film_resources.require("convex_fields full generated shader source bytes",len(source.encode("utf-8")),
                                nwp.MAX_BLOB_BYTES,"reuse geometry roots or split the film")
     return source
+
+
+def specialize_common_role(source, scene, entry, extent):
+    if entry == "CSMain":
+        source = film_finite_receivers.specialize(source,scene.film_finite_receivers,TEMPLATE.parent)
+    source = film_point_shadow_casters.specialize(source,scene.film_point_shadow_casters,entry)
+    source = film_source_point_lights.specialize(source,scene,entry)
+    source = film_camera_optics.specialize(source,scene.film_camera_optics,entry,extent,TEMPLATE.parent)
+    source = film_ordered_ribbons.specialize(source,scene,entry,extent,TEMPLATE.parent)
+    source = film_unlit_uv.specialize(source,scene,entry,TEMPLATE.parent)
+    source = film_ordered_planar.specialize(source,scene,entry,extent)
+    return film_finite_patches.specialize(source,scene,entry,TEMPLATE.parent)
 
 
 def reconstruction_jitter_source():
@@ -988,11 +1097,13 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     No always-on code or shader-identity changes in the independent Common
     path. The caller admits an actual internal-resolution production graph.
     """
-    if film_point_shadow_casters.KEY in parse_production(root.params["production"][0]):
-        raise ValueError("point_shadow_casters requires Common, not DLSS/DLAA reconstruction")
-    if film_screen_layers.KEY in parse_production(root.params["production"][0]):
+    product = parse_production(root.params["production"][0])
+    for feature in common_keys(product):
+        if feature in product:
+            raise ValueError(f"{feature} requires Common, not DLSS/DLAA reconstruction")
+    if film_screen_layers.KEY in product:
         raise ValueError("screen_layers requires Common, not DLSS/DLAA reconstruction")
-    if film_convex_fields.KEY in parse_production(root.params["production"][0]):
+    if film_convex_fields.KEY in product:
         raise ValueError("convex_fields requires the ordinary Common or inline-ray renderer without reconstruction")
     source=emit(document, root, entry_point=entry_point, **dispatch)
     if "#define SURFACE_CENTER " in source:
@@ -1075,10 +1186,16 @@ class FrameOracle:
             return {flash["light"]: float(any(onset <= tick < onset + flash["duration_ticks"] for onset in self.onsets))}
         return {}
 
+    def _presentation_tick(self, tick):
+        optics = self.scene.film_camera_optics
+        if isinstance(optics, film_camera_optics.ZoomOptics):
+            return optics.presentation_tick(tick)
+        return max(0, min(tick, self.scene.duration_ticks))
+
     def sample(self, tick, region=None, *, media_work=None):
         import nw13_production
 
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         action = self.timing.at(tick)["action_tick"]
         x0,y0,x1,y1 = region or (0, 0, self.width, self.height)
         if not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height):
@@ -1093,8 +1210,10 @@ class FrameOracle:
                                  min(self.width,x1+radius), min(self.height,y1+radius))
         expanded = left,top,right,bottom
         w,h = right-left,bottom-top
+        tags=[] if self.scene.film_ordered_planar else None
         image, depth = self.renderer.render_region(tick, expanded, action_tick=action,
-                                                   light_gain=self.light_gains(tick), media_work=media_work)
+                                                   light_gain=self.light_gains(tick), media_work=media_work,
+                                                   **({"primary_tags":tags} if tags is not None else {}))
         for emitter in film_effects.lanes(self.emitter):
             if self.scene.film_lanes and not film_effects.active(self.scene.film_lanes[1][emitter.id],tick):continue
             image = self.renderer.render_particles(image, depth, emitter.to_dict(), tick, action_tick=action,
@@ -1107,13 +1226,27 @@ class FrameOracle:
             indexes = [(y-top)*w+x-left for y in range(y0,y1) for x in range(x0,x1)]
             image = [value for i in indexes for value in image[4*i:4*i+4]]
             depth = [depth[i] for i in indexes]
+            if tags is not None:
+                tags = [tags[i] for i in indexes]
         image=film_screen_layers.apply_crop(self.scene.film_screen_layers,image,(x0,y0,x1,y1),
                                             self.width,self.height,tick)
-        return image, depth, scenes.camera_state(self.scene, tick, action_tick=action)
+        camera=scenes.camera_state(self.scene,tick,action_tick=action)
+        if self.scene.film_ordered_planar:
+            extent=self.width,self.height
+            optics=self.scene.film_camera_optics
+            aperture=optics.rectangle(*extent) if optics else (0,0,*extent)
+            image=film_ordered_planar.apply_crop(self.scene.film_ordered_planar,image,depth,tags,
+                                                (x0,y0,x1,y1),extent,camera,aperture)
+        if self.scene.film_ordered_ribbons:
+            extent=self.width,self.height
+            optics=self.scene.film_camera_optics
+            aperture=optics.rectangle(*extent) if optics else (0,0,*extent)
+            image=film_ordered_ribbons.apply_crop(self.scene.film_ordered_ribbons,image,depth,(x0,y0,x1,y1),extent,camera,aperture)
+        return image, depth, camera
 
     def render_crop(self, tick, region):
         """Final pixels at actual raster centers, with bloom halo and reprojected History."""
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         pixels, depth, camera = self.sample(tick, region)
         past = history.compatible_tick(tick, self.resets)
         if past is None or not self.feedback or not self.feedback.weight:
@@ -1148,7 +1281,7 @@ class FrameOracle:
         return pixels
 
     def render(self, tick):
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         current = self.sample(tick)
         if not self.feedback or not self.feedback.weight:
             return current[0]
@@ -1220,7 +1353,7 @@ def import_graph(geometry_document, scene_document, production, *, source_name):
     for recipe in geometry_dag.postorder(raw,lambda n:n.get("children",()),id):
         materialize(recipe,*entries[id(recipe)])
     root=raw["id"]
-    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, film_point_shadow_casters.KEY, film_convex_fields.KEY)
+    settings = {key: production[key] for key in ("rendering", "particles", "effects", "transport_script", "flash", "flashes", "audio_cue_bindings", "analytic_surfaces", "media", film_solid_surface.KEY, film_projected_surface.KEY, film_screen_layers.KEY, *STRICT_SOURCE_KEYS)
                 if key in production}
     temporal = settings.get("effects", {}).get("temporal_feedback")
     if temporal is not None:
@@ -1263,8 +1396,9 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
         raise ValueError("inline ray lowering requires one reachable film root")
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
-    if scene.film_point_shadow_casters is not None:
-        raise ValueError("point_shadow_casters requires Common, not inline DXR")
+    for feature in common_keys(settings):
+        if feature in settings:
+            raise ValueError(f"{feature} requires Common, not inline DXR")
     if scene.film_projected_surfaces:
         raise ValueError("projected_surface fields require Common, not inline DXR")
     if scene.film_solid_surfaces:

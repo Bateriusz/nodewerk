@@ -1,11 +1,63 @@
 """Exact authored NW-45 adoption and its historical material-only projection."""
-from hashlib import sha256
+from hashlib import sha1, sha256
+import os
+from pathlib import Path
+import stat
 
 SOURCE = "samples/nw45-stairwell/end-gallery.nwgraph"
 PREVIOUS_SHA = "35f903f6c1739a428852acdab7a516a511fe54ef4a9f6deeb4a5171dff167b41"
 LIVE_SHA = "c8243839e61587d46d457cc9ecab373e35000bfa5a256d122ee1c6666490db0d"
 STOCK_SHA = "38dbc4f440e8178011131bdcad0fd5d77bd38423de19cfd00d3d37137620e526"
 MEMBER = br',\"point_shadow_casters\":{\"version\":1,\"exclude\":[\"outer_es07_shell\"]}'
+
+ROOT = Path(__file__).resolve().parents[2]
+CALIBRATION = "fixtures/nw13/nw45-point-shadow-r3.nwgraph"
+CALIBRATION_MODE = "historical-r3"
+CALIBRATION_REVISION = "103c4ea34ad31d09fbcc56ab13a8f8606fe01bea"
+CALIBRATION_ORIGIN = "samples/nw45-stairwell/end-gallery.nwgraph"
+CALIBRATION_BLOB = "0be37e759278bf28456982ae84e1203cb1239883"
+CALIBRATION_BYTES = 57338
+CALIBRATION_SHA = "c8243839e61587d46d457cc9ecab373e35000bfa5a256d122ee1c6666490db0d"
+
+
+def calibration_identity():
+    """The fixed calibration is independent of today's authored gallery."""
+    return dict(role="historical-calibration", revision=CALIBRATION_REVISION,
+                origin=CALIBRATION_ORIGIN, fixture=CALIBRATION, blob=CALIBRATION_BLOB,
+                bytes=CALIBRATION_BYTES, sha256=CALIBRATION_SHA)
+
+
+def calibration_bytes(raw):
+    """Authenticate a bounded checkout or packet member against fixed constants."""
+    if (type(raw) is not bytes or len(raw) != CALIBRATION_BYTES
+            or sha256(raw).hexdigest() != CALIBRATION_SHA
+            or sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != CALIBRATION_BLOB):
+        raise ValueError("historical gallery calibration bytes differ")
+    return raw
+
+
+def calibration_source():
+    """Read only the fixed fixture, never a caller-selected path or revision."""
+    path = ROOT / CALIBRATION
+    for member in (*reversed(path.parents), path):
+        info = member.lstat()
+        expected = stat.S_ISREG if member == path else stat.S_ISDIR
+        if (not expected(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400
+                or (member == path and info.st_nlink != 1)):
+            raise ValueError("linked or nonregular historical gallery calibration")
+    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or opened.st_size != CALIBRATION_BYTES
+                or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)):
+            raise ValueError("historical gallery calibration file changed")
+        raw = stream.read(CALIBRATION_BYTES + 1)
+    return calibration_bytes(raw)
+
+
+def require_calibration_objects(objects):
+    if type(objects) is not dict or objects.get(CALIBRATION) != CALIBRATION_BLOB:
+        raise ValueError("historical gallery calibration object is missing or different")
+
 
 RELIEF_SHA = "dde673d85ad81999ec673c572b81aeef696072531b1a18ca88a465d3baa4380d"
 _RELIEF_ROW = br'\"brick_terminal_north\":{'
@@ -40,6 +92,32 @@ def prior_gallery(raw):
     if restored != raw:
         raise ValueError("NW-45 relief cannot round-trip the exact live child")
     return projected
+
+CURRENT_BASE_SHA = "87923271a81e6401df4a80470bd686a27a32a92689641883ba30890eda465209"
+CURRENT_RELIEF_SHA = "3cb58c8340be97c3a469d088402b3319edb7a5e35f60791f0ec9ce2e81370fb4"
+
+
+def current_relief_projection(raw):
+    """Remove only the relief increment from the exact current authored child.
+
+    Historical calibration is a separate artifact: this is not a projection
+    of current architecture, lights or camera into historical material data.
+    """
+    if type(raw) is not bytes or sha256(raw).hexdigest() != CURRENT_RELIEF_SHA:
+        raise ValueError("NW-45 current relief source drift")
+    line = next((line for line in raw.splitlines() if line.startswith(b"  param production ")), b"")
+    old_version = br',\"version\":3}}"'
+    new_version = br',\"version\":4}}"'
+    anchors = ((new_version, old_version), (_RELIEF_ROW + _RELIEF_MEMBER, _RELIEF_ROW))
+    if any(line.count(before) != 1 or raw.count(before) != 1 for before,_ in anchors):
+        raise ValueError("NW-45 current relief requires unique scoped source tokens")
+    base = raw
+    for before, after in anchors:
+        base = base.replace(before, after, 1)
+    if sha256(base).hexdigest() != CURRENT_BASE_SHA:
+        raise ValueError("NW-45 current relief changed unrelated authored bytes")
+    return base
+
 
 
 def stock_projection(raw):

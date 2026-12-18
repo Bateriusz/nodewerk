@@ -436,7 +436,43 @@ def studio_child(work, candidate):
         windows_actor_studio_export(work, patches, candidate=candidate)
 
 
-def receive_studio(root, focused_receipt, expected, archive):
+def studio_archive_binding(archive_zip, focused_receipt, root, artifact):
+    """Match the original authenticated archive to the separately sealed evidence."""
+    from hashlib import file_digest
+    from stat import S_IFMT, S_IFREG
+    from zipfile import ZipFile
+    from raster_subdivision_verify import artifact_identity
+    from production_distribution import members
+    from payload import FILE
+
+    artifact_identity(artifact)
+    need(archive_zip is not None and archive_zip.is_file() and not archive_zip.is_symlink(),
+         "missing original authenticated Studio Focused ZIP")
+    evidence = {f"evidence/start004-studio/{name}":members.member(root, name)
+                for name in setup.read(root / FILE)["files"]}
+    evidence[f"evidence/start004-studio/{FILE}"] = members.member(root, FILE)
+    evidence["focused-receipt.json"] = members.member(focused_receipt.parent, focused_receipt.name)
+    with archive_zip.open("rb") as stream:
+        need(file_digest(stream,"sha256").hexdigest() == artifact["sha256"],
+             "Studio Focused ZIP digest differs from authenticated archive")
+        stream.seek(0)
+        with ZipFile(stream) as compressed:
+            entries = compressed.infolist()
+            by_name = {row.filename:row for row in entries}
+            need(len(by_name) == len(entries) and evidence.keys() <= by_name.keys()
+                 and all(row.orig_filename == row.filename for row in entries),
+                 "missing, duplicate or noncanonical Studio archive member")
+            for name,path in evidence.items():
+                row = by_name[name]
+                need(not row.is_dir() and not row.flag_bits & 1 and S_IFMT(row.external_attr >> 16) in (0,S_IFREG)
+                     and row.file_size == path.stat().st_size, "invalid sealed Studio archive member")
+                with compressed.open(row) as source:
+                    need(file_digest(source,"sha256").hexdigest() == members.sha(path),
+                         "Studio extracted member differs from authenticated archive")
+    return root / FILE
+
+
+def receive_studio(root, focused_receipt, expected, archive, *, focused_zip=None, artifact=None):
     from film_pe import embedded_package
     from production_distribution import PROFILES, film_source, pe_imports, verify_build_facts, verify_film
     from release_sample_delivery import replay_patterns
@@ -462,16 +498,32 @@ def receive_studio(root, focused_receipt, expected, archive):
     facts = setup.read(candidate / "candidate-facts.json")
     verify_build_facts(facts["build"], identity, ROOT, native=False)
     need(facts["build"]["tools"] == release["build"]["tools"], "finished PE uses foreign tooling")
-    verify_film(target, candidate, profile, facts["row"])
     player = candidate / "FHD/nodewerk-player.exe"
     package = candidate / "FHD/film.nwp"
+    model = historical.nwp.decode_package(package.read_bytes(), allow_dev=False)
+    from nwp_raster_grouped import stencil_fingerprints
+    from nwp_raster_mesh_topology import fingerprints as topology_fingerprints
+    from raster_subdivision_verify import ROLE
+    from raster_mesh_topology_verify import ROLE as TOPOLOGY
+    from production_distribution import program_replay_roles
+    kwargs = {}
+    inputs = (model.parameters,model.root_signatures,model.initialization)
+    if stencil_fingerprints(*inputs) or topology_fingerprints(*inputs):
+        sealed = studio_archive_binding(focused_zip,focused_receipt,root,artifact)
+        kwargs = dict(archive=archive, sealed_receipt=sealed, replay_authority={
+            "repository":context["repository"],"source":context["source_sha"],"tree":context["tree"],
+            "run":context["run_id"],"attempt":context["run_attempt"],"target":target["id"],
+            "profile":profile["name"],"receipt_sha256":capture.filehash(sealed),"artifact":artifact})
+    proof = verify_film(target, candidate, profile, facts["row"], **kwargs)
+    roles = program_replay_roles(proof)
+    accepted, topology = roles.get(ROLE), roles.get(TOPOLOGY)
     need(facts["row"]["inbox_imports"] == pe_imports(player) and embedded_package(player.read_bytes()) == package.read_bytes(),
          "finished stored PE and package differ")
-    model = historical.nwp.decode_package(package.read_bytes(), allow_dev=False)
     with TemporaryDirectory(prefix="start004-fhd-replay-") as temporary, SolidSurfaceReplay(archive=archive) as replay:
         rows = replay_patterns(ROOT, identity, film_source(target, candidate), player, Path(temporary),
-                               replay, "candytron", film)
-        need(rows and replay.checked_slots == len(rows) == len(model.shaders), "finished PE shader replay is incomplete")
+                               replay, "candytron", film, accepted_stencils=accepted, accepted_topology=topology)
+        reused = sum(len(proof["records"]) for proof in (accepted,topology) if proof is not None)
+        need(rows and replay.checked_slots + reused == len(rows) == len(model.shaders), "finished PE shader replay is incomplete")
         actor.current_linked_roles(model, rows, film)
     return {"identity": context, "status": "passed", "pe_sha256": capture.filehash(player),
             "package_sha256": capture.filehash(package), "actual_slots": len(rows)}
@@ -502,6 +554,10 @@ def main():
         verify.add_argument("--pr", required=True, type=int)
         verify.add_argument("--ref", required=True)
         verify.add_argument("--dxc-archive", required=True, type=Path)
+        if name == "verify-studio":
+            verify.add_argument("--focused-zip", type=Path)
+            verify.add_argument("--artifact-id")
+            verify.add_argument("--artifact-sha256")
     args = parser.parse_args()
     if args.mode == "studio-child":
         studio_child(args.work, args.candidate)
@@ -515,7 +571,9 @@ def main():
     if args.mode == "verify-actor":
         receipt = receive_actor(args.evidence, args.focused_receipt, identity, args.dxc_archive)
     else:
-        receipt = receive_studio(args.evidence, args.focused_receipt, identity, args.dxc_archive)
+        receipt = receive_studio(args.evidence, args.focused_receipt, identity, args.dxc_archive,
+            focused_zip=args.focused_zip,
+            artifact={"id":args.artifact_id,"sha256":args.artifact_sha256})
     print(json.dumps(receipt, indent=2, sort_keys=True))
 
 

@@ -34,6 +34,8 @@ Admission bounds each recipe at 512 KiB, 2,048 position records, 4,096 corners a
 
 The CPU baker parses finite decimal values as exact ratios, rounds to signed Q40 and evaluates face means, edge positions, even corners, and sine-weighted normal fans using integer arithmetic. Division rounds to nearest even; the two normal branches compare exact squared values. The last step packs little-endian binary32 words in XYZ, normal and UV order with canonical positive zero. The original source format, animation and skinning are separate authoring concerns. [Evaluator](../tools/nw06_indexed_cage.py) · [Approved design](https://github.com/Bateriusz/nodewerk/issues/234#issuecomment-7675762020)
 
+`nw.mesh.indexed_cage@2.0.0` accepts the same cage fields with recipe version `2`, one or two subdivisions, and a `source_halfedges` array. The array assigns one dense rank to each authored corner in face-ring order. Reciprocal twins use ranks that differ in their low bit. Each subdivision derives the retained face, appended face sequence and output fan anchors from that edge order. The stock subdivision stencil, vertex payload and normal fans are shared. Source order changes the emitted index sequence through the existing typed cage upload. V1 continues to use its original face traversal and fans. [Approved source-order design](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7715024246)
+
 The v5 RPT4 table gives the cage and the room separate zero-based indexed ranges. The logical cage's 32-byte vertex records and u32 triangle indices enter their own typed initialization payloads and are uploaded once before the group draws. The Python and C++ readers check ownership, dimensions, finite field ranges, the unit normal interval, triangle order and index domain. Independent ordinary-source replay compares the exact typed parameter bytes, so a valid one-ULP vertex change or valid index permutation still requires the corresponding authored edit. [Python wire contract](../tools/nwp_raster_cage.py) · [Native wire parser](../src/package/nwp_raster_multipart.inl)
 
 The output pair allows up to 65,536 vertices and 98,304 indices, or 2,490,368 bytes. Linked re-entry shares the complete identical cage bank and emits the full frame command sequence for each cue. The linked compiler checks the completed resource, parameter, initialization, frame, root and shader record counts before DXC. Distinct banks count towards an aggregate 8 MiB immutable cage limit inside the existing NWP limits. Memory admission includes the largest initial upload rounded to 65,536 bytes in each frame slot. A source at the vertex limit can set a 4 MiB ring with two frame slots when the vertex payload is the largest initial upload. The v4 section surface uses its existing RPT3 wire version and shared range layout.
@@ -43,6 +45,30 @@ The output pair allows up to 65,536 vertices and 98,304 indices, or 2,490,368 by
 Use [two-points.nwgraph](../fixtures/nw06/indexed-cage/two-points.nwgraph) to author two independently editable point lights on an indexed cage and a generated auxiliary mesh. `nw.render.raster_passes@6.0.0` requires distinct `nw.light.point@2.0.0` producers on `light` and `light_aux`. Set a light's amplitude to zero to disable its contribution while keeping both inputs connected. Both groups evaluate each light with its own position, range, color and gain. Primary materials retain their existing camera-local specular setting. The auxiliary geometry admission checks its continuous vertex distance from each point.
 
 The compiler specializes both vertex shaders and keeps the v5 RPT4 table, shared depth and draw schedule. Existing v5 scenes retain their original point and directional-light binding rules.
+
+## Two directional lights in grouped raster v8
+
+`nw.render.raster_passes@8.0.0` binds two distinct `nw.light.directional@3.0.0` sources in `light`, then `light_aux` order. Both are required. The authored direction points from the light toward the scene. The primary cage and auxiliary room use independent diffuse colors, ambient colors and gains for both lamps. Primary materials with camera-local specular also use each lamp's specular color. An opposite-facing normal suppresses that light's diffuse and specular contribution while its ambient contribution remains. Set a lamp's amplitude to zero to disable all of its terms.
+
+V8 retains the v6 indexed cage, generated room and optional recipe-v1 RGB filter. V7 keeps its two point lights and recipe-v2 filter. The ordinary compiler specializes the two vertex paths with the admitted directional values. The RPT4 tables, graphics roles, resources and commands retain their existing contract, and source replay binds the generated programs to those values.
+
+## Ordered mixed lights in grouped raster v9
+
+The grouped v9 renderer evaluates distinct `nw.light.point@2.0.0` and
+`nw.light.directional@3.0.0` producers in `light`, `light_aux`,
+`light_extra` order. Connect the inputs consecutively starting at
+`light`. The two grouped vertex paths evaluate the same ordering and
+retain their own material controls. A point uses its authored range and
+constant attenuation. The optional RGB filter uses the existing recipe-v2
+pre-add and ordered frame-local passes. Existing grouped versions retain
+their original admission, shader sources and package layout.
+
+V9 also accepts `nw.camera.tracked@2.0.0` for a moving eye and a fixed
+look-at target with world up. The camera recipe carries source clock and
+half-open occurrence windows, a nonuniform cubic position curve with
+Q16-phase keys, projection scale and clip planes. Packed cubic bounds
+reject an eye that may pass through the target or its world-up axis. The
+linked writer checks each occurrence's master-to-local clock origin.
 
 ## Neutral qualification
 

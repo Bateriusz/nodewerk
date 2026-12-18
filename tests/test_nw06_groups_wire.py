@@ -427,7 +427,7 @@ def test_production_rejects_deformed_type_owner_and_init_confusion(deformed_link
             offset, value = {"producer-role": (8, 1), "foreign-ordinal": (12, 2), "foreign-owner": (16, 0xFFFF)}[case]
             struct.pack_into("<I", data, offset, value)
         changed = replace(p, value=bytes(data))
-        message = "RDL6 owner" if case == "foreign-owner" else "geometry recipe header"
+        message = r"\Adeformed geometry requires an RDL6, RDL8, RDL9 or RDL10 owner\Z" if case == "foreign-owner" else "geometry recipe header"
     elif case == "short-header":
         changed, message = replace(p, value=p.value[:16], component_count=4), "truncated geometry recipe header"
     elif case == "missing":
@@ -471,7 +471,7 @@ def test_production_rejects_deformed_payload_for_rdl7_owner(deformed_linked, mis
     parameters = [changed if p == original else p for p in model.parameters]
     if mislabeled:
         parameters = [replace(p, type=abi.V6_TABLE_TYPE) if p.type == abi.V7_TABLE_TYPE else p for p in parameters]
-    with pytest.raises(ValueError, match="grouped draw type/version differs" if mislabeled else "deformed geometry requires an RDL6 owner"):
+    with pytest.raises(ValueError, match="grouped draw type/version differs" if mislabeled else r"\Adeformed geometry requires an RDL6, RDL8, RDL9 or RDL10 owner\Z"):
         distribution._verified_retained_fingerprints(parameters, model.initialization, model.root_signatures)
 
 

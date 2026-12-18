@@ -683,7 +683,7 @@ def test_loaded_joint_scripts_have_path_specific_raw_lf_policy():
     import release_samples as rs
 
     protected=(rs.JOINT_NATIVE_HELPER,"tools/ci/release_sample_delivery.py",
-               "tools/ci/release_samples.py",proof.OVERLAY_GENERATOR)
+               "tools/ci/release_samples.py","tools/ci/catalog_blobs.py",proof.OVERLAY_GENERATOR)
     # This Git check verifies the real repository's exact paths, not a
     # Python newline conversion. Checkout positive/negative is exercised
     # separately in the synthetic CRLF preflight.
@@ -691,3 +691,41 @@ def test_loaded_joint_scripts_have_path_specific_raw_lf_policy():
     assert attrs.splitlines()==[f"{name}: {check}" for name in protected for check in ("text: set","eol: lf")]
     for name in protected:
         assert b"\r" not in (ROOT/name).read_bytes()
+
+
+def test_joint_source_authority_binds_loaded_catalog_dependency(tmp_path,monkeypatch):
+    import release_samples as rs
+
+    names=(rs.JOINT_NATIVE_HELPER,"tools/ci/release_sample_delivery.py",
+           "tools/ci/release_samples.py","tools/ci/catalog_blobs.py")
+    original={name:("# exact source: "+name+"\n").encode() for name in names}
+    for name,raw in original.items():
+        path=tmp_path/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(raw)
+    monkeypatch.setattr(proof,"__file__",str(tmp_path/rs.JOINT_NATIVE_HELPER))
+    helper=tmp_path/names[-1]
+    monkeypatch.setattr(rs.catalog_blobs,"__file__",str(helper))
+    revision="1"*40
+    reads=[]
+    def exact_blob(root,command,spec):
+        assert root==tmp_path and command=="show" and spec.startswith(revision+":")
+        name=spec[len(revision)+1:]
+        reads.append(name)
+        return original[name]
+    monkeypatch.setattr(rs,"git",exact_blob)
+    proof.require_trusted_helper(tmp_path,revision)
+    assert tuple(reads)==names
+    helper.write_bytes(original[names[-1]]+b"# changed checkout\n")
+    with pytest.raises(ValueError,match="differs from exact shipping source: tools/ci/catalog_blobs.py"):
+        proof.require_trusted_helper(tmp_path,revision)
+    helper.write_bytes(original[names[-1]])
+    foreign=tmp_path/"foreign.py"
+    foreign.write_bytes(original[names[-1]])
+    monkeypatch.setattr(rs.catalog_blobs,"__file__",str(foreign))
+    with pytest.raises(ValueError,match="unexpected loaded catalog blob helper"):
+        proof.require_trusted_helper(tmp_path,revision)
+    monkeypatch.setattr(rs.catalog_blobs,"__file__",str(helper))
+    helper.unlink()
+    with pytest.raises(ValueError,match="differs from exact shipping source: tools/ci/catalog_blobs.py"):
+        proof.require_trusted_helper(tmp_path,revision)

@@ -21,12 +21,19 @@ There are no imported visual or audio assets.
 | 1632000–1840000 | Turn back and cross 17138 from sc.es05 into sc.es06 | end-gallery.nwgraph |
 | 1840000–2048000 | The last bowed stair flight in sc.es06 | end-gallery.nwgraph |
 | 2048000–2256000 | Cross translated 17133 and reveal the wider sc.es07 roof | end-gallery.nwgraph |
-| 2256000–2484000 | Orient toward source side threshold 14790, lift and enter | wood-side.nwgraph |
+| 2256000–2484000 | Pass beneath the shared timber, then rise through the side opening | wood-side.nwgraph |
 | 2484000–2708000 | Pass the fixed frame of the separate sc.en03i placement | wood-side.nwgraph |
 | 2708000–2976000 | Circle the Endlight chamber's basin and stationary grate | wood-side.nwgraph |
 
-The first seven windows and all three previous child graphs are unchanged
-from the [34-second author checkpoint](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7465820588).
+The first seven windows retain the timing of the
+[34-second author checkpoint](https://github.com/Bateriusz/nodewerk/issues/114#issuecomment-7465820588).
+At the `sc.es02` landing, the third shot now uses the incoming fourth
+shot's 56° vertical field of view instead of 53°. The same north pier
+and lamp appear in both children. After the camera rebase `(x+32,y−10,z)`
+at tick 576000, their framing no longer jumps in scale due to the lens.
+This is an authored match cut, not an original GameCam setting or a claim
+of identical shading or visibility on the two sides of the cut.
+
 The fourth child starts at the same camera point and direction after rebase
 `(x+32,y−10,z)` from the third child's coordinates. Camera paths, lens,
 cut timing and the final look up are the new cinematic choreography, not
@@ -34,19 +41,105 @@ source motion reproduction. This is a match of written poses across the
 cut, not proof of equal adjacent render frames. New original score events
 for the R4 child start at 1632000. Those and all earlier events are
 unchanged; the final coda score starts at 2256000 and ends at 2976000.
-The last three windows preserve the previous 47-second four-child edit
-unchanged and begin by transforming its last camera point and forward
-vector into the original assembled sibling frame. The first point sits
-below the actual 14790 visibility bounds; the camera rises before the
-new stock opening. This is authored editorial continuity at a cut, not
-proof of uninterrupted physical movement through the original level or
-of the source portal's inherited visibility and other behavior.
+The last three windows begin by transforming the end-gallery terminal
+eye, target and forward vector into the assembled sibling frame. The
+gallery-to-side cut remains at 2256000. The incoming point sits below the
+source 14790 visibility bounds. The side child carries the gallery's terminal
+timber and two masonry slabs through the same coordinate chart. Its first
+camera travels beneath that structure, rises near the opening and rejoins the
+existing exit pose. Four nearby authored step and edge positions follow the
+revised path. The original viewport follows the player's GameCam. The camera
+rail, hard cut and pose match belong to this film. Original collision,
+continuous source visibility and interactive motion remain open.
 
 The score is compiled from editable procedural note/instrument controls,
 not a reconstruction of the original music or use of source recordings.
 
 See [source coverage and material limits](SOURCE-MAP.md) for what is actually
 mapped and where native/reference evidence is still required.
+
+## Adjacent stair timber
+
+The first two gallery shots now travel through all 96 timber members of
+the source `sc.es06` assembly. The editable graph uses 144 finite stock
+solid cells: 72 single bodies and three cells for each of 24 tapered
+profiles. The source treads replace the earlier 23 staging treads and
+their 23 edge strips. The gallery contains 605 objects and six lights after
+the architectural and lamp adoptions below.
+
+The shared camera boundary at local tick `416000` moves down with its
+target to pass beneath the source crosspiece. Other keys and the
+gallery-to-side cut remain in place. The source shadow flags distinguish
+the upper casting members from the noncasting assembly; the existing
+analytic timber surface is still an interpretation of the original
+material. See the [complete es06 timber mapping](SOURCE-MAP.md#adjacent-es06-timber)
+for the source lattice, finite cells and remaining appearance work.
+
+## Adjacent stair architecture
+
+The gallery also carries all 15 remaining architectural owners of `sc.es06`:
+roof plates and posts, the halfpipe, masonry, circular fixtures and their
+octagonal caps. Their 136 editable stock cells replace 14 staging objects.
+The original longitudinal stations and finite openings remain; the caps use
+the source's eight-sided boundary. The camera, six lights, three gallery
+windows, peer scenes and score are unchanged by this addition.
+
+Together with the timber, this increment represents 111 of the root's 175 source
+owners; the lamp adoption below supplies the remaining 64. The original bitmap,
+bump and material-pass appearance remain separate work. The architectural bodies
+use the existing wood, brick and porcelain surface fields. All are source
+noncasters, while retaining their ordinary primary and applicable secondary
+ray participation. See the [architecture mapping](SOURCE-MAP.md#adjacent-es06-architecture)
+for the finite source geometry, material assignments and measured budgets.
+
+## Adjacent stair lamps
+
+The gallery now contains all 64 source lamp owners from `sc.es06`, completing
+the geometry mapping of its 175 drawable owners at the documented numeric
+boundary. Their 24 shared finite exterior prototypes store 368 original
+triangles and instantiate 896 triangles. Every nonplanar quad retains the
+source's first-corner diagonal. Each lamp has one ordinary object, material
+and caster identity; no internal cell caps or extra surface thickness are
+introduced.
+
+The source's 16 casting and 48 noncasting owners keep that distinction through
+the existing point-shadow policy. All remain primary-visible. Timber and
+vault-wood bodies use the existing stationary color/bump fields; porcelain,
+the ordinary brick postlight material, bloom and Reinhard chain remain in
+place. Nine earlier es06 housing/core/grille placeholders retire while the
+es07 fixtures, camera route, lights, peer scenes and score stay unchanged.
+
+The gallery explicitly allows 8,388,608 pixel-work units through its existing
+local resource setting. Host proof memory, geometry work, source size and
+player resource limits retain their prior bounds. See the [lamp source map](SOURCE-MAP.md#adjacent-es06-lamps)
+for source masks, finite-edge semantics and qualification scope. This geometry
+coverage does not claim original bitmap appearance, historical stencil pixels,
+GameCam motion or complete demo reproduction.
+
+## Inspect the terminal vault
+
+The gallery contains 34 editable stock solid cells for the terminal vault,
+profile plates and two posts. Its authored motion still passes beneath the
+existing timber. The separate inspection pose looks above that foreground
+and shows the vault's planar chord and the two plate profiles with the full
+room in view. See the [terminal vault source mapping](SOURCE-MAP.md#terminal-vault-in-the-gallery).
+
+Open `end-gallery.nwgraph` in Studio and use Save As to create a local
+inspection copy. In the `film` node's `scene` parameter, find
+`cameras[0].shots[2]` (`the_terminal_gallery`). Remove `position_track`
+and `target_track` from that shot and enter these static values. Save and
+reopen the copy, then scrub to local tick `540000`.
+
+| Field | Inspection value |
+|---|---|
+| `position` | `[-21.5, 10.5, -3.5]` |
+| `target` | `[-26.5, 16, -0.5]` |
+| `up`, vertical FOV, aspect | `[0, 1, 0]`, 61°, 16:9 |
+| Near and far | 0.07 and 39 |
+
+Use the linked master for the authored rail, the original 13 windows and
+the score. The inspection copy is an editable local view of the same
+gallery and has no master link.
 
 ## Ordinary Windows follow-on
 
@@ -90,16 +183,43 @@ contract. The R7 playback succeeded but the appearance was not accepted;
 this projection repair does not recreate the original procedural bitmap
 layers. See [R8 evidence and remaining material work](SOURCE-MAP.md#r8-material-projection-repair--stock-route-not-fidelity-approval).
 
-## North-wall course placement
+## Terminal masonry and north-wall course
 
-In `end-gallery.nwgraph`, only `north_terminal_masonry` uses the adjusted
-`brick_terminal_north` course. The [source mapping](SOURCE-MAP.md#north-wall-course-placement)
-sets both axes to −0.375 along local X and Y respectively, with phase
-(0.09375, 0.97625). At mid-row the horizontal pitch is now about 1.33
-child units and the row spacing about 0.89. The same six rounded patches
-still supply color. Bump remains zero. The source and authored walls differ
-in height and thickness, so this is a planar placement on the existing wall.
-The other seven brick receivers, lighting, camera paths and score are unchanged.
+`end-gallery.nwgraph` uses one editable box for both terminal masonry slabs.
+The [source mapping](SOURCE-MAP.md#terminal-masonry-envelope) records their
+shared dimensions, mirrored placement and nominal inward planes. The north
+slab keeps its registered six-cell course with axes −0.375 along local X
+and Y and phase (0.09375, 0) at its new center. Earlier course and room
+observations refer to their original geometry and source identities.
+The terminal gallery now includes the complete 36-piece timber assembly
+from the selected source branch. It retains the four earlier supports and
+adds 32 editable companions. All fourteen below-slab probe rays now have a
+timber surface in the authored CPU scene. Four of the earlier supports
+remain the first owner at their probe sites, and four have a closer timber
+companion. The [source mapping](SOURCE-MAP.md#terminal-timber-supports)
+records the full-room comparisons, remaining drawable families and
+historical appearance work.
+
+## Lower terminal timber and preview handoff
+
+The gallery also includes all 36 drawable members of lower source body
+16996, across both placements. They use editable stock geometry and the
+analytic timber material. Their source disables volume shadows, represented
+by the existing point-shadow exclusion. The authored eye and target move
+together at two gallery controls and at the first side control to clear
+the lower body. The last displayed gallery tick and the terminal key are
+distinct samples. See the [lower-body source and camera mapping](SOURCE-MAP.md#lower-terminal-timber-and-preview-handoff)
+for the exact controls and scope.
+
+## Upper and tapered terminal timber
+
+The gallery also includes the 12 upper and 12 tapered timber members in
+both source placements. The upper members reuse the support, upright and
+shear profiles. Finite stock box intersections form six editable tapered
+profiles. The upper members cast point shadows and the tapered members
+use the source's caster exclusion. The gallery extends to Y 25.3125 to
+contain the taller profiles. The existing camera route clears both groups.
+See the [source geometry and caster mapping](SOURCE-MAP.md#upper-and-tapered-terminal-timber).
 
 ## R11 source-shaped north-wall bricks
 

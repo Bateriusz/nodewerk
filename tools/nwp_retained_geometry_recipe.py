@@ -39,10 +39,17 @@ class Recipe:
     deformed: bool = False
 
 
+@dataclass(frozen=True)
+class CompositionOwner:
+    """Context constructed after authenticating the typed RDL8 directory."""
+    table: int
+    geometries: int
+
+
 def descriptor_shape(resource, *, owner_version=None):
     # Shape can be checked early. Once an owner is known its exact INIT
     # family is compulsory, including after whole-film relocation.
-    families = {2: abi.V2_INIT, 4: abi.V4_INIT, 6: abi.V6_INIT, 7: abi.V7_INIT}
+    families = {2: abi.V2_INIT, 4: abi.V4_INIT, 6: abi.V6_INIT, 7: abi.V7_INIT, 8: abi.V8_INIT, 9: abi.V9_INIT, 10: abi.V10_INIT}
     family = resource.pass_family if owner_version is None else families.get(owner_version)
     return (family in families.values() and (resource.pass_family, resource.binding_slot, resource.binding_space, resource.name,
              resource.kind, resource.usage, resource.format, resource.width, resource.height,
@@ -52,7 +59,7 @@ def descriptor_shape(resource, *, owner_version=None):
             and resource.size_bytes % 4 == 0)
 
 
-def decode(parameter, *, static_group=False):
+def decode(parameter, *, static_group=False, composition_owner=None):
     payload = parameter.value
     deformed = parameter.type == wire.DEFORMED_TYPE
     require(not deformed or static_group, "deformed recipe requires a grouped owner")
@@ -64,9 +71,15 @@ def decode(parameter, *, static_group=False):
     magic, version, role, ordinal, owner, size, count, zero = wire.HEADER.unpack_from(payload)
     roles = (wire.STATIC_GROUP,) if static_group else (wire.PRODUCER, wire.RECEIVER)
     expected = (wire.DEFORMED_MAGIC, wire.DEFORMED_VERSION) if deformed else (wire.MAGIC, wire.VERSION)
-    require((magic, version) == expected and role in roles and owner
-            and not zero and size == len(payload) and ordinal <= (0 if role == wire.RECEIVER else 1),
+    require((magic, version) == expected and role in roles and owner and not zero and size == len(payload),
             "retained geometry recipe header")
+    if composition_owner is None:
+        require(ordinal <= (0 if role == wire.RECEIVER else 1), "retained geometry recipe header ordinal")
+    else:
+        require(type(composition_owner) is CompositionOwner and static_group
+                and type(composition_owner.table) is int and composition_owner.table == owner
+                and type(composition_owner.geometries) is int and 1 <= composition_owner.geometries <= 4
+                and ordinal < composition_owner.geometries, "retained geometry recipe RDL8 owner context")
     sections = wire.SECTIONS[role]
     cursor = wire.HEADER.size + wire.DIRECTORY_ENTRY.size * len(sections)
     require(count == len(sections) and cursor <= size, "retained geometry recipe directory length")

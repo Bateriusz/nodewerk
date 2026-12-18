@@ -22,8 +22,9 @@ python tools/nodewerkc.py export samples/candytron/candytron.nwgraph out/candytr
 
 The Windows command is the ordinary [whole-film build path](../../docs/whole-film-export.md).
 Linux can export to NWP, not link or play the Windows executable. The
-ordinary Linux export and Studio round trip below cover the current 20-cue
-draft. A prior [physical run of the diagnostic baseline](https://github.com/Bateriusz/nodewerk/pull/122#issuecomment-7474929565)
+historical Linux exports and Studio round trips below cover their recorded
+source revisions. The paired blue-room section describes the current CPU
+qualification boundary. A prior [physical run of the diagnostic baseline](https://github.com/Bateriusz/nodewerk/pull/122#issuecomment-7474929565)
 completed transport, but its visuals were rejected. That run does not
 qualify the current image or executable.
 
@@ -57,6 +58,79 @@ source-derived room and assigns the returning cue its own authored local
 origin. Its grouped raster v6 graph adds the editable key-3 actor and its
 two source lamps in both occurrences. The delivery inventory retains fourteen
 scene graphs and the marker score. [start003 source mapping](SOURCE-MAP.md#start003-room-actor-and-returning-cue)
+
+Start02 replaces the earlier room approximation in clips 05 and 12 with the
+source-selected room, editable key-5 actor, two point lamps and grouped raster v7
+filter. Its short return restarts the source clock at its own local origin.
+The source map records the Farbrausch CC BY 3.0 data license, gizmo model and
+animation credit, and measured geometry adaptation.
+[Start02 source mapping](SOURCE-MAP.md#start02-room-key-5-actor-and-returning-cue)
+
+Start01 replaces the corridor study in clips 04, 07 and 10 with the
+source-selected room, editable key-4 actor, two directional lamps and grouped
+raster v8. All three cues keep their global cuts and restart the original
+actor, projected material and late color at their own local origins. The
+source map records the cage attribution and the half-scale world-coordinate
+conversion used to fit the established raster domain.
+[Start01 source mapping](SOURCE-MAP.md#start01-room-key-4-actor-and-three-cues)
+
+Clip 06 replaces the `start` corridor study with the animated look-at room
+and two independently moving carriers. The carriers share one editable
+72-placement bank, procedural mesh and material. Three ordered lights, the
+projected room pass, the RGB pre-add and the late multiply run through the
+existing raster and linked-film entry points. [Clip 06 source mapping](SOURCE-MAP.md#start-clip-06-room-and-repeated-carriers)
+
+The three neutral 96×96 software-rendered controls in
+[focused attempt 49289785392/1](https://github.com/Bateriusz/nodewerk/actions/runs/49289785392/attempts/1)
+completed and showed both directional lights on the actor and room mesh
+groups. Independent offline checks verified the actual Windows FHD direct
+and complete master packages, including the three source clocks. Both that
+attempt and [49282651959/1](https://github.com/Bateriusz/nodewerk/actions/runs/49282651959/attempts/1)
+stopped at the first authored frame when its completion fence failed to
+retire in time. Authored direct and linked image comparisons, native
+playback and physical performance remain open under the
+[R3 evidence disposition](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7699841646).
+
+## Rotate Josie, beats 152–179.4375
+
+Open `rotate_josie_fx.nwgraph` to edit the original one-level key-7 Babe cage,
+the two-level pillow cage, the two `daten` transforms, or the creased room.
+The actor and pillow retain their source triangle order. The two carriers
+share one editable 72-placement bank, box and material. Their translation
+curves remain independent. The viewport uses independent Euler and eye
+curves, and the shared rotor moves all six ordered directional light rows.
+The scene renders into the source 1024 × 1024 target and combines the
+256 × 256 tinted RGB branch before the late multiply. The linked cut and
+marker score keep their existing timing. The glyph-outline approximation,
+original driver precision and authored native frame comparison remain
+explicit boundaries. [Rotate Josie source mapping](SOURCE-MAP.md#rotate-josie-source-schedule)
+
+## Paired blue room, beats 184–216
+
+Open `blau_raum_fx8.nwgraph` or `blau_raum_fx8_2.nwgraph` to edit the
+source-selected key-5 actor, shared pillow mesh, inward room and their
+hierarchical transforms. Both graphs contain the complete seven-placement,
+fourteen-draw scene, five procedural image owners, two directional lamps
+and one world-space point lamp. The room applies its signed position scale
+after subdivision while retaining its normal, UV and index channels.
+
+The first cue uses the source tension/continuity curves and moving eye;
+the second uses its own curves and fixed viewport. Both preserve the
+147/160 sample clock, sixteen-beat cuts, 1024-square scene target and
+128 × 64 RGB branch. The branch retains the two quarter blurs and four
+radial Crashzoom passes. Presentation-domain Merge and every late color
+layer store logical RGB8 values separately; the second cue applies add
+before multiply. The RPT7 aspect words bind centered 4:3 presentation.
+
+These source-derived graphs bring the current draft to 15 raster intervals
+out of 20. Five environment-study intervals, nine later source intervals,
+the original song and final visual acceptance remain open. The fresh
+`farb`/`rausch` polygon outlines approximate the original Arial/GDI text.
+Current evidence covers source geometry, finite CPU preparation and both
+independent readers of the complete FHD structural catalog. The film retains
+all twenty intervals and 445 unchanged peer/compositor source roles. Production
+shader compilation and native observation qualification continue separately.
+[Paired blue-room source mapping](SOURCE-MAP.md#paired-blue-room-source-schedule)
 
 ## Opening cue: procedural Bunt raster, beats 0–8
 
@@ -349,31 +423,91 @@ development packages have identical 61 DXIL blobs, root signatures,
 init/frame programs and audio. No new shader, operator, image claim,
 physical timing or `#146` projection capability is implied.
 
+## Blue-room walk, beats 120–136: late color
+
+Clip 15 (`blau_raum_fxs.nwgraph`) keeps the editable environment study and
+restores the original late multiply. The
+[ordered source layers](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3275-L3285)
+use `blender` (multiply from white) followed by `blender_white` (add black).
+Only the first receives the
+[Spline 46 callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4287-L4294).
+The second adds zero and needs no stock pass. The RGB mask begins at
+(88,88,101)/255, reaches white, and closes to black before the next room.
+
+One existing Common screen layer stores 31 editable linear RGB keys over
+master ticks `[2618123,2967206)`, child ticks `[0,349083)`. The source
+[knots](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3709-L3714),
+[nonuniform cubic](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L515)
+and Q8 conversion define the portable reference. At local tick `t`,
+`sample = floor((2618123+t)*147/160)`,
+`beatQ = floor(sample*65536/20045)` and
+`phaseQ = floor((beatQ-120*65536)/16)`.
+After the spline and RGB8 clamp, the compact table differs by at most
+one code value per channel at any active tick. The layer uses the original
+normalized rectangle in the current study's output viewport; this is not
+a reproduction of the legacy viewport, blend-driver, or x87 behavior.
+The omitted blur fork, animated actor and original soundtrack remain
+outside this increment. Camera, geometry, light roles, other cuts and
+marker audio are unchanged. Edit the child in Studio and export the
+linked `candytron.nwgraph` master; standalone screen-layer child export
+is not an admitted route.
+
+## Blue-room rotation, beats 136–152: ordered tint and flash
+
+Clip 16 (`blau_raum_fx0.nwgraph`) retains the existing editable room
+study, camera, and light proxies. It restores the two late color layers
+from the [original constructor](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3187-L3197).
+Label 9 (`blender`) multiplies by its animated white-base color; Label 29
+(`blender_white`) then adds its animated black-base color. The
+[callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4302-L4312)
+adds both `Spline_51` and `Spline_52` to the **same** Label 9 color before
+conversion. It adds `Spline_53` to Label 29. The signed Q16 multiply
+factor is `65280 + S51 + S52` with a single final RGB8 clamp, not two
+multiply passes or a clamp on either summand. The additive factor is the
+clamped RGB8 conversion of `S53`. The source
+[keys](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3732-L3755),
+[spline interpolation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L515)
+and [RGB8 conversion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genbitmap.cpp#L40-L46)
+are the reference for these factors.
+
+The linked master owns ticks `[2967206,3316289)` and the editable
+child owns `[0,349083)`. For child tick `t`, compute
+`sample = floor((2967206+t)*147/160)`,
+`beatQ = floor(sample*65536/20045)`, and
+`phaseQ = floor((beatQ-136*65536)/16)`.
+The two stock Common linear tracks use 50 and 31 keys. An all-tick
+comparison to the source spline model gives at most one RGB8 code of
+error per factor channel. Both layers use the original normalized inset
+`[18,18,65536,65536]` in the current study's output viewport. The child
+starts black; at tick 157470 its multiply factors are `(60,163,255)`;
+at tick 182217 its additive factors are `(209,209,145)`. The final
+active tick has multiply factors `(7,7,7)` and zero additive.
+
+This is a linked Common screen-layer study. It does not reproduce the
+earlier original blur and merge, actor motion, legacy framebuffer alpha
+or viewport behavior, or original soundtrack. The master timing and
+marker score are unchanged. Edit this child in Studio and use the
+linked master for ordinary export; standalone screen-layer child
+export is not admitted.
+
 ## Known gaps
 
-- Apart from the first raster cue, the existing children contain bounded
-  environment geometry, camera/light roles and timing. The five following
-  opening environment children use the centered
+- The remaining environment-study children contain bounded environment
+  geometry, camera/light roles and timing. The five opening environment
+  children use the centered
   unit-extents rule from
   [GenThree Cube](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4320-L4329):
   tessellation counts are not dimensions. The cage correction changes no
   scene transforms, tracks, lights, shots or material values. Subdivided
   surface topology remains a separate comparison.
-- Beats 184–200 link the original route's moving enclosure and separate
-  foreground transform with independent stock panel geometry and three
-  light roles. Actor geometry, texture passes and post are not included.
-- Beats 200–216 use the same source `fx8_scene` environment with an independent
-  fixed viewport and independent enclosure/foreground tracks from
-  [Splines 67–69](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3826-L3838)
-  and the [second render chain](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2204-L2234).
-  The existing neutral geometry and lights are reused; the tracks use linear
-  interpolation between source knots (not a qualified legacy spline evaluator).
-  The two Layer2D passes, Crashzoom, textures and character remain absent.
-- Held-up-vector windows approximate continuous camera roll; marker
-  geometry and finite point proxies are not the original geometry or
-  directional lighting. Projected material sampling, actor and pose,
-  the remaining Layer2D passes, original post effects and original music are not
-  delivered for the later scenes. The first raster cue now represents its
+- Beats 184–216 now use the paired source-derived raster graphs above.
+  Their exact Arial/GDI coverage, original-driver numerical fidelity and
+  rendered native comparison remain open. The earlier neutral environment
+  studies and their observations describe historical graph inputs.
+- The remaining held-up-vector studies approximate continuous camera roll
+  and use bounded marker geometry and light proxies. Source actors,
+  projected materials and post effects are covered by the specific raster
+  cues documented above. The first raster cue represents its
   camera-normal GlowRect material and second camera-position/glyph pass;
   its fresh glyph contours, numerical compatibility and rendered appearance
   remain explicit comparison boundaries.

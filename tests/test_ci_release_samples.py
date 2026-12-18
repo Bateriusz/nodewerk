@@ -193,7 +193,7 @@ def test_exact_windows_setup_and_consumer_paths_select_all_enrolled_only(monkeyp
         "tools/nw01/toolchain-sources.json", "tools/nw01/tool-version-identities.json",
         "tools/ci/portable_cache_key.py", "tools/ci/profile_command.py", "tools/ci/profiling.py",
         "tools/nw11_pe_dependencies.py", "tools/ci/cube_delivery.py", "tools/ci/whole_film_proof.py",
-        "tools/nwp_retained_v7.py",
+        "tools/nwp_retained_v7.py", "tools/nwp_retained_v8.py",
     )
     for path in paths:
         assert (ROOT/path).is_file()
@@ -411,8 +411,8 @@ def test_workflow_round_trip_and_one_export_per_film():
              "windows-authoring-compact", "windows-production-native", "windows-native-work-graphs",
              "windows-release-samples-extra")
     portable = ("portable-prep", "portable-ancillary", "portable-debris", "portable-theta", "portable-stairwell")
-    planned = {"portable-contracts": False, **{r: False for r in roles if r != role}}
-    needs = {r: {"result": "skipped"} for r in (*roles, *portable)}
+    planned = {"portable-contracts": False, "windows-native-proofs": False, **{r: False for r in roles if r != role}}
+    needs = {r: {"result": "skipped"} for r in (*roles, *portable, "native-artifacts", "generated-artifacts", "legacy-native-producer", "windows-native-proofs")}
     def run(mode, explicit, actual):
         return subprocess.run([sys.executable, "-c", gate], capture_output=True, text=True,
                               env={**os.environ, "PLAN": json.dumps({"jobs": planned}), "NEEDS": json.dumps(actual),

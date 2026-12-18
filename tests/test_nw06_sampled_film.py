@@ -27,7 +27,7 @@ import nwp_package as wire
 import nwp_retained
 import release_sample_delivery as delivery
 from test_nw06_raster_package import encode_invalid
-from test_nw06_retained_film import FOLDER, structural_program
+from test_nw06_retained_film import FOLDER, mixed_parent, mixed_score, structural_program
 from test_nw06_retained_wire import static_document
 from test_nw06_retained_sampled_wire import (
     alter_table, json_parameter, rdl4_mutations, sampled_document, set_json,
@@ -35,7 +35,7 @@ from test_nw06_retained_sampled_wire import (
 
 
 def sampled_mixed_program(tmp_path):
-    source = compiler.load_graph(FOLDER/"debris-village-study.nwgraph")
+    source = mixed_parent()
     children = {"sampled.nwgraph":sampled_document(), "static.nwgraph":static_document(),
                 "clothing.nwgraph":compiler.load_graph(ROOT/"fixtures/nw06/retained-clothing/dual-receiver-fhd.nwgraph")}
     for name,child in children.items():
@@ -52,7 +52,7 @@ def sampled_mixed_program(tmp_path):
         clip.params = {"duration":["1000"],"local_start":[str(local)],"label":[name],"production":[target]}
         clip.inputs = {"previous":(previous,"out")}; source.nodes[name] = clip; previous = name
     source.nodes["sequence"].inputs["clips"] = (previous,"out")
-    song = json.loads((FOLDER/"silent-clock.song.json").read_bytes()); song["duration_ticks"] = 4000
+    song = mixed_score(4000)
     score = nw13_audio.compile_to_nwas(song)
     (tmp_path/"silent-clock.song.json").write_text(json.dumps(song),encoding="utf-8")
     source.nodes["score"].params["sha256"] = [sha256(score).hexdigest()]

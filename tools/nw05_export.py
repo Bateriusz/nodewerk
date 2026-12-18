@@ -1026,6 +1026,18 @@ def _manifest_fnv64(payload: bytes) -> int:
     return value
 
 
+FROZEN_RPT5_ASSET_VERIFICATION = "embedded-cpu-v1"
+
+
+
+def frozen_rpt5_asset_record(package_sha256: str) -> tuple[str, str, str]:
+    """The typed linked image contains this one NUL-separated literal record."""
+    if len(package_sha256) != 64 or any(c not in "0123456789abcdef" for c in package_sha256):
+        raise ExportError("frozen RPT5 asset record requires an exact SHA-256")
+    return ("NW05_RPT5_FROZEN_CPU_V1", "NW05_FROZEN_ASSETS_INVALID_ARGS",
+            "NW05_FROZEN_ASSETS=verified hardware:not_run package_sha256:" + package_sha256)
+
+
 def generate_player_source(
     *,
     package_sha256: str,
@@ -1048,6 +1060,69 @@ def generate_player_source(
         raise ExportError(
             "generated player present sync interval must be 0 (uncapped) or 1 (vsync)"
         )
+    frozen_asset_mode = manifest.get("rpt5_frozen_asset_verification")
+    if frozen_asset_mode not in (None,FROZEN_RPT5_ASSET_VERIFICATION):
+        raise ExportError("unsupported frozen RPT5 asset verification mode")
+    frozen_rpt5 = frozen_asset_mode == FROZEN_RPT5_ASSET_VERIFICATION
+    frozen_rpt5_headers = (
+        "#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION\n"
+        '#error "RPT5 CPU verification requires the frozen package/player ABI"\n'
+        "#endif\n"
+        '#include "package/nwp_format.h"\n'
+    ) if frozen_rpt5 else ""
+    frozen_rpt5_markers = ""
+    if frozen_rpt5:
+        magic, failure, success = frozen_rpt5_asset_record(package_sha256)
+        frozen_rpt5_markers = (
+            "#if defined(_MSC_VER)\n"
+            '#pragma section(".rdata$NWR5", read)\n'
+            '__declspec(allocate(".rdata$NWR5"))\n'
+            "#endif\n"
+            "static const volatile char nw_rpt5_cpu_record[] =\n"
+            f'    "{magic}\\0" "{failure}\\0" "{success}";\n'
+            f'static constexpr std::size_t nw_rpt5_bad_args = sizeof("{magic}");\n'
+            f'static constexpr std::size_t nw_rpt5_verified = nw_rpt5_bad_args + sizeof("{failure}");\n'
+            "static void nw_rpt5_cpu_line(std::size_t offset, std::FILE* out) {\n"
+            "    while (offset < sizeof(nw_rpt5_cpu_record)) {\n"
+            "        const char byte = nw_rpt5_cpu_record[offset++];\n"
+            "        if (byte == '\\0') break;\n"
+            "        std::fputc(byte, out);\n"
+            "    }\n"
+            "    std::fputc('\\n', out);\n"
+            "}\n"
+            "static void nw_rpt5_cpu_argv0(const char* invoked, std::FILE* out) {\n"
+            "    const auto sha = nw::package::Sha256Hex(\n"
+            "        reinterpret_cast<const std::uint8_t*>(invoked), std::strlen(invoked));\n"
+            '    std::fprintf(out, "NW05_FROZEN_ASSETS_ARGV0_SHA256=%s\\n", sha.c_str());\n'
+            "}\n\n"
+        )
+    frozen_rpt5_args = (
+        "    bool verify_assets = false;\n"
+        "    for (int index = 1; index < argc; ++index) {\n"
+        '        if (std::strncmp(argv[index], "--verify-assets", sizeof("--verify-assets") - 1u) != 0) continue;\n'
+        '        if (argc != 2 || index != 1 || std::strcmp(argv[index], "--verify-assets") != 0) {\n'
+        "            nw_rpt5_cpu_argv0(argv[0], stderr);\n"
+        "            nw_rpt5_cpu_line(nw_rpt5_bad_args, stderr);\n"
+        "            return static_cast<int>(nw::player::ExitCode::InvalidArguments);\n"
+        "        }\n"
+        "        verify_assets = true;\n"
+        "    }\n"
+    ) if frozen_rpt5 else ""
+    frozen_rpt5_verify = (
+        "    if (verify_assets) {\n"
+        "        nw::package::Package decoded;\n"
+        "        std::vector<nw::package::Diagnostic> diagnostics;\n"
+        "        if (embedded.manifest_size != 32u || !nw::package::DecodePackage(\n"
+        "                embedded.bytes, embedded.size, decoded, diagnostics, /*allow_dev=*/false,\n"
+        "                nw::package::kMaxPackageBytes, nw::package::kMaxSectionBytes, /*verify_integrity=*/true)) {\n"
+        '            std::fputs("NW05_FROZEN_ASSETS_DECODE_FAILED\\n", stderr);\n'
+        "            return 70;\n"
+        "        }\n"
+        "        nw_rpt5_cpu_argv0(argv[0], stdout);\n"
+        "        nw_rpt5_cpu_line(nw_rpt5_verified, stdout);\n"
+        "        return 0;\n"
+        "    }\n"
+    ) if frozen_rpt5 else ""
     feature_requirements = manifest.get("feature_requirements", {})
     link_wave_ops = bool(feature_requirements.get("wave_ops", False))
     link_fp16 = bool(feature_requirements.get("fp16_shader_ops", False))
@@ -1227,7 +1302,7 @@ def generate_player_source(
         "#include \"player/embedded_package.h\"\n"
         "#include \"player/exit_codes.h\"\n"
         "#include \"player/nw07_capture_controls.h\"\n"
-        + clock_includes +
+        + frozen_rpt5_headers + clock_includes +
         "#include <chrono>\n"
         "#ifdef _WIN32\n"
         "#include <windows.h>\n"
@@ -1254,7 +1329,9 @@ def generate_player_source(
         "#endif\n"
         f"    {MANIFEST_BINDING_TAIL}ULL\n"
         "};\n\n"
+        + frozen_rpt5_markers +
         "int main(int argc, char** argv) {\n"
+        + frozen_rpt5_args +
         "    nw::player::EmbeddedPackage embedded;\n"
         "    if (!nw::player::LoadEmbeddedPackage(&embedded)) {\n"
         "        std::fprintf(stderr, \"embedded package invalid\\n\");\n"
@@ -1298,6 +1375,7 @@ def generate_player_source(
         "    }\n"
         "    std::printf(\"NW05_LINK_MANIFEST_VERIFIED=1\\n\");\n"
         "    std::printf(\"NW05_RUNTIME_IMPLEMENTATION_MASK=%u\\n\", nw::player::PackagePlayer::specialized_implementation_mask());\n"
+        + frozen_rpt5_verify +
         "    nw::player::PlayerConfig config;\n"
         + ("    config.allow_audio_package = true;\n" if manifest.get("audio") else "") +
         "    config.window_title = \"Nodewerk NW-05 Procedural Image\";\n"
@@ -3683,7 +3761,7 @@ def export_film_composition(
     output_directory: str | os.PathLike[str],
     *, settings: ExportSettings, report_path=None, dxc_executable=None, optimization="O2",
     cache_dir=None, allow_unpinned_dxc=False, allow_test_payloads=False, observe_source=None,
-    render_profile=None, generic_assets=False,
+    render_profile=None, generic_assets=False, validate_read=None,
 ) -> ExportResult:
     """Export a complete editable film to its single native package."""
     from nw20_whole_film import export as export_whole_film
@@ -3697,7 +3775,7 @@ def export_film_composition(
                      optimization=optimization, cache_dir=cache_dir, allow_unpinned_dxc=allow_unpinned_dxc,
                      byte_ceiling=settings.byte_ceiling, observe_source=observe_source,
                      render_profile="1080p" if render_profile is None else render_profile,
-                     generic_assets=generic_assets)
+                     generic_assets=generic_assets, validate_read=validate_read)
     except (KeyError, ValueError, TypeError, OSError, nw03.CompilerError) as exc:
         raise ExportError(str(exc), getattr(exc, "diagnostics", ()), dependency_path=["composition"]) from exc
     if report_path is not None:
@@ -3750,6 +3828,8 @@ def export_graph(
     graph_path = Path(graph_path)
     output_directory = Path(output_directory)
     document = nw03.load_graph(graph_path)
+    import nw06_frame_color_source
+    nw06_frame_color_source.refuse_consumer(document, ExportError)
     import nw20_composition
     if nw20_composition.is_composition(document):
         if any(arg is not None for arg in (allocation_query, prepare_staging, generated_shaders_override,
@@ -4544,6 +4624,20 @@ def export_graph(
                 player_width, player_height = reconstruction.output_extent
                 manifest["present_geometry"] = {"width": player_width, "height": player_height}
             _attach_audio_manifest(manifest, audio_payload, presentation_cues)
+            if is_common and template_bytes and not allow_test_payloads and settings.frozen_embedded_specialization:
+                import nwp_raster_grouped as grouped
+                stencils = grouped.stencil_fingerprints(package.parameters,package.root_signatures,package.initialization)
+                slots = {shader.shader_id for shader in package.shaders if shader.entry_point == grouped.STENCIL_ENTRY}
+                if slots != {record["shader"] for record in stencils}:
+                    raise ExportError("frozen RPT5 CPU verification requires exact stencil ownership")
+                import nwp_raster_mesh_topology as topology
+                mesh_tables = topology.fingerprints(package.parameters, package.root_signatures, package.initialization)
+                if {shader.shader_id for shader in package.shaders if shader.entry_point == topology.ENTRY} != {
+                    row["shader"] for row in mesh_tables
+                }:
+                    raise ExportError("frozen RPT5 CPU verification requires exact mesh topology ownership")
+                if stencils or mesh_tables:
+                    manifest["rpt5_frozen_asset_verification"] = FROZEN_RPT5_ASSET_VERIFICATION
             manifest["manifest_sha256"] = "sha256:v1:" + hashlib.sha256(
                 nwp.canonical_json_bytes(
                     {

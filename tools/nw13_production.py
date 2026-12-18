@@ -58,8 +58,7 @@ def load_production(repo_root: Path, path: str | Path) -> dict[str, Any]:
         # Authenticate the original opted-in token before import can normalize
         # duplicate members or turn an invalid policy into a different source.
         document = (nw13_film.parse_production(raw)
-                    if any(key in document for key in (nw13_film.film_point_shadow_casters.KEY,
-                                                       nw13_film.film_convex_fields.KEY)) else
+                    if any(key in document for key in nw13_film.STRICT_SOURCE_KEYS) else
                     nw13_film.film_projected_surface.authored_production(raw, document))
     except ValueError as exc:
         raise ProductionError(str(exc)) from exc
@@ -356,9 +355,10 @@ def write_native_variant(repo_root, production, extent, destination, *, max_surf
         if (tuple(extent) != nwp_package.NATIVE_UHD_EXTENT or type(max_surface_bytes) is not int
                 or max_surface_bytes != nwp_package.NATIVE_UHD_SURFACE_BYTES):
             raise ProductionError("explicit native shipping surface budget requires exact UHD")
-    graph, _ = film_graph(repo_root, production)
+    graph, film = film_graph(repo_root, production)
     root, = nw03_compiler._reachable_shader_roots(graph)
-    settings = json.loads(root.params["production"][0])
+    # Keep the authored binary32 rounding through the raster-only rewrite.
+    settings = film[4] if nw13_film.is_radial_grid(film[4]) else json.loads(root.params["production"][0])
     settings["rendering"].update(width=extent[0], height=extent[1], work_profile="production-v1")
     if max_surface_bytes is not None:
         settings["rendering"].setdefault("resource_budget", {})["max_surface_bytes"] = max_surface_bytes

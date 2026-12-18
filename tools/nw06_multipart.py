@@ -36,7 +36,7 @@ def transform(value):
 
 
 def image_recipe(value, version="1.0.0"):
-    if version not in contract.OPERATOR_VERSIONS["nw.texture.channels15"]:
+    if version not in ("1.0.0", "2.0.0"):
         fail("image", "unsupported channels15 operator version")
     colored = version == "2.0.0"
     object_exact(value, ("width","height","branches","blur","transforms"), "image")
@@ -150,7 +150,10 @@ def read(document):
     object_exact(scene, (*bounds,"count","scale_keys","phase"), "instances")
     scene = {**{k:f32(scene[k],*b,k) for k,b in bounds.items()}, "count":integer(scene["count"],1,32,"instances"),
              "scale_keys":curve(scene["scale_keys"],"scale keys"),"phase":curve(scene["phase"],"worm phase",event=True)}
-    camera = decode(upstream(render,"camera","nw.camera.tracked"))
+    camera_node = upstream(render, "camera", "nw.camera.tracked")
+    if camera_node.version != "1.0.0":
+        fail("camera", "multipart requires the v1 tracked Euler camera")
+    camera = decode(camera_node)
     object_exact(camera, ("phase","position","turns","near","far","zoom"), "camera")
     camera = dict(phase=curve(camera["phase"],"camera phase",event=True),
                   **{k:tuple(curve(axis,k) for axis in rows(camera[k],3,3,k)) for k in ("position","turns")},
