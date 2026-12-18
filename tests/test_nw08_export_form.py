@@ -56,7 +56,7 @@ class ExportAvailabilityMenuTests(unittest.TestCase):
                              capture_output=True, text=True, timeout=30)
         self.assertEqual(run.returncode, 0, run.stderr)
 
-    def _invoke(self, operator_id, exposed_preflight=None, planner=plan_export):
+    def _invoke(self, operator_id, exposed_preflight=None, planner=plan_export, *, revisit=False):
         window = StudioWindow.__new__(StudioWindow)
         document = (None if operator_id is None else SimpleNamespace(
             nodes={"root": SimpleNamespace(operator_id=operator_id)}))
@@ -92,7 +92,36 @@ class ExportAvailabilityMenuTests(unittest.TestCase):
               patch("shutil.which", forbidden),
               patch("subprocess.Popen", forbidden),
               patch("nw08_export_form.plan_export", wraps=planner) as call):
-            file_menu.items["EXE export availability…"]()
+            show = file_menu.items["EXE export availability…"]
+            show()
+            if revisit:
+                self.assertIsNone(document)
+                self.assertEqual(len(messages), 1)
+                initial = messages[0][1]
+                for operator, kind, note in (
+                    ("nw.shader.film", GraphKind.SCENE, "scene exe"),
+                    ("nw.film.compose", GraphKind.COMPOSITION, "linked score"),
+                    ("nw.shader.film", GraphKind.SCENE, "scene exe"),
+                    (None, None, None),
+                ):
+                    current = (None if operator is None else SimpleNamespace(
+                        nodes={"root": SimpleNamespace(operator_id=operator)}))
+                    session.document = current
+                    before = len(messages)
+                    show()
+                    self.assertIs(session.document, current)
+                    self.assertEqual(len(messages), before + 1)
+                    title, text, parent = messages[-1]
+                    self.assertIs(parent, window.root)
+                    self.assertEqual(title, "EXE export availability")
+                    if kind is None:
+                        self.assertEqual(text, initial)
+                    else:
+                        call.assert_called_with(ExportAction.EXE, kind,
+                                                developer_preflight=DeveloperPreflight.NOT_CHECKED)
+                        self.assertIn(note, text.lower())
+                self.assertEqual(call.call_count, 3)
+                return
         self.assertEqual(len(messages), 1)
         title, message, parent = messages[0]
         self.assertEqual(title, "EXE export availability")
@@ -119,6 +148,7 @@ class ExportAvailabilityMenuTests(unittest.TestCase):
                     self.assertNotIn("empty external score", message.lower())
 
     def test_no_document_and_unexpected_positive_policy_remain_non_authorizing(self):
+        self._invoke(None, exposed_preflight=DeveloperPreflight.READY, revisit=True)
         _, call = self._invoke(None)
         call.assert_not_called()
         message, call = self._invoke("nw.shader.film", planner=lambda *args, **kwargs: object())
