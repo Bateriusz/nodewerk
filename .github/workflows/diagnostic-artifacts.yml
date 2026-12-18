@@ -70,7 +70,7 @@ jobs:
       env:
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
       run: |
-        python tools/ci/development.py build --diagnostic --output build/diagnostics
+        python tools/ci/development.py build --diagnostic --owned-parallel --output build/diagnostics
         exit $LASTEXITCODE
     - name: Publish exact-source diagnostic files
       uses: actions/upload-artifact@v4

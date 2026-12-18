@@ -510,16 +510,21 @@ def stage_diagnostics(output: Path, record: dict, root: Path = ROOT):
 
 
 
-def run_hosted_build(output, identity, root, record):
+def run_hosted_build(output, identity, root, record, *, diagnostic=False):
     """One bounded owner; share headers, never concurrently mutate a Ninja tree."""
     from threading import Lock
     from runner_budget import (OwnedBuilds, child_environment, hosted_build_slots,
                                partition_slots, run_independent_owned)
 
-    if os.environ.get("GITHUB_ACTIONS") != "true" or identity["role"] != "buildability":
-        raise ValueError("parallel development build requires authenticated hosted PR Build")
+    expected_roles = {"diagnostic"} if diagnostic else {"buildability"}
+    if os.environ.get("GITHUB_ACTIONS") != "true" or identity["role"] not in expected_roles:
+        raise ValueError("parallel development build requires the matching authenticated hosted role")
     total = hosted_build_slots()
-    budgets = partition_slots(total, 2)
+    second_workers = 3 if diagnostic else 2
+    budgets = partition_slots(total, second_workers)
+    # The Release arm may receive any budget from the second wave. Keep its
+    # configure-time LTCG cap no larger than the smallest applicable arm slot
+    # allocation (notably 2 for both 6-slot and 8-slot diagnostic runners).
     link_threads = min(budgets)
     owner = OwnedBuilds(600, 150, 360, 20)
     lock = Lock()
@@ -574,12 +579,22 @@ def run_hosted_build(output, identity, root, record):
         run("studio", "configure-studio", commands["configure-studio"], slots, family, "configure")
         run("studio", "build-studio", commands["build-studio"], slots, family, "build")
 
+    def diagnostics(slots, family):
+        commands = dict(build_commands(output, root, diagnostic=True, jobs=slots))
+        run("diagnostics", "configure-diagnostics", commands["configure-diagnostics"],
+            slots, family, "configure")
+        run("diagnostics", "build-diagnostics", commands["build-diagnostics"],
+            slots, family, "build")
+
     run_independent_owned([("release-headers", "development", prepare),
                            ("python-checks", "development", python_checks)],
                           owner=owner, total=total).require_success()
     # Only the generated headers are a prerequisite of the Debug/dev Studio.
-    run_independent_owned([("release", "development", release),
-                           ("studio", "development", studio)],
+    second_wave = [("release", "development", release),
+                   ("studio", "development", studio)]
+    if diagnostic:
+        second_wave.append(("diagnostics", "development", diagnostics))
+    run_independent_owned(second_wave,
                           owner=owner, total=total).require_success()
 
 
@@ -603,9 +618,7 @@ def build(output: Path, identity: dict, root: Path = ROOT, *, diagnostic: bool =
     code = 1
     try:
         if owned_parallel:
-            if diagnostic:
-                raise ValueError("owned PR Build route cannot publish diagnostics")
-            run_hosted_build(output, identity, root, record)
+            run_hosted_build(output, identity, root, record, diagnostic=diagnostic)
         else:
             for label, command in build_commands(output, root, diagnostic=diagnostic, jobs=jobs):
                 print(f"[development] {label}", flush=True)
