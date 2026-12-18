@@ -8,6 +8,7 @@ Positions use binary32 angles and binary64 host libm per MinMesh_Sphere.
 Unscaled coordinates precede Transform9893. Material,
 normal accumulation, extrusion, motion and native admission remain separate.
 """
+import argparse
 import json
 import math
 import struct
@@ -98,5 +99,43 @@ def prepare():
                 seed=1, bind_translation=[0, 0.5, 0])
 
 
+def indexed_chart(source):
+    """Build the scaled chart without welding UVs or treating stitches as draws."""
+    xyz, uv = source["primitive_xyz"], source["uv0"]
+    if (source["grid"] != [SIZE, SIZE] or source["scale"] != 256
+            or len(xyz) != GRID + 2 or len(uv) != GRID + 2):
+        raise ValueError("unexpected sky chart dimensions")
+    vertices = []
+    for i, (p, t) in enumerate(zip(xyz, uv, strict=True)):
+        if tuple(t) != uv0(i):
+            raise ValueError("wrong sky UV owner")
+        if len(p) != 3 or not all(math.isfinite(x) and abs(x) <= .5 for x in p):
+            raise ValueError("invalid primitive position")
+        vertices.append((*[f32(x * 256) for x in p], *t))
+    faces, seams = [], []
+    for header, indices in enumerate(headers()):
+        if len(indices) == 2:
+            seams.append(indices)
+        elif not all(map(selected, indices)):
+            rank = len(faces)
+            if rank >= len(source["faces"]):
+                raise ValueError("missing sky rank")
+            row = source["faces"][rank]
+            if (row["header"] != header or row["rank"] != rank
+                    or row["first_draw"] != 4 + 7 * rank
+                    or tuple(row["vertices"]) != indices):
+                raise ValueError("sky draw order mismatch")
+            faces.append((header, row["first_draw"], indices))
+    if (len(source["faces"]) != len(faces)
+            or list(map(tuple,source["raw_stitches"])) != seams):
+        raise ValueError("sky chart topology mismatch")
+    return dict(xyz_uv=vertices, draws=faces, stitches=seams)
+
+
 if __name__ == "__main__":
-    print(json.dumps(prepare(), separators=(",", ":")))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--indexed", action="store_true",
+                        help="emit scaled XYZ/UV and ordered draw indices")
+    data = prepare()
+    print(json.dumps(indexed_chart(data) if parser.parse_args().indexed else data,
+                     separators=(",", ":")))
