@@ -535,6 +535,29 @@ The implementation is in [`nw06_retained_motion.py`](../tools/nw06_retained_moti
 Geometry and images keep their existing initialization work; vertex shaders
 evaluate the small motion recipe from the ordinary integer `Tick`.
 
+
+### Packed-15 Add with an editable filter suffix
+
+An explicit `nw.texture.add15@2.0.0` uses the same parameterless,
+ordered left and right ports as terminal Add v1, but its output must feed
+one `nw.texture.glow_rect15@1.0.0` and then one
+`nw.texture.tone15@1.0.0` before the sole static receiver. The
+left still starts at Ramp v2 with at least one prefix filter (at most
+15 Glows and one Tone); right is the sole, input-free Perlin v1 of equal
+extent. The whole v2 path allows no shared recipes, missing or surplus
+steps, history, unused nodes, or alternate owner. Native Studio and Python
+verify the same exact graph shape.
+
+Work still lowers to one existing initialization dispatch. Independent
+pre-/post-Tone table ranges prevent replacing the earlier correction with
+a later correction. At most sixteen padded 1,058-entry 16-bit Glow tables, two
+1,025-word Tone tables and 5,636 bytes of Perlin data give 47,692 raw table
+bytes. The actual emitted HLSL remains bounded by 256 KiB. Store and mip
+reduction still precede 8-bit packing at each level, without new wire,
+resource bindings or commands. Terminal Add v1 and legacy Work output are
+unchanged. This is a reusable texture path, not admission or qualification
+of a complete source scene.
+
 ### Closed source inputs
 
 `nw.render.retained_passes@5.0.0` is frame/GPU only, with the same renderer
