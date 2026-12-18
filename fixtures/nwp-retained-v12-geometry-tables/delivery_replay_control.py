@@ -193,9 +193,10 @@ def neutral_controller_proof(authority, members, extent, expires):
         row = SimpleNamespace(shader_id=31+index,root_signature_id=17,blob=f"neutral actual bytes {ordinal}".encode())
         occurrences = [[ordinal,sha(f"neutral owner {ordinal}".encode())]]
         owner, resource = 4+index, 40+index
-        selected.append((owner,occurrences,601,code,row))
+        local_slot = 601 + ordinal
+        selected.append((owner,occurrences,local_slot,code,row))
         typed.append(SimpleNamespace(table=owner,ordinal=ordinal,recipe=30+index,resource=resource,root=17,
-            local_slot=601,shader=row,code=code,upload=1,dispatch=2,occurrences=occurrences,
+            local_slot=local_slot,shader=row,code=code,upload=1,dispatch=2,occurrences=occurrences,
             recipe_sha256=sha(b"recipe"),table_sha256=sha(b"table"),root_sha256=sha(b"root"),
             windows_dxil_sha256=sha(row.blob)))
         checked.append(checker.verify(hlsl=code.hlsl,slot=row.shader_id,actual_dxil=row.blob,
