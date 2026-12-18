@@ -78,7 +78,7 @@ TOOL_FILES = (
     "nwp_retained_procedural.py", "nwp_retained_outward.py", "nw06_retained_procedural.py",
     "nw06_retained_procedural_numeric.py", "nw06_retained_scalar_curve.py", "nw06_retained_pose_bank.py",
     "nw06_retained_image_program.py", "nw06_retained_shell.py", "nw06_multipart.py",
-    "nw06_raster.py", "nw06_raster_contract.py",
+    "nw06_raster.py", "nw06_raster_contract.py", "nw06_frame_color_source.py",
     "nw06_retained_mesh.py", "film_screen_layers.py",
     "nw06_raster_mesh.py",
     "offline_shader_pack.py",

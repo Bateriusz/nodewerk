@@ -278,6 +278,7 @@
     "fixtures/nw13/quad-fracture/neutral.nwgraph",
     "fixtures/nw13/solid-postlight-room.nwgraph",
     "fixtures/nw29/theta-tripod-array-legacy.nwgraph",
+    "fixtures/nwp-frame-color-resolve/authoring-source.nwgraph",
     "productions/nw20/the_cube.assembly.json",
     "productions/nw20/the_cube.song.json",
     "productions/nw20/c_break.song.json",
