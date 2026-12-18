@@ -3734,6 +3734,26 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.head.ref == 'dot/nw166-unified-toolchain' &&
         github.event.pull_request.base.ref == 'main' && github.ref == 'refs/pull/169/merge'
+    - name: Prepare bounded NW-01 proof launcher
+      if: fromJSON(needs.plan.outputs.plan).groups.core && (fromJSON(needs.plan.outputs.plan).hosted_render_policy != 'bounded-v1' || fromJSON(needs.plan.outputs.plan).toolchain_qualification)
+      shell: pwsh
+      run: |
+        $proofLauncher = Join-Path $env:RUNNER_TEMP "nw18-native-proof.py"
+        @'
+        from pathlib import Path
+        import subprocess
+        import sys
+
+        args = sys.argv[1:]
+        if Path("tools/ci/profiling.py").is_file():
+            command = [sys.executable, "tools/ci/profile_command.py", *args]
+        elif args[0] == "--exec":
+            command = args[2:]
+        else:
+            command = [sys.executable, *args]
+        # Never retry with different arguments after an instrumented proof fails.
+        sys.exit(subprocess.run(command, check=False).returncode)
+        '@ | Set-Content -LiteralPath $proofLauncher -Encoding utf8NoBOM
     - name: Verify NW-01 concrete build, reproducibility, dependency, and failure-recovery checks
       shell: pwsh
       env:
