@@ -318,7 +318,7 @@ def test_nw01_splits_build_and_runtime_by_host_capability():
 
 def test_runtime_sensitive_workflows_use_windows_2025():
     ci = (ROOT/".github/workflows/ci.yml").read_text()
-    for j in ("windows-native-proofs","windows-production","generated-runtime","gpu-runtime"):
+    for j in ("windows-native-proofs","native-artifacts","windows-production","generated-runtime","gpu-runtime"):
         section=ci.split("  "+j+":",1)[1].split("    steps:",1)[0]
         assert "runs-on: windows-2025" in section
 

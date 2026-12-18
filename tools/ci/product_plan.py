@@ -24,6 +24,7 @@ GROUPS = ("portable", "cpu", "release", "canonical", "studio", "geometry", "comp
 JOBS = {"portable-contracts": ("portable",), "cpu-reference": ("cpu",),
         "windows-production": ("release",), "windows-authoring": ("studio","geometry","compact","reconstruction"),
         "windows-film": ("film",), "windows-native-proofs": ("core","gpu","work_graphs"),
+        "native-artifacts": ("core","gpu","work_graphs"),
         "generated-runtime": ("core",), "gpu-runtime": ("gpu",), "generated-ready": ("core",), "gpu-ready": ("gpu",)}
 DIFF_FALLBACK = "PR diff/parents unavailable; comprehensive safety fallback"
 NW23_PLAN_ROLE = "nw23.native-comparison.v1"
@@ -574,6 +575,7 @@ def make(event, paths, revision, tree, base, profile="none", *, bad_diff=None, n
             for name in ("windows-native-proofs", NATIVE_RASTER_BASE, "generated-ready", "generated-runtime"):
                 jobs[name] = True
     jobs.update(dict.fromkeys(NATIVE_HARNESS_JOBS, groups["core"]))
+    jobs["native-artifacts"] = jobs["windows-native-proofs"]
     # Partition only when another expensive owner can overlap. Explicit
     # delivery and historical plans retain their original same-host route.
     jobs["windows-authoring-compact"] = profile == "none" and groups["compact"] and any(groups[k] for k in ("studio", "geometry", "reconstruction"))

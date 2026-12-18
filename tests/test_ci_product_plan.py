@@ -1040,7 +1040,7 @@ def test_windows_fanout_requires_a_successful_linux_plan():
     blocks = dict(zip(jobs[::2], jobs[1::2], strict=True))
     assert "runs-on: ubuntu-latest" in blocks["plan"]
     assert "python tools/ci/product_plan.py plan" in blocks["plan"]
-    for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs",
+    for lane in ("windows-production", "windows-authoring", "windows-film", "windows-native-proofs", "native-artifacts",
                  "gpu-runtime", "generated-runtime"):
         assert "    - plan\n" in blocks[lane]
         assert "needs.plan.result == 'success'" in blocks[lane]
@@ -1376,10 +1376,12 @@ def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
         runtime=block(host);ready=block(short+"-ready")
         assert "    - "+short+"-ready" in runtime and "    - windows-production" not in runtime and "    - windows-native-proofs" not in runtime
         assert "runs-on: ubuntu-latest" in ready and "wait_oracle.py "+" ".join(roles) in ready and "permissions:" in ready
+        assert "    - native-artifacts" in ready
+        assert ("    - windows-production" in ready)==(short=="gpu")
         assert all(short+"-ready.outputs."+r+"_id" in runtime and short+"-ready.outputs."+r+"_digest" in runtime for r in roles)
         assert "artifact-ids:" in runtime and "Verify planned revision and tree" in runtime
         assert "    - "+short+"-ready" in block("ci-verdict") and "    - "+host in block("ci-verdict")
-    assert "Ready generated " in block("windows-native-proofs") and "Ready canonical " in block("windows-production")
+    assert "Ready generated " in block("native-artifacts") and "Ready canonical " in block("windows-production")
     assert block("windows-production").split("runs-on:")[0].count("    - ")==1  # only plan; no all-producer barrier
 
 def test_nw11_specialized_execution_is_physical_only_on_current_sources():
@@ -1445,7 +1447,7 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
     import io
     import wait_oracle as wait
     a="a"*64;p="b"*64;rid=131;attempt=1
-    roles=[("gpu",31,"windows-native-proofs"),("canonical",32,"windows-production")]
+    roles=[("gpu",31,"native-artifacts"),("canonical",32,"windows-production")]
     jobs=[{"id":100+i,"name":job,"run_id":rid,"run_attempt":attempt,"status":"in_progress","conclusion":None,
            "steps":[{"name":f"Ready {role} {p} {i} {a}","conclusion":"success"}]} for role,i,job in roles]
     artifacts=[{"id":i,"name":f"{wait.PREFIX[role]}-{attempt}-{p}-{a}","expired":False,"digest":"sha256:"+"d"*64,"workflow_run":{"id":rid}} for role,i,job in roles]

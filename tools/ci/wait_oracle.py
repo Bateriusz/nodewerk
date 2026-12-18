@@ -10,8 +10,8 @@ from http.client import IncompleteRead
 from urllib.error import HTTPError,URLError
 from urllib.request import Request,urlopen
 
-PRODUCER={"cpu-oracle":"cpu-reference","capability-probe":"windows-native-proofs",
-          "generated":"windows-native-proofs","gpu":"windows-native-proofs","canonical":"windows-production",
+PRODUCER={"cpu-oracle":"cpu-reference","capability-probe":"native-artifacts",
+          "generated":"native-artifacts","gpu":"native-artifacts","canonical":"windows-production",
           "release-template":"windows-production","local-capability-probe":"windows-production",
           "neutral-common-reader":"windows-native-raster-base"}
 PREFIX={"cpu-oracle":"cpu-oracle","capability-probe":"capability-probe","generated":"nw01-runtime-smoke-inputs",

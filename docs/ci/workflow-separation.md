@@ -198,6 +198,16 @@ with local toolchain, hash and golden-vector checks. Independent native arms
 never share object trees, mutable caches or generated players. The separate
 Linux verifier and its publication freshness gates are unchanged.
 
+Current Windows integration separates the common native artifact producer
+(`native-artifacts`) from the residual `windows-native-proofs` owner. The
+former publishes the GPU and generated-runtime inputs and their readiness
+markers; the latter owns neutral swatches, Windows harness/NW-01 and the
+remaining proofs. The `gpu-ready` and `generated-ready` handoffs depend
+directly on the producer that creates their input, so their runners perform
+the exact artifact authentication without occupying a hosted runner while a
+different job is still building. Runtime consumers keep their earliest
+authenticated start; `ci-verdict` requires both producer owners.
+
 A complete production rerun uses a new attempt identity, including in its final
 download names. Earlier independently verified peer artifacts remain immutable;
 do not overwrite them or combine them with a different attempt's receipt.
