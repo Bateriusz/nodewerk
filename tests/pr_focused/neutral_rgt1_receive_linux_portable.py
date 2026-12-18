@@ -1445,6 +1445,7 @@ def r6_fixture(*, times=(1, 2, 3), change=lambda _meta: None, original=None):
     clock.armed.clear()  # The fixture's unused R4 timer is not an R6 authority.
     raw = b"neutral R6 in-memory original"
     meta["pull"]["draft"] = True
+    meta["pull"]["base"]["repo"] = {"full_name": r.REPOSITORY}
     meta["artifact"].update(size_in_bytes=len(raw), digest="sha256:" + r.sha(raw))
     source = model.Snapshot("a"*40, "b"*64, meta["source_archive_sha256"])
     closing = {"pull": deepcopy(meta["pull"]), "current_main": gate.attempt.base, "source": source}
@@ -1589,3 +1590,22 @@ def test_r6_requires_one_complete_exact_attempt_job_before_original(kind):
     with pytest.raises(r.Rejected, match="r6-(incomplete|foreign)-attempt-job-roster"):
         model.simulate(attempt, fake, model.JournalModel(), frozen, minimum_work=140)
     assert [i[0] for i in fake.calls] == [0]
+
+
+@pytest.mark.parametrize("closing", [False, True])
+@pytest.mark.parametrize("defect", ["foreign-base", "missing-base-repo", "float-number"])
+def test_r6_binds_both_pull_endpoints_before_read_and_at_close(closing, defect):
+    model, attempt, fake, frozen = r6_fixture()
+    pull = (fake.closing if closing else fake.metadata)["pull"]
+    if defect == "foreign-base":
+        pull["base"]["repo"]["full_name"] = "elsewhere/nodewerk"
+    elif defect == "missing-base-repo":
+        del pull["base"]["repo"]
+    else:
+        pull["number"] = float(r.PR)
+    journal = model.JournalModel()
+    with pytest.raises(r.Rejected, match="r6-invalid-pull-authority"):
+        model.simulate(attempt, fake, journal, frozen, minimum_work=140)
+    assert [row[0] for row in fake.calls] == ([0, 1, 2] if closing else [0])
+    with pytest.raises(r.Rejected, match="r6-attempt-consumed"):
+        model.simulate(attempt, fake, journal, frozen, minimum_work=140)

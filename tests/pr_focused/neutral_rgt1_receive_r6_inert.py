@@ -68,6 +68,17 @@ def require_sole_job(page, attempt, expected):
            and job == expected, "r6-foreign-attempt-job-roster")
 
 
+def require_pull_authority(pull):
+    # A fork can share the commit and main ref. Bind the destination too.
+    r.need(type(pull) is dict and type(pull.get("number")) is int
+           and pull["number"] == r.PR, "r6-invalid-pull-authority")
+    for side in ("head", "base"):
+        endpoint = pull.get(side)
+        r.need(type(endpoint) is dict and type(endpoint.get("repo")) is dict
+               and endpoint["repo"].get("full_name") == r.REPOSITORY,
+               "r6-invalid-pull-authority")
+
+
 class FixtureProvider:
     # Supply inert mappings and bytes only, no open calls or URLs.
     def __init__(self, clock, metadata, source, original, closing, *, jobs, times=(1, 2, 3)):
@@ -119,6 +130,7 @@ def simulate(attempt, provider, journal, frozen, *, minimum_work):
     r.need(journal.consume(key), "r6-attempt-consumed")
     check()
     facts, observed, jobs = provider.exchange(0, attempt)
+    require_pull_authority(facts.get("pull"))
     require_sole_job(jobs, attempt, facts.get("job"))
     compact, head, base, pin, expiry = r.seal_read_facts(attempt, facts, check())
     r.need(facts["pull"].get("draft") is True and observed == frozen
@@ -141,7 +153,9 @@ def simulate(attempt, provider, journal, frozen, *, minimum_work):
         raw = r.read_original(lambda: stream, pin)
     bounds()
     suffix = provider.exchange(2, attempt)
-    r.need(type(suffix) is dict and suffix.keys() == {"pull", "current_main", "source"}
+    r.need(type(suffix) is dict, "r6-stale-closing-snapshot")
+    require_pull_authority(suffix.get("pull"))
+    r.need(suffix.keys() == {"pull", "current_main", "source"}
            and suffix["source"] == frozen and suffix["pull"].get("draft") is True,
            "r6-stale-closing-snapshot")
     r.bind_candidate(attempt, suffix["pull"], suffix["current_main"], head, base)
