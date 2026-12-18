@@ -115,6 +115,10 @@ command smokes and the existing capability/negative contracts. Its two
 specialized execution outputs are `NOT_RUN/PHYSICAL_REQUIRED`; the
 source-bound `physical-required-v1` plan and final verdict require both.
 The old FHD Mesh/Ray WARP loop is historical-source compatibility only.
+For current GPU + canonical plans, the independent NW-07 diagnostic sibling
+runs on the already selected residual Windows proof host, not on the
+canonical upload host or an extra runner. The GPU handoff requires both real
+receipts; its source qualification still requires every selected owner.
 Both current `gpu` artifact bundles remain independently built and
 verified for physical RTX; no hardware acceptance is inferred from delivery.
 

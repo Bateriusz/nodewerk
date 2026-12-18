@@ -99,7 +99,7 @@ def test_readiness_benchmark_reports_later_required_marker_and_keeps_lag_distinc
     def producer(role, marker, end):
         return {"started_at": stamp(3), "completed_at": stamp(end), "steps": [
             {"name": f"Ready {role} {'a' * 64} 42 {'b' * 64}",
-             "conclusion": "success", "completed_at": stamp(marker)},
+             "conclusion": "success", "started_at": stamp(marker - 1), "completed_at": stamp(marker)},
         ]}
 
     jobs = {"native-artifacts": producer("gpu", 21, 54),
@@ -109,6 +109,61 @@ def test_readiness_benchmark_reports_later_required_marker_and_keeps_lag_distinc
     assert result["last_marker_to_consumer_start_seconds"] == 1
     assert result["required_roles"]["gpu"]["marker_to_consumer_start_seconds"] == 4
     assert result["required_roles"]["gpu"]["producer_end_minus_consumer_start_seconds"] == 29
+
+    historical={**jobs,"windows-native-proofs":jobs["native-artifacts"]}
+    del historical["native-artifacts"]
+    historical["windows-native-proofs"]={**historical["windows-native-proofs"],"steps":[
+        *historical["windows-native-proofs"]["steps"],*producer("generated",10,40)["steps"]]}
+    historical["generated-runtime"]={"started_at":stamp(15),"completed_at":stamp(22)}
+    old=benchmark.readiness_timeline(historical)
+    assert old["generated"]["required_roles"]["generated"]["producer"]=="windows-native-proofs"
+    assert old["gpu"]["required_roles"]["gpu"]["producer"]=="windows-native-proofs"
+    with pytest.raises(ValueError,match="unique successful"):
+        benchmark.readiness_timeline({**historical,"native-artifacts":jobs["native-artifacts"]})
+    mixed_owners={**historical,"native-artifacts":jobs["native-artifacts"],
+                  "windows-native-proofs":producer("generated",10,40)}
+    with pytest.raises(ValueError,match="mixed readiness producer layouts"):
+        benchmark.readiness_timeline(mixed_owners)
+    harmless={"steps":[],"started_at":stamp(3),"completed_at":stamp(59)}
+    assert benchmark.readiness_timeline({**jobs,"windows-native-proofs":harmless})["gpu"]==result
+
+    split = {**jobs, "windows-native-proofs": harmless,
+             "generated-artifacts": producer("generated", 10, 40),
+             "generated-runtime": historical["generated-runtime"]}
+    modern = benchmark.readiness_timeline(split)
+    assert modern["gpu"] == result
+    assert modern["generated"]["required_roles"]["generated"]["producer"] == "generated-artifacts"
+
+    run = {"id": 345, "run_attempt": 1, "head_sha": "a" * 40, "created_at": stamp(0),
+           "status": "completed", "conclusion": "success", "path": ".github/workflows/ci.yml",
+           "name": "Continuous Integration", "html_url": "https://github.com/example/repo/actions/runs/345"}
+    verdict = producer("canonical", 58, 59)
+    verdict["steps"][0]["name"] = f"Qualified {'c' * 40} tree {'d' * 40}"
+
+    def measure(executed, skipped=()):
+        observed = {**executed, "ci-verdict": verdict, **dict.fromkeys(skipped, harmless)}
+        rows = [{**data, "steps": data.get("steps", []), "name": name, "id": index,
+                 "run_id": run["id"], "run_attempt": run["run_attempt"], "head_sha": run["head_sha"],
+                 "status": "completed", "conclusion": "skipped" if name in skipped else "success",
+                 "html_url": f"{run['html_url']}/job/{index}"}
+                for index, (name, data) in enumerate(observed.items(), 1)]
+        return benchmark.measure(run, {"jobs": rows, "total_count": len(rows)})["readiness"]
+
+    assert measure(historical) == old
+    assert measure(historical, skipped=("native-artifacts", "generated-artifacts")) == old
+    assert measure(split) == modern
+    for consumer, owner in (("gpu-runtime", "native-artifacts"), ("generated-runtime", "generated-artifacts")):
+        single = {name: data for name, data in historical.items() if not name.endswith("-runtime") or name == consumer}
+        family = consumer.removesuffix("-runtime")
+        assert measure(single, skipped=(owner,)) == {family: old[family]}
+        for legacy in (historical, single):
+            expected = "native-artifacts" if legacy is historical else owner
+            with pytest.raises(ValueError, match=rf"mixed readiness producer layouts: .* expected {expected}"):
+                measure({**legacy, owner: harmless})
+    mixed=producer("canonical",24,43)
+    mixed["steps"][0]["name"]=mixed["steps"][0]["name"].replace("a"*64,"c"*64)
+    with pytest.raises(ValueError,match="different plans"):
+        benchmark.readiness_timeline({**jobs,"windows-production":mixed})
 
     # No measured admission without both successful age-matched markers.
     jobs["windows-production"]["steps"][0]["conclusion"] = "skipped"

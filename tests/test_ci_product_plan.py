@@ -1368,7 +1368,7 @@ def test_event_witness_uses_immutable_github_inputs_not_mutated_job_env(tmp_path
     monkeypatch.setenv("GITHUB_EVENT_NAME","workflow_dispatch");evt.write_text(json.dumps({"inputs":{"source":"b"*40,"profile":"examples"}}))
     assert pp.facts()==("workflow_dispatch","b"*40,None,None,"examples")
 
-def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
+def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads(tmp_path):
     text=(ROOT/".github/workflows/ci.yml").read_text()
     # Slice top-level jobs only, not indented fields.
     import re
@@ -1379,12 +1379,76 @@ def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
         assert "    - "+short+"-ready" in runtime and "    - windows-production" not in runtime and "    - windows-native-proofs" not in runtime
         assert "runs-on: ubuntu-latest" in ready and "wait_oracle.py "+" ".join(roles) in ready and "permissions:" in ready
         assert "    - "+producer in ready and "    - legacy-native-producer" in ready
-        assert ("    - windows-production" in ready)==(short=="gpu")
+        assert "    - windows-production" not in ready and "    - windows-native-proofs" not in ready
+        if short=="gpu":
+            assert "groups.canonical" in ready
+            assert "needs.windows-production.result" not in ready
+        assert "    - windows-production" in block("ci-verdict")
         assert all(short+"-ready.outputs."+r+"_id" in runtime and short+"-ready.outputs."+r+"_digest" in runtime for r in roles)
         assert "artifact-ids:" in runtime and "Verify planned revision and tree" in runtime
         assert "    - "+short+"-ready" in block("ci-verdict") and "    - "+host in block("ci-verdict")
     assert "Ready generated " in block("generated-artifacts") and "Ready gpu " in block("native-artifacts")
+    # Run the actual workflow bridge from an old checkout whose oracle has
+    # no modern guard. The guard must come from the workflow's immutable Git
+    # commit; it and the stock consumer share one step-level 45 minute budget.
+    import textwrap
+    ready=block("gpu-ready")
+    step=ready.split("    - name: Authenticate early producer uploads",1)[1].split("    - name: Record",1)[0]
+    assert "timeout-minutes: 45" in step and "WORKFLOW_COMMIT: ${{ github.workflow_sha }}" in step
+    bridge=textwrap.dedent(step.split("      run: |\n",1)[1].split("      id:",1)[0])
+    def git(*args):
+        return subprocess.check_output(["git","-c","user.name=test","-c","user.email=test@example.invalid",*args],
+                                       cwd=tmp_path,text=True).strip()
+    git("init","-q")
+    script=tmp_path/"tools/ci/wait_oracle.py";script.parent.mkdir(parents=True)
+    script.write_text("import sys\nassert sys.argv[1:]==['gpu','canonical']\nprint('stock receipt')\n")
+    git("add",".");git("commit","-qm","old source")
+    old=git("rev-parse","HEAD")
+    script.write_text("import os,sys\nassert sys.argv[1:]==['--historical-production']\n"
+                      "print('workflow guard')\nraise SystemExit(int(os.environ['GUARD_EXIT']))\n")
+    git("add",".");git("commit","-qm","workflow source")
+    current=git("rev-parse","HEAD");git("checkout","-q",old)
+    def exercise(split,guard_exit,commit):
+        return subprocess.run(["bash","-e","-o","pipefail","-c",bridge],cwd=tmp_path,text=True,capture_output=True,
+             env={**os.environ,"SPLIT_GPU":split,"GUARD_EXIT":str(guard_exit),"WORKFLOW_COMMIT":commit,
+                  "RUNNER_TEMP":str(tmp_path)})
+    assert exercise("false",0,current).stdout.splitlines()==["workflow guard","stock receipt"]
+    refused=exercise("false",7,current)
+    assert refused.returncode==7 and refused.stdout.splitlines()==["workflow guard"]
+    assert exercise("false",0,"a"*40).returncode!=0
+    assert exercise("true",7,"not-read").stdout.splitlines()==["stock receipt"]
     assert "Ready canonical " in block("windows-production")
+    residual=block("windows-native-proofs")
+    configure="Configure NW-07 diagnostic sibling build"
+    build="Build diagnostic capture sibling"
+    assert residual.index(configure)<residual.index(build)<residual.index("receipt --job windows-native-proofs")
+    for role,sign in (("windows-native-proofs",""),("windows-production","!")):
+        for step in (configure,build):
+            fragment=block(role).split("    - name: "+step+"\n")[1].split("    - ",1)[0]
+            assert "groups.canonical && "+sign+"fromJSON(needs.plan.outputs.plan).jobs['native-artifacts']" in fragment
+    for step,prereqs in ((configure,("planned_native_source","pinned_native_setup")),(build,("nw07_independent_diagnostic_config",))):
+        fragment=residual.split("    - name: "+step+"\n")[1].split("    - ",1)[0]
+        assert "!cancelled()" in fragment and "success()" not in fragment and "continue-on-error" not in fragment
+        assert all("steps."+key+".outcome == 'success'" in fragment for key in prereqs)
+    gpu=plan([],event="workflow_dispatch",profile="gpu")
+    assert all(gpu["jobs"][job] for job in ("windows-production","windows-native-proofs","native-artifacts","gpu-ready","gpu-runtime"))
+    # Replay the actual restricted expressions on the complete GPU plan.
+    # An unguarded step inherits success() and would not run after the
+    # unrelated residual failure in this fixture.
+    def selected_step(name,cancelled=False,setup="success",prior="success",config="success"):
+        fragment=residual.split("    - name: "+name+"\n")[1].split("    - ",1)[0]
+        expr=fragment.split("      if: >-\n")[1].strip()
+        atoms={"!cancelled()":not cancelled,
+               "steps.planned_native_source.outcome == 'success'":True,
+               "steps.pinned_native_setup.outcome == 'success'":setup=="success",
+               "steps.nw07_independent_diagnostic_config.outcome == 'success'":config=="success",
+               "fromJSON(needs.plan.outputs.plan).groups.canonical":gpu["groups"]["canonical"],
+               "fromJSON(needs.plan.outputs.plan).jobs['native-artifacts']":gpu["jobs"]["native-artifacts"]}
+        return (prior=="success" or "!cancelled()" in expr) and all(atoms[x.strip()] for x in expr.split("&&"))
+    assert selected_step(configure,prior="failure") and selected_step(build,prior="failure")
+    assert not selected_step(configure,setup="failure") and not selected_step(build,config="failure")
+    assert not selected_step(configure,cancelled=True) and not selected_step(build,cancelled=True)
+
     legacy = block("legacy-native-producer")
     assert legacy.count("receipt --job windows-native-proofs") == 1
     assert "|| 'windows-native-proofs'" in legacy
@@ -1511,6 +1575,8 @@ def test_nw11_specialized_execution_is_physical_only_on_current_sources():
 def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,monkeypatch):
     import io
     import wait_oracle as wait
+    # Provider transport is the sole mocked boundary for receipt-state replay.
+    monkeypatch.setattr(wait,"_bounded_open",lambda req,timeout,end:wait.urlopen(req,timeout=timeout))
     a="a"*64;p="b"*64;rid=131;attempt=1
     roles=[("gpu",31,"native-artifacts"),("canonical",32,"windows-production")]
     jobs=[{"id":100+i,"name":job,"run_id":rid,"run_attempt":attempt,"status":"in_progress","conclusion":None,
@@ -1532,7 +1598,7 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
         return io.BytesIO(json.dumps(payload).encode())
     out=tmp_path/"outputs";monkeypatch.setattr(wait,"urlopen",api);monkeypatch.setattr(sys,"argv",["wait","gpu","canonical"])
     for k,v in {"GITHUB_OUTPUT":str(out),"GITHUB_REPOSITORY":"repo/nodewerk","GITHUB_RUN_ID":str(rid),"GITHUB_RUN_ATTEMPT":"1",
-                "GH_TOKEN":"fixture","PLAN":json.dumps({"id":p})}.items():monkeypatch.setenv(k,v)
+                "GH_TOKEN":"fixture","PLAN":json.dumps({"id":p,"jobs":{"native-artifacts":True,"generated-artifacts":True}})}.items():monkeypatch.setenv(k,v)
     wait.main()
     assert "gpu_id=31" in out.read_text() and "canonical_id=32" in out.read_text() and "gpu_digest="+a in out.read_text()
     assert len(reads)==3 and "/attempts/1/jobs" in reads[0] and reads[1].endswith("/artifacts/31") and reads[2].endswith("/artifacts/32")
@@ -1541,6 +1607,50 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
     assert not out.exists()
 
     jobs[0]["conclusion"] = None
+    # Whether a diagnostic sibling is still running or already failed, its
+    # status cannot authorize or suppress an otherwise valid GPU admission.
+    for sibling in ({"status":"in_progress","conclusion":None},{"status":"completed","conclusion":"failure"}):
+        jobs.append({"id":990,"name":"windows-native-proofs","run_id":rid,"run_attempt":attempt,
+                     "steps":[],**sibling})
+        pages.append({"total_count":3,"jobs":jobs[:]})
+        wait.main()
+        assert "canonical_id=32" in out.read_text()
+        out.unlink()
+        jobs.pop()
+    jobs[1].update(status="completed",conclusion="failure")
+    with pytest.raises(ValueError,match="failed/cancelled"): wait.main()
+    assert not out.exists()
+    jobs[1].update(status="in_progress",conclusion=None)
+    # Exercise genuine absent/queued/terminal/marker-without-archive on the
+    # production polling entry, including per-request deadline exhaustion.
+    for scenario,horizon in (("absent",120),("terminal",90),("no-archive",90),("queued",0)):
+        with monkeypatch.context() as m:
+            now=[0.0]
+            m.setattr(wait.time,"monotonic",lambda:now[0])
+            m.setattr(wait.time,"sleep",lambda delay:now.__setitem__(0,now[0]+delay))
+            m.setattr(wait.random,"uniform",lambda *args:0)
+            m.setattr(sys,"argv",["wait","generated"])
+            def scripted(req,timeout):
+                if "/jobs?" in req.full_url:
+                    present=scenario!="absent"
+                    active=scenario=="queued" and now[0]<10
+                    owner={"id":123,"name":"generated-artifacts","run_id":rid,"run_attempt":1,
+                           "status":"queued" if active else "completed","conclusion":None if active else "success",
+                           "steps":[] if scenario=="terminal" or active else
+                           [{"name":f"Ready generated {p} 81 {a}","conclusion":"success"}]}
+                    return io.BytesIO(json.dumps({"total_count":int(present),"jobs":[owner] if present else []}).encode())
+                if scenario=="no-archive":
+                    raise wait.HTTPError(req.full_url,404,"missing",{},io.BytesIO(b""))
+                return io.BytesIO(json.dumps({"id":81,"name":f"{wait.PREFIX['generated']}-1-{p}-{a}",
+                    "expired":False,"digest":"sha256:"+"d"*64,"workflow_run":{"id":rid}}).encode())
+            m.setattr(wait,"urlopen",scripted)
+            if horizon:
+                with pytest.raises(ValueError,match="readiness deadline"): wait.main()
+                assert now[0]==horizon and not out.exists()
+            else:
+                wait.main()
+                assert "generated_id=81" in out.read_text()
+                out.unlink()
     for invalid_attempt in (True, 1.0, None, "1", 0, -1):
         reads.clear()
         pages.append({"total_count":2,"jobs":[{**jobs[0],"run_attempt":invalid_attempt},jobs[1]]})
@@ -1548,6 +1658,19 @@ def test_gpu_readiness_entry_requires_both_original_exact_artifact_ids(tmp_path,
             wait.main()
         assert len(reads) == 1 and "/attempts/1/jobs?" in reads[0] and not out.exists()
 
+    for status in ("success","failure"):
+        with monkeypatch.context() as m:
+            m.setenv("GITHUB_SHA","c"*40);m.setenv("PLAN",json.dumps({"id":p,"jobs":{"gpu-ready":True}}))
+            m.setattr(wait.time,"sleep",lambda *_:None)
+            rows=[{**jobs[1],"status":"in_progress","conclusion":None,"head_sha":"c"*40},
+                  {**jobs[1],"status":"completed","conclusion":status,"head_sha":"c"*40}]
+            def historical(req,timeout):
+                return io.BytesIO(json.dumps({"total_count":1,"jobs":[rows.pop(0)]}).encode())
+            m.setattr(wait,"urlopen",historical)
+            if status=="success":wait.historical_production()
+            else:
+                with pytest.raises(ValueError,match="unsuccessful historical"):wait.historical_production()
+            assert not rows
     stale = {**jobs[0], "steps":[{"name":f"Ready gpu {p} 999 {a}","conclusion":"success"}]}
     pages.append({"total_count":2,"jobs":[stale]})
     monkeypatch.setattr(wait.time,"monotonic",lambda:clock[0])
@@ -1608,6 +1731,21 @@ def test_readiness_api_conditional_rate_and_network_retries(monkeypatch):
     assert requests[1].get_header("If-none-match")=='"subject"' and not sleeps
     assert api.get("/second")=={"ok":True}
     assert min(sleeps)>=2 and sleeps[0]>=17 and sleeps[-1]>=51
+    # A peer providing bytes repeatedly would defeat an inactivity-only
+    # timeout. The independent wall deadline actually kills and reaps it.
+    with monkeypatch.context() as m:
+        import time, subprocess
+        m.setattr(time,"monotonic",time.perf_counter)
+        children=[]
+        real_popen=subprocess.Popen
+        def popen(*args,**kw):
+            children.append(real_popen(*args,**kw))
+            return children[-1]
+        m.setattr(subprocess,"Popen",popen)
+        slow=[sys.executable,"-I","-c","import sys,time\nwhile True: print('x',flush=True);time.sleep(.02)"]
+        with pytest.raises(urllib.error.URLError,match="timed out"):
+            wait._managed_exchange(slow,b"",time.perf_counter()+0.7)
+        assert len(children)==1 and children[0].poll() is not None
     # ETag is optional. A fresh 200 without one must invalidate the old body.
     events.extend([io.BytesIO(b'{"new":true}'),io.BytesIO(b'{"other":true}')])
     assert api.get("/first")=={"new":True} and api.get("/first")=={"other":True}

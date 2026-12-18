@@ -194,27 +194,48 @@ four-demo wave. One Windows preparation owner builds the common Release
 template and canonical graph-digest helper once per run. The preparation is
 bound to the exact plan, source, tree, run and attempt, authenticated before
 consumer tool setup, and installed into each consumer's private scratch root
-with local toolchain, hash and golden-vector checks. Independent native arms
-never share object trees, mutable caches or generated players. The separate
-Linux verifier and its publication freshness gates are unchanged.
+with local toolchain, hash and golden-vector checks. Paths in the producer's
+CMake cache do not select consumer tools: both consumer families compare their
+activated MSVC compiler/linker, explicit DXC, Ninja, CMake and source toolchain
+file with the sealed bytes. The film path also checks the actual configuration
+of each linked profile. Independent native arms never share object trees,
+mutable caches or generated players. The separate Linux verifier and its
+publication freshness gates are unchanged.
+
+The 20-minute preparation limit includes setup. A read-only, exact-attempt
+job lookup binds its provider start time to a conservative same-runner
+monotonic cutoff. The owner reserves two minutes for transfer and 20 seconds
+within its own limit for retirement. Validation, compile, sealing and private
+scratch cleanup must retire before the pending directory becomes eligible
+for upload. A failed preparation blocks the whole batch; a fast failure is
+not an improvement in shipping time.
 
 Current Windows integration separates the GPU/capability producer
-(`native-artifacts`), the generated-runtime producer (`generated-artifacts`)
-and the residual `windows-native-proofs` owner. The residual owner keeps
-neutral swatches, Windows harness/NW-01 and the remaining proofs. The
-`gpu-ready` and `generated-ready` handoffs depend directly on the producer
-that creates their input, so their runners perform the exact artifact
-authentication without occupying a hosted runner while an unrelated or later
-build step is still executing. Runtime consumers keep their earliest
-authenticated start; `ci-verdict` requires both current producers and the
-residual owner.
+(`native-artifacts`), generated runtime inputs (`generated-artifacts`) and
+the residual `windows-native-proofs` owner. For current GPU + canonical
+plans the latter already runs on a pinned Windows host, so it alone builds
+the independent NW-07 diagnostic sibling before signing its final receipt.
+Other and historical plans retain the original Windows production owner.
+The Linux readiness jobs depend on the appropriate native producer. Only
+the canonical input may require polling after the GPU producer has finished:
+it is a mid-job upload on the existing production host. Wait for its exact
+successful marker and available archive, not for that host to finish other
+work. No known failed/cancelled producer grants a new admission. Early
+admission does not waive later failure: both native producers and the residual
+and production jobs still have to satisfy the independent final verdict.
 
 Explicit delivery of supported historical sources keeps its original planner
 and verdict protocol. When that planner does not declare the two new producer
 roles, `legacy-native-producer` executes the former combined early-upload
 steps under the workflow owner, and `ci-verdict` consumes that legacy result
 without presenting it as a new current-plan owner. The current plan never
-uses that compatibility path.
+uses that compatibility path. Historical GPU admission still requires a
+successful terminal `windows-production` from the exact provider attempt
+before invoking the old checkout's stock oracle. This guard and the oracle
+share one 45-minute work window. Current consumers do not inherit that barrier.
+The moved NW-07 diagnostic still runs after an unrelated residual proof
+failure when its exact checkout and tool setup succeeded; its build requires
+its own configure success, and cancellations never start the work.
 
 A complete production rerun uses a new attempt identity, including in its final
 download names. Earlier independently verified peer artifacts remain immutable;

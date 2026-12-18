@@ -169,7 +169,15 @@ jobs:
         Path('production-plan.json').write_bytes(raw)
         PY
     - uses: ./.github/actions/windows-build
+    - name: Bind remaining preparation budget to this provider job
+      id: budget
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python tools/ci/production_distribution.py prepare-budget
     - name: Build one immutable Release template and graph digest helper
+      env:
+        NW_PREPARE_HARD_END: ${{ steps.budget.outputs.hard_end }}
       shell: pwsh
       run: |
         python tools/ci/production_distribution.py prepare --plan production-plan.json --out build/production-preparation --dxc (Get-Command dxc).Source --owned
