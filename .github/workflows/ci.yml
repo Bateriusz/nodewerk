@@ -3607,6 +3607,9 @@ jobs:
       id: receipt
       run: python tools/ci/product_plan.py receipt --job windows-native-raster-base
   windows-native-proofs:
+    # Historical wait_oracle locates markers by the original job display name.
+    name: >-
+      ${{ contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') && 'windows-native-proofs' || 'historical-native-checks' }}
     needs:
     - plan
     if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['windows-native-proofs']
@@ -4431,6 +4434,9 @@ jobs:
       run: python tools/ci/product_plan.py receipt --job generated-artifacts
       id: receipt
   legacy-native-producer:
+    # Historical wait_oracle locates markers by the original job display name.
+    name: >-
+      ${{ contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') && 'legacy-native-producer' || 'windows-native-proofs' }}
     needs:
     - plan
     if: >-
@@ -4741,7 +4747,7 @@ jobs:
         retention-days: 7
       if: always()
     - name: Record exact-source completion
-      run: python tools/ci/product_plan.py receipt --job legacy-native-producer
+      run: python tools/ci/product_plan.py receipt --job windows-native-proofs
       id: receipt
   generated-runtime:
     needs:
@@ -5318,14 +5324,21 @@ jobs:
                 if (mode != "v1" or os.environ["EXPLICIT_SOURCE"] != "true"
                         or needs.pop(role, {}).get("result") != "skipped"):
                     sys.exit("missing current owner or unexpected historical execution: " + role)
-        current_native = ("native-artifacts" in plan["jobs"]
-                          or "generated-artifacts" in plan["jobs"])
+        current_native = "native-artifacts" in plan["jobs"]
+        if current_native != ("generated-artifacts" in plan["jobs"]):
+            sys.exit("partial native producer protocol")
         for role in ("native-artifacts", "generated-artifacts"):
             if role not in plan["jobs"] and (os.environ["EXPLICIT_SOURCE"] != "true"
                     or needs.pop(role, {}).get("result") != "skipped"):
                 sys.exit("missing current native producer or unexpected historical execution: " + role)
-        legacy = needs.pop("legacy-native-producer", {}).get("result", "missing")
-        expected_legacy = "skipped" if current_native else "success"
+        producer = needs.pop("legacy-native-producer", {})
+        legacy = producer.get("result", "missing")
+        selected = plan["jobs"]["windows-native-proofs"]
+        expected_legacy = "success" if not current_native and selected else "skipped"
+        if expected_legacy == "success":
+            receipt = producer.get("outputs", {}).get("receipt")
+            if not receipt or receipt != needs["windows-native-proofs"].get("outputs", {}).get("receipt"):
+                sys.exit("historical producer receipt differs from native proof")
         if legacy != expected_legacy or (not current_native and os.environ["EXPLICIT_SOURCE"] != "true"):
             sys.exit(f"legacy-native-producer: expected {expected_legacy}, actual {legacy}")
         if mode not in {"v1", "v2"}:

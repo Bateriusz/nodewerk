@@ -1385,6 +1385,10 @@ def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
         assert "    - "+short+"-ready" in block("ci-verdict") and "    - "+host in block("ci-verdict")
     assert "Ready generated " in block("generated-artifacts") and "Ready gpu " in block("native-artifacts")
     assert "Ready canonical " in block("windows-production")
+    legacy = block("legacy-native-producer")
+    assert "receipt --job windows-native-proofs" in legacy
+    assert "|| 'windows-native-proofs'" in legacy
+    assert "|| 'historical-native-checks'" in block("windows-native-proofs")
     assert block("legacy-native-producer").count("Ready generated ") == 1
     assert block("legacy-native-producer").count("Ready gpu ") == 1
     assert "    - generated-artifacts" in block("ci-verdict") and "    - legacy-native-producer" in block("ci-verdict")
@@ -1425,21 +1429,25 @@ def test_historical_v2_verdict_keeps_legacy_native_protocol_and_strips_new_owner
     current_needs["legacy-native-producer"] = {"result": "success"}
     assert _filtered_verdict_needs(current, current_needs, explicit=False).returncode != 0
 
-    historical = legacy_plan([], "workflow_dispatch", "production")
-    historical["jobs"].pop("native-artifacts", None)
-    historical["jobs"].pop("generated-artifacts", None)
-    historical_needs = states(historical)
-    historical_needs.update({role: {"result": "success"} for role in portable_roles})
-    historical_needs.update({"native-artifacts": {"result": "skipped"},
-                             "generated-artifacts": {"result": "skipped"},
-                             "legacy-native-producer": {"result": "success"}})
-    accepted = _filtered_verdict_needs(historical, historical_needs)
-    assert accepted.returncode == 0, accepted.stderr
-    projected = json.loads(accepted.stdout)
-    assert "native-artifacts" not in projected and "generated-artifacts" not in projected
-    assert "legacy-native-producer" not in projected
-    historical_needs["legacy-native-producer"]["result"] = "skipped"
-    assert _filtered_verdict_needs(historical, historical_needs).returncode != 0
+    for profile, selected in (("production", False), ("compact", False), ("gpu", True), ("audio", True)):
+        historical = legacy_plan([], "workflow_dispatch", profile)
+        assert historical["jobs"]["windows-native-proofs"] is selected
+        for role in ("native-artifacts", "generated-artifacts"):
+            historical["jobs"].pop(role)
+        old = states(historical)
+        old.update({role: {"result": "success"} for role in portable_roles})
+        old.update({role: {"result": "skipped"} for role in ("native-artifacts", "generated-artifacts")})
+        old["legacy-native-producer"] = dict(old["windows-native-proofs"])
+        accepted = _filtered_verdict_needs(historical, old)
+        assert accepted.returncode == 0, accepted.stderr
+        assert set(json.loads(accepted.stdout)) == {"plan", *historical["jobs"]}
+        assert _filtered_verdict_needs(historical, old, explicit=False).returncode != 0
+        for bad in ("failure", "cancelled", "skipped" if selected else "success"):
+            changed = {**old, "legacy-native-producer": {"result": bad}}
+            assert _filtered_verdict_needs(historical, changed).returncode != 0
+        if selected:
+            old["legacy-native-producer"]["outputs"] = {"receipt": "foreign"}
+            assert _filtered_verdict_needs(historical, old).returncode != 0
 
 def test_nw11_specialized_execution_is_physical_only_on_current_sources():
     current = (plan(["src/nw11/render/nw11_scene_harness.cpp"]),
