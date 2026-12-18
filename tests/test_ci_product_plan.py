@@ -132,7 +132,7 @@ def test_debris_sampled_docs_unrelated_and_failing_prerequisites_do_not_execute(
 
 def _start004_steps():
     ci = (ROOT/".github/workflows/ci.yml").read_text(encoding="utf-8")
-    job = ci.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    job = re.split(r"(?m)^  [a-z][a-z0-9-]+:\s*$", ci.split("\n  windows-native-proofs:\n", 1)[1], maxsplit=1)[0]
     steps = job.split("\n    - ")[1:]
     observe, = [step for step in steps if "id: start004_projection_observation\n" in step]
     upload, = [step for step in steps if "name: Retain start004 projection observations" in step]
@@ -1386,7 +1386,7 @@ def test_generated_and_gpu_runtime_wait_only_for_qualified_early_uploads():
     assert "Ready generated " in block("generated-artifacts") and "Ready gpu " in block("native-artifacts")
     assert "Ready canonical " in block("windows-production")
     legacy = block("legacy-native-producer")
-    assert "receipt --job windows-native-proofs" in legacy
+    assert legacy.count("receipt --job windows-native-proofs") == 1
     assert "|| 'windows-native-proofs'" in legacy
     assert "|| 'historical-native-checks'" in block("windows-native-proofs")
     assert block("legacy-native-producer").count("Ready generated ") == 1
