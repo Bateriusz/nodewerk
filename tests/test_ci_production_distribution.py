@@ -234,7 +234,7 @@ def test_prepare_shared_stages_before_cleanup_and_preserves_owned_failure_scratc
     def build(repo, work, dxc, owner=None, *, measure=True):
         tree = work / "release-template"
         tree.mkdir()
-        (tree / "CMakeCache.txt").write_text(cache, encoding="utf-8")
+        (tree / "CMakeCache.txt").write_bytes(cache.encode("utf-8"))
         (tree / "template.bin").write_bytes(b"template")
         builds.append(tree)
         return tree, {"effective": {}, "tools": {}}
