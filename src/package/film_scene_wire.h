@@ -6,6 +6,8 @@
 #include <cmath>
 #include <limits>
 #include <vector>
+#include "film_quad_fracture_wire.h"
+#include "film_ribbon_wire.h"
 #include "film_scalar_map_wire.h"
 #include "film_transform_wire.h"
 namespace nw::package::filmwire {
@@ -60,6 +62,25 @@ inline PreparedLayout Prepared(const std::vector<std::uint8_t>& d,bool history,b
         particle_x=static_cast<std::uint32_t>((count+63u)/64u);
         stride+=16u*count+512ull*particle_x;
     }
+    if(u(4)==kFractureSceneVersion){
+        const std::uint64_t start=u(112u)+4ull*u(116u);
+        if(history || !refit || particles || start<120u || start>d.size())return {};
+        const auto fracture=ReadFractureLayout(std::span(d).subspan(static_cast<std::size_t>(start)),u(8u));
+        if(!fracture.ranks)return {};
+        stride+=fracture.prepared_bytes();
+    }else if(u(4)==kRibbonSceneVersion){
+        const std::uint64_t start=u(112u)+4ull*u(116u);
+        if(history || !refit || particles || start<120u)return {};
+        const auto ribbon=ReadRibbonLayout(d,start);
+        if(!ribbon.count)return {};
+        const auto first=static_cast<std::size_t>(start)+kRibbonHeaderBytes;
+        if(ribbon.fracture_end!=first){
+            const auto fracture=ReadFractureLayout(std::span(d).subspan(first,ribbon.fracture_end-first),u(8u));
+            if(!fracture.ranks || !fracture.ordered_source)return {};
+            stride+=fracture.prepared_bytes();
+        }
+        stride+=std::uint64_t(ribbon.count)*kRibbonPreparedLineBytes;
+    }
     return {stride*states,
             static_cast<std::uint32_t>((std::max<std::uint64_t>({1u,lanes,lights})+63u)/64u),
             states,refit_x,refit_y,particle_x};
@@ -72,7 +93,7 @@ inline bool Valid(const std::vector<std::uint8_t>& d) {
     };
     constexpr std::uint32_t none=0xffffffffu, stride[]={140,28,36,32,20};
     const auto version=u(4);
-    if(u(0)!=0x3153464eu || (version<1u || version>4u) || !u(8) || !u(12) || !u(16) || u(20)!=2ull*u(8)-1)return false;
+    if(u(0)!=0x3153464eu || (version<1u || version>kRibbonSceneVersion) || !u(8) || !u(12) || !u(16) || u(20)!=2ull*u(8)-1)return false;
     std::uint64_t end=120;
     for(unsigned i=0;i<5;++i){
         if(u(28+i*4)!=end)return false;
@@ -83,7 +104,20 @@ inline bool Valid(const std::vector<std::uint8_t>& d) {
         if(u(48+8*i)!=end)return false;
         end+=std::uint64_t(u(52+8*i))*extra[i];
     }
-    if(!ValidSceneTail(d,version,end,SceneTailValidation::Content))return false;
+    if(version==kFractureSceneVersion){
+        if(end>d.size())return false;
+        const auto fracture=ReadFractureLayout(std::span(d).subspan(static_cast<std::size_t>(end)),u(8u));
+        if(!fracture.ranks || !ValidFractureContent(d,static_cast<std::size_t>(end),fracture))return false;
+    }else if(version==kRibbonSceneVersion){
+        const auto ribbon=ReadRibbonLayout(d,end);
+        if(!ribbon.count || !ValidRibbonContent(d,ribbon))return false;
+        const auto first=static_cast<std::size_t>(end)+kRibbonHeaderBytes;
+        if(ribbon.fracture_end!=first){
+            const auto prefix=std::span(d).first(ribbon.fracture_end);
+            const auto fracture=ReadFractureLayout(prefix.subspan(first),u(8u));
+            if(!fracture.ranks || !fracture.ordered_source || !ValidFractureContent(prefix,first,fracture))return false;
+        }
+    }else if(!ValidSceneTail(d,version,end,SceneTailValidation::Content))return false;
     const auto n=u(8),keys=u(24),windows=u(76);
     auto f=[&](unsigned at){return std::bit_cast<float>(u(at));};
     auto finite=[&](unsigned a,unsigned b){for(;a<b;a+=4)if(!std::isfinite(f(a)))return false;return true;};

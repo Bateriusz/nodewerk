@@ -204,32 +204,32 @@ class _RawNumber:
     token: str
 
 
-def authored_production(raw,provisional):
+def authored_production(raw,provisional,*,key=KEY):
     """Enforce one original JSON policy before any opted-in rewrite.
 
-    R2 rejects repeated members throughout a production which selects
-    projected_surface. Without that opt-in, keep the caller's prior parsing
-    behavior and return the input unmodified.
+    Repeated members and nonfinite constants are rejected on opt-in.
+    Resolve the selected recipe's decimals before binary64 can hide
+    a value that flushes to zero or round a binary32 midpoint twice.
     """
-    if not isinstance(provisional,dict) or KEY not in provisional:
+    if not isinstance(provisional,dict) or key not in provisional:
         return provisional
 
     def pairs(items):
         merged={}
-        for key,value in items:
-            if key in merged:
-                raise ValueError(f"{KEY}: duplicate authored JSON field {key!r}")
-            merged[key]=value
+        for member,value in items:
+            if member in merged:
+                raise ValueError(f"{key}: duplicate authored JSON field {member!r}")
+            merged[member]=value
         return merged
 
     def constant(name):
-        raise ValueError(f"{KEY}: nonfinite authored JSON constant {name}")
+        raise ValueError(f"{key}: nonfinite authored JSON constant {name}")
 
     parsed=json.loads(raw,object_pairs_hook=pairs,parse_constant=constant,parse_float=_RawNumber)
     result=provisional.copy()
-    todo=[(parsed[KEY],KEY,result,KEY)]
+    todo=[(parsed[key],key,result,key)]
     while todo:
-        value,path,destination,key=todo.pop()
+        value,path,destination,slot=todo.pop()
         if isinstance(value,dict):
             # Keep authored object order despite reverse traversal on the stack.
             member=dict.fromkeys(value)
@@ -243,7 +243,7 @@ def authored_production(raw,provisional):
             value=_authored_float(value.token,path)
         # Integer metadata, in particular phase ticks and version, remains
         # exactly integer; large integers in scalar positions round in _scalar.
-        destination[key]=value
+        destination[slot]=value
     return result
 
 def admit(settings, scene, dispatch, feedback, emitter):

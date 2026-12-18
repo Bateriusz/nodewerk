@@ -21,7 +21,11 @@ def workflow(name):
 
 
 def script(name, index=0):
-    blocks = re.findall(r"        script: \|\n((?:          .*(?:\n|$))+)", workflow(name))
+    source = workflow(name)
+    if isinstance(index, str):
+        source = source.split("    - name: " + index + "\n", 1)[1].split("\n    - ", 1)[0]
+        index = 0
+    blocks = re.findall(r"        script: \|\n((?:          .*(?:\n|$))+)", source)
     return textwrap.dedent(blocks[index])
 
 
@@ -133,18 +137,20 @@ def test_separate_delivery_routes_preserve_historical_verification_and_no_hardwa
 
 def test_native_uhd_qualification_reuses_integration_and_is_required_before_verdict():
     integration = workflow("ci.yml")
-    film = integration.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-proofs:\n", 1)[0]
+    film = integration.split("\n  windows-film:\n", 1)[1].split("\n  windows-native-raster-base:\n", 1)[0]
     verdict = integration.split("\n  ci-verdict:\n", 1)[1].split("\n  candidate-delivery-receipt:\n", 1)[0]
     assert "native_uhd_smoke.py build" in film and "--template build/nw07-release/staging/" in film
+    assert "engine_film.py uhd-build" in film and "HOSTED_POLICY" in film
     assert film.index("Install authenticated release inputs") < film.index("native_uhd_smoke.py build")
     assert film.index("native_uhd_smoke.py build") < film.index("Locate authenticated film capability probe")
     assert film.index("native_uhd_smoke.py build") < film.index("Independently export, smoke-test and measure common/optional artifacts")
     assert "native_uhd_smoke.py verify" in verdict
+    assert "engine_film.py uhd-verify" in verdict
     assert verdict.index("Require immutable native UHD") < verdict.index("Download the exact native UHD")
     assert verdict.index("native_uhd_smoke.py verify") < verdict.index("- name: Qualified ")
     assert "artifact-ids: ${{ needs.windows-film.outputs.native_uhd_id }}" in verdict
-    for selected in (film, verdict):
-        assert "inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film" in selected
+    assert "inputs.delivery == '' && fromJSON(needs.plan.outputs.plan).groups.film" in film
+    assert "inputs.delivery == '' && fromJSON(needs.plan.outputs.plan || '{}').groups.film" in verdict
     assert "native_uhd_smoke" not in workflow("pr-build.yml")
 
 
@@ -214,7 +220,8 @@ def test_production_input_is_bound_to_exact_producer_and_current_attempt():
     plan = {"source": "a" * 40, "run": "123", "attempt": "2"}
     artifact = {"id": 88, "expired": False, "name": "production-input-demo-123-2", "digest": "sha256:" + "d" * 64,
                 "workflow_run": {"id": 123, "head_sha": "a" * 40}}
-    kwargs = {"index": 1, "context": context, "plan": plan, "artifact": artifact,
+    kwargs = {"index": "Authenticate immutable artifact, source and current attempt",
+              "context": context, "plan": plan, "artifact": artifact,
               "ARTIFACT_ID": "88", "ARTIFACT_KEY": "demo", "ARCHIVE_DIGEST": "d" * 64}
     assert run_guard("production-demo.yml", **kwargs).returncode == 0
     for key, value in (("attempt", "1"), ("run", "456"), ("source", "b" * 40)):
@@ -225,11 +232,13 @@ def test_production_input_is_bound_to_exact_producer_and_current_attempt():
 
 def test_production_freshness_is_rechecked_immediately_before_final_upload():
     context = main_context()
-    assert run_guard("production-demo.yml", index=2, context=context, PRODUCTION_SOURCE="a" * 40).returncode == 0
-    assert run_guard("production-demo.yml", index=2, context=context, PRODUCTION_SOURCE="a" * 40,
+    assert run_guard("production-demo.yml", index="Reject a superseded main before publication",
+                     context=context, PRODUCTION_SOURCE="a" * 40).returncode == 0
+    assert run_guard("production-demo.yml", index="Reject a superseded main before publication",
+                     context=context, PRODUCTION_SOURCE="a" * 40,
                      main={"sha": "b" * 40}).returncode != 0
     text = workflow("production-demo.yml")
-    assert text.index("production_distribution.py verify") < text.index("Reject a superseded main") < text.index("id: delivered")
+    assert text.index("production_distribution.py verify") < text.index("Reject a superseded main before publication") < text.index("id: delivered")
     assert "artifact-ids: ${{ needs.build.outputs.artifact_id }}" in text
     assert "receipt_digest: ${{ steps.receipt.outputs.digest }}" in text
     assert "max-parallel: 4" in workflow("production.yml")
@@ -238,7 +247,10 @@ def test_production_freshness_is_rechecked_immediately_before_final_upload():
 
 def test_stale_reruns_and_delayed_shards_cannot_cancel_newer_main_work():
     production = workflow("production.yml")
-    assert "concurrency:" not in production.split("jobs:\n", 1)[0]
+    header = production.split("jobs:\n", 1)[0]
+    assert "concurrency:" in header
+    assert "group: nodewerk-production-main-${{ github.sha }}" in header
+    assert "cancel-in-progress: true" in header
     shard = production.split("  distribute:\n", 1)[1]
     assert "needs: plan" in shard and "if: needs.plan.outputs.eligible == 'true'" in shard
     group = re.search(r"^      group: (.+)$", shard, re.MULTILINE).group(1)

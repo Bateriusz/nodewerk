@@ -29,11 +29,11 @@ POSSIBILITY OF SUCH DAMAGE.
 from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import lru_cache
 import math
 
-from nw06_raster_mesh import QuadMesh, box, add, sub, mul, dot, cross
+from nw06_raster_mesh import QuadMesh, box, grid, add, sub, mul, dot, cross
 from nw06_raster import rotation
+from nw06_retained_geometry_wire import GRADIENTS, Random, permutation
 
 
 def unit(v):
@@ -47,45 +47,6 @@ def srt(p, values):
 
 
 IDENTITY = (1., 1., 1., 0., 0., 0., 0., 0., 0.)
-
-
-def _skip(m, h, count):
-    for _ in range(abs(count)): h = m.get(h, "n" if count >= 0 else "p")
-    return h
-
-
-def _multi_split(m, e, splits):
-    a = m.positions[m.get(e, "v")]
-    b = m.positions[m.get(m.get(e, "n"), "v")]
-    for i in range(splits):
-        v = len(m.positions); t = (i+1)/(splits+1)
-        m.positions.append(add(a, mul(sub(b, a), t)))
-        m._bridge(m.next_vertex(e ^ 1), m.previous_vertex(e ^ 1), v)
-        e = m.get(e, "n"); m.edges[e//2]["selected"] = True
-
-
-def _quad_split(m, e, splits, offs, offt):
-    if not splits: return
-    e1 = _skip(m, e, offs); e2 = _skip(m, e1, 2)
-    for q in (e1, e2):
-        if not m.edges[q//2].get("selected", False):
-            m.edges[q//2]["selected"] = True; _multi_split(m, q, splits)
-    for _ in range(splits):
-        e2 = _skip(m, e, offt+1)
-        m._split(e2, _skip(m, e2, -3)); e = _skip(m, e2, -offt)
-
-
-@lru_cache(maxsize=64)
-def grid(u, v):
-    """Old GenMesh Grid face/Face.Edge order, both sides before deletion."""
-    m = QuadMesh()
-    m.positions = [(x, 0., y) for x, y, _ in m.positions]
-    _quad_split(m, m.faces[0]["e"], v-1, 0, 0)
-    _quad_split(m, m.faces[1]["e"], v-1, 0, 2)
-    for e in m.edges: e["selected"] = False
-    for i in range(v*2): _quad_split(m, m.faces[i]["e"], u-1, -1, 1)
-    m.verify()
-    return m
 
 
 @dataclass(frozen=True)
@@ -181,58 +142,49 @@ def apply_steps(face, steps):
     return Face(tuple(p), tuple(uv), tuple(vm), fm, face.source_face, active)
 
 
-def assembly_faces(recipe):
-    prototypes = {p["id"]: p for p in recipe["prototypes"]}
+def assembly_faces(recipe, *, triangle_limit=None):
+    prototypes = {p["id"]: primitive_faces(p) for p in recipe["prototypes"]}
     result = []
+    triangles = 0
     for instance, placement in enumerate(recipe["placements"]):
-        for face in primitive_faces(prototypes[placement["prototype"]]):
+        for face in prototypes[placement["prototype"]]:
             cooked = apply_steps(face, placement["steps"])
-            if cooked.active: result.append((placement["material"], instance, cooked))
+            if cooked.active:
+                triangles += len(cooked.positions) - 2
+                if triangle_limit is not None and triangles > triangle_limit:
+                    raise ValueError("retained assembly: aggregate triangle count outside finite bank")
+                result.append((placement["material"], instance, cooked))
     return tuple(result)
 
 
-def assembly_ranges(recipe, material_order):
+def assembly_ranges(recipe, material_order, active_faces=None):
+    if active_faces is None:
+        active_faces = assembly_faces(recipe)
+    v2 = recipe.get("version") == 2
     grouped = defaultdict(list)
-    for material, instance, face in assembly_faces(recipe):
+    for material, instance, face in active_faces:
+        key = (material, recipe["placements"][instance]["source_pass"]) if v2 else material
         for j in range(2, len(face.positions)):
-            grouped[material].append((instance, face.source_face, (0, j-1, j)))
-    if set(grouped) != set(material_order): raise ValueError("retained producer material/range coverage differs")
+            grouped[key].append((instance, face.source_face, (0, j-1, j)))
+    if v2:
+        if set(material_order) != {material for material, _ in grouped}:
+            raise ValueError("retained producer material coverage differs")
+        default_order = tuple(key for material in material_order for key in sorted(grouped) if key[0] == material)
+        order = recipe.get("range_order", default_order)
+    else:
+        order = material_order
+    if set(grouped) != set(order) or len(grouped) != len(order):
+        raise ValueError("retained producer material/range coverage differs")
     first, ranges, triangles = 0, [], []
-    for material in material_order:
-        rows = grouped[material]; count = 3*len(rows)
-        ranges.append(dict(material=material, first_index=first, index_count=count,
-                           first_vertex=first, vertex_count=count))
+    for key in order:
+        rows = grouped[key]; count = 3*len(rows)
+        span = dict(material=key[0] if v2 else key, first_index=first, index_count=count,
+                    first_vertex=first, vertex_count=count)
+        if v2:
+            span["source_pass"] = key[1]
+        ranges.append(span)
         triangles.extend(rows); first += count
     return tuple(ranges), tuple(triangles)
-
-
-class Random:
-    def __init__(self, seed=1):
-        initial = (seed+17*seed+121*seed+(121*seed//17)) & 0xffffffff
-        self.seed = initial
-        for _ in range(3): self.next(); self.seed ^= initial
-        self.next()
-
-    def next(self):
-        a = (self.seed*0x343fd+0x269ec3) & 0xffffffff
-        self.seed = (a*0x343fd+0x269ec3) & 0xffffffff
-        return ((self.seed >> 10) & 0xffff) | ((a << 6) & 0xffff0000)
-
-    def uniform(self): return (self.next() & 0x3fffffff)/0x40000000
-
-
-@lru_cache(maxsize=1)
-def permutation():
-    rng = Random(); values = [rng.next() % 65536 for _ in range(256)]; order = list(range(256))
-    for i in range(255):
-        for j in range(i+1, 256):
-            if values[i] > values[j]:
-                values[i], values[j] = values[j], values[i]; order[i], order[j] = order[j], order[i]
-    return tuple(order*2)
-
-
-GRADIENTS = ((1,1,0),(-1,1,0),(1,-1,0),(-1,-1,0),(1,0,1),(-1,0,1),(1,0,-1),(-1,0,-1),
-             (0,1,1),(0,-1,1),(0,1,-1),(0,-1,-1),(1,1,0),(-1,1,0),(0,-1,1),(0,-1,-1))
 
 
 def vector_perlin(point):
@@ -265,7 +217,10 @@ def receiver_faces(recipe):
                 points.append(p)
             uv = tuple(srt(p if branch["uv_source"] == "position" else u, branch["uv_srt"])
                        for p, u in zip(points, f.uv, strict=True))
-            points = tuple(add(p, branch["translation"]) for p in points)
+            if "post_transform" in branch:
+                points = tuple(srt(p, branch["post_transform"]) for p in points)
+            else:
+                points = tuple(add(p, branch["translation"]) for p in points)
             result.append((branch["id"], Face(points, uv, f.masks, f.mask, f.source_face)))
     return tuple(result)
 

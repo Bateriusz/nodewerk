@@ -164,7 +164,6 @@ std::string PipelineFailureDetails(HRESULT hr, ID3D12Device* device) {
 constexpr std::uint32_t kMaxFramesInFlight = 3u;
 #if defined(_WIN32)
 constexpr DWORD kFenceTimeoutMs = 5000u;
-constexpr std::uint64_t kFrameUploadAlignment = 64u * 1024u;
 constexpr std::uint32_t kMaxShaderVisibleDescriptorHeapSize = 1000000u;
 constexpr std::uint32_t kMaxShaderVisibleSamplerHeapSize = 2048u;
 constexpr std::uint32_t kD3d12MaxRootCost = 64u;
@@ -286,14 +285,20 @@ PresentSourceGeometry SelectPresentSourceGeometry(
     return geometry;
 }
 
-#if defined(_WIN32)
+constexpr std::uint64_t kFrameUploadAlignment = 64u * 1024u;
 std::uint64_t RoundUp(std::uint64_t value, std::uint64_t alignment) {
     if (alignment == 0u) return value;
     const std::uint64_t remainder = value % alignment;
     return remainder == 0u ? value : value + (alignment - remainder);
 }
 
-std::uint32_t BytesPerElement(const std::string& format);
+std::uint32_t BytesPerElement(const std::string& format) {
+    if (format == "DXGI_FORMAT_R8G8B8A8_UNORM") return 4u;
+    if (format == "DXGI_FORMAT_R32G32B32A32_FLOAT") return 16u;
+    if (format == "DXGI_FORMAT_R32_UINT") return 4u;
+    if (format == "DXGI_FORMAT_D32_FLOAT") return 4u;
+    return 0u;
+}
 
 std::uint64_t InitialUploadBytes(
     const package::ResourceDescriptor& resource) {
@@ -305,8 +310,11 @@ std::uint64_t InitialUploadBytes(
     }
     const std::uint64_t row_bytes =
         static_cast<std::uint64_t>(resource.width) * bytes_per_element;
-    const std::uint64_t row_pitch = RoundUp(
-        row_bytes, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+    constexpr std::uint64_t pitch_alignment = 256u;
+#if defined(_WIN32)
+    static_assert(pitch_alignment == D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+#endif
+    const std::uint64_t row_pitch = RoundUp(row_bytes, pitch_alignment);
     if (row_pitch >
         std::numeric_limits<std::uint64_t>::max() / resource.height) {
         return 0u;
@@ -314,7 +322,7 @@ std::uint64_t InitialUploadBytes(
     return row_pitch * resource.height;
 }
 
-#if NW05_COMPILE_PROCEDURAL_TEXTURE_UPLOAD
+#if defined(_WIN32) && NW05_COMPILE_PROCEDURAL_TEXTURE_UPLOAD
 bool TextureSeedForResource(const package::Package& pkg,
                             std::uint32_t resource_id,
                             std::uint32_t* seed) {
@@ -334,7 +342,7 @@ bool TextureSeedForResource(const package::Package& pkg,
 }
 #endif
 
-std::uint64_t MaximumInitialUploadBytes(const package::Package& pkg) {
+[[maybe_unused]] std::uint64_t MaximumInitialUploadBytes(const package::Package& pkg) {
     std::uint64_t maximum = 0u;
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
     std::uint64_t maximum_history_state = 0u;
@@ -382,7 +390,6 @@ std::uint64_t MaximumInitialUploadBytes(const package::Package& pkg) {
     }
     return RoundUp(maximum, kFrameUploadAlignment);
 }
-#endif
 
 std::size_t CountCbvSrvUavDescriptors(const package::Package& pkg) {
     std::size_t count = 0u;
@@ -1189,13 +1196,6 @@ DXGI_FORMAT MapFormat(const std::string& format) {
     return DXGI_FORMAT_UNKNOWN;
 }
 
-std::uint32_t BytesPerElement(const std::string& format) {
-    if (format == "DXGI_FORMAT_R8G8B8A8_UNORM") return 4u;
-    if (format == "DXGI_FORMAT_R32G32B32A32_FLOAT") return 16u;
-    if (format == "DXGI_FORMAT_R32_UINT") return 4u;
-    if (format == "DXGI_FORMAT_D32_FLOAT") return 4u;
-    return 0u;
-}
 
 D3D12_RESOURCE_DESC MakeResourceDesc(
     const package::ResourceDescriptor& resource) {
@@ -1771,12 +1771,15 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
     const auto raster_arguments = package::RasterArgumentBindings(package_);
     if (!raster_arguments) return false;
-    std::uint32_t graphics_shader = 0u;
+    std::uint32_t graphics_shader = 0u, indexed_vertices = 0u, indexed_indices = 0u;
     auto bind_raster_part = [&](FrameOp& draw) {
         const auto part = std::find_if(raster_arguments->begin(), raster_arguments->end(),
             [&](const auto& entry) { return entry.vertex_shader == graphics_shader; });
         if (part == raster_arguments->end()) return true; // legacy indirect draw
-        if (draw.resource_a != part->argument_resource || draw.max_draw_count != 1u) return false;
+        if (draw.resource_a != part->argument_resource || draw.max_draw_count != 1u ||
+            indexed_vertices != part->vertex_resource || indexed_indices != part->index_resource) return false;
+        draw.draw_vertices = part->vertex_resource;
+        draw.draw_indices = part->index_resource;
         draw.resource_a = part->argument_resource;
         draw.shader_id = part->vertex_shader;
         return true;
@@ -1864,7 +1867,10 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                if (package::IsRasterInitializationType(parameter.type) ||
+                    package::IsRetainedDrawsType(parameter.type) ||
+                    (package::IsRetainedGeometryRecipeType(parameter.type) ||
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
 #if NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -1984,9 +1990,15 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             graphics_shader = op.shader_id;
 #endif
         } else if (instruction.opcode == "frame.set_indexed_mesh") {
+            if (operands.size() != 2u || operands[0].type != package::OperandType::ResourceRef ||
+                operands[1].type != package::OperandType::ResourceRef) return false;
             op.type = FrameOp::Type::SetIndexedMesh;
             op.resource_a = operands[0].u32;
             op.resource_b = operands[1].u32;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            indexed_vertices = op.resource_a;
+            indexed_indices = op.resource_b;
+#endif
         } else if (instruction.opcode == "frame.set_viewport_scissor") {
             op.type = FrameOp::Type::SetViewportScissor;
             op.viewport_x = operands[0].u32;
@@ -1995,6 +2007,9 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             op.viewport_height = operands[3].u32;
         } else if (instruction.opcode == "frame.set_render_targets") {
             op.type = FrameOp::Type::SetRenderTargets;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            indexed_vertices = indexed_indices = 0u;
+#endif
             op.color_resource = operands[0].u32;
             op.depth_resource = operands[1].u32;
         } else if (instruction.opcode == "frame.execute_indirect") {
@@ -2321,9 +2336,13 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                if (package::IsRasterInitializationType(parameter.type) ||
+                    package::IsRetainedDrawsType(parameter.type) ||
+                    (package::IsRetainedGeometryRecipeType(parameter.type) ||
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
-                if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1") continue;
+                if (parameter.type == "film_scene_v1" || parameter.type == "film_overlay_v1" ||
+                    parameter.type == "film_glare_v1") continue;
 #if NW06_COMPILE_FRAME_PARAMETER_BINDINGS
                 if (use_prefixed_parameters &&
                     parameter.name.rfind(parameter_prefix, 0u) != 0u) {
@@ -2454,6 +2473,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
             if (!binding_usage_matches || binding->slot != resource->binding_slot ||
                 binding->space != resource->binding_space) {
                 bool allow_nw06_combined_binding = false;
+                bool allow_v12_pose_binding = false;
 #if NW06_COMPILE_COMBINED_BINDINGS
                 const bool nw06_family =
                     root_record != nullptr &&
@@ -2468,8 +2488,18 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                       (binding->usage == "rtv" || binding->usage == "srv")) ||
                      (resource->usage == "dsv_srv" && binding->usage == "srv"));
                 allow_nw06_combined_binding = nw06_family && combined_compatible;
+                // The admitted V12 pose SRV has a storage role at slot 20
+                // and a shader-local register at t0. Recording uses its handle.
+                allow_v12_pose_binding =
+                    type == FrameOp::Type::SetDescriptorTable &&
+                    op.heap_name == "cbv_srv_uav" && root_record != nullptr &&
+                    root_record->family == package::kRetainedOutputV12 &&
+                    op.root_parameter == 1u && binding != nullptr &&
+                    binding->name == "frame_pose_recipe" && binding->usage == "srv" &&
+                    binding->slot == 0u && binding->space == 0u &&
+                    package::RetainedV12PayloadType(*resource) == package::kRetainedPoseTypeV12;
 #endif
-                if (!allow_nw06_combined_binding) {
+                if (!allow_nw06_combined_binding && !allow_v12_pose_binding) {
                     Fail(ExitCode::PackageValidationFailed, "package_validation",
                          "package_descriptor_table_binding", "root_parameter",
                          std::to_string(op.root_parameter),
@@ -2749,6 +2779,8 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
                 instruction.operands[1].type != package::OperandType::ResourceRef) return false;
             op.resource_a = instruction.operands[0].u32;
             op.resource_b = instruction.operands[1].u32;
+            indexed_vertices = op.resource_a;
+            indexed_indices = op.resource_b;
             const auto* vertices = FindPackageResource(package_, op.resource_a);
             const auto* indices = FindPackageResource(package_, op.resource_b);
             if (vertices == nullptr || indices == nullptr || vertices == indices ||
@@ -2775,6 +2807,7 @@ bool PackagePlayer::BuildFrameInstructionPlan() {
 #endif
         } else if (NW06_IF_RASTER(type == FrameOp::Type::SetRenderTargets)) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+            indexed_vertices = indexed_indices = 0u;
             if (instruction.operands.size() != 2u ||
                 instruction.operands[0].type !=
                     package::OperandType::ResourceRef ||
@@ -4125,9 +4158,14 @@ bool PackagePlayer::CheckDeviceRemoved(const char* stage) {
     if (state != nullptr && state->device != nullptr) {
         const HRESULT reason = state->device->GetDeviceRemovedReason();
         if (FAILED(reason)) {
+#if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
+            char message[112]{};
+            std::snprintf(message, sizeof(message),
+                          "ID3D12Device::GetDeviceRemovedReason reported removal (HRESULT 0x%08X)",
+                          static_cast<unsigned>(reason));
+#endif
             Fail(ExitCode::DeviceRemoved, "device", "device_removed", "device",
-                 "available", "removed", stage,
-                 "ID3D12Device::GetDeviceRemovedReason reported removal");
+                 "available", "removed", stage, message);
             return true;
         }
     }
@@ -4337,9 +4375,10 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             // RAW flag and a zero structure stride.  A typed or
                             // UNKNOWN-format structured view is invalid.
                             const bool raster_uint = (placement->descriptor.pass_family == "compute.nw06.raster_init" ||
-                                placement->descriptor.pass_family == package::kRetainedInit ||
-                                placement->descriptor.pass_family == package::kRetainedOutput) &&
-                                placement->descriptor.format == "DXGI_FORMAT_R32_UINT";
+                                package::IsRetainedInitFamily(placement->descriptor.pass_family) ||
+                                package::IsRetainedOutputFamily(placement->descriptor.pass_family)) &&
+                                placement->descriptor.format == "DXGI_FORMAT_R32_UINT" &&
+                                !package::IsRetainedRawFrameBank(placement->descriptor);
                             view.Format = raster_uint ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R32_TYPELESS;
                             view.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
                             view.Buffer.FirstElement = 0u;
@@ -4396,6 +4435,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                                 std::max<std::uint32_t>(
                                     1u, BytesPerElement(
                                             placement->descriptor.format)));
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+                            if (package::IsRetainedGeometryRecipeResource(placement->descriptor) ||
+                                package::IsRetainedPrototypeRecipeResource(placement->descriptor) ||
+                                package::IsRetainedRawFrameBank(placement->descriptor) ||
+                                package::IsRasterSubdivisionStencilResource(placement->descriptor) ||
+                                package::IsRasterMeshTopologyResource(placement->descriptor)) {
+                                view.Format = DXGI_FORMAT_R32_TYPELESS;
+                                view.Buffer.NumElements = static_cast<UINT>(placement->descriptor.size_bytes / 4u);
+                                view.Buffer.StructureByteStride = 0u;
+                                view.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+                            }
+#endif
                         } else if (placement->descriptor.kind == "texture2d") {
                             view.Format = placement->descriptor.usage == "dsv_srv"
                                 ? DXGI_FORMAT_R32_FLOAT : MapFormat(placement->descriptor.format);
@@ -4752,6 +4803,12 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const package::ResourceDescriptor* color_descriptor = nullptr;
             const package::ResourceDescriptor* depth_descriptor = nullptr;
             std::uint32_t raster_state = 0x0cu;
+            const bool grouped_raster = explicit_state && std::any_of(package_.root_signatures.begin(), package_.root_signatures.end(),
+                [&](const auto& record) {
+                    return record.root_signature_id == instruction.operands[2].u32 &&
+                        (record.convention == "graphics.nw06.raster_surface.v3" ||
+                         record.convention == package::kRasterSourceSurface || record.convention == package::kRasterHierarchySurface);
+                });
             if (explicit_state) {
                 if (instruction.operands[3].type != package::OperandType::ResourceRef ||
                     instruction.operands[4].type != package::OperandType::ResourceRef ||
@@ -4759,8 +4816,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 raster_state = instruction.operands[5].u32;
                 color_descriptor = FindPackageResource(package_, instruction.operands[3].u32);
                 depth_descriptor = FindPackageResource(package_, instruction.operands[4].u32);
-                const bool retained = color_descriptor != nullptr && color_descriptor->pass_family == package::kRetainedSurface;
-                const bool valid_state = retained ? package::ValidRetainedState(raster_state) : package::ValidRasterPipelineState(raster_state);
+                const bool retained = color_descriptor != nullptr && package::IsRetainedSurfaceFamily(color_descriptor->pass_family);
+                const bool valid_state = retained ? package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family)
+                                                  : package::ValidRasterPipelineState(raster_state, grouped_raster);
                 if (!valid_state || color_descriptor == nullptr || depth_descriptor == nullptr ||
                     color_descriptor->kind != "texture2d" || (color_descriptor->usage != "rtv_srv" &&
                         !(retained && color_descriptor->usage == "rtv")) ||
@@ -4836,20 +4894,52 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             desc.DepthStencilState.StencilEnable = FALSE;
             auto& blend = desc.BlendState.RenderTarget[0];
             blend.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-            if (package::ValidRetainedState(raster_state)) {
+            const bool sampled_retained = explicit_state && color_descriptor != nullptr &&
+                color_descriptor->pass_family == package::kRetainedSurfaceV4 &&
+                raster_state == static_cast<std::uint32_t>(package::RetainedState::SampledMultiply2);
+            const bool additive_retained = explicit_state && color_descriptor != nullptr &&
+                color_descriptor->pass_family == package::kRetainedSurfaceV7 &&
+                raster_state == static_cast<std::uint32_t>(package::RetainedState::Additive);
+            const bool composition_retained = explicit_state && color_descriptor != nullptr &&
+                (color_descriptor->pass_family == package::kRetainedSurfaceV8 || color_descriptor->pass_family == package::kRetainedSurfaceV9 || color_descriptor->pass_family == package::kRetainedSurfaceV10 ||
+                 color_descriptor->pass_family == package::kRetainedSurfaceV12) &&
+                package::ValidRetainedStateForFamily(raster_state, color_descriptor->pass_family);
+            if (composition_retained) {
+                using State = package::RetainedState;
+                const auto kind = static_cast<State>(raster_state);
+                const bool specular = kind == State::SpecularBackV12;
+                const bool additive = kind == State::AddBackV12;
+                const bool light = kind == State::LightBackV8 || specular;
+                const bool post = kind == State::PostBackV8 || kind == State::PostFrontV8;
+                const bool front = kind == State::BaseFrontV8 || kind == State::PostFrontV8;
+                desc.RasterizerState.CullMode = front ? D3D12_CULL_MODE_FRONT : D3D12_CULL_MODE_BACK;
+                desc.DepthStencilState.DepthEnable = TRUE;
+                desc.DepthStencilState.DepthWriteMask = light || post || additive ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthFunc = light || post ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+                if (kind == State::ShadowBackV8) blend.RenderTargetWriteMask = 0u;
+                if (light || post || additive) {
+                    blend.BlendEnable = TRUE;
+                    blend.SrcBlend = post ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE;
+                    blend.DestBlend = post ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+                    blend.BlendOp = D3D12_BLEND_OP_ADD;
+                    blend.SrcBlendAlpha = specular ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
+                    blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                    blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+                }
+            } else if (package::ValidRetainedState(raster_state) || sampled_retained || additive_retained) {
                 using State = package::RetainedState;
                 const auto kind = static_cast<State>(raster_state);
                 const bool equal = kind == State::Light || kind == State::Postlight;
                 const bool darken = kind == State::Darken;
-                desc.RasterizerState.CullMode = D3D12_CULL_MODE_BACK;
+                desc.RasterizerState.CullMode = additive_retained ? D3D12_CULL_MODE_NONE : D3D12_CULL_MODE_BACK;
                 desc.DepthStencilState.DepthEnable = TRUE;
-                desc.DepthStencilState.DepthWriteMask = equal || darken ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
+                desc.DepthStencilState.DepthWriteMask = equal || darken || sampled_retained || additive_retained ? D3D12_DEPTH_WRITE_MASK_ZERO : D3D12_DEPTH_WRITE_MASK_ALL;
                 desc.DepthStencilState.DepthFunc = equal ? D3D12_COMPARISON_FUNC_EQUAL : D3D12_COMPARISON_FUNC_LESS_EQUAL;
                 if (kind == State::Shadow) blend.RenderTargetWriteMask = 0u;
-                if (equal || darken) {
+                if (equal || darken || sampled_retained || additive_retained) {
                     blend.BlendEnable = TRUE;
-                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
-                    blend.DestBlend = darken || kind == State::Postlight ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
+                    blend.SrcBlend = darken ? D3D12_BLEND_ZERO : (kind == State::Postlight || sampled_retained ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_ONE);
+                    blend.DestBlend = darken || kind == State::Postlight || sampled_retained ? D3D12_BLEND_SRC_COLOR : D3D12_BLEND_ONE;
                     blend.BlendOp = D3D12_BLEND_OP_ADD;
                     blend.SrcBlendAlpha = D3D12_BLEND_ZERO;
                     blend.DestBlendAlpha = D3D12_BLEND_ONE;
@@ -4862,6 +4952,14 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 blend.BlendOp = D3D12_BLEND_OP_ADD;
                 blend.SrcBlendAlpha = D3D12_BLEND_ONE;
                 blend.DestBlendAlpha = D3D12_BLEND_ONE;
+                blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+            } else if (grouped_raster && (raster_state & 3u) == 2u) {
+                blend.BlendEnable = TRUE;
+                blend.SrcBlend = D3D12_BLEND_ONE;
+                blend.DestBlend = D3D12_BLEND_INV_SRC_COLOR;
+                blend.BlendOp = D3D12_BLEND_OP_ADD;
+                blend.SrcBlendAlpha = D3D12_BLEND_ONE;
+                blend.DestBlendAlpha = D3D12_BLEND_ZERO;
                 blend.BlendOpAlpha = D3D12_BLEND_OP_ADD;
             }
             desc.SampleMask = UINT_MAX;
@@ -4947,7 +5045,7 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             init_bound_resources.clear();
             init_root_record = FindRootSignatureRecord(package_, instruction.operands[0].u32);
             init_raster = init_root_record != nullptr && (init_root_record->family == "compute.nw06.raster_init" ||
-                          init_root_record->family == package::kRetainedInit);
+                          package::IsRetainedInitFamily(init_root_record->family));
             if (init_raster) init_constant_count = 0u;
             if (init_root_signature == nullptr) {
                 return Fail(ExitCode::RootSignatureCreationFailed, "pipeline",
@@ -4991,10 +5089,13 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 static_cast<std::size_t>(init_constant_count) * 4u;
             for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                if (package::IsRasterInitializationType(parameter.type) ||
+                    package::IsRetainedDrawsType(parameter.type) ||
+                    (package::IsRetainedGeometryRecipeType(parameter.type) ||
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-                if (parameter.type == "film_overlay_v1") continue;
+                if (parameter.type == "film_overlay_v1" || parameter.type == "film_glare_v1") continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
                 if (parameter.type == "film_scene_v1") continue;
@@ -5394,8 +5495,16 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const auto& upload_target = placement->descriptor;
             const bool raster_table = upload_target.pass_family == "compute.nw06.raster_init" &&
                 upload_target.binding_slot == 8u && upload_target.usage == "srv";
-            const bool retained_table = upload_target.pass_family == package::kRetainedInit && upload_target.usage == "srv";
-            if (raster_table || retained_table
+            const bool retained_table = package::IsRetainedInitFamily(upload_target.pass_family) && upload_target.usage == "srv";
+            const bool geometry_recipe = package::IsRetainedGeometryRecipeResource(upload_target);
+            const bool prototype_recipe = package::IsRetainedPrototypeRecipeResource(upload_target);
+            const auto shell_image_type=package::RetainedShellImagePayloadType(upload_target);
+            const bool spatial_recipe = package::IsRetainedSpatialResource(upload_target);
+            const auto v12_recipe = package::RetainedV12PayloadType(upload_target);
+            const auto cage_type = package::RasterCagePayloadType(upload_target);
+            const bool raster_stencil = package::IsRasterSubdivisionStencilResource(upload_target);
+            const bool mesh_topology = package::IsRasterMeshTopologyResource(upload_target);
+            if (raster_stencil || mesh_topology || raster_table || !cage_type.empty() || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 || (!state->cues.empty() && upload_target.usage == "srv")
 #endif
@@ -5404,9 +5513,35 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                 const auto found = std::find_if(package_.parameters.begin(), package_.parameters.end(),
                     [&](const auto& p) {
                         if (p.name != name) return false;
-                        if (raster_table) return p.type == package::kRasterPartsType;
-                        if (retained_table) return p.type == package::kRetainedDrawsType;
-                        return p.type == "film_scene_v1" || p.type == "film_overlay_v1";
+                        if (spatial_recipe) return p.type == package::kRetainedSpatialType && p.parameter_id == resource_id &&
+                            p.phase == "initialization" && p.component_count == upload_bytes / 4u;
+                        if(!shell_image_type.empty())return p.type==shell_image_type && p.parameter_id==resource_id &&
+                            p.phase=="initialization" && p.component_count==upload_bytes/4u;
+                        if (!v12_recipe.empty()) return p.type == v12_recipe && p.parameter_id == resource_id &&
+                            p.phase == "initialization" && p.component_count == upload_bytes / 4u;
+                        if (retained_table && upload_target.pass_family == package::kRetainedInitV12)
+                            return p.type == package::kRetainedDrawsTypeV12 && upload_target.binding_slot == 8u;
+                        if (prototype_recipe) return p.type == package::kRetainedPrototypeRecipeType && p.parameter_id == resource_id;
+                        if (geometry_recipe) return package::IsRetainedGeometryRecipeType(p.type) &&
+                            p.parameter_id == resource_id;
+                        if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
+                            p.phase == "initialization" && p.component_count == upload_bytes / 4u;
+                        if (raster_stencil || mesh_topology)
+                            return p.type == (mesh_topology ? package::kRasterMeshTopologyType : package::kRasterSubdivisionStencilType) &&
+                                p.parameter_id == resource_id && p.phase == "initialization" && p.component_count == upload_bytes / 4u;
+                        if (raster_table) return package::IsRasterPartsType(p.type);
+                        if (retained_table && upload_target.pass_family == package::kRetainedInitV10)
+                            return p.type == package::kRetainedDrawsTypeV10 || p.type == package::kRetainedDrawsTypeV11;
+                        if (retained_table) return p.type == (upload_target.pass_family == package::kRetainedInitV9
+                            ? package::kRetainedDrawsTypeV9 : upload_target.pass_family == package::kRetainedInitV8
+                            ? package::kRetainedDrawsTypeV8 : upload_target.pass_family == package::kRetainedInitV7
+                            ? package::kRetainedDrawsTypeV7 : upload_target.pass_family == package::kRetainedInitV6
+                            ? package::kRetainedDrawsTypeV6 : upload_target.pass_family == package::kRetainedInitV5
+                            ? package::kRetainedDrawsTypeV5 : upload_target.pass_family == package::kRetainedInitV4
+                            ? package::kRetainedDrawsTypeV4 : upload_target.pass_family == package::kRetainedInitV3
+                            ? package::kRetainedDrawsTypeV3 : upload_target.pass_family == package::kRetainedInitV2
+                            ? package::kRetainedDrawsTypeV2 : package::kRetainedDrawsType);
+                        return p.type == "film_scene_v1" || p.type == "film_overlay_v1" || p.type == "film_glare_v1";
                     });
                 if (found == package_.parameters.end() || found->value.size() != upload_bytes)
                     return Fail(ExitCode::PackageValidationFailed, "package_validation",
@@ -5556,10 +5691,13 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                     std::size_t offset = 0u;
                     for (const auto& parameter : package_.parameters) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
-                        if (parameter.type == package::kRasterPartsType || parameter.type == package::kRetainedDrawsType) continue;
+                        if (package::IsRasterInitializationType(parameter.type) ||
+                            package::IsRetainedDrawsType(parameter.type) ||
+                            (package::IsRetainedGeometryRecipeType(parameter.type) ||
+                     parameter.type == package::kRetainedPrototypeRecipeType || package::IsRetainedShellImageType(parameter.type) || parameter.type == package::kRetainedSpatialType || package::RetainedV12PayloadLimit(parameter.type))) continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
-                        if (parameter.type == "film_overlay_v1") continue;
+                        if (parameter.type == "film_overlay_v1" || parameter.type == "film_glare_v1") continue;
 #endif
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION || NW09_FORCE_STATEFUL_PACKAGE_MODEL
                         if (parameter.type == "film_scene_v1") continue;
@@ -6872,6 +7010,7 @@ ExitCode PackagePlayer::ExecuteFrameInstructions(std::uint64_t tick) {
                 for (const auto& pipeline : state->pipelines) {
                     if (pipeline.shader_id != state->graphics_pipeline_shader || !pipeline.explicit_indexed_mesh) continue;
                     if (state->indexed_vertices == 0u || state->indexed_indices == 0u ||
+                        (op.draw_vertices && (op.draw_vertices != state->indexed_vertices || op.draw_indices != state->indexed_indices)) ||
                         pipeline.color_resource != state->bound_color || pipeline.depth_resource != state->bound_depth) {
                         return Fail(ExitCode::PackageValidationFailed, "package_validation", "raster_draw_binding",
                                     "draw", "explicit mesh and matching attachments", "missing or foreign", "renderAtTick",
@@ -8544,27 +8683,41 @@ ExitCode PackagePlayer::initialize(const package::Package& pkg) {
     if (config_.memory_budget_bytes != 0u) {
         const std::uint64_t pixels =
             static_cast<std::uint64_t>(width_) * height_;
-        std::uint64_t upload_ring = 64u * 1024u;
-        for (const auto& instruction : package_.initialization) {
-            if (instruction.opcode != "init.upload_resource" ||
-                instruction.operands.empty() ||
-                instruction.operands[0].type !=
-                    package::OperandType::ResourceRef) {
-                continue;
-            }
-            for (const auto& resource : package_.resources) {
-                if (resource.resource_id == instruction.operands[0].u32) {
-                    const std::uint64_t required_upload =
-#if defined(_WIN32)
-                        InitialUploadBytes(resource);
-#else
-                        resource.size_bytes;
+        std::uint64_t upload_ring = kFrameUploadAlignment;
+#if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+        if (std::any_of(package_.parameters.begin(), package_.parameters.end(),
+                        [](const auto& p) { return p.type == package::kRasterCagePartsType ||
+                            p.type == package::kRasterGeneratedPartsType || p.type == package::kRasterSourcePartsType || p.type == package::kRasterHierarchyPartsType ||
+                            p.type == package::kRetainedDrawsTypeV7 || p.type == package::kRetainedDrawsTypeV8 ||
+                            p.type == package::kRetainedDrawsTypeV9 || p.type == package::kRetainedDrawsTypeV10 ||
+                            p.type == package::kRetainedDrawsTypeV11 || p.type == package::kRetainedDrawsTypeV12; })) {
+            // Charge the actual aligned ring in every frame slot. A linked
+            // peer or a history reset may be larger than either IA upload.
+            upload_ring = MaximumInitialUploadBytes(package_);
+        } else
 #endif
-                    upload_ring = std::max(
-                        upload_ring,
-                        required_upload != 0u
-                            ? required_upload
-                            : resource.size_bytes);
+        {
+            for (const auto& instruction : package_.initialization) {
+                if (instruction.opcode != "init.upload_resource" ||
+                    instruction.operands.empty() ||
+                    instruction.operands[0].type !=
+                        package::OperandType::ResourceRef) {
+                    continue;
+                }
+                for (const auto& resource : package_.resources) {
+                    if (resource.resource_id == instruction.operands[0].u32) {
+                        const std::uint64_t required_upload =
+#if defined(_WIN32)
+                            InitialUploadBytes(resource);
+#else
+                            resource.size_bytes;
+#endif
+                        upload_ring = std::max(
+                            upload_ring,
+                            required_upload != 0u
+                                ? required_upload
+                                : resource.size_bytes);
+                    }
                 }
             }
         }

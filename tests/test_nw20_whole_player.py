@@ -17,13 +17,22 @@ SOURCES = (
 )
 
 
-def test_native_whole_film_cue_ranges(tmp_path):
+def test_native_whole_film_cue_ranges(tmp_path, monkeypatch):
     cxx = shutil.which("c++") or shutil.which("clang++")
     if os.name == "nt" or not cxx:
         pytest.skip("portable host test; the Windows delivery uses its own native target")
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    from nwp_package import encode_package
+    from test_nw06_procedural_delivery import document
+    from test_nw06_retained_wire import standalone
+
+    package = tmp_path / "neutral-v12.nwp"
+    package.write_bytes(encode_package(standalone(document=document())))
     binary = tmp_path / "whole-planner"
     subprocess.run([cxx, "-std=c++20", "-O1", "-DNW_PROFILE_DEV=1",
                     "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                     "-I", "src", "-I", "src/player", "-I", "src/package",
-                    "-I", "src/platform", *SOURCES, "-o", str(binary)], cwd=ROOT, check=True)
-    subprocess.run([str(binary), "fixtures/nw04/compute_display.nwp"], cwd=ROOT, check=True)
+                    "-I", "src/platform", *SOURCES, "-o", str(binary)],
+                   cwd=ROOT, check=True, timeout=180)
+    subprocess.run([str(binary), "fixtures/nw04/compute_display.nwp", "--v12-package", str(package)],
+                   cwd=ROOT, check=True, timeout=20)

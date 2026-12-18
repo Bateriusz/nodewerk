@@ -1,0 +1,32 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
+node prefix nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "bunt-prefix.nwgraph"
+  param label "Bunt source prefix"
+  param local_start 0
+  param duration 174542
+  input previous clips.out
+node plate nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param production "source-room-linked.nwgraph"
+  param label "Static room lighting"
+  param local_start 0
+  param duration 349083
+  input previous prefix.out
+node titles nw.film.title_begin@1.0.0 frequency=initialization residency=logical
+node score nw.film.score@1.0.0 frequency=initialization residency=logical
+  param source "room-clock.song.json"
+  param sha256 "f37034fef28a565f4309e63e5dce7d1c114019a75cd224d0b03cec724e5db3be"
+node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
+  input clips plate.out
+  input titles titles.out
+  input clock clock.out
+  input score score.out
+layout clips 0 0
+layout prefix 220 0
+layout plate 440 0
+layout clock 220 200
+layout titles 220 400
+layout score 220 600
+layout sequence 660 300

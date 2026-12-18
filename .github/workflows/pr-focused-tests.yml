@@ -39,6 +39,7 @@ jobs:
         SELECTED_RUNNER: ${{ inputs.runner }}
       with:
         script: |
+          core.setOutput('started', String(Date.now()));
           const source = process.env.EXPECTED_SOURCE;
           const number = process.env.EXPECTED_PR;
           const repository = `${context.repo.owner}/${context.repo.repo}`;
@@ -59,6 +60,7 @@ jobs:
     - uses: actions/checkout@v4
       with:
         ref: ${{ github.sha }}
+        fetch-depth: 0
         persist-credentials: false
     - uses: actions/setup-python@v5
       with:
@@ -69,21 +71,71 @@ jobs:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
       run: python tools/ci/development.py select --tests-json "$FOCUSED_TESTS_JSON"
-    - uses: ./.github/actions/windows-build
-      if: inputs.runner == 'windows'
-    - name: Install the test runner
-      run: python -m pip install pytest
-    - name: Execute only the explicitly selected tests
+    - name: Install pinned focused test runner
+      run: python -m pip install -r ci/portable-pytest-requirements.txt
+    - name: Classify reviewed workload before native setup
+      id: workload
       shell: bash
       env:
         FOCUSED_TESTS_JSON: ${{ inputs.tests }}
         NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
-      run: python tools/ci/development.py focused --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused
-    - name: Retain selected collection and outcomes
-      if: always()
+        SELECTED_RUNNER: ${{ inputs.runner }}
+      run: python tools/ci/development.py classify --tests-json "$FOCUSED_TESTS_JSON" --runner "$SELECTED_RUNNER"
+    - uses: ./.github/actions/windows-build
+      if: inputs.runner == 'windows' && steps.workload.outputs.mode != 'isolated-cpu' && steps.workload.outputs.mode != 'isolated-harness'
+    - name: Execute only the explicitly selected Windows tests
+      if: inputs.runner == 'windows' && steps.workload.outputs.mode == 'native-serial'
+      shell: pwsh
+      env:
+        FOCUSED_TESTS_JSON: ${{ inputs.tests }}
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        NW_CI_FOCUSED_STARTED_MS: ${{ steps.authorize.outputs.started }}
+      run: python tools/ci/development.py focused --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused
+    - name: Execute reviewed isolated Windows workload with audited workers
+      if: inputs.runner == 'windows' && (steps.workload.outputs.mode == 'isolated-cpu' || steps.workload.outputs.mode == 'isolated-native' || steps.workload.outputs.mode == 'isolated-harness')
+      shell: pwsh
+      env:
+        FOCUSED_TESTS_JSON: ${{ inputs.tests }}
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+        NW_CI_FOCUSED_STARTED_MS: ${{ steps.authorize.outputs.started }}
+      run: python tools/ci/development.py focused --hosted-workers --tests-json "$env:FOCUSED_TESTS_JSON" --output build/pr-focused
+    - name: Execute only the explicitly selected Linux tests
+      if: inputs.runner == 'ubuntu'
+      shell: bash
+      env:
+        FOCUSED_TESTS_JSON: ${{ inputs.tests }}
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: python tools/ci/development.py focused --hosted-workers --tests-json "$FOCUSED_TESTS_JSON" --output build/pr-focused
+    - name: Validate focused artifact paths before publication
+      if: always() && inputs.runner == 'windows' && steps.authorize.outcome == 'success'
+      id: focused_evidence
+      env:
+        NW_CI_CONTEXT: ${{ steps.authorize.outputs.identity }}
+      run: python tools/ci/development.py validate-evidence --output build/pr-focused
+    - name: Retain selected Windows collection and outcomes
+      if: always() && inputs.runner == 'windows' && steps.focused_evidence.outcome == 'success'
+      timeout-minutes: 3
       uses: actions/upload-artifact@v4
       with:
         name: focused-tests-${{ inputs.pr }}-${{ github.sha }}-${{ github.run_attempt }}
-        path: build/pr-focused/focused-receipt.json
+        path: |
+          build/pr-focused/focused-receipt.json
+          build/pr-focused/workers/audit.json
+          build/pr-focused/workers/junit.xml
+          build/pr-focused/evidence/
+          !build/pr-focused/evidence/**/.git
+          !build/pr-focused/evidence/**/.git/**
+        include-hidden-files: true
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Retain selected Linux collection and outcomes
+      if: always() && inputs.runner == 'ubuntu'
+      uses: actions/upload-artifact@v4
+      with:
+        name: focused-tests-${{ inputs.pr }}-${{ github.sha }}-${{ github.run_attempt }}
+        path: |
+          build/pr-focused/focused-receipt.json
+          build/pr-focused/workers/audit.json
+          build/pr-focused/workers/junit.xml
         if-no-files-found: warn
         retention-days: 7

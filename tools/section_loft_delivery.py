@@ -94,16 +94,18 @@ def exact_frame(raw):
     return out
 
 
-def native_frame(reader,package,tick,cap):
+def native_frame(reader,package,tick,cap,*,extent=(W,H),timeout=240,raw_stats=False):
     cap.mkdir();stats=cap/'stats.json'
+    width,height=extent;size=16*width*height
     subprocess.run([str(reader.resolve()),'--package',str(package),'--allow-software-adapter','--tick',str(tick),
-                    '--width',str(W),'--height',str(H),'--capture-dir',str(cap),'--stats-json',str(stats)],
-                   check=True,timeout=240)
+                    '--width',str(width),'--height',str(height),'--capture-dir',str(cap),'--stats-json',str(stats)],
+                   check=True,timeout=timeout)
     row=json.loads(_load(stats,131072));require(row.get('fence_retired') is True and row.get('session_renders')==1
            and row.get('adapter_identity_queried') is True and row.get('package_sha256')==SHA(package.read_bytes()),
            'readback has no retired graphics submission, exact package or adapter identity')
-    raw=_load(cap/f'tick_{tick}.rgba32f',SIZE)
-    require(len(raw)==SIZE,'incomplete native readback')
+    raw=_load(cap/f'tick_{tick}.rgba32f',size)
+    require(len(raw)==size,'incomplete native readback')
+    if raw_stats:return raw,row
     return raw,{'adapter_id':[row['adapter_vendor_id'],row['adapter_device_id']],
                 'software':row['adapter_is_software'],'fence_retired':True}
 

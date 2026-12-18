@@ -221,8 +221,14 @@ function Test-NwExactVersion {
     $args = @("--version")
     if ($Tool -in @("cl", "link")) { $args = @() }
     $output = Get-NwCommandOutput -Executable $Executable -Arguments $args
-    if ([string]::IsNullOrWhiteSpace($output)) { return $false }
+    return (Test-ExactVersionOutput -Tool $Tool -Expected $Expected -Output $output -RepoRoot $RepoRoot)
+}
 
+# Internal comparison only: reuse the banner from the exact process just
+# observed by this resolver/doctor. This is not an exported admission API.
+function Test-ExactVersionOutput {
+    param([string]$Tool, [string]$Expected, [string]$Output, [string]$RepoRoot = "")
+    if ([string]::IsNullOrWhiteSpace($Output)) { return $false }
     switch ($Tool) {
         "cmake" { return $output -match ("cmake version\s+" + [regex]::Escape($Expected) + "(?:\s|$)") }
         "ninja" { return (($output -split "`r?`n")[0].Trim() -eq $Expected) }
@@ -311,7 +317,7 @@ function Resolve-NwToolCandidate {
         $output = Get-NwCommandOutput -Executable $candidate -Arguments $args
         if ([string]::IsNullOrWhiteSpace($output)) { continue }
         $detected = (($output -split "`r?`n")[0]).Trim()
-        if (Test-NwExactVersion -Tool $Tool -Executable $candidate -Expected $Expected) {
+        if (Test-ExactVersionOutput -Tool $Tool -Expected $Expected -Output $output) {
             return [pscustomobject]@{ Executable = $candidate; Detected = $detected; Exact = $true }
         }
         if ($null -eq $firstAvailable) {
@@ -1013,7 +1019,7 @@ function Get-NwDoctorResults {
             } else {
                 $detected = "no version banner"
             }
-            $ok = Test-NwExactVersion -Tool ([string]$spec.Tool) -Executable $exe -Expected ([string]$spec.Expected)
+            $ok = Test-ExactVersionOutput -Tool ([string]$spec.Tool) -Expected ([string]$spec.Expected) -Output $output -RepoRoot $RepoRoot
         }
         [pscustomobject]@{ Name = $spec.Name; Expected = [string]$spec.Expected; Detected = $detected; Pass = $ok; Executable = $exe }
     }

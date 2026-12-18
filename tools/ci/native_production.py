@@ -7,12 +7,13 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from ci.profiling import stage
 import nw13_physical_film as handoff
 import nw13_physical_inspection as inspection
 import nw13_evidence as evidence
-from ci import native_budget, native_build
+from ci import native_budget, native_build, release_inputs, runner_budget
 import subprocess
 
 def require_no_reference(root):
@@ -212,24 +213,227 @@ def build_native_target(repo, root, target, template, dxc, revision, *, build_on
             attach_inputs(repo, revision, target, role)
 
 
-def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=None, requested_jobs=None, build_only=False):
-    if requested_workers not in (None, "1", "2"):
-        raise ValueError("NW18_NATIVE_PRODUCTION_WORKERS must be 1 or 2")
+def owned_identity(repo, plan):
+    """Only the current authenticated candidate branch uses the owned route."""
+    import product_plan
+    revision, tree = (subprocess.check_output(["git", "rev-parse", ref], cwd=repo, text=True).strip()
+                      for ref in ("HEAD", "HEAD^{tree}"))
+    run, attempt = (os.environ.get(name, "") for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    if (sys.platform != "win32" or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("NATIVE_OWNED") != "true"
+            or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
+            or revision != os.environ.get("GITHUB_SHA") or revision != plan["revision"]
+            or tree != plan["tree"] or plan["delivery"] == "none"
+            or not run.isdecimal() or not attempt.isdecimal() or int(run) < 1 or int(attempt) < 1
+            or product_plan.digest({k: v for k, v in plan.items() if k != "id"}) != plan["id"]):
+        raise ValueError("owned native export requires the exact hosted candidate and attempt")
+    return {"revision": revision, "tree": tree, "plan": plan["id"], "run": run, "attempt": attempt}
+
+
+def owned_task(repo, plan, request):
+    """One private reference or independent export; never publishes a role."""
+    identity = owned_identity(repo, plan)
+    request = request.absolute()
+    work = request.parent
+    if work.resolve() != work or work.is_symlink() or getattr(work, "is_junction", lambda: False)():
+        raise ValueError("foreign native export scratch root")
+    row = handoff.json_object(handoff.member(work, request.name).read_bytes())
+    name, target = row["task"], row["target"]
+    if (row["identity"] != identity or target != work.name
+            or handoff.relative_name(target) != target or "/" in target
+            or target not in {item["id"] for item in plan["targets"]}
+            or request.name != name + ".request.json"):
+        raise ValueError("foreign native export request")
+    source = handoff.member(work, "prepared.json")
+    prepared = handoff.json_object(source.read_bytes())
+    if (handoff.sha(source) != row["prepared"] or prepared["target"] != target
+            or not prepared["native"] or prepared["record"]["revision"] != identity["revision"]
+            or prepared["record"]["tree"] != identity["tree"]):
+        raise ValueError("foreign prepared native export inputs")
+    inspection.verify_prepared(work, prepared)
+    permitted = inspection.export_names(prepared)
+    if prepared["record"]["image_reference"] == handoff.CROPS:
+        permitted = ("reference", *permitted)
+    if name not in permitted:
+        raise ValueError("unselected native export operation")
+    output = (repo / "build/film-native" / target).absolute()
+    if not output.is_dir() or output.resolve() != output:
+        raise ValueError("missing owned native export output")
+    template, dxc = Path(row["template"]), Path(row["dxc"])
+    result = work / (name + ".result.json")
+    if result.exists():
+        raise ValueError("native export result must be fresh")
+    # Each child copies and checks the same immutable helper; its shader
+    # cache, CMake tree and process Job remain private to this build.
+    with native_build.controlled_exports(repo, template, dxc, "production.verify-shared-digest-helper",
+                                         build_jobs=runner_budget.build_slots()):
+        if name == "reference":
+            inspection.render_reference(prepared, work, output)
+            value = None
+        else:
+            value = inspection.export_one(prepared, work, output, template, dxc, name)
+    inspection.verify_prepared(work, prepared)
+    handoff.write_json(result, {"request": handoff.sha(request), "identity": identity,
+                                "target": target, "task": name, "value": value})
+
+
+def owned_helper(repo, template, scratch, owner, slots):
+    """Reuse the current producer's helper or build it once in the local template."""
+    import nw05_export
+    from nw03_compiler import _ci_shared_digest_binary
+    build = nw05_export._cmake_build_root_from_template(template)
+    facts = release_inputs.configuration(build)
+    source = _ci_shared_digest_binary()
+    if source is None:
+        source = build / "nw_graph_cli.exe"
+        if not source.is_file():
+            cmake = Path(release_inputs.cache_entries(build)["CMAKE_COMMAND"][1])
+            if not cmake.is_absolute() or not cmake.is_file() or cmake.name.lower() != "cmake.exe":
+                raise ValueError("missing pinned native helper build tool")
+            owner.call("production/shared-digest", owner.family(),
+                       [str(cmake), "--build", str(build), "--target", "nw_graph_cli",
+                        "--parallel", str(slots)], cwd=repo, env=runner_budget.child_environment(slots),
+                       phase="build")
+    if facts != release_inputs.configuration(build):
+        raise ValueError("native release template changed during helper preparation")
+    if not source.is_file() or source.is_symlink():
+        raise ValueError("missing verified native graph helper")
+    helper = scratch / "nw_graph_cli.exe"
+    shutil.copyfile(source, helper)
+    if handoff.sha(helper) != handoff.sha(source):
+        raise ValueError("native helper changed during private copy")
+    return helper
+
+
+def build_owned_native_set(repo, plan, template, dxc, revision, *, build_only=False):
+    """One measured owner for all selected independent arms and CPU references."""
+    from nw03_compiler import _verified_nw02_executable
+    repo, template, dxc = (path.resolve() for path in (repo, template, dxc))
+    identity = owned_identity(repo, plan)
+    if revision != identity["revision"]:
+        raise ValueError("foreign native export revision")
+    slots = runner_budget.hosted_build_slots()
+    # Same containment policy as the current Production Demos owner.
+    # This is not a wall-clock performance target or a render allowance.
+    owner = runner_budget.OwnedBuilds(2400, 180, 1200, 20)
+    scratch = Path(tempfile.mkdtemp(prefix="nw56-native-")).resolve()
+    root = repo / "build/current-production"
+    try:
+        (root / "targets").mkdir(parents=True)
+        helper = owned_helper(repo, template, scratch, owner, slots)
+        with _verified_nw02_executable(helper, scratch) as (binary, helper_hash):
+            shared = {"NW_CI_SHARED_DIGEST_HELPER": str(binary),
+                      "NW_CI_SHARED_DIGEST_SHA256": helper_hash,
+                      "NW_CI_SHARED_DIGEST_SOURCE": revision, "PYTHONUNBUFFERED": "1"}
+            tasks, prepared_targets, requests = [], {}, []
+            for target in plan["targets"]:
+                identifier = target["id"]
+                if handoff.relative_name(identifier) != identifier or "/" in identifier:
+                    raise ValueError("invalid native target name")
+                work = scratch / identifier
+                work.mkdir()
+                output = repo / "build/film-native" / identifier
+                output.mkdir(parents=True)
+                with stage("production.prepare." + identifier):
+                    prepared, _, _ = inspection.prepare(repo, Path(target["manifest"]), work,
+                        template, dxc, revision,
+                        derived_graph=target["graph_authority"] == "derived-from-tracked-json",
+                        build_only=build_only)
+                    if not prepared["native"] or prepared["target"] != identifier:
+                        raise ValueError("native preparation differs from the selected target")
+                    handoff.write_json(work / "prepared.json", prepared)
+                prepared_targets[identifier] = (target, work, output, prepared)
+                names = inspection.export_names(prepared)
+                if not build_only:
+                    names = ("reference", *names)
+                for name in names:
+                    request = work / (name + ".request.json")
+                    row = {"identity": identity, "target": identifier, "task": name,
+                           "prepared": handoff.sha(work / "prepared.json"),
+                           "template": str(template), "dxc": str(dxc)}
+                    handoff.write_json(request, row)
+                    request_hash = handoff.sha(request)
+                    label = identifier + "/" + name
+                    def action(child_slots, family, request=request, label=label):
+                        env = runner_budget.child_environment(child_slots)
+                        env.update(shared)
+                        owner.call(label, family, [sys.executable, "-u",
+                            str(repo / "tools/ci/profile_command.py"),
+                            str(repo / "tools/ci/native_production.py"),
+                            "owned-task", "--request", str(request)],
+                            cwd=repo, env=env, phase="build")
+                    tasks.append((label, "native-production", action))
+                    requests.append((identifier, name, request, request_hash))
+            # Flatten independent work across targets AND arms. No nested
+            # build pools and no shared shader cache or generated player.
+            # Two heavy owners is the existing reviewed memory ceiling.
+            # As with native_budget.select_auto, keep identical Ninja/LTCG
+            # allocations for all reproducibility arms on odd-sized hosts.
+            workers = 2 if slots >= 2 and slots % 2 == 0 else 1
+            runner_budget.run_independent_owned(tasks, owner=owner, max_workers=workers,
+                                                total=slots).require_success()
+            results = {identifier: {} for identifier in prepared_targets}
+            for identifier, name, request, request_hash in requests:
+                observed = handoff.json_object(handoff.member(request.parent, name + ".result.json").read_bytes())
+                if (handoff.sha(request) != request_hash
+                        or set(observed) != {"request", "identity", "target", "task", "value"}
+                        or observed["request"] != request_hash or observed["identity"] != identity
+                        or observed["target"] != identifier or observed["task"] != name):
+                    raise ValueError("foreign or changed independent native export result")
+                if name != "reference":
+                    results[identifier][name] = observed["value"]
+                elif observed["value"] is not None:
+                    raise ValueError("unexpected CPU reference result")
+            # Validate every independent comparison before any delivery
+            # index is created. The retained per-target proof still reopens
+            # the original source and the actual embedded bytes below.
+            for identifier, (target, work, output, prepared) in prepared_targets.items():
+                inspection.verify_prepared(work, prepared)
+                inspection.finish(prepared, output, results[identifier])
+                with stage("production.qualify-and-attach"):
+                    role = root / "targets" / identifier
+                    qualify(repo, revision, target["manifest"], output, role,
+                            derived_graph=target["graph_authority"] == "derived-from-tracked-json",
+                            build_only=build_only)
+                    attach_inputs(repo, revision, target, role)
+        with stage("production.assemble-and-verify"):
+            assemble(plan, root)
+            verify_set(plan, root, build_only=build_only)
+    except BaseException:
+        print(f"Native production failed; quarantined scratch: {scratch}", flush=True)
+        raise
+    else:
+        shutil.rmtree(scratch)
+
+
+def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=None, requested_jobs=None,
+                     build_only=False, owned=False):
+    if requested_workers not in (None, "1", "2", "auto"):
+        raise ValueError("NW18_NATIVE_PRODUCTION_WORKERS must be 1, 2, or auto")
     targets = plan["targets"]
     ids = {item["id"].casefold() for item in targets}
     if not targets or len(ids) != len(targets):
         raise ValueError("invalid or duplicate native production targets")
-    # Explicit delivery receives the original serial value understood by
-    # historical source, with no controlled build cap or host instrumentation.
+    if owned:
+        if requested_workers != "auto" or requested_jobs != "auto":
+            raise ValueError("owned candidate native export requires paired auto allocation")
+        return build_owned_native_set(repo, plan, template, dxc, revision, build_only=build_only)
+    # Historical explicit delivery keeps its original serial protocol.
+    # Current candidate delivery uses the separate owned execution above.
     controlled = requested_workers is not None and plan["delivery"] == "none"
-    if requested_jobs is not None and requested_jobs not in ("legacy", "1", "2", "4"):
-        raise ValueError("NW18_NATIVE_BUILD_JOBS must be legacy, 1, 2, or 4")
+    if requested_jobs is not None and requested_jobs not in ("legacy", "1", "2", "4", "auto"):
+        raise ValueError("NW18_NATIVE_BUILD_JOBS must be legacy, 1, 2, 4, or auto")
     if not controlled and requested_jobs not in (None, "legacy"):
         raise ValueError("NW18_NATIVE_BUILD_JOBS requires a controlled ordinary native build")
     if controlled and requested_jobs == "legacy":
         raise ValueError("controlled ordinary native build cannot use legacy CMake jobs")
-    policy = (native_budget.select(int(requested_workers), int(requested_jobs) if requested_jobs else None,
-                                   independent_tasks=len(targets)) if controlled else None)
+    if requested_workers == "auto" or requested_jobs == "auto":
+        if not controlled or requested_workers != "auto" or requested_jobs not in (None, "auto"):
+            raise ValueError("auto requires a paired ordinary native build policy")
+        policy = native_budget.select_auto(independent_tasks=len(targets))
+    else:
+        policy = (native_budget.select(int(requested_workers), int(requested_jobs) if requested_jobs else None,
+                                       independent_tasks=len(targets)) if controlled else None)
 
     root = repo / "build/current-production"
     (root / "targets").mkdir(parents=True)
@@ -264,13 +468,23 @@ def build_native_set(repo, plan, template, dxc, revision, *, requested_workers=N
 
 def main():
     import product_plan
-    p=argparse.ArgumentParser();p.add_argument("profile",choices=["inspection","native","verify-set","stage-native"])
+    p=argparse.ArgumentParser();p.add_argument("profile",choices=["inspection","native","verify-set","stage-native","owned-task"])
     p.add_argument("--template",type=Path);p.add_argument("--dxc",type=Path);p.add_argument("--revision")
     p.add_argument("--root",type=Path);p.add_argument("--probe",type=Path);p.add_argument("--python-root",type=Path)
     p.add_argument("--presentmon",type=Path);p.add_argument("--presentmon-license",type=Path)
     p.add_argument("--build-only",action="store_true",help="verify native builds without CPU reference crops")
+    p.add_argument("--owned",action="store_true")
+    p.add_argument("--request",type=Path)
     args=p.parse_args();repo=Path.cwd()
-    plan=json.loads(os.environ["PLAN"]);product_plan.check(plan)
+    plan=json.loads(os.environ["PLAN"])
+    if args.profile=="owned-task":
+        if args.request is None or args.owned or args.build_only:
+            p.error("owned-task requires its internal request")
+        owned_task(repo, plan, args.request)
+        return
+    if args.request is not None or (args.owned and args.profile!="native"):
+        p.error("owned mode is only for current native exports")
+    product_plan.check(plan)
     mode={"build_only":True} if args.build_only else {}
     if args.profile=="verify-set":verify_set(plan,args.root,**mode);return
     if args.build_only and args.profile!="native":p.error("--build-only is only for native builds and verification")
@@ -289,6 +503,6 @@ def main():
         return
     build_native_set(repo, plan, args.template, args.dxc, args.revision,
                      requested_workers=os.environ.get("NW18_NATIVE_PRODUCTION_WORKERS"),
-                     requested_jobs=os.environ.get("NW18_NATIVE_BUILD_JOBS"),**mode)
+                     requested_jobs=os.environ.get("NW18_NATIVE_BUILD_JOBS"),owned=args.owned,**mode)
 
 if __name__=="__main__":main()

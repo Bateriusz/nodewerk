@@ -427,11 +427,144 @@ void D3D12ImmediateMessageCallback(
     return header, cpp
 
 
+def add_retained_geometry_observation(header: str, cpp: str) -> tuple[str, str]:
+    """Expose the closed neutral readback only in the Studio authoring build."""
+    header = replace_once(header, "    bool observe_native_failure = false;\n",
+        "    bool observe_native_failure = false;\n    bool observe_retained_geometry = false;\n",
+        "authoring retained observation config")
+    header = replace_once(header, "    const package::Package& package() const noexcept",
+        """    enum class RetainedObservationRole : std::size_t {
+        Producer0Vertices, Producer0Indices, Producer1Vertices, Producer1Indices,
+        ReceiverVertices, ReceiverIndices, Attributes, Poses, Count
+    };
+    ExitCode readbackRetainedObservation(RetainedObservationRole role,
+                                         std::vector<std::uint8_t>* bytes);
+
+    const package::Package& package() const noexcept""", "authoring retained observation API")
+    header = replace_once(header, "    ExitCode ReadbackOutputBuffer(",
+        """    bool PrepareRetainedObservation();
+    std::array<std::uint32_t, static_cast<std::size_t>(RetainedObservationRole::Count)>
+        retained_observation_resources_{};
+    ExitCode ReadbackOutputBuffer(""", "authoring retained observation private roles")
+    cpp = replace_once(cpp,
+        '    const DWORD luid_length = GetEnvironmentVariableA("NODEWERK_ADAPTER_LUID", adapter_luid, sizeof(adapter_luid));',
+        """    const bool require_warp = config_.headless && config_.diagnostic_software_adapter_only;
+    const DWORD luid_length = require_warp ? 0u :
+        GetEnvironmentVariableA("NODEWERK_ADAPTER_LUID", adapter_luid, sizeof(adapter_luid));""",
+        "authoring WARP has explicit adapter selection")
+    cpp = replace_once(cpp,
+        """        const HRESULT enum_hr =
+            platform_->factory->EnumAdapters1(index, &candidate);""",
+        """        if (require_warp && index != 0u) break;
+        const HRESULT enum_hr = require_warp
+            ? platform_->factory->EnumWarpAdapter(IID_PPV_ARGS(&candidate))
+            : platform_->factory->EnumAdapters1(index, &candidate);""",
+        "authoring WARP enumerates the explicit device")
+    cpp = replace_once(cpp, "    ExitCode code = OpenDeviceAndWindow();\n",
+        """    if (config_.observe_retained_geometry && !PrepareRetainedObservation()) {
+        return Fail(ExitCode::PackageValidationFailed, "authoring",
+                    "retained_observation_contract", "retained geometry",
+                    "one neutral 48x27 standalone RDL2 bank", "different roles or capacities",
+                    "initialize", "retained observation requires the closed neutral bank");
+    }
+    ExitCode code = OpenDeviceAndWindow();
+""", "authoring retained observation pre-device admission")
+    cpp = replace_once(cpp, "ExitCode PackagePlayer::readbackPresentedOutput(",
+        r"""namespace {
+constexpr std::array<std::uint64_t,
+                     static_cast<std::size_t>(PackagePlayer::RetainedObservationRole::Count)>
+    kRetainedObservationSizes{
+    1152u, 144u, 9216u, 1152u, 1536u, 288u, 64u, 128u
+};
+}
+
+bool PackagePlayer::PrepareRetainedObservation() {
+    if (!config_.headless || !config_.enable_validation ||
+        !config_.allow_software_adapter || !config_.diagnostic_software_adapter_only ||
+        config_.diagnostic_dispatch_cutoff != UINT32_MAX ||
+        config_.width != 48u || config_.height != 27u || package_.audio_song.has_value()) return false;
+    const auto tables = std::count_if(package_.parameters.begin(), package_.parameters.end(),
+        [](const auto& parameter) { return package::IsRetainedDrawsType(parameter.type); });
+    const auto rdl2 = std::count_if(package_.parameters.begin(), package_.parameters.end(),
+        [](const auto& parameter) { return parameter.type == package::kRetainedDrawsTypeV2; });
+    if (tables != 1 || rdl2 != 1 || std::any_of(package_.frame.begin(), package_.frame.end(),
+        [](const auto& instruction) { return instruction.opcode == "frame.select_cue"; })) return false;
+
+    // ValidatePackage has already closed the draw, binding and ownership
+    // transcript. Derive the fixed capture roles from its actual dispatches.
+    retained_observation_resources_.fill(0u);
+    auto read_dispatches = [&](const std::vector<package::Instruction>& ops, bool init) {
+        std::array<std::uint32_t, 4> bound{};
+        std::size_t producer = 0u;
+        bool receiver = false, pose = false, output = false;
+        auto assign = [&](std::size_t role, std::size_t binding, std::uint32_t slot) {
+            const auto* resource = FindPackageResource(package_, bound[binding]);
+            if (resource == nullptr || resource->kind != "buffer" ||
+                resource->pass_family != package::kRetainedInitV2 ||
+                resource->binding_slot != slot ||
+                resource->size_bytes != kRetainedObservationSizes[role]) return false;
+            retained_observation_resources_[role] = resource->resource_id;
+            return true;
+        };
+        for (const auto& op : ops) {
+            if (op.opcode == (init ? "init.set_root_signature" : "frame.set_root_signature")) {
+                bound.fill(0u);
+            } else if (op.opcode == (init ? "init.set_descriptor_table" : "frame.set_descriptor_table")) {
+                const auto parameter = op.operands[0].u32;
+                if (parameter < bound.size()) bound[parameter] = op.operands[2].u32;
+            } else if (op.opcode == (init ? "init.dispatch" : "frame.dispatch")) {
+                const auto shader = std::find_if(package_.shaders.begin(), package_.shaders.end(),
+                    [&](const auto& item) { return item.shader_id == op.operands[3].u32; });
+                if (shader == package_.shaders.end()) return false;
+                const auto& entry = shader->entry_point;
+                const auto dimensions = [&](std::uint32_t x, std::uint32_t y) {
+                    return op.operands[0].u32 == x && op.operands[1].u32 == y &&
+                        op.operands[2].u32 == 1u;
+                };
+                if (init && entry == "RetainedProducerCS") {
+                    if (producer == 2u || !dimensions(producer == 0u ? 1u : 5u, 1u) ||
+                        !assign(2u * producer, 0u, 6u) ||
+                        !assign(2u * producer + 1u, 1u, 7u)) return false;
+                    ++producer;
+                } else if (init && entry == "RetainedReceiverCS") {
+                    if (receiver || !dimensions(2u, 1u) || !assign(4u, 0u, 2u) ||
+                        !assign(5u, 1u, 3u) || !assign(6u, 2u, 4u)) return false;
+                    receiver = true;
+                } else if (!init && entry == "RetainedPoseCS") {
+                    if (pose || !dimensions(1u, 1u) ||
+                        bound[1] != retained_observation_resources_[6] || !assign(7u, 2u, 5u)) return false;
+                    pose = true;
+                } else if (!init && entry == "RetainedOutputCS") {
+                    if (output || !dimensions(6u, 4u)) return false;
+                    output = true;
+                }
+            }
+        }
+        return init ? producer == 2u && receiver : pose && output;
+    };
+    return read_dispatches(package_.initialization, true) && read_dispatches(package_.frame, false);
+}
+
+ExitCode PackagePlayer::readbackRetainedObservation(RetainedObservationRole role,
+                                                     std::vector<std::uint8_t>* bytes) {
+    const auto index = static_cast<std::size_t>(role);
+    if (!config_.observe_retained_geometry || index >= retained_observation_resources_.size() ||
+        (role == RetainedObservationRole::Poses && frames_rendered_ == 0u) ||
+        (role != RetainedObservationRole::Poses && frames_rendered_ != 0u)) return ExitCode::InvalidArguments;
+    return ReadbackOutputBuffer(retained_observation_resources_[index], 0u,
+                                kRetainedObservationSizes[index], bytes);
+}
+
+ExitCode PackagePlayer::readbackPresentedOutput(""", "authoring fixed retained geometry readback")
+    return header, cpp
+
+
 def generate(repo_root: Path, output_dir: Path) -> None:
     source_dir = repo_root / "src" / "player"
     header = (source_dir / "package_player.h").read_text(encoding="utf-8")
     cpp = (source_dir / "package_player.cpp").read_text(encoding="utf-8")
     header, cpp = add_native_observation(header, cpp)
+    header, cpp = add_retained_geometry_observation(header, cpp)
 
     header = replace_once(
         header,
@@ -860,6 +993,22 @@ AuthoringReloadResult PackagePlayer::reloadForAuthoringFromFile(
         if (keep && is_uploaded) {
             if (slot.resource_id == 1u) {
                 keep = parameters_unchanged;
+            } else if (const auto* placement = old_plan.Find(slot.resource_id);
+                       placement != nullptr &&
+                       package::IsRetainedGeometryRecipeResource(placement->descriptor)) {
+                // Replay the retained INIT bank with its current uploaded bytes,
+                // even when geometry DXIL and the root remain identical.
+                keep = false;
+            } else if (placement != nullptr &&
+                       placement->descriptor.kind == "buffer" &&
+                       placement->descriptor.usage == "srv" &&
+                       ((placement->descriptor.pass_family == "compute.nw06.raster_init" &&
+                         placement->descriptor.binding_slot == 8u &&
+                         placement->descriptor.name == "parts") ||
+                        !package::RasterCagePayloadType(placement->descriptor).empty())) {
+                // Both packages passed typed upload validation and descriptor
+                // equality. These read-only bytes depend only on parameters.
+                keep = parameters_unchanged;
             } else {
                 keep = texture_seed_equal(old_package, loaded.package,
                                           slot.resource_id);
@@ -1181,18 +1330,18 @@ ExitCode PackagePlayer::RunInitializationInstructions() {""",
                     authoring_init_dispatch_signatures_.size() &&
                 authoring_init_dispatch_signatures_[authoring_dispatch_index] ==
                     dispatch_signature;
-            // Multipart image stages reuse the same scratch UAVs for successive
-            // recipes. A retained resource contains its final contents, not the
-            // intermediate contents at this dispatch. Replay the entire v2 INIT
-            // bank on an explicit reload, even when some pipelines were retained.
-            const bool multipart_init = init_root_record != nullptr &&
-                init_root_record->convention == "compute.nw06.raster_init.v2";
+            // Multipart image stages reuse scratch UAVs. Grouped mesh stages
+            // write two ranges in one shared bank. Replay each complete INIT
+            // bank on explicit reload even with unchanged individual PSOs.
+            const bool complete_raster_init = init_root_record != nullptr &&
+                (init_root_record->convention == "compute.nw06.raster_init.v2" ||
+                 init_root_record->convention == "compute.nw06.raster_init.v3");
             // Retained INIT interleaves graphics writes with compute. Its
             // packed work and image data are one initialization dependency
             // chain, so a hot reload always replays that chain in order.
             const bool authoring_retained_dispatch = init_root_record != nullptr &&
-                init_root_record->family == package::kRetainedInit;
-            if (authoring_reload_in_progress_ && !multipart_init && !authoring_retained_dispatch &&
+                package::IsRetainedInitFamily(init_root_record->family);
+            if (authoring_reload_in_progress_ && !complete_raster_init && !authoring_retained_dispatch &&
                 authoring_signature_unchanged && authoring_root_reused &&
                 authoring_pipeline_reused && authoring_resources_clean) {
                 // Dependency-based native invalidation: identical dispatch

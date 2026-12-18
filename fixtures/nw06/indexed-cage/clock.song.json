@@ -1,0 +1,1 @@
+{"format":"nw13.instrument-sequence","version":2,"tick_rate_hz":48000,"duration_ticks":4800,"instruments":[{"id":"clock","gain":0}],"tracks":[{"id":"marker","bus":"music","notes":[{"instrument":"clock","tick":0,"duration":24,"frequency_millihz":330000,"velocity":0}]}]}

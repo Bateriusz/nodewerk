@@ -653,3 +653,386 @@ The first product consumer is the north wall in
 [`samples/nw45-stairwell`](../samples/nw45-stairwell/). Its decoded source
 shape is an adaptation of GlowRectOld and ordered TransformMul copies;
 original bitmap quantization/filtering, color detail and bump remain open.
+
+## Point-light shadow participation
+
+An optional versioned member of a film node's `production` JSON controls
+which scene objects participate in point-light occlusion queries:
+
+```json
+"point_shadow_casters": {
+  "version": 1,
+  "exclude": ["roof_shell"]
+}
+```
+
+The named object remains visible to primary rays. Other objects continue
+casting shadows. Names are exact, case-sensitive scene object IDs; material,
+geometry, parent and BVH-node names do not select objects. Exclusions resolve
+to the scene's dense object order. Reordering objects resolves the names again.
+The list must be nonempty and unique, every name must exist, and `version`
+must be the original JSON integer `1`. Unknown or duplicate members and
+numeric spellings such as `1.0` or `1e0` are rejected.
+
+The supported path is ordinary stateless opaque Common, `production-v1`,
+`cs_6_0`, O2, shadows enabled and zero reflection bounces. Every authored
+light must be an actual point light, including with bare or v1 materials.
+History, particles, analytic/projected surfaces, screen layers, participating
+media, DXR, reconstruction and incompatible saved or command-line options
+fail admission. Omission retains the original admission and emitted bytes.
+
+The CPU query and generated primary shader apply the same object selection
+after BVH bounds and self-occlusion checks. No new resource, descriptor,
+package format or runtime mask is added. Only the selected `CSMain`
+translation unit changes; `FilmPrepare`, `FilmRefit` and `FilmCompose`
+retain their original source. Studio edit/save/reopen, ordinary standalone
+compilation of otherwise eligible bare sources, and whole-film export use
+this same source contract. Existing solid-surface materials still require
+linked-film export; the authored NW-45 gallery is such a linked source.
+
+Contiguous excluded ordinals coalesce into scalar ranges. Admission charges
+`B = 16 + 4R` for every potentially visited object, multiplied by all scene
+passes, samples, rays and authored lights, against the existing pixel-work
+limit. The report also records the charge over the existing clipped-halo
+dispatch sample count. This is a conservative admission bound, not a measured
+GPU duration.
+
+Production verification derives selected cues, local times, scene resources
+and scheduled slots from authenticated source at each FHD/QHD/UHD extent.
+It independently compiles and compares the actual delivered Windows programs
+using the existing pinned Windows/Linux normalization. Expected identical
+programs may share a cache within one extent; every actual repeated slot is
+still compared. Selected preparation roles and the shared compositor are
+also checked. Receipts report actual compile and comparison counts. A
+fingerprint or an internally resealed package is insufficient on its own.
+
+The neutral three-box fixture and codec/editor/source controls exercise the
+reusable feature. Native readback and explicit source reproduction are
+separate qualification steps. The first authored consumer, the NW-45 gallery
+roof, retains its pending physical playback and visual acceptance obligations
+in [#114](https://github.com/Bateriusz/nodewerk/issues/114).
+
+Version 2 additionally names the point lights that can issue an occlusion
+query. The `exclude` and `lights` arrays can be empty. Every entry must be a
+unique, exact ID of the appropriate scene type.
+
+```json
+"point_shadow_casters": {
+  "version": 2,
+  "exclude": ["street_tile"],
+  "lights": ["key_lamp"]
+}
+```
+
+Unselected lights still contribute with their authored shading controls.
+The compiled light predicate acts before issuing a shadow ray. Both the
+refitted and immutable BVHs apply the object predicate before dispatching
+stock, finite-receiver or ordered fracture leaf intersections. The selected
+ray keeps its finite segment and the hit object's self-ignore. The admission
+report counts the peak active selected lights for shadow traversal, all
+authored lights for shading and selection, and the per-leaf object predicate
+for each selected shadow ray. Version 1 retains its separate eligibility and
+work calculation.
+
+## Finite receivers and camera optics
+
+`finite_receivers` is an opt-in `production` member for static, one-sided
+rectangles. Each owner is an ordinary box object whose bounds enclose the
+plane. The plane passes through the local origin normal to `axis`. `front`
+is the sign of that normal. The two remaining axes in X/Y/Z order map to U
+and V, from `uv_min` at their negative extents to `uv_max` at their positive
+extents. The visible branch intersects the plane once, tests the rectangle
+and finite ray interval, and supplies the owner's material, transformed
+normal and UV0. Edges are inclusive, ray ends are exclusive, and equal
+distance uses the authored object order. Box sides and thickness have no
+visible surface. Source admission checks binary32 local extents and actual
+packed static transforms against the conservative world bounds.
+
+```json
+"finite_receivers": {
+  "version": 1,
+  "objects": [{"object":"street_tile","axis":"y","front":1,"uv_min":[3,0],"uv_max":[99,96]}]
+}
+```
+
+Each of the 1–32 owner rows must be excluded by version 2 of
+`point_shadow_casters`. The initial path supports opaque stock materials and
+ordered fracture alongside the planes. The plane's UV metadata is available
+to the intersection and CPU oracle. The flat stock material uses its own
+color and response controls. Work includes a bounded per-stock-candidate
+selector and the finite intersection branch (inverse pose, segment and
+rectangle comparisons, stable depth/ID, transformed normal and affine UV).
+
+`camera_optics` gives one fixed, unblended shot a fitted content aspect and
+camera-local Euler motion. The example uses ticks at the film's 48 kHz
+presentation rate. `phase` contains offset, span and exact shot duration.
+For `0 < t < 1` each axis uses `sin(2πf(1−t)) × (a t)²`, in radians, before
+the base camera basis. The camera's authored FOV/near/far stay in effect.
+The normalized phase range is closed, frequencies are 0–160 and absolute
+amplitudes are at most .125. The shot must fit the current finite 256-unit
+primary reach, including whole-shot object bounds.
+
+```json
+"camera_optics": {
+  "version": 1, "mode": "reverse_sine_squared", "content_aspect": [2,1],
+  "phase": [0,0.9,2400], "amplitude": [0,0,0.125], "frequency": [0,0,5]
+}
+```
+
+Use a reduced aspect pair, for instance `[2,1]` for 2:1, and give the base
+shot the same aspect. The fitted integer rectangle is derived at each output
+extent. Black opaque bars retain empty depth. `FilmPrepare` evaluates the
+optic pose once per prepared tick and `CSMain` resolves aperture rays.
+`FilmRefit` and the whole-film compositor retain their ordinary roles. The
+CPU oracle uses the same camera-local orientation and fit for full frames and
+crops. These options require stateless opaque Common, `production-v1`, `cs_6_0`
+and O2. They add no source-free package bank or player pipeline.
+
+Version 2, `mode: "layered_source"`, replaces the fixed basis with two
+to eight ordered `keys`. A row is `[phase, [eye_x,eye_y,eye_z],
+[euler_x,euler_y,euler_z]]`. Coordinates are in the reflected-X world
+chart and angles are in turns. The optical fit and the base shot lens
+are constant. The admitted source key span is exactly zero to one.
+Hermite interpolation uses finite nonuniform segment widths and explicit
+end tangents. The selected closed source mode admits bounded position and
+Euler curves and preserves the independently proved half-open phase of
+each layer. The primary reach includes the entire far-plane rectangle.
+
+`layers` contains two rows, each with `mode`, `amplitude` and
+`frequency`. Inner mode 1 uses a reverse-time oscillator and a linear
+ramp. Inner mode 2 uses forward time and a sine ramp. Both use the two
+source gain applications. Outer mode 33 or 34 uses the corresponding
+ramp/time selection, with one gain application to the closed
+gradient-vector noise. Angles are in radians after the oscillator.
+The outer layer composes with the already rotated inner/base basis. The
+bounded approximation to source sine/cosine keeps the resulting up and
+forward directions separated, including rounding at the stored
+eye-to-target difference. `FilmPrepare` resolves the camera at presentation
+time. Scene action and light clocks remain independent.
+
+### Layered zoom
+
+Version 3 uses `mode: "layered_zoom"`, the same reduced content aspect,
+two to eight `[phase, eye3, eulerTurns3, zoom]` keys and two ordered layers.
+Use a single fixed base shot with vertical FOV in degrees equal after packing
+to `degrees(2 atan(1 / packedAspect))`. The two allowed mode pairs are
+
+| First rotation | Second rotation |
+|---|---|
+| 35, vector Perlin at t, gain a | 1, sine at 1−t, gain a × t twice |
+| 32, vector Perlin at t, gain a × (1−t) | 3, sine at t, gain a twice |
+
+Each layer has three signed amplitudes in [−.25,.25] and three frequencies
+in [0,323] cycles. Each local matrix multiplies its parent on the left.
+Only the two direction rows need X reflection as the eye already uses
+the target chart. The base Euler shortcut selects identity only below
+the binary32 threshold 10⁻⁶ on every absolute turn component.
+
+Use exactly `phase: [0,1,D]`, where D is the child duration in 1…2²⁴.
+Clamp the integer presentation tick i to [0,D]. A split reuses the full
+child with its local start applied once. Endpoints select their exact
+keys without shake. Only 0 < i < D activates both layers. Clamp this
+interior ratio to [2⁻²⁴,1−2⁻²⁴] before any sampling. The exact i/D lies
+inside, so rounding cannot change the gate and clamping cannot increase
+phase error. CPU and shader absolute reserves are 2⁻²⁴ and 2⁻²², covering
+the [D3D §3.1.3](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm#FloatingPointRules)
+reciprocal and multiply allowance of 2⁻²³ + 2⁻²⁴ + 2⁻⁴⁷. The certificate
+includes their sum times the largest slope over all segments per channel.
+
+Zoom keys are in [1,8]. The segment certificate encloses both endpoints,
+every real interior derivative root, packed tangents and ordered arithmetic
+with a normal-boundary allowance for flushing. A positive enclosure inside
+[.5,16] is required. Key-only checks can miss an interior reversal. For
+phases 0,¼,¾,1 and zooms 1,1,1,4, the middle cubic 1+2u²(u−1) reaches
+19/27. The whole far rectangle and swept object distances from the full
+eye enclosure must fit the existing primary reach.
+
+The CPU oracle uses a binary64 sine and first gain on the rounded radian
+argument before storing binary32 and applying the second gain. The shader
+reduces that argument by the nearest integer cycle split into 6.28125 and
+the residual of 2π. The high product is exact through 323 periods. The
+residual argument has magnitude below 3.143, within the [DXIL Sin
+domain](https://github.com/microsoft/DirectXShaderCompiler/blob/main/docs/DXIL.rst#sin).
+For k rounded periods the high difference stays below 4 in magnitude.
+The residual product is below .626. Including literal rounding, product and
+the two subtractions costs less than (4 + 2×.626 + 4) × 2⁻²⁴ + 4×2⁻¹²⁶,
+below 2⁻²⁰. Bound the sine difference by the rounded input spread plus
+2⁻²⁰ for reduction, .0008 for the intrinsic and 2⁻²⁰ for the host. Check
+each actual host result against an independently reduced degree-19 odd
+Taylor polynomial within 2⁻²¹ before the first gain. At 3.143 the remainder
+is below 10⁻⁹. Reduction and binary64 arithmetic each contribute less than
+10⁻¹⁰ at these magnitudes.
+
+The certificate uses u = 2⁻²⁴, division reserve r = 2⁻²², normal floor
+F = 2⁻¹²⁶ and phase spread P = u+r. A channel can differ by twice its
+largest evaluation error plus P times its largest phase derivative.
+For axis frequency f the coordinate spread is f(L+2u)+4F with L = P
+or P+2u+2F after reversal. Include the same phase allowances for varying
+ramps. The sine argument includes the packed tau multiplication on both
+paths. Apply the sine gain twice and the Perlin gain once, allowing
+32u per output for products and flushing. When comparing orientations
+include both outcomes of the base Euler shortcut and the absolute layer
+angle spreads. The resulting row spread describes numerical disagreement.
+Conditioning is required separately for every individual pose.
+
+* Perlin's exact quintic derivative is at most 15/8. Signed unit gradients
+  give a continuous lattice with component slope at most 15/4 along each
+  axis. A rounded cell decision and clamped subtraction displace one
+  coordinate by at most u(f+1.5)+2F. On [0,1] the seven weight operations
+  cost less than 256u. Each lerp level adds at most 2.001×256u+16u and
+  amplifies prior error by at most 1+512u. Three levels cost less than
+  2⁻¹². Both waves stay within ±1.001 and local angles within ±.251.
+* On [0,1.571] the three coefficient deviations from the seventh-degree
+  Taylor polynomial and the ninth-order remainder sum to under .0007.
+  Folding through four turns, including the negative integral-turn rule,
+  uses at most five periods. Near a wrap allow either truncation within
+  10⁻⁵ radians. Folding, quadrant boundaries and polynomial arithmetic
+  together consume less than .0003 more. Each plane rotation differs
+  from an orthogonal matrix by at most .002 in Frobenius norm. Each of
+  three Euler evaluations and two matrix products adds at most 2⁻¹⁴.
+  Packed target reconstruction at |eye| ≤ 128 adds at most 2⁻¹⁵.
+  The combined row error B = (1.002)⁹(1+2⁻¹⁴)⁵−1+2⁻¹⁵ is below .02.
+  Both rows have length 1±B and cross norm at least 1−2B−B².
+* Let E = 2⁻¹⁶. For lengths .8 through 2¹⁹ a three-square sum has
+  relative error below 2⁻²⁰. With [reciprocal square root relative error
+  ≤ 2⁻²¹](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+  normalization stays within E in vector norm. E also bounds unit-scale
+  cross and dot errors. Both crosses have length above .9 before rounding.
+  A normalized cross differs from the exact unit normal of its inputs by
+  at most E + 2E/.9 < 4E. Reconstructed axes thus have lengths 1±E and
+  pairwise absolute dots ≤ 5E. The Gram matrix row error is at most 13E.
+* For minimum zoom z and packed aspect a, set T = (1+r)/(az(1−u)).
+  The jittered pixel fraction, doubled shift and slope products fit an
+  additional factor 1+E. Round C = √(1 + ((1+E)T)²(1+a²)) upward.
+  At actual coefficient norm c ≤ C, the ordered ray sum adds at most E c
+  arithmetic error. Its length lies within (1±14E)c. Its forward dot is
+  at least 1−2E−10E c. The final normalization and dot cost at most 3E.
+  Use projection bounds p = ((1−2E)/C−10E)/(1+14E)−3E and q = 1+4E.
+  Require C < 2¹⁸ and p ≥ 2F.
+* Near and far divide by the same positive projection. Require packed
+  near × (1−r) ≥ 2F q, near × (1+r) < far × (1−r), and
+  far × (1+r) < p × reach. This keeps both distances normal, strictly
+  ordered after division and inside the primary interval. For example,
+  at projection F32(.8) the permitted reciprocal 1.25 sends adjacent
+  planes 1.75+2⁻²³ and 1.75+2×2⁻²³ to the same binary32 distance.
+
+Only the matched `FilmPrepare` and `CSMain` exchange the vertical tangent
+1/(aspect × zoom) at byte 36 of the transient header. Both cached and
+direct primary reads feed the same slope expression. The authored scene
+keeps base degrees and CPU diagnostics report effective degrees. Ordered
+ribbons and planar layers require fixed projection and are excluded here.
+The usual stateless opaque optics exclusions also apply. The linked
+receiver checks the authored version, occurrence, shader slots, prepared
+resource and barriers. Refit and display composition keep their old roles.
+
+The v3 work charge is 1152 + 16 per segment, once per prepared tick.
+Above the existing 1024 fixed charge, reserve 32 units for integer gating,
+clamp and key selection, 32 for three period reductions and ramp choices,
+32 for zoom interpolation and reciprocal projection and 32 for the base
+identity test and selections. These cover the scalar operations of the
+extra paths, which introduce no new loops. The existing aperture charge
+is 16 per sample. The primary reads one prepared slope in place of its
+trigonometric conversion. Generated source remains byte-budgeted as emitted.
+
+## Source point lights
+
+`source_point_lights` selects 1–32 existing opaque materials and 1–8
+existing point lights per material for a range-normalized response. For each named
+material and light pair, the ordinary material response and the light RGB
+are multiplied by `intensity × (1 − saturate((distance/range)²))`. The
+receiver clamps each light contribution before adding it. Its ambient RGB
+multiplies the existing base color. Other material/light pairs use the
+ordinary Common response. The separate `point_shadow_casters` declaration
+still controls ray eligibility and self-ignore.
+
+```json
+"source_point_lights": {
+  "version":1, "viewport":[0.25,0.75,2400], "scene_scale":1.5,
+  "ambient":[0.0625,0.125,0.15625], "receivers":{"concrete":["key","fill"]},
+  "movement":{
+    "key":{"rate":[0,0,-1.25],"outer":[0,0,0.5],"gain":[64,1.01,0.25,1]}
+  }
+}
+```
+
+`viewport` is offset, span and exact child duration at 48 kHz. It agrees
+with any opt-in camera and ordered fracture viewport, with a separately
+scaled scene clock for these lights. Tick duration is at most `2²⁴`,
+normalized phase is in `[0,1]` and `scene_scale` is in `[1/16,2]`.
+`FilmPrepare` first adds `rate × scene_time` to the authored chart position
+and then adds `outer`. The optional gain row is `[frequency,bias,multiplier,
+constant]`. It evaluates `constant + multiplier × (sin(2π × frequency ×
+scene_time) + bias)` with the ordered source operands. Null gain keeps the
+authored intensity. Frequencies are in `[0,64]`, the other gain controls
+are in `[0,4]`, and the gain is nonnegative throughout its domain. A
+light can be static by omitting its movement row. These point owners
+accept no ordinary position track, and their complete swept influence
+spheres must fit the finite light domain. The light bounds cover both the
+ordinary light traversal and its prepared data.
+
+The profile requires stateless opaque Common, `production-v1`, `cs_6_0`
+and O2 or O3. It adds no source-free package bank or player pipeline. It
+models the normalized range and per-light clamp with the authored Nodewerk
+material. Original texture, bump-map and vertex-color passes are outside
+this response. Current generated source distinguishes `CSMain` from
+`FilmPrepare`. `FilmRefit` and the whole-film compositor keep their existing
+roles. Production derives them from the authenticated child and actual cue
+schedule. Common optics, caster, fracture and point-light proof share one
+pinned replay per extent. Reuse requires matching program and DXIL identity.
+
+## Ordered static ribbons
+
+`ordered_ribbons` version 1 is one camera-only material pass with 1–25
+line owners and two ordered static marker poses in the reflected-X chart.
+The recipe gives the positive numeric `material` identity, `markers`, an
+ordered `lines` array and one `texture`. Each marker is a three-row,
+four-column affine map. Each line gives `owner`, increasing `enqueue`,
+`markers: [0,1]`, the marker-local points `a` and `b`, and its positive
+`length` and `width` in chart units. The compiler reverses source enqueue
+order. A missing source material has no line row. It cannot become another
+line owner's alias. No ribbon participates in the opaque field or shadow
+traversal.
+
+The flat RGB byte color and two ordered circular GlowRect rows produce a
+64² opaque color image. Each glow supplies `center`, `radius`, `plateau`,
+RGB byte `color`, `alpha` and `power`. The writer uses a Q15 glow lookup,
+converts to UNORM8, and generates all seven mip levels with rounded 2×2
+averages. The reader verifies the exact mip extents, opaque alpha and the
+complete mip chain. The sampler wraps both axes. It uses bilinear texels,
+trilinear levels, and up to four taps along the major axis of the local
+perspective UV gradient. The effective minor footprint is at least one
+texel and at least one quarter of the major footprint. Degenerate gradient
+values use the coarsest level. This contract defines the Nodewerk sample
+positions and quantization for the selected source recipe.
+
+Each prepared line has 32 ground-clamped points and 64 view-facing sides.
+At each station the renderer uses the difference of neighboring points,
+crosses its unit tangent with the current view axis, and offsets by half
+the line width. Two triangles per strip use the source fan order. Shared
+diagonal, strip edge and station vertices have one fixed owner within a
+line. The reflected chart keeps the original V assignment. Degenerate
+triangles produce no samples. A camera-independent certified box encloses
+the entire strip over the admitted camera interval. `FilmPrepare` shares
+one resolved camera within the first workgroup and builds the lines once
+per prepared tick. The CPU reference derives the same inputs from the
+editable source and resolved camera.
+
+`CSMain` processes covered contributions at the existing center sample
+after its ordinary display conversion. The shared prepared camera defines
+the finite near/far interval and projected depth. A contribution qualifies
+when its projected depth is less than or equal to the unchanged opaque
+depth. The initial display RGB and every `2 × source × destination` update
+use saturated half-up UNORM8. The later compositor receives the finished
+RGB fold and the existing alpha treatment. The shader charges bounds,
+every possible triangle test and constrained texture work to the per-pixel
+budget.
+
+This profile requires a stateless `production-v1` opaque Common fit with
+one center sample, one fixed base shot, `cs_6_0` and O2 or O3. NFS6 contains
+an `NRB1` extension, with a 32-byte header, optional intact NQF2 section,
+two 48-byte markers, 72 bytes per line, and the 21,844-byte RGBA8 mip bank.
+It requires one 1,024-byte prepared span per line after the ordinary
+prepared ranges. The source-free readers require exact span ownership,
+unique owners, descending draw ordinals, finite conservative bounds and
+the ordinary initialization and prepare/refit/primary schedule. Non-opted
+NFS1–5 producers continue to use their original layouts.

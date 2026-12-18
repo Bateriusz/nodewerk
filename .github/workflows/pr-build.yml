@@ -27,7 +27,7 @@ jobs:
     - name: Compile compiler, player and Studio on the exact PR merge
       shell: pwsh
       run: |
-        python tools/ci/development.py build --output build/pr-build
+        python tools/ci/development.py build --output build/pr-build --owned-parallel
         exit $LASTEXITCODE
     - name: Retain the bounded build result
       if: always()

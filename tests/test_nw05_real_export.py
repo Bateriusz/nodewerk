@@ -167,6 +167,7 @@ def test_real_pe_export_is_byte_identical_in_clean_directories(
         byte_ceiling=64 * 1024 * 1024,
         memory_budget=512 * 1024 * 1024,
         player_template=str(template),
+        specialized_build_root=str(tmp_path / "cold-link"),
     )
     first = nw05_export.export_graph(
         PROCEDURAL,
@@ -174,6 +175,10 @@ def test_real_pe_export_is_byte_identical_in_clean_directories(
         settings=settings,
         dxc_executable=dxc,
     )
+    # The second proof must actually compile/link from an empty tree. Keep
+    # the path stable so the source/report identity does not depend on scratch.
+    shutil.rmtree(Path(settings.specialized_build_root))
+    assert not Path(settings.specialized_build_root).exists()
     second = nw05_export.export_graph(
         PROCEDURAL,
         tmp_path / "clean-b",
@@ -193,6 +198,12 @@ def test_real_pe_export_is_byte_identical_in_clean_directories(
     template_bytes = template.read_bytes()
     assert common.executable_bytes[: len(template_bytes)] != template_bytes
     assert common.manifest["dependencies_source"] == "specialized-pe-imports"
+    package, manifest_bytes = nw05_export.extract_embedded_package(payload)
+    assert package == common.package_bytes
+    sealed = nw05_export.MANIFEST_BINDING_RECORD.pack(
+        nw05_export.MANIFEST_BINDING_HEAD, nw05_export._manifest_fnv64(manifest_bytes),
+        nw05_export.MANIFEST_BINDING_TAIL)
+    assert payload.count(sealed) == 1 and nw05_export.MANIFEST_BINDING_PLACEHOLDER not in payload
 
     optimized = nw05_optimizer.optimize_graph(nw03_compiler.load_graph(PROCEDURAL))
     materialized = optimized.materialize_document()
@@ -275,6 +286,7 @@ def test_unused_nw06_runtime_is_absent_from_legacy_real_pe(
         byte_ceiling=64 * 1024 * 1024,
         memory_budget=512 * 1024 * 1024,
         player_template=str(template),
+        specialized_build_root=str(tmp_path / "legacy-link"),
     )
     result = nw05_export.export_graph(
         PROCEDURAL,
@@ -340,6 +352,7 @@ def test_unused_nw06_runtime_is_absent_from_legacy_real_pe(
         enabled_source,
         enabled_manifest,
         nwp.COMMON_PROFILE_ID,
+        build_root_override=Path(settings.specialized_build_root),
     )
     for marker in runtime_markers:
         assert marker in enabled_pe

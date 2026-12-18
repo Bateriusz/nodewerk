@@ -83,7 +83,8 @@ def differences(before: dict, after: dict) -> list[str]:
 
 
 def build_one(revision: str, worktree: Path, destination: Path, dxc: str, *,
-              allow_complete_distribution_over_proof_tier: bool = False) -> dict:
+              allow_complete_distribution_over_proof_tier: bool = False,
+              hosted_jobs: int | None = None) -> dict:
     destination.mkdir(parents=True)
     run(["git", "worktree", "add", "--detach", str(worktree), revision], ROOT)
     try:
@@ -91,10 +92,15 @@ def build_one(revision: str, worktree: Path, destination: Path, dxc: str, *,
                                            cwd=worktree, text=True).strip()
         if observed != revision:
             raise ValueError("worktree revision mismatch")
+        jobs, link_budget = 2, []
+        if hosted_jobs is not None:
+            jobs = hosted_jobs
+            link_budget = ["-DNW_CI_SINGLE_LINK_TARGET=nw_procedural_image_player",
+                           f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
         run(["cmake", "--preset", "nw07-release",
-             "-DNW10_COMPACT_PACKAGE=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON"], worktree)
+             "-DNW10_COMPACT_PACKAGE=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON", *link_budget], worktree)
         run(["cmake", "--build", "--preset", "nw07-release",
-             "--target", "nw_procedural_image_player", "--parallel", "2"], worktree)
+             "--target", "nw_procedural_image_player", "--parallel", str(jobs)], worktree)
         template = worktree / "build/nw07-release/staging/procedural_image_player/nw_procedural_image_player.exe"
         artifact = worktree / "build/nw11-common-proof/export"
         report_path = worktree / "build/nw11-common-proof/export-report.json"
@@ -163,13 +169,19 @@ def main() -> int:
     result = {"format": "canonical-export-reproducibility.v2", "base_commit": before,
               "candidate_commit": after, "status": "failed"}
     try:
+        hosted_jobs = None
+        if os.environ.get("GITHUB_ACTIONS") == "true" and after == git_sha("HEAD"):
+            from ci.runner_budget import hosted_build_slots
+            # A/B use the same measured resource policy and stable checkout path.
+            hosted_jobs = hosted_build_slots()
         with tempfile.TemporaryDirectory(prefix="nw11-common-", dir=os.environ.get("RUNNER_TEMP")) as temp:
             # Re-use exactly the same checkout path, but never a build directory.
             worktree = Path(temp) / "source"
+            policy = {"hosted_jobs": hosted_jobs} if hosted_jobs is not None else {}
             result["base"] = build_one(before, worktree, args.out / "base", args.dxc,
-                                       allow_complete_distribution_over_proof_tier=args.allow_over_256_kib)
+                                       allow_complete_distribution_over_proof_tier=args.allow_over_256_kib, **policy)
             result["candidate"] = build_one(after, worktree, args.out / "candidate", args.dxc,
-                                            allow_complete_distribution_over_proof_tier=args.allow_over_256_kib)
+                                            allow_complete_distribution_over_proof_tier=args.allow_over_256_kib, **policy)
         result["differences"] = differences(result["base"], result["candidate"])
         result["status"] = "verified" if not result["differences"] else "failed"
     except (OSError, subprocess.CalledProcessError, KeyError, ValueError, RuntimeError) as exc:

@@ -73,6 +73,46 @@ int main(int argc,char** argv){
         source = tmp_path / (Path(name).stem + ".nwp")
         source.write_bytes(nwp.encode_package(raster_source_model(name)))
         sources.append(source)
+    from dataclasses import replace
+    import struct
+    import nw03_compiler as compiler
+    from test_nw06_raster_generated_groups import SOURCE, structural_model
+    from nwp_raster_grouped import STENCIL_TYPE
+    stencil_model = structural_model(compiler.load_graph(SOURCE))
+    valid_stencil = tmp_path / "rpt5-stencils.nwp"
+    valid_stencil.write_bytes(nwp.encode_package(stencil_model))
+    stencil, = (parameter for parameter in stencil_model.parameters if parameter.type == STENCIL_TYPE)
+    mutated = bytearray(stencil.value)
+    struct.pack_into("<I", mutated, len(mutated) - 8, 113)  # substitute the destination for the prior position owner
+    invalid_stencil = tmp_path / "rpt5-foreign-stencil.nwp"
+    invalid_model = replace(stencil_model, parameters=[
+        replace(p, value=bytes(mutated)) if p == stencil else p for p in stencil_model.parameters])
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        invalid_stencil.write_bytes(encode_invalid(invalid_model, monkeypatch))
+    import nwp_raster_mesh_topology as topology_wire
+    topology_only = compiler.load_graph(SOURCE)
+    topology_only.nodes["room_surface"].params["iterations"] = ["0"]
+    topology_only.nodes["room_box"].params["tessellation"] = ["11","13","13"]
+    topology_only.nodes["room_box"].params["uv_layout"] = ["position"]
+    topology_model = structural_model(topology_only)
+    assert not any(p.type == STENCIL_TYPE for p in topology_model.parameters)
+    topology, = (p for p in topology_model.parameters if p.type == topology_wire.TYPE)
+    valid_topology = tmp_path / "rpt5-topology-only.nwp"
+    valid_topology.write_bytes(nwp.encode_package(topology_model))
+    storage, position, vertex, index, mode = topology_wire.owner(topology.value)
+    descriptors = {r.resource_id:r for r in topology_model.resources}
+    foreign_position = next(r.resource_id for r in descriptors.values() if
+                            r.resource_id not in {storage, position, vertex, index} and
+                            r.pass_family == topology_wire.INIT and r.name == descriptors[position].name)
+    foreign = bytearray(topology.value)
+    struct.pack_into("<I", foreign, len(foreign) - 16, foreign_position)
+    assert bytes(foreign) != topology.value and topology_wire.owner(foreign) == (
+        storage, foreign_position, vertex, index, mode)
+    invalid_topology = tmp_path / "rpt5-foreign-topology.nwp"
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        invalid_topology.write_bytes(encode_invalid(replace(topology_model, parameters=[
+            replace(p,value=bytes(foreign)) if p == topology else p for p in topology_model.parameters]), monkeypatch))
+    assert invalid_topology.read_bytes() != valid_topology.read_bytes()
     for frozen,enabled in ((0,0),(0,1),(1,0),(1,1)):
         binary=tmp_path/f"reader-{frozen}-{enabled}"
         result=subprocess.run([cxx,"-std=c++20","-O1",f"-DNW05_FROZEN_EMBEDDED_SPECIALIZATION={frozen}",
@@ -87,6 +127,10 @@ int main(int argc,char** argv){
             # The frozen feature-off decoder keeps its 16-byte scalar payload cap.
             expected = 3 if frozen and not enabled and source.stem == "wormhole" else 1 - enabled
             assert result.returncode == expected, (source.name, result.stderr)
+        for source in (valid_stencil, invalid_stencil, valid_topology, invalid_topology):
+            result = subprocess.run([str(binary), str(source)], capture_output=True, text=True, timeout=20)
+            assert (result.returncode == 0) == bool(enabled and source in (valid_stencil,valid_topology)), (
+                source.name, frozen, enabled, result.returncode, result.stderr)
 
 
 def primitive_diagnostics(init, frame, resources, shaders, roots):
@@ -157,7 +201,7 @@ def raster_source_model(sample="candytron-opening/bunt.nwgraph"):
     return with_capability(result)
 
 
-def theta_linked_model():
+def theta_linked_model(source=None):
     """Lower the real mixed master, using only structural shader containers."""
     import hashlib
     import nw03_compiler as compiler
@@ -165,7 +209,8 @@ def theta_linked_model():
     import nw20_whole_film as whole
     from test_nw03_package_contract import make_dxil_container
 
-    source = Path(__file__).resolve().parents[1] / "samples/theta/theta.nwgraph"
+    if source is None:
+        source = Path(__file__).resolve().parents[1] / "samples/theta/theta.nwgraph"
     document = compiler.load_graph(source)
     film = composition.read(document)
     resources, params, init, frame, selected, generated, _ = whole.lower_program(
@@ -284,15 +329,21 @@ def test_actual_raster_source_has_closed_ownership_and_public_roundtrip():
 def test_multipart_ranges_linked_relocation_and_plan(monkeypatch):
     import nw05_schedule as schedule
     import nwp_raster as raster
+    import nwp_retained as retained
     from nwp_raster_multipart import TYPE, decode
 
     direct = raster_source_model("theta/wormhole.nwgraph")
     linked = theta_linked_model()
     banks = []
-    for model in (direct, linked):
+    for model, mixed in ((direct, False), (linked, True)):
         table = next(p for p in model.parameters if p.type == TYPE)
         rid, rows = decode(table.value)
-        proof = raster.parse_ownership(model)
+        assert retained.present(model) is mixed
+        retained_proof = retained.parse_ownership(model) if mixed else None
+        proof = raster.parse_ownership(model, retained_proof)
+        if retained_proof is not None:
+            assert retained_proof.banks and retained_proof.init_indices.isdisjoint(proof.init_indices)
+            assert retained_proof.shader_ids.isdisjoint(proof.shader_ids)
         assert len(proof.banks) == 1 and proof.banks[0].parts == rows
         assert rid == table.parameter_id and table.name == f"nw.buffer.init.{rid}"
         assert proof.part_table_ids == frozenset({rid}) and len(table.value) == 208
@@ -323,7 +374,7 @@ def test_multipart_ranges_linked_relocation_and_plan(monkeypatch):
             assert getattr(before, field) != getattr(after, field), field
     cues = [tuple(o.value for o in instruction.operands) for instruction in linked.frame
             if instruction.opcode == "frame.select_cue"]
-    assert cues[:3] == [(0, 333914, 0), (333914, 834783, 0), (834783, 1001740, 834783)]
+    assert cues[:3] == [(0, 333914, 0), (333914, 960000, 0), (960000, 1001740, 960000)]
 
 
 def test_public_raster_decoders_reject_closed_schedule_mutations(monkeypatch):
@@ -462,7 +513,8 @@ def test_cpp_raster_reader_and_two_bank_planner_reject_reencoded_mutations(tmp_p
         run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
         assert run.returncode==3 and "package_" in run.stderr,(name,run.stderr)
 
-    for multipart in (raster_source_model("theta/wormhole.nwgraph"), theta_linked_model()):
+    for multipart in (raster_source_model("theta/wormhole.nwgraph"), theta_linked_model(),
+                      raster_source_model(str(root / "fixtures/graphs/channels15/neutral-colors.nwgraph"))):
         source.write_bytes(nwp.encode_package(multipart))
         run=subprocess.run([str(binary),str(source),str(output),"roundtrip"],capture_output=True,text=True,timeout=20)
         assert run.returncode==0,run.stderr
@@ -623,7 +675,8 @@ def test_changed_valid_multipart_table_cannot_inherit_source_replay():
         release_sample_delivery.check_raster_program(document,film,changed)
 
 
-def test_archived_theta_tripod_inverse_cannot_inherit_source_replay():
+def test_archived_theta_tripod_inverse_cannot_inherit_source_replay(tmp_path):
+    import shutil
     import pytest
     import nw03_compiler as compiler
     import nw20_composition
@@ -631,9 +684,17 @@ def test_archived_theta_tripod_inverse_cannot_inherit_source_replay():
     sys.path.insert(0, str(root / "tools/ci"))
     import release_sample_delivery as delivery
 
-    doc = compiler.load_graph(root / "samples/theta/theta.nwgraph")
+    # The current Tripod is a retained source16 scene. Replay this historical
+    # NFS affine failure using its exact frozen graph and unchanged master peers.
+    source = tmp_path / "theta"
+    source.mkdir()
+    for path in (root / "samples/theta").iterdir():
+        if path.is_file() and path.suffix in (".nwgraph", ".json"):
+            shutil.copyfile(path, source / path.name)
+    shutil.copyfile(root / "fixtures/nw29/theta-tripod-array-legacy.nwgraph", source / "tripod_array.nwgraph")
+    doc = compiler.load_graph(source / "theta.nwgraph")
     film = nw20_composition.read(doc)
-    package = theta_linked_model()
+    package = theta_linked_model(source / "theta.nwgraph")
     delivery.check_raster_program(doc, film, package)
 
     params = list(package.parameters)

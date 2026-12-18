@@ -136,6 +136,8 @@ SHADER_OPERATIONS = {
 # Authored composition graphs use the ordinary logical node/port contract.
 # These types are deliberately not ShaderExpr producers or GPU passes.
 FILM_COMPOSITION_ROOT = "nw.film.compose"
+FILM_COMPOSE_VERSIONS = ("1.0.0", "2.0.0")
+_FILM_COMPOSE_V2_PARAMS = {"glare": {"kind": "string", "optional": True}}
 _FILM_COMPOSITION_TYPES = {
     "nw.film.clock": ("film_clock", {}),
     "nw.film.clip_begin": ("film_clips", {}),
@@ -720,6 +722,7 @@ PARAM_RULES: dict[str, dict[str, dict[str, Any]]] = {
         "fade_out": {"kind": "float", "min": 0, "max": 1, "optional": True},
     },
     "nw.film.title_mirror": {"source": {"kind": "string"}, "text": {"kind": "string"}},
+    FILM_COMPOSITION_ROOT: {},
     "nw.film.score": {"source": {"kind": "string"}, "sha256": {"kind": "string"}},
     "nw.film.coda": {
         "duration": {"kind": "int", "min": 1, "max": _MAX_FILM_ENDPOINT, "optional": True},
@@ -1105,12 +1108,44 @@ def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
-    """Use native quote/escape tokenization only for the six NW06 directives."""
+_NATIVE_PARAMETER_LEXERS = {
+    (_retained_contract.RAMP15, "1.0.0"): "ramp15 parameter",
+    (_retained_contract.RAMP15, "2.0.0"): "ramp15 parameter",
+    **{(op, "1.0.0"): "packed-15 filter parameter" for op in _retained_contract.FILTER15_FIELDS},
+    (_retained_contract.PERLIN15, "1.0.0"): "perlin15 parameter",
+    ("nw.light.directional", "2.0.0"): "directional v2 parameter",
+    ("nw.light.directional", "4.0.0"): "directional v4 parameter",
+    ("nw.render.raster_passes", "3.0.0"): "raster v3 parameter",
+    ("nw.render.raster_passes", "6.0.0"): "raster v6 parameter",
+    ("nw.render.raster_passes", "7.0.0"): "raster v7 parameter",
+    ("nw.render.raster_passes", "8.0.0"): "raster v8 parameter",
+    ("nw.render.raster_passes", "9.0.0"): "raster v9 parameter",
+    ("nw.scene.affine", "2.0.0"): "affine v2 parameter",
+    ("nw.scene.affine", "4.0.0"): "affine v4 parameter",
+    ("nw.render.retained_passes", "5.0.0"): "retained v5 parameter",
+    ("nw.render.retained_passes", "7.0.0"): "retained v7 parameter",
+    ("nw.render.retained_passes", "10.0.0"): "retained v10 parameter",
+    ("nw.render.retained_passes", "11.0.0"): "retained v11 parameter",
+    ("nw.render.retained_passes", "12.0.0"): "retained v12 parameter",
+    ("nw.render.retained_passes", "13.0.0"): "retained v13 parameter",
+    ("nw.render.retained_passes", "14.0.0"): "retained v14 parameter",
+    ("nw.render.retained_passes", "15.0.0"): "retained v15 parameter",
+    ("nw.render.retained_passes", "16.0.0"): "retained v16 parameter",
+    ("nw.render.retained_passes", "6.0.0"): "retained v6 parameter",
+}
+
+
+def _nw06_setting_tokens(line: str, legacy: list[str], *,
+                        parameter_label: str = "") -> tuple[list[str], str]:
+    """Use native tokens only for NW06 settings and explicit versioned params."""
     tokens: list[str] = []
     token = ""
     quoted = started = False
-    legacy_known = len(legacy) >= 2 and legacy[0] == "setting" and legacy[1] in NW06_SETTING_BOUNDS
+    def known(row: list[str]) -> bool:
+        return (len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
+                or bool(parameter_label) and bool(row) and row[0] == "param")
+
+    legacy_known = known(legacy)
     index = 0
     while index < len(line):
         character = line[index]
@@ -1135,17 +1170,15 @@ def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
             if started or token:
                 tokens.append(token)
                 token, started = "", False
-                if not legacy_known and (tokens[0] != "setting" or
-                        len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
+                if not legacy_known and ((tokens[0] != "setting" and
+                        not (parameter_label and tokens[0] == "param")) or
+                        tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
                     return legacy, ""
         else:
             token += character
             started = True
         index += 1
     candidate = tokens + ([token] if started or token else [])
-    def known(row: list[str]) -> bool:
-        return len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
-
     unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
                         and any(candidate[1].startswith(name + separator)
                                 for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
@@ -1154,7 +1187,8 @@ def _nw06_setting_tokens(line: str, legacy: list[str]) -> tuple[list[str], str]:
     if quoted:
         return candidate, "unterminated quoted string"
     if known(legacy) and not known(candidate):
-        return candidate, "NW06 setting directive requires native ASCII token separators"
+        directive = parameter_label if legacy[0] == "param" else "NW06 setting"
+        return candidate, directive + " directive requires native ASCII token separators"
     return candidate, ""
 
 
@@ -1204,6 +1238,7 @@ def parse_graph_text(
     text: str,
     *,
     source_name: str = "<memory>",
+    _defer_source_admission: bool = False,
 ) -> tuple[GraphDocument | None, list[dict[str, Any]]]:
     diagnostics: list[dict[str, Any]] = []
     schema_version = 1
@@ -1215,14 +1250,17 @@ def parse_graph_text(
     nodes: dict[str, GraphNode] = {}
     layout: dict[str, tuple[float, float]] = {}
     current: GraphNode | None = None
+    duplicate_inputs: list[dict[str, Any]] = []
     # Match the native reader's physical LF lines. CR/VT/FF are inline token
     # whitespace, and Unicode separators cannot end a directive or comment.
-    # Keep the existing token grammar for directives outside the six settings.
+    # Keep legacy grammar outside the six settings and exact versions above.
     for line_number, raw_line in enumerate(text.split("\n"), start=1):
         tokens = _tokenize_line(raw_line)
-        tokens, setting_lex_error = _nw06_setting_tokens(raw_line, tokens)
-        if setting_lex_error:
-            diagnostics.append(_diagnostic("parse_error", setting_lex_error, line=line_number))
+        tokens, lexical_error = _nw06_setting_tokens(raw_line, tokens,
+            parameter_label=_NATIVE_PARAMETER_LEXERS.get(
+                (current.operator_id, current.version), "") if current is not None else "")
+        if lexical_error:
+            diagnostics.append(_diagnostic("parse_error", lexical_error, line=line_number))
             continue
         if not tokens:
             continue
@@ -1377,6 +1415,13 @@ def parse_graph_text(
                     "unknown_parameter", "use a seed directive, not a __seed__ parameter",
                     node_id=current.node_id, operator_id=current.operator_id, line=line_number,
                 ))
+            elif (current.operator_id == _retained_contract.RAMP15 or
+                  _retained_contract.work15_node(current)) and tokens[1] in current.params:
+                name = "ramp15" if current.operator_id == _retained_contract.RAMP15 else "packed-15"
+                diagnostics.append(_diagnostic(
+                    "invalid_retained_source", f"{name} parameter '{tokens[1]}' is declared more than once",
+                    node_id=current.node_id, operator_id=current.operator_id, line=line_number,
+                ))
             else:
                 current.params[tokens[1]] = tokens[2:]
         elif keyword == "input":
@@ -1397,12 +1442,16 @@ def parse_graph_text(
                     node_id=current.node_id, operator_id=current.operator_id, line=line_number,
                 ))
                 continue
-            if current.operator_id in FILM_COMPOSITION_OPERATORS and tokens[1] in current.inputs:
-                diagnostics.append(_diagnostic(
+            if tokens[1] in current.inputs:
+                error = _diagnostic(
                     "duplicate_input_port", f"input '{tokens[1]}' connected more than once",
                     node_id=current.node_id, operator_id=current.operator_id, port_id=tokens[1],
                     line=line_number,
-                ))
+                )
+                if current.operator_id in FILM_COMPOSITION_OPERATORS:
+                    diagnostics.append(error)
+                else:
+                    duplicate_inputs.append(error)
             current.inputs[tokens[1]] = (source_node, source_port)
         elif keyword == "seed":
             if current.operator_id in FILM_COMPOSITION_OPERATORS:
@@ -1492,6 +1541,9 @@ def parse_graph_text(
             "nw06_output_width and nw06_output_height must be authored together",
             line=setting_lines.get("nw06_output_width", setting_lines.get("nw06_output_height", 0)),
         ))
+    if any(node.operator_id == _retained_contract.RAMP15 or _retained_contract.work15_node(node)
+           for node in nodes.values()):
+        diagnostics.extend(duplicate_inputs)
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
     _apply_clamp01_normalisation(nodes)
@@ -1505,7 +1557,7 @@ def parse_graph_text(
         source_text=text,
         layout=layout,
     )
-    diagnostics.extend(validate_graph_document(document))
+    diagnostics.extend(validate_graph_document(document, _defer_source_admission=_defer_source_admission))
     return document, diagnostics
 
 
@@ -1526,12 +1578,15 @@ def _normalise_settings(settings: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def _quote_graph_token(value: str) -> str:
+def _quote_graph_token(value: str, *, native_param: bool = False) -> str:
     if not value:
         return '""'
     if any(character.isspace() or character in {'#', '"', "\\"} for character in value):
         escaped = (value.replace("\\", "\\\\").replace('"', '\\"')
                    .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"))
+        if native_param:
+            # Native numeric whitespace stays inside one editor source line.
+            escaped = escaped.replace("\v", "\\x0b").replace("\f", "\\x0c")
         return f'"{escaped}"'
     return value
 
@@ -1559,7 +1614,9 @@ def emit_semantic_graph_text(document: GraphDocument) -> str:
                      f"frequency={node.frequency}{residency}")
         for name in sorted(node.params):
             if name != "__seed__":
-                joined = " ".join(_quote_graph_token(str(token)) for token in node.params[name])
+                joined = " ".join(_quote_graph_token(str(token), native_param=
+                    (node.operator_id, node.version) in _NATIVE_PARAMETER_LEXERS)
+                    for token in node.params[name])
                 lines.append(f"  param {name} {joined}".rstrip())
         if node.params.get("__seed__"):
             lines.append("  seed " + " ".join(str(token) for token in node.params["__seed__"]))
@@ -1634,10 +1691,26 @@ def _shader_number_text(value: float) -> str:
     return text
 
 
+def parameter_rules(node: GraphNode) -> dict[str, dict[str, Any]]:
+    """Select authoring metadata by the complete operator identity."""
+    if node.operator_id == FILM_COMPOSITION_ROOT and node.version == "2.0.0":
+        return _FILM_COMPOSE_V2_PARAMS
+    if node.operator_id in _retained_contract.FILTER15_FIELDS and node.version == "1.0.0":
+        return {name: {"type": kind, "minimum": low, "maximum": high}
+                for name, (kind, low, high) in _retained_contract.FILTER15_FIELDS[node.operator_id].items()}
+    if node.operator_id == _retained_contract.PERLIN15 and node.version == "1.0.0":
+        return {name: {"type": kind, "minimum": low, "maximum": high}
+                for name, (kind, low, high) in _retained_contract.PERLIN15_FIELDS.items()}
+    if node.operator_id == _retained_contract.RAMP15 and node.version in ("1.0.0", "2.0.0"):
+        return {name: {"type": "int", "minimum": low, "maximum": high}
+                for name, (low, high) in _retained_contract.RAMP15_FIELDS.items()}
+    return PARAM_RULES.get(node.operator_id, {})
+
+
 def _apply_clamp01_normalisation(nodes: dict[str, GraphNode]) -> None:
     """Apply NW-02's clamp01 parameter normalization before evaluation."""
     for node in nodes.values():
-        rules = PARAM_RULES.get(node.operator_id, {})
+        rules = parameter_rules(node)
         for name, rule in rules.items():
             if not rule.get("clamp01"):
                 continue
@@ -1733,6 +1806,97 @@ def _active_windows_digest_tools():
             sdk_version, os.environ.get("INCLUDE"), os.environ.get("LIB"))
 
 
+def _ci_shared_digest_binary() -> Path | None:
+    """Only admit the exact current-attempt helper transferred by release_inputs."""
+    raw, expected, source = (os.environ.get(name) for name in (
+        "NW_CI_SHARED_DIGEST_HELPER", "NW_CI_SHARED_DIGEST_SHA256", "NW_CI_SHARED_DIGEST_SOURCE"))
+    if not any((raw, expected, source)):
+        return None
+    if not raw or not expected or not source or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise CompilerError("incomplete shared graph digest receipt")
+    path = Path(raw)
+    if (not path.is_absolute() or path.is_symlink() or not path.is_file() or
+            hashlib.sha256(path.read_bytes()).hexdigest() != expected):
+        raise CompilerError("shared graph digest helper SHA-256 mismatch")
+    if (not re.fullmatch(r"[a-f0-9]{40}", source) or
+            subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, text=True).strip() != source):
+        raise CompilerError("shared graph digest helper has foreign source")
+    return path
+
+
+def _probe_windows_nw02_banners(identity, *, command=None, cwd=None) -> bool:
+    cl, link, cl_version, link_version, *_ = identity
+    for phase, tool, version, help_option in (
+            ("cl-banner", cl, cl_version, "/HELP"), ("link-banner", link, link_version, "/?")):
+        if command is None:
+            # Preserve the cached local/historical protocol and its bare tools.
+            probe = subprocess.run([str(tool)], capture_output=True, text=True, errors="replace", timeout=30)
+        else:
+            # LINK /? may return LNK1100 after emitting its help/version.
+            # Only that exact bounded read-only probe admits this status.
+            probe = command(phase, [str(tool), help_option], cwd=cwd, timeout=30)
+            if probe.returncode not in ((0, 1100) if phase == "link-banner" else (0,)):
+                raise CompilerError(f"pinned MSVC {phase} command failed")
+            if phase == "link-banner" and not re.search(
+                    r"(?i)Incremental Linker Version\s+" + re.escape(version) + r"(?![\d.])",
+                    probe.stdout + probe.stderr):
+                return False
+        if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", probe.stdout + probe.stderr):
+            return False
+    return True
+
+
+def _build_private_windows_nw02(identity, sources, root, *, shared=None, command=None):
+    executable = root / "nw_graph_cli.exe"
+    if shared is not None:
+        shutil.copyfile(shared, executable)
+        if hashlib.sha256(executable.read_bytes()).hexdigest() != os.environ["NW_CI_SHARED_DIGEST_SHA256"]:
+            raise CompilerError("shared graph digest copy changed")
+    else:
+        def run(phase, argv):
+            if command is None:
+                return subprocess.run(argv, cwd=root, capture_output=True, text=True, errors="replace",
+                                      timeout=120)
+            return command(phase, argv, cwd=root, timeout=120)
+
+        cl, link, *_ = identity
+        # Compile and link explicitly with the admitted tools, never with an
+        # ambient linker selected by the compiler driver.
+        compiled = run("compile", [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
+                                   "/I", str(sources[0].parent), *map(str, sources)])
+        if compiled.returncode:
+            raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compiled.stderr)
+        linked = run("link", [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
+                              *[str(root / (source.stem + ".obj")) for source in sources]])
+        if linked.returncode or not executable.is_file():
+            raise CompilerError("pinned MSVC could not link NW-02 helper: " + linked.stderr)
+
+    with _verified_nw02_executable(executable, root, command=command) as (_, digest):
+        pass
+    return executable, digest
+
+
+def _prepare_hosted_windows_nw02_digest_binary(root, *, command):
+    """Cold, owned build; never reuse an ambient cache or delete failed scratch.
+
+    The caller owns checkout/clock validation and passes its scoped command
+    boundary. Do not bind a failed predecessor into the local global cache.
+    """
+    if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
+        raise CompilerError("native CI requires the real NW-02 digest protocol")
+    root = Path(root).absolute()
+    if root.resolve() != root:
+        raise CompilerError("linked hosted NW-02 predecessor directory")
+    root.mkdir(exist_ok=False)
+    identity = _active_windows_digest_tools()
+    if identity is None or not _probe_windows_nw02_banners(identity, command=command, cwd=root):
+        raise CompilerError("hosted NW-02 helper requires the exact pinned x64 MSVC toolchain")
+    sources = _nw02_digest_sources()
+    if not all(path.is_file() for path in sources):
+        raise CompilerError("missing hosted NW-02 helper source")
+    return _build_private_windows_nw02(identity, sources, root, command=command)
+
+
 def _ensure_windows_nw02_digest_binary() -> Path | None:
     global _NW02_DIGEST_BINARY, _NW02_WINDOWS_ROOT, _NW02_WINDOWS_IDENTITY, _NW02_WINDOWS_SHA256
     if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1" or _NW02_DIGEST_BINARY is False:
@@ -1748,34 +1912,15 @@ def _ensure_windows_nw02_digest_binary() -> Path | None:
                     or hashlib.sha256(executable.read_bytes()).hexdigest() != _NW02_WINDOWS_SHA256):
                 raise CompilerError("stale or foreign private Windows NW-02 helper; enter the pinned build environment and restart the process")
             return executable
-        cl, link, cl_version, link_version, *_ = identity
-        for tool, version in ((cl, cl_version), (link, link_version)):
-            probe = subprocess.run([str(tool)], capture_output=True, text=True, errors="replace", timeout=30)
-            if not re.search(r"(?<![\d.])" + re.escape(version) + r"(?![\d.])", probe.stdout + probe.stderr):
-                return None
+        if not _probe_windows_nw02_banners(identity):
+            return None
         sources = _nw02_digest_sources()
         if not all(path.is_file() for path in sources):
             return None
         private = tempfile.TemporaryDirectory(prefix="nw03-nw02-windows-")
         root = Path(private.name).resolve()
-        executable = root / "nw_graph_cli.exe"
         try:
-            # Compile in a fresh private root; invoke the admitted linker
-            # explicitly rather than allowing a driver to resolve ambient link.exe.
-            compile_result = subprocess.run(
-                [str(cl), "/nologo", "/c", "/std:c++20", "/EHsc", "/O2", "/MT",
-                 "/I", str(sources[0].parent), *map(str, sources)],
-                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
-            if compile_result.returncode:
-                raise CompilerError("pinned MSVC could not compile NW-02 helper: " + compile_result.stderr)
-            link_result = subprocess.run(
-                [str(link), "/NOLOGO", "/MACHINE:X64", f"/OUT:{executable}",
-                 *[str(root / (source.stem + ".obj")) for source in sources]],
-                cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
-            if link_result.returncode or not executable.is_file():
-                raise CompilerError("pinned MSVC could not link NW-02 helper: " + link_result.stderr)
-            with _verified_nw02_executable(executable, root) as (_, digest):
-                pass
+            executable, digest = _build_private_windows_nw02(identity, sources, root, shared=_ci_shared_digest_binary())
         except BaseException:
             private.cleanup()
             raise
@@ -1813,7 +1958,7 @@ def _ensure_nw02_digest_binary() -> Path | None:
 
 
 @contextmanager
-def _verified_nw02_executable(executable, root, *, expected_hash=None):
+def _verified_nw02_executable(executable, root, *, expected_hash=None, command=None):
     """Admit an owned helper for this execution context; never use ambient tools."""
     if os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
         raise CompilerError("native CI requires the real NW-02 digest protocol")
@@ -1824,8 +1969,11 @@ def _verified_nw02_executable(executable, root, *, expected_hash=None):
     if expected_hash is not None and original != expected_hash:
         raise CompilerError("private NW-02 digest helper SHA-256 mismatch")
     golden = json.loads((REPO_ROOT / "fixtures/graphs/golden-field-digests.json").read_bytes())
-    probe = subprocess.run([str(executable), "field-digest"], cwd=root, capture_output=True,
-                           text=True, check=False, timeout=30)
+    args = [str(executable), "field-digest"]
+    if command is None:
+        probe = subprocess.run(args, cwd=root, capture_output=True, text=True, check=False, timeout=30)
+    else:
+        probe = command("golden", args, cwd=root, timeout=30)
     try:
         actual = json.loads(probe.stdout)
     except ValueError as exc:
@@ -1918,7 +2066,7 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
 
 
 def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
-    rules = PARAM_RULES.get(node.operator_id, {})
+    rules = parameter_rules(node)
     values = dict(FILM_COMPOSITION_DEFAULTS.get(node.operator_id, {}))
     diagnostics: list[dict[str, Any]] = []
 
@@ -1946,6 +2094,13 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
             if name == "sha256" and not re.fullmatch(r"[0-9a-f]{64}", value):
                 error("invalid_parameter_value", name, "film score SHA-256 must be 64 lowercase hexadecimal digits")
                 continue
+            if name == "glare":
+                from film_glare_wire import parse
+                try:
+                    parse(value)
+                except (TypeError, ValueError, ArithmeticError) as exc:
+                    error("invalid_parameter_value",name,str(exc))
+                    continue
         else:
             try:
                 if len(tokens) != 1:
@@ -1987,6 +2142,22 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
 
 
 def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+    if _retained_contract.work15_node(node):
+        from nw06_work_chain15 import read_node as read
+        try:
+            read(node)
+        except ValueError as exc:
+            return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
+        return []
+    if node.operator_id == _retained_contract.RAMP15:
+        from nw06_ramp15 import read
+        try:
+            read(node)
+        except ValueError as exc:
+            return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
+                                operator_id=node.operator_id)]
+        return []
     if node.operator_id in _retained_contract.RETAINED_OPERATORS:
         import nw06_retained
         try:
@@ -1995,7 +2166,7 @@ def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
         except (ValueError, TypeError, OverflowError) as exc:
             return [_diagnostic("invalid_retained_source", str(exc), node_id=node.node_id,
                                 operator_id=node.operator_id)]
-    if node.operator_id in _raster_contract.RASTER_OPERATORS:
+    if _raster_contract.is_raster_value(node):
         import nw06_raster
         try:
             nw06_raster.node_values(node)
@@ -2330,7 +2501,7 @@ def history_declarations(
     }
 
 
-def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
+def validate_graph_document(document: GraphDocument, *, _defer_source_admission=False) -> list[dict[str, Any]]:
     diagnostics: list[dict[str, Any]] = []
     try:
         normalise_nw06_settings(document.settings)
@@ -2412,7 +2583,35 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 )
             )
             continue
-        if node.version != "1.0.0":
+        retained_v2 = (node.version == _retained_contract.V2 and
+                       node.operator_id in _retained_contract.V2_OPERATORS)
+        retained_new = (node.version == _retained_contract.V3 and
+                        node.operator_id in _retained_contract.V3_OPERATORS or
+                        node.version == _retained_contract.V4 and
+                        node.operator_id in _retained_contract.V4_OPERATORS or
+                        node.version == _retained_contract.V5 and
+                        node.operator_id in _retained_contract.V5_OPERATORS or
+                        node.version == _retained_contract.V6 and
+                        node.operator_id in _retained_contract.V6_OPERATORS or
+                        node.version == _retained_contract.V7 and
+                        node.operator_id in _retained_contract.V7_OPERATORS or
+                        node.version == _retained_contract.V8 and
+                        node.operator_id in _retained_contract.V8_OPERATORS or
+                        node.version == _retained_contract.V9 and
+                        node.operator_id in _retained_contract.V9_OPERATORS or
+                        node.version == _retained_contract.V10 and
+                        node.operator_id in _retained_contract.V10_OPERATORS or
+                        node.version == _retained_contract.V11 and
+                        node.operator_id in _retained_contract.V11_OPERATORS or
+                        node.version in _retained_contract.COMPOSITION_VERSIONS and
+                        node.operator_id in _retained_contract.V12_OPERATORS or
+                        node.version == _retained_contract.V16 and
+                        node.operator_id in _retained_contract.V16_OPERATORS)
+        film_compose_version = (node.operator_id == FILM_COMPOSITION_ROOT
+                                and node.version in FILM_COMPOSE_VERSIONS)
+        if (node.version not in _raster_contract.OPERATOR_VERSIONS.get(node.operator_id, ("1.0.0",))
+                and (node.operator_id, node.version) != (_retained_contract.RAMP15, "2.0.0")
+                and not retained_v2 and not retained_new and not film_compose_version):
             diagnostics.append(
                 _diagnostic(
                     "unknown_operator_version",
@@ -2500,9 +2699,22 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                     )
         diagnostics.extend(_validate_node_parameters(node))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
+        if (node.operator_id, node.version) in _raster_contract.VERSIONED_OPERATORS:
+            declared = _raster_contract.operator_spec(node)[2]
+            input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
+        if retained_v2 or retained_new:
+            declared = _retained_contract.operator_specs(node.version)[node.operator_id][2]
+            input_specs = {name: (typ, 1, residency) for name, (typ, residency) in declared.items()}
         required_inputs = set(input_specs)
-        required_inputs.difference_update(_raster_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
-        required_inputs.difference_update(_retained_contract.OPTIONAL_INPUTS.get(node.operator_id, ()))
+        required_inputs.difference_update(_raster_contract.optional_inputs(node))
+        retained_optional = (_retained_contract.V16_OPTIONAL_INPUTS if node.version == _retained_contract.V16 else
+                             _retained_contract.V12_OPTIONAL_INPUTS if node.version in _retained_contract.COMPOSITION_VERSIONS else
+                             _retained_contract.V10_OPTIONAL_INPUTS if node.version == _retained_contract.V10 else
+                             _retained_contract.V5_OPTIONAL_INPUTS if node.version in (_retained_contract.V5, _retained_contract.V6, _retained_contract.V7) else
+                             {} if node.version == _retained_contract.V3 else
+                             _retained_contract.V2_OPTIONAL_INPUTS if retained_v2 or node.version in (_retained_contract.V4, _retained_contract.V8, _retained_contract.V9)
+                             else _retained_contract.OPTIONAL_INPUTS)
+        required_inputs.difference_update(retained_optional.get(node.operator_id, ()))
         if node.operator_id == FILM_COMPOSITION_ROOT:
             required_inputs.discard("coda")  # score-end is an ordinary film ending
         for missing in sorted(required_inputs - set(node.inputs)):
@@ -2516,7 +2728,8 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 )
             )
         for port, (source_node, source_port) in node.inputs.items():
-            if (input_specs or node.operator_id in FILM_COMPOSITION_OPERATORS) and port not in input_specs:
+            if (input_specs or node.operator_id in FILM_COMPOSITION_OPERATORS or
+                    (node.operator_id, node.version) in _raster_contract.VERSIONED_OPERATORS) and port not in input_specs:
                 diagnostics.append(
                     _diagnostic(
                         "unknown_input_port",
@@ -2665,7 +2878,57 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
 
     for node_id in document.nodes:
         visit(node_id, [])
-    if not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
+    if any(n.operator_id == "nw.mesh.assembly" and n.version == "3.0.0" for n in document.nodes.values()):
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version in ("7.0.0", "10.0.0", "12.0.0", "13.0.0", "14.0.0", "15.0.0")
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "assembly v3 requires retained_passes v7"))
+    if any(n.operator_id == "nw.mesh.assembly" and n.version == "4.0.0" for n in document.nodes.values()):
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version == "10.0.0"
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "assembly v4 requires retained_passes v10"))
+    if any(n.operator_id == "nw.mesh.assembly" and n.version == "5.0.0" for n in document.nodes.values()):
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version in ("11.0.0", "12.0.0", "13.0.0", "14.0.0", "15.0.0")
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "assembly v5 requires retained_passes v11"))
+    # affine@2 is a CPU recipe for the explicit retained@5/@6/@7 closure. Merely
+    # admitting its registry version must not widen old instance consumers.
+    if any(n.operator_id == "nw.scene.affine" and n.version == "2.0.0" for n in document.nodes.values()):
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version in ("5.0.0", "6.0.0", "7.0.0", "10.0.0", "11.0.0", "12.0.0", "13.0.0", "14.0.0", "15.0.0")
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "affine v2 requires retained_passes v5, v6 or v7"))
+    if any(n.operator_id == "nw.scene.affine" and n.version == "4.0.0" for n in document.nodes.values()):
+        if not any(n.operator_id == "nw.render.retained_passes" and n.version in ("13.0.0","14.0.0", "15.0.0")
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "affine v4 requires retained_passes v13 model ownership"))
+    if any(n.operator_id=='nw.mesh.subdivided_shell' or
+           (n.operator_id=='nw.texture.channels15' and n.version=='3.0.0') for n in document.nodes.values()):
+        if not any(n.operator_id=='nw.render.retained_passes' and n.version in ('14.0.0', '15.0.0', _retained_contract.V16) for n in document.nodes.values()):
+            diagnostics.append(_diagnostic('invalid_retained_source','subdivided shell and ordered Dots require retained_passes v14 or v15 ownership'))
+    if any((n.operator_id, n.version) in (("nw.mesh.assembly", "6.0.0"), ("nw.texture.channels15", "4.0.0"))
+           for n in document.nodes.values()):
+        if not any(n.operator_id in _retained_contract.V16_OPERATORS and n.version == _retained_contract.V16
+                   for n in document.nodes.values()):
+            diagnostics.append(_diagnostic("invalid_retained_source", "procedural geometry and ordered images require retained_passes v16 ownership"))
+    # Source ownership is not one of the expensive semantic checks deferred by
+    # catalog discovery. The RDL3 reader repeats it for direct lowering.
+    if any(n.operator_id == _retained_contract.RAMP15 for n in document.nodes.values()):
+        from nw06_ramp15 import owned_source
+        try:
+            owned_source(document)
+        except ValueError as exc:
+            diagnostics.append(_diagnostic("invalid_retained_source", str(exc),
+                                           operator_id=_retained_contract.RAMP15))
+    if any(_retained_contract.work15_node(n) for n in document.nodes.values()):
+        from nw06_work_chain15 import owned_source
+        try:
+            owned_source(document)
+        except ValueError as exc:
+            diagnostics.append(_diagnostic("invalid_retained_source", str(exc)))
+    # Internal catalog scanning still validates graph records and ports, but
+    # defers source consumers which can materialize geometry. All ordinary
+    # parse/validate callers retain full admission by default; the actual
+    # composition/leaf lowering performs it after complete reservation.
+    if not _defer_source_admission and not diagnostics and any(n.operator_id=="nw.geom.section_loft" for n in document.nodes.values()):
         import nw13_film
         for n in document.nodes.values():
             if n.operator_id=="nw.shader.film":
@@ -2673,13 +2936,14 @@ def validate_graph_document(document: GraphDocument) -> list[dict[str, Any]]:
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
-    if not diagnostics and any(n.operator_id in _raster_contract.RASTER_OPERATORS for n in document.nodes.values()):
+    if (not _defer_source_admission and not diagnostics and any(_raster_contract.is_raster_value(n) for n in document.nodes.values())
+            and not any(n.operator_id in _retained_contract.RENDER_OPERATORS for n in document.nodes.values())):
         import nw06_raster
         try:
             nw06_raster.read(document)
         except (ValueError, TypeError, KeyError, IndexError, OverflowError) as exc:
             diagnostics.append(_diagnostic("invalid_raster_source", str(exc)))
-    if not diagnostics and any(n.operator_id in _retained_contract.RETAINED_OPERATORS for n in document.nodes.values()):
+    if not _defer_source_admission and not diagnostics and any(n.operator_id in _retained_contract.RETAINED_OPERATORS for n in document.nodes.values()):
         import nw06_retained
         try:
             nw06_retained.read(document)
@@ -2731,6 +2995,35 @@ def load_graph(path: str | os.PathLike[str]) -> GraphDocument:
 # ---------------------------------------------------------------------------
 
 
+_GENERATED_SOURCE_BUDGET = ContextVar("nw03-generated-source-budget", default=None)
+
+
+def generated_source_bytes(source: str) -> int:
+    """Count UTF-8 bytes without allocating a second full source buffer."""
+    if source.isascii():
+        return len(source)
+    return sum(len(source[i:i+4096].encode("utf-8")) for i in range(0, len(source), 4096))
+
+
+@contextmanager
+def generated_source_budget(byte_limit: int, label: str):
+    """Opt-in finite construction budget, including intermediate role copies.
+
+    An inactive scope preserves the historical compiler behavior. Every new
+    GeneratedShader, including replace() of a shared HLSL string, is charged;
+    this conservative construction sum bounds retained child source strings.
+    The caller separately admits the final role catalog before global append.
+    """
+    if type(byte_limit) is not int or byte_limit <= 0 or _GENERATED_SOURCE_BUDGET.get() is not None:
+        raise CompilerError("invalid or nested generated-source construction budget")
+    budget = {"limit": byte_limit, "bytes": 0, "roles": 0, "label": label}
+    token = _GENERATED_SOURCE_BUDGET.set(budget)
+    try:
+        yield budget
+    finally:
+        _GENERATED_SOURCE_BUDGET.reset(token)
+
+
 @dataclass(frozen=True)
 class GeneratedShader:
     specialization_id: str
@@ -2747,6 +3040,15 @@ class GeneratedShader:
     output_region: int = 0
     region_count: int = 1
     unfused: bool = False
+
+    def __post_init__(self):
+        budget = _GENERATED_SOURCE_BUDGET.get()
+        if budget is not None:
+            size = generated_source_bytes(self.hlsl)
+            if size > budget["limit"] - budget["bytes"]:
+                raise CompilerError(f'{budget["label"]}: transient source construction exceeds {budget["limit"]} bytes')
+            budget["bytes"] += size
+            budget["roles"] += 1
 
     @property
     def hlsl_sha256(self) -> str:
@@ -2883,7 +3185,8 @@ def _shader_dependencies(document: GraphDocument, root: GraphNode) -> set[str]:
 
 
 def _lower_film_shader(document, root, entry_point, target, thread_group, dispatch_groups,
-                       image_width, image_height, composition_extent=None, *, portable_scene=False):
+                       image_width, image_height, composition_extent=None, *, portable_scene=False,
+                       point_shadow_primary=True):
     import nw13_film
     dependencies = tuple(sorted(_shader_dependencies(document, root)))
     try:
@@ -2891,7 +3194,16 @@ def _lower_film_shader(document, root, entry_point, target, thread_group, dispat
             document, root, entry_point=entry_point, thread_group=thread_group,
             dispatch_groups=dispatch_groups, width=image_width, height=image_height,
             composition_extent=composition_extent, portable_scene=portable_scene,
+            point_shadow_primary=point_shadow_primary,
         )
+        source_settings = nw13_film.parse_production(root.params["production"][0])
+        feature = next((key for key in nw13_film.common_keys(source_settings) if key in source_settings),None)
+        if feature is not None:
+            nw13_film.film_point_shadow_casters.compile_options(
+                optimization=document.settings.get("optimization", "O2"), target=target, feature=feature)
+        if nw13_film.film_convex_fields.KEY in source_settings:
+            nw13_film.film_convex_fields.compile_options(
+                optimization=document.settings.get("optimization", "O2"), target=target)
         if target != SHADER_TARGET and nw13_film.film_projected_surface_hlsl.MARKER in hlsl:
             raise ValueError("projected_surface fields require the Common cs_6_0 film target")
         if target != SHADER_TARGET and (
@@ -2925,6 +3237,7 @@ def lower_to_fused_hlsl(
     image_height: int | None = None,
     composition_extent: tuple[int, int] | None = None,
     portable_scene: bool = False,
+    point_shadow_primary: bool = True,
 ) -> tuple[list[GeneratedShader], list[dict[str, Any]]]:
     """Lower shader roots; whole-film export selects its bounds topology policy."""
     diagnostics: list[dict[str, Any]] = []
@@ -2948,6 +3261,7 @@ def lower_to_fused_hlsl(
                 generated.append(_lower_film_shader(
                     document, root, entry_point, target, thread_group, dispatch_groups,
                     image_width, image_height, composition_extent, portable_scene=portable_scene,
+                    point_shadow_primary=point_shadow_primary,
                 ))
             except CompilerError as error:
                 diagnostics.extend(error.diagnostics)
@@ -3571,6 +3885,10 @@ def compile_generated_shader(
     allow_test_payloads: bool = False,
     qualified_shader_model: str | None = None,
 ) -> dict[str, Any]:
+    from film_point_shadow_casters import require_common_shader
+    require_common_shader(shader, optimization)
+    from film_convex_fields import require_shader as require_convex_shader
+    require_convex_shader(shader, optimization)
     if qualified_shader_model and (qualified_shader_model != shader.target or allow_test_payloads):
         raise CompilerError("qualified compile must bind the exact real shader target")
     measured_version = query_dxc_version(dxc_executable)
@@ -4215,6 +4533,11 @@ def _compile_package_work(
             film_options = dict(thread_group=shader_thread_group, dispatch_groups=dispatch_groups,
                                 width=image_width, height=image_height)
             film_data, source_dispatch, film_workload = nw13_film.admit_film(document, root, **film_options)
+            feature = next((key for key in nw13_film.common_keys(film_data[4]) if key in film_data[4]),None)
+            if feature is not None:
+                nw13_film.film_point_shadow_casters.compile_options(optimization=optimization,feature=feature)
+            if film_data[3].film_convex_fields:
+                nw13_film.film_convex_fields.compile_options(optimization=optimization)
             if film_data[3].film_solid_surfaces:
                 raise ValueError("solid-surface fields require the ordinary linked-film export")
             if film_data[3].film_screen_layers:
@@ -4260,6 +4583,7 @@ def _compile_package_work(
             dispatch_groups=dispatch_groups,
             image_width=image_width,
             image_height=image_height,
+            point_shadow_primary=False,
         )
     else:
         generated = list(generated_shaders_override)
@@ -4283,6 +4607,16 @@ def _compile_package_work(
             raise CompilerError("production film requires one raster shader before preparation lowering")
         has_particles=film_data[-1] is not None
         sample=replace(generated[0],execution_order=2+int(has_particles))
+        scene=film_data[3]
+        specialized=(scene.film_point_shadow_casters is not None or scene.film_finite_receivers
+                     or scene.film_camera_optics or scene.film_source_point_lights or scene.film_ordered_ribbons
+                     or scene.film_unlit_uv or scene.film_ordered_planar or scene.film_finite_patches)
+        if specialized and generated_shaders_override is not None:
+            # The supplied primary was already source-authenticated above.
+            # Derive the original translation unit for the unchanged helpers.
+            sample=replace(sample,hlsl=nw13_film.emit(
+                document,film_roots[0],entry_point=sample.entry_point,
+                point_shadow_primary=False,**film_options))
         generated=[sample,replace(sample,specialization_id=sample.specialization_id+".prepare",
                                   entry_point="FilmPrepare",execution_order=0),
                    replace(sample,specialization_id=sample.specialization_id+".refit",
@@ -4290,6 +4624,9 @@ def _compile_package_work(
         if has_particles:
             generated.append(replace(sample,specialization_id=sample.specialization_id+".sprites",
                                      entry_point="FilmParticles",execution_order=2))
+        if specialized:
+            generated=[replace(shader,hlsl=nw13_film.specialize_common_role(
+                shader.hlsl,scene,shader.entry_point,film_dispatch.extent)) for shader in generated]
         surface=film_data[3].film_surfaces
         if surface and surface["screen"] is not None:
             from film_surface_screen import ordered_entries

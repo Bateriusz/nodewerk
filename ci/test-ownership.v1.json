@@ -17,6 +17,8 @@
     {
       "name": "hardware-evidence",
       "patterns": [
+        "tests/test_film_local_collector.py",
+        "tests/test_film_local_device.py",
         "tests/test_hardware_evidence_host.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
@@ -134,7 +136,10 @@
         "tests/test_nw14_*.py",
         "tests/test_nw15_*.py",
         "tests/test_nw17_*.py",
+        "tests/test_nw45_point_shadow_source.py",
         "tests/test_film_scene_scalability.py",
+        "tests/test_film_convex_*.py",
+        "tests/test_film_prism_runtime.py",
         "tests/test_geometry_dag_scale.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
@@ -164,7 +169,8 @@
         "tests/test_release_sample_test_ownership.py",
         "samples/galloping-horse/proofs_test.py",
         "samples/black-hole-gargantua/test_gargantua_project.py",
-        "samples/in-walks-barbarella/test_barbarella_project.py"
+        "samples/in-walks-barbarella/test_barbarella_project.py",
+        "samples/candytron/test_candytron_start004_controls.py"
       ],
       "broad_gate": "ci.yml:portable-contracts",
       "platform_gate": "windows-release-samples"

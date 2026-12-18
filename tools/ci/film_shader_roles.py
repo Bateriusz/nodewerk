@@ -4,10 +4,15 @@ The expected role comes from authenticated source lowering and the actual
 scheduled dispatch, never from the sealed program's own entry name.
 """
 import re
+from pathlib import Path
+import sys
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from film_glare_wire import STAGES as GLARE_STAGES
 
 # The fixed title pass is admitted only by an explicit fixture replay call.
 # All admitted entries use (8,8,1) and target cs_6_0.
-ENTRIES = frozenset(("CSMain", "FilmPrepare", "FilmRefit"))
+ENTRIES = frozenset(("CSMain", "FilmPrepare", "FilmRefit", *GLARE_STAGES))
 _LAYERED_COMPOSITOR = "FilmCompose"
 
 

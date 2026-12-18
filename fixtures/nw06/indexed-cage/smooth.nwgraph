@@ -1,0 +1,121 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting api d3d12
+setting deterministic true
+setting feature_level 12_0
+setting frequency_policy strict
+setting nw06_frame_step_denominator 1
+setting nw06_frame_step_numerator 800
+setting nw06_output_height 1080
+setting nw06_output_width 1920
+setting optimization O2
+setting quantization_bits 0
+setting quantization_policy none
+setting quantization_step 0
+setting shader_blob_policy stable
+setting shader_model 6_0
+node actor_motion nw.scene.affine@1.0.0 frequency=initialization residency=cpu
+  param transforms "{\"version\":1,\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045,\"event_beats\":24},\"stages\":[{\"scale\":[1,1,1],\"rotation_turns\":[0,0,0],\"translation\":[0,0,0]}]}"
+node actor_scene nw.residency.generate_instances@1.0.0 frequency=initialization residency=gpu
+  input scene actor_motion.out
+node blue nw.texture.layered@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"version\":2,\"width\":2,\"height\":2,\"base\":{\"type\":\"flat\",\"rgba8\":[0,0,192,0]},\"layers\":[{\"type\":\"glow_rect\",\"center\":[0,0],\"radius\":[0,0],\"half_size\":[0,0],\"rgba8\":[0,0,161,255],\"alpha\":1.5,\"power\":0}]}"
+node blue_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture blue.out
+node blue_mat nw.material.raster_pass@2.0.0 frequency=frame residency=cpu
+  param ambient 0 0 0
+  param blend smooth
+  param coordinates uv0
+  param cull none
+  param depth read_write
+  param diffuse 0 0 0
+  param emissive 1 1 1
+  param specular 0 0 0
+  param specular_mode off
+  param specular_power 0
+  param uv_rotation 0 0 0
+  param uv_scale 0 0 0
+  param uv_translation 0.25 0.25 0
+  input previous noise_mat.out
+  input texture blue_gpu.out
+node cage nw.mesh.indexed_cage@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"version\":1,\"subdivisions\":0,\"positions\":[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0.5,0.5,-1],[-1,0,0],[-1,-1,0],[0,-0.5,0.5]],\"uv0\":[[0,0],[1,0],[1,1],[0,1],[0.5,0.5],[-1,0],[-1,-1],[0,-0.5]],\"faces\":[[[0,0],[3,3],[2,2],[1,1]],[[0,0],[1,1],[4,4]],[[1,1],[2,2],[4,4]],[[2,2],[3,3],[4,4]],[[3,3],[0,0],[4,4]],[[0,0],[5,5],[6,6]],[[5,5],[0,0],[7,7],[6,6]],[[0,0],[6,6],[7,7]]],\"twins\":[13,10,7,4,3,9,14,2,12,5,1,15,8,0,6,11,19,22,23,16,25,24,17,18,21,20],\"creases\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]}"
+node camera nw.camera.fixed@1.0.0 frequency=frame residency=cpu
+  param euler_radians 0 0 0
+  param far 256
+  param near 0.125
+  param position 0 0 -6
+  param projection_scale 2.5 2.5
+node light nw.light.point@2.0.0 frequency=frame residency=cpu
+  param ambient 0.1 0.1 0.1
+  param amplitude 1
+  param attenuation 1 0 0
+  param diffuse 1 1 1
+  param position 0 1 -5
+  param range 64
+  param specular 1 0.5 0.25
+node noise nw.texture.layered@2.0.0 frequency=initialization residency=logical
+  param recipe "{\"version\":2,\"width\":256,\"height\":256,\"base\":{\"type\":\"gradient_noise2d\",\"algorithm\":\"genthree_cubic_v1\",\"frequency\":2,\"octaves\":3,\"fadeoff\":0.5,\"seed\":0,\"low_rgba8\":[0,0,0,255],\"high_rgba8\":[244,216,179,255]},\"layers\":[{\"type\":\"glow_rect\",\"center\":[-2,-2],\"radius\":[0,0],\"half_size\":[0,0],\"rgba8\":[0,0,0,0],\"alpha\":0,\"power\":0}]}"
+node noise_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture noise.out
+node noise_mat nw.material.raster_pass@2.0.0 frequency=frame residency=cpu
+  param ambient 0.4 0.4 0.4
+  param blend replace
+  param coordinates uv0
+  param cull none
+  param depth read_write
+  param diffuse 1 1 1
+  param emissive 0.2 0.2 0.2
+  param specular 0 0 0
+  param specular_mode off
+  param specular_power 0
+  param uv_rotation 0 0 0
+  param uv_scale 0 0 0
+  param uv_translation 0.076171875 0.001953125 0
+  input texture noise_gpu.out
+node panel nw.mesh.box@1.0.0 frequency=initialization residency=logical
+  param scale 0.4 0.6 0.25
+  param tessellation 1 1 1
+  param translation 2.0 0.25 1.0
+node panel_gpu nw.residency.generate_mesh@1.0.0 frequency=initialization residency=gpu
+  input mesh panel_subdivide.out
+node panel_motion nw.scene.affine@1.0.0 frequency=initialization residency=cpu
+  param transforms "{\"version\":1,\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045,\"event_beats\":24},\"stages\":[{\"scale\":[1,1,1],\"rotation_turns\":[0,0,0],\"translation\":[0,0,0]}]}"
+node panel_scene nw.residency.generate_instances@1.0.0 frequency=initialization residency=gpu
+  input scene panel_motion.out
+node panel_subdivide nw.mesh.subdivide@1.0.0 frequency=initialization residency=logical
+  param alpha 1
+  param iterations 0
+  param normals smooth_sine
+  input mesh panel.out
+node present nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image
+node purple nw.texture.layered@1.0.0 frequency=initialization residency=logical
+  param recipe "{\"version\":1,\"width\":2,\"height\":2,\"base_rgba8\":[192,40,176,255],\"layers\":[{\"type\":\"glow_rect\",\"center\":[-2,-2],\"radius\":[0,0],\"half_size\":[0,0],\"rgba8\":[0,0,0,0],\"alpha\":0,\"power\":0}]}"
+node purple_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture purple.out
+node purple_mat nw.material.raster_pass@1.0.0 frequency=frame residency=cpu
+  param ambient 0 0 0
+  param blend replace
+  param coordinates camera_normal
+  param cull none
+  param depth read_write
+  param diffuse 0 0 0
+  param emissive 1 1 1
+  param uv_rotation 0 0 0
+  param uv_scale 0 0 0
+  param uv_translation 0.25 0.25 0
+  input texture purple_gpu.out
+node render nw.render.raster_passes@5.0.0 frequency=frame residency=gpu
+  param content_aspect 1 1
+  param duration_ticks 4800
+  input camera camera.out
+  input light light.out
+  input material blue_mat.out
+  input material_aux purple_mat.out
+  input mesh cage_gpu.out
+  input mesh_aux panel_gpu.out
+  input scene actor_scene.out
+  input scene_aux panel_scene.out
+node cage_gpu nw.residency.generate_mesh@1.0.0 frequency=initialization residency=gpu
+  input mesh cage.out

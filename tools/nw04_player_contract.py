@@ -640,6 +640,10 @@ def evaluate_package_against_adapter(
                 ),
                 "srv": support.get("shader_resource", False),
                 "uav": support.get("unordered_access", False),
+                "uav_srv": (
+                    support.get("shader_resource", False)
+                    and support.get("unordered_access", False)
+                ),
                 "rtv": support.get("render_target", False),
                 "dsv": support.get("depth_stencil", False),
             }.get(resource.usage, True)
