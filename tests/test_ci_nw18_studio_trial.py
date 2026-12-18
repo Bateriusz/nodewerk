@@ -152,6 +152,7 @@ def test_only_scoped_gui_requests_inherit_and_drain_superseded_worker(monkeypatc
         return job
 
     dispatcher = gui.PreviewDispatcher(SimpleNamespace(
+        session=SimpleNamespace(document=compiler.load_graph(ROOT / "fixtures/nw08/shader_edit_probe.nwgraph")),
         submit_preview=next_job, cancel_preview=lambda token: cancelled.set() or True,
     ))
 

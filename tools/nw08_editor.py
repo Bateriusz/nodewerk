@@ -31,6 +31,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import nw03_compiler  # noqa: E402
+import nw06_frame_color_source as frame_color_source  # noqa: E402
 import nw05_export  # noqa: E402
 import nw05_optimizer  # noqa: E402
 import nw06_export  # noqa: E402
@@ -1168,6 +1169,7 @@ class GraphEditorSession:
         allocation_query: Mapping[Any, Any] | None = None,
         adapter_identity: str = "unavailable-native-adapter",
     ) -> nw05_export.ExportResult:
+        frame_color_source.refuse_consumer(self.document, EditorError)
         output = Path(output_directory)
         output.parent.mkdir(parents=True, exist_ok=True)
         text = self.source_text

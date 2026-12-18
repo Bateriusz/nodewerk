@@ -1238,10 +1238,10 @@ jobs:
       if: inputs.native_cpu_reference && github.event_name == 'workflow_dispatch' && inputs.delivery == 'film-native'
     - name: Configure NW-07 diagnostic sibling build
       run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
-      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical && !fromJSON(needs.plan.outputs.plan).jobs['native-artifacts']
     - name: Build diagnostic capture sibling
       run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player
-      if: fromJSON(needs.plan.outputs.plan).groups.canonical
+      if: fromJSON(needs.plan.outputs.plan).groups.canonical && !fromJSON(needs.plan.outputs.plan).jobs['native-artifacts']
     - uses: actions/upload-artifact@v4
       with:
         name: profile-windows-production
@@ -4081,6 +4081,18 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
       if: always()
+    # Current GPU+canonical plans already provision this independent required owner.
+    - name: Configure NW-07 diagnostic sibling build
+      id: nw07_independent_diagnostic_config
+      run: cmake --preset nw07-diagnostics -DNW_ENFORCE_PINNED_TOOLCHAIN=ON
+      if: >-
+        !cancelled() && steps.planned_native_source.outcome == 'success' && steps.pinned_native_setup.outcome == 'success' &&
+        fromJSON(needs.plan.outputs.plan).groups.canonical && fromJSON(needs.plan.outputs.plan).jobs['native-artifacts']
+    - name: Build diagnostic capture sibling
+      run: cmake --build --preset nw07-diagnostics --target nw_procedural_image_player
+      if: >-
+        !cancelled() && steps.nw07_independent_diagnostic_config.outcome == 'success' &&
+        fromJSON(needs.plan.outputs.plan).groups.canonical && fromJSON(needs.plan.outputs.plan).jobs['native-artifacts']
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job windows-native-proofs
       id: receipt
@@ -5192,9 +5204,8 @@ jobs:
     - plan
     - native-artifacts
     - legacy-native-producer
-    - windows-production
     if: >-
-      always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-ready'] && needs.windows-production.result == 'success' &&
+      always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs['gpu-ready'] && fromJSON(needs.plan.outputs.plan).groups.canonical &&
       ((contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') && needs.native-artifacts.result == 'success') ||
        (!contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') && needs.legacy-native-producer.result == 'success'))
     runs-on: ubuntu-latest
@@ -5219,10 +5230,25 @@ jobs:
     - name: Verify planned revision and tree
       run: python tools/ci/product_plan.py check
     - name: Authenticate early producer uploads without provisioning Windows
-      run: python tools/ci/wait_oracle.py gpu canonical
+      # Both historical stages share this one existing runtime work window.
+      timeout-minutes: 45
+      shell: bash
+      run: |
+        if [[ "$SPLIT_GPU" == false ]]; then
+          [[ "$WORKFLOW_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          guard=$(mktemp "$RUNNER_TEMP/nw-legacy-production.XXXXXXXX")
+          trap 'rm -f -- "$guard"' EXIT
+          git show "$WORKFLOW_COMMIT:tools/ci/wait_oracle.py" > "$guard"
+          python "$guard" --historical-production
+        elif [[ "$SPLIT_GPU" != true ]]; then
+          exit 1
+        fi
+        python tools/ci/wait_oracle.py gpu canonical
       id: ready
       env:
         GH_TOKEN: ${{ github.token }}
+        WORKFLOW_COMMIT: ${{ github.workflow_sha }}
+        SPLIT_GPU: ${{ contains(toJSON(fromJSON(needs.plan.outputs.plan).jobs), '"native-artifacts":') }}
     - name: Record exact-source completion
       run: python tools/ci/product_plan.py receipt --job gpu-ready
       id: receipt

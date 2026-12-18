@@ -32,6 +32,10 @@ import nw13_physical_film as members
 
 ROLE = "production-three-resolution.v1"
 SHARED_ROLE = "production-release-template.v1"
+PREPARATION_TOOL_KEYS = frozenset((
+    "CMAKE_COMMAND", "CMAKE_CXX_COMPILER", "CMAKE_LINKER",
+    "CMAKE_MAKE_PROGRAM", "CMAKE_TOOLCHAIN_FILE", "NW_DXC_EXECUTABLE",
+))
 CANDIDATE_ROLE = "production-pr-candidate.v1"
 PRODUCTION_REPOSITORY = "Bateriusz/nodewerk"
 NATIVE_ROLE = "native-projected-shipping.v1"
@@ -373,7 +377,7 @@ def pinned_dxc_version(capability):
     return version
 
 
-def _build_release_template(repo, work, dxc, owner=None):
+def _build_release_template(repo, work, dxc, owner=None, *, measure=True):
     """Build the one immutable Release template/helper pair used by consumers."""
     from ci import release_inputs, runner_budget
     jobs = runner_budget.hosted_build_slots() if owner else runner_budget.build_slots()
@@ -401,7 +405,111 @@ def _build_release_template(repo, work, dxc, owner=None):
         subprocess.run(compile, cwd=repo, check=True)
         subprocess.run(["cmake", "--build", str(build), "--target", "nw_graph_cli",
                         "--parallel", str(jobs)], cwd=repo, check=True)
-    return build, release_inputs.configuration(build)
+    return build, release_inputs.configuration(build) if measure else None
+
+
+def preparation_cutoff(environ=None, repo=ROOT):
+    """Same-runner monotonic hard cutoff; no clock from a producer or plan."""
+    import datetime
+    import time
+    from ci.wait_oracle import Api
+    env = os.environ if environ is None else environ
+    ident = run_identity(env)
+    owner = "candidate-prepare" if "pr" in ident else "prepare"
+    need(ident["repository"] == PRODUCTION_REPOSITORY and env.get("GITHUB_JOB") == owner and
+         env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_OS") == "Windows" and
+         bool(env.get("RUNNER_NAME")), "invalid preparation budget owner")
+    # Attempt jobs attest the runner/time, not the workflow definition.
+    # Require the provider's direct-workflow defaults before reading the token.
+    workflow_ref = f"{ident['repository']}/.github/workflows/production.yml@{env['GITHUB_REF']}"
+    need(env.get("GITHUB_WORKFLOW_REF") == workflow_ref and
+         env.get("GITHUB_WORKFLOW_SHA") == ident["source"], "foreign preparation workflow")
+    excluded = {"GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"}
+    git_env = {key: os.environ[key] for key in os.environ if key not in excluded}
+    checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=git_env).decode().strip()
+    need(checkout == ident["source"], "foreign preparation checkout")
+    run,attempt = int(ident["run"]),int(ident["attempt"])
+    before = time.monotonic()
+    api = Api(ident["repository"], env["GH_TOKEN"], before+30, provider_clock=True)
+    jobs = api.jobs(run,attempt)
+    api.remaining()
+    owners = [j for j in jobs if j["name"]==owner and j.get("run_attempt")==attempt]
+    need(len(owners)==1, "missing or ambiguous preparation job")
+    job = owners[0]
+    need(job.get("head_sha")==ident["source"] and job.get("status")=="in_progress" and
+         job.get("runner_name")==env["RUNNER_NAME"] and job.get("conclusion") is None,
+         "unexpected preparation job identity or state")
+    started = datetime.datetime.fromisoformat(job["started_at"].replace("Z","+00:00"))
+    need(started.tzinfo is not None and api.server_now is not None, "invalid preparation provider time")
+    start_seconds = int(started.timestamp())
+    need(start_seconds <= api.server_now, "future preparation start")
+    # Date+1 covers whole-second rounding. Charging all transit since before
+    # the lookup is conservative. The host clock only rejects stale responses.
+    hard_end = before + 1200 - (api.server_now-start_seconds) - 120
+    need(time.monotonic()+20 < hard_end, "no remaining preparation retirement window")
+    return hard_end
+
+
+def _write_preparation_receipt(plan, mode, facts, out):
+    receipt = {"version": 2, "mode": mode, "role": SHARED_ROLE, "plan": plan["id"],
+               **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+               "toolchain": plan["toolchain"], "build_facts": facts, "files": inventory(out)}
+    write_new(out, "preparation.json", encode(receipt))
+    return receipt
+
+
+def _seal_preparation(plan, build, out):
+    from ci import release_inputs
+    # Called while the completed private Release tree is still live.
+    cache=(build/"CMakeCache.txt").read_bytes()
+    release_inputs.stage(build,out,shared_digest=True)
+    facts=object_json(members.member(out,"release-signature.json").read_bytes())
+    cmake=Path(release_inputs.cache_entries(build)["CMAKE_COMMAND"][1])
+    need(cmake.is_absolute() and cmake.is_file(), "missing selected producer CMake")
+    write_new(out,"cmake.sha256",members.sha(cmake).encode("ascii"))
+    write_new(out,"CMakeCache.txt",cache)
+    return _write_preparation_receipt(plan, "full", facts, out)
+
+
+def _seal_helper_preparation(plan, build, out, repo, dxc):
+    from ci import release_inputs
+    helper = members.member(build, release_inputs.SHARED_DIGEST)
+    need(helper.stat().st_size > 0, "missing prepared graph digest helper")
+    # Activated producer tool bytes are a reference for the film linkers,
+    # not Release-template/CMake facts or a claim that the helper used all tools.
+    tools = {name: members.sha(path) for name, path in _active_preparation_tools(repo, dxc).items()}
+    out.mkdir(exist_ok=False)
+    write_new(out, release_inputs.SHARED_DIGEST, helper.read_bytes())
+    return _write_preparation_receipt(plan, "helper", {"tools": tools}, out)
+
+
+def _preparation_stage(request,stage,repo=ROOT):
+    # No externally selected deletion target. Only our unique temporary
+    # directory's selected release-template or film-helper child can be cleaned.
+    work=ordinary_root(request.parent.resolve(strict=True))
+    need(work.parent==Path(tempfile.gettempdir()).resolve(strict=True) and
+         work.name.startswith("production-preparation-") and request.name=="request.json",
+         "invalid private preparation root")
+    row=object_json(members.member(work,"request.json").read_bytes())
+    plan=row["plan"]
+    if stage=="validate":
+        validate_plan(plan,repo)
+        return
+    need(all(plan[k]==v for k,v in run_identity().items()), "foreign preparation stage")
+    mode = preparation_mode(plan)
+    build = ordinary_root(work / ("film-helper" if mode == "helper" else "release-template"))
+    if stage=="seal":
+        out = Path(row["provisional"])
+        if mode == "helper":
+            _seal_helper_preparation(plan, build, out, repo, Path(row["dxc"]))
+        else:
+            _seal_preparation(plan, build, out)
+    elif stage=="retire":
+        shutil.rmtree(build)
+        request.unlink()
+        work.rmdir()
+    else:
+        raise ValueError("invalid preparation stage")
 
 
 def preparation_mode(plan):
@@ -412,7 +520,7 @@ def preparation_mode(plan):
     return "helper" if plan["role"] == CANDIDATE_ROLE and "native" not in kinds else "full"
 
 
-def _prepare_helper(plan, out, repo, work, owner):
+def _prepare_helper(plan, repo, work, owner):
     from ci import runner_budget
     local = work / "film-helper"
     request = local / "request.json"
@@ -421,58 +529,62 @@ def _prepare_helper(plan, out, repo, work, owner):
                               [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
                                "film-stage", "--stage", "helper", "--request", str(request)],
                               repo, runner_budget.hosted_build_slots(), "build")
-    write_new(out, "nw_graph_cli.exe", members.member(local, "nw_graph_cli.exe").read_bytes())
 
 
 def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
-    """Publish only immutable release inputs, never a mutable CMake object tree."""
-    validate_plan(plan, repo)
-    need(os.name == "nt", "production template preparation requires Windows")
+    """No externally usable receipt until staging AND retirement have succeeded."""
+    import time
+    import uuid
+    from ci.runner_budget import OwnedBuilds, hosted_build_slots
+    need(os.name == "nt", "production preparation requires Windows")
     out = Path(out).absolute()
     dxc = Path(dxc).resolve(strict=True)
     need(not out.exists() and not out.is_symlink() and dxc.is_file(),
          "new production preparation output and pinned DXC required")
-    mode = preparation_mode(plan)
-    need(mode == "full" or owned, "helper preparation requires an owned film pipeline")
-
-    def stage_live(build):
-        # Stage from the still-live build tree. No cleanup context may exit
-        # before release_inputs has read CMakeCache and the payload bytes.
-        from ci import release_inputs
-        cache = (build / "CMakeCache.txt").read_bytes()
-        release_inputs.stage(build, out, shared_digest=True)
-        return cache
-
-    if owned:
-        from ci.runner_budget import OwnedBuilds
-        need(os.environ.get("GITHUB_ACTIONS") == "true", "owned preparation requires hosted CI")
-        owner = OwnedBuilds(2400, 180, 1200, 20)
-        work = owned_scratch_root(tempfile.mkdtemp(prefix="production-preparation-"))
-        try:
-            if mode == "helper":
-                _prepare_helper(plan, out, repo, work, owner)
-                build_facts = None
-            else:
-                build, build_facts = _build_release_template(repo, work, dxc, owner)
-                cache = stage_live(build)
-        except BaseException:
-            print(f"Production preparation failed; quarantined scratch: {work}", flush=True)
-            raise
-        else:
-            shutil.rmtree(work)
-    else:
+    if not owned:
+        validate_plan(plan, repo)
+        need(preparation_mode(plan) == "full", "helper preparation requires an owned film pipeline")
         with tempfile.TemporaryDirectory(prefix="production-preparation-") as temporary:
-            build, build_facts = _build_release_template(
-                repo, owned_scratch_root(temporary), dxc)
-            cache = stage_live(build)
-    if mode == "full":
-        write_new(out, "CMakeCache.txt", cache)
-    receipt = {"version": 2, "mode": preparation_mode(plan), "role": SHARED_ROLE, "plan": plan["id"],
-               **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
-               "toolchain": plan["toolchain"], "build_facts": build_facts,
-               "files": inventory(out)}
-    write_new(out, "preparation.json", encode(receipt))
-    return receipt
+            build,_=_build_release_template(repo,owned_scratch_root(temporary),dxc,measure=False)
+            return _seal_preparation(plan,build,out)
+    need(os.environ.get("GITHUB_ACTIONS")=="true", "owned preparation requires hosted CI")
+    cutoff=float(os.environ["NW_PREPARE_HARD_END"])
+    need(time.monotonic() < cutoff <= time.monotonic()+1080, "expired or invalid provider preparation budget")
+    owner=OwnedBuilds(1080,180,1200,20,hard_end=cutoff)
+    work=owned_scratch_root(tempfile.mkdtemp(prefix="production-preparation-"))
+    out.parent.mkdir(parents=True,exist_ok=True)
+    # Same volume makes the final promotion atomic. stage() exclusively
+    # creates this random sibling; it is never an upload path.
+    provisional=ordinary_root(out.parent)/("preparation-pending-"+uuid.uuid4().hex)
+    write_new(work, "request.json", encode({"plan": plan, "provisional": str(provisional), "dxc": str(dxc)}))
+    def stage(name):
+        _owned_production_command(owner,owner.family(),"production/preparation-"+name,
+             [sys.executable,"-u",str(repo/"tools/ci/production_distribution.py"),
+              "prepare-stage","--request",str(work/"request.json"),"--stage",name],
+             repo,hosted_build_slots(),"build")
+    try:
+        stage("validate")
+        if preparation_mode(plan) == "helper":
+            _prepare_helper(plan, repo, work, owner)
+        else:
+            _build_release_template(repo,work,dxc,owner,measure=False)
+        stage("seal")
+        stage("retire")
+        # Only bounded metadata remains; no traversal or unbounded deletion.
+        receipt_path=members.member(provisional,"preparation.json")
+        need(receipt_path.stat().st_size<=65536,"oversized preparation receipt")
+        receipt=object_json(receipt_path.read_bytes())
+        need(owner.clock()<owner.work_end,"preparation expired before promotion")
+        provisional.rename(out)
+        if owner.clock()>=owner.work_end:
+            # Single atomic reverse rename, never an unbounded deletion.
+            # Even a failed quarantine raises: no subsequent upload may run.
+            out.rename(provisional)
+            raise ValueError("preparation expired during promotion")
+        return receipt
+    except BaseException:
+        print(f"Production preparation failed; quarantined scratch: {work}, {provisional}",flush=True)
+        raise
 
 
 def authenticate_preparation(plan, root, expected_digest, repo=ROOT):
@@ -495,32 +607,117 @@ def authenticate_preparation(plan, root, expected_digest, repo=ROOT):
     from ci import release_inputs
     required = {release_inputs.SHARED_DIGEST}
     if expected["mode"] == "full":
-        required.update((*release_inputs.MEMBERS, "CMakeCache.txt", "release-signature.json"))
+        required.update((*release_inputs.MEMBERS, "CMakeCache.txt", "release-signature.json", "cmake.sha256"))
     need(set(actual) == required, "production preparation inventory differs from mode")
-    if expected["mode"] == "helper":
-        need(receipt["build_facts"] is None, "unexpected template metadata")
-    else:
-        signature = object_json(members.member(root, "release-signature.json").read_bytes())
+    need(members.member(root, release_inputs.SHARED_DIGEST).stat().st_size > 0,
+         "missing prepared graph digest helper")
+    if expected["mode"] == "full":
+        signature = object_json(_read_prepared_member(root, "release-signature.json",
+                                                     receipt["files"]["release-signature.json"]))
         need(same(receipt["build_facts"], signature), "production preparation configuration differs")
+    preparation_tool_digests(root, receipt)
     return receipt
 
 
-def install_shared_preparation(plan, shared, work, expected_digest, repo=ROOT):
-    """Recreate a private immutable-input view in the consumer's own scratch root."""
-    from ci import release_inputs
-    shared = ordinary_root(Path(shared).absolute())
+def preparation_tool_digests(shared, receipt):
+    facts = receipt["build_facts"]
+    helper = receipt["mode"] == "helper"
+    need(isinstance(facts, dict) and set(facts) == ({"tools"} if helper else {"tools", "effective"}),
+         "invalid production preparation build facts")
+    values = facts["tools"]
+    keys = PREPARATION_TOOL_KEYS if helper else PREPARATION_TOOL_KEYS - {"CMAKE_COMMAND"}
+    need(isinstance(values, dict) and set(values) == keys, "incomplete producer tool identities")
+    if not helper:
+        cmake = _read_prepared_member(shared, "cmake.sha256", receipt["files"]["cmake.sha256"]).decode("ascii")
+        values = {**values, "CMAKE_COMMAND": cmake}
+    need(all(isinstance(value, str) and HEX64.fullmatch(value) for value in values.values()),
+         "invalid producer tool identities")
+    return values
+
+
+def _active_preparation_tools(repo, dxc):
+    """Resolve local pinned tools, never via another runner's CMake cache."""
+    toolset=Path(os.environ.get("VCToolsInstallDir",""))
+    need(toolset.is_absolute() and toolset.is_dir(), "consumer MSVC toolset not active")
+    def active(name):
+        value=shutil.which(name)
+        need(value is not None, "missing consumer tool: "+name)
+        return Path(value).resolve(strict=True)
+    tools={"CMAKE_COMMAND":active("cmake.exe"), "CMAKE_CXX_COMPILER":active("cl.exe"),
+           "CMAKE_LINKER":active("link.exe"), "CMAKE_MAKE_PROGRAM":active("ninja.exe"),
+           "CMAKE_TOOLCHAIN_FILE":(repo/"cmake/toolchains/msvc-x64.cmake").resolve(strict=True),
+           "NW_DXC_EXECUTABLE":Path(dxc).resolve(strict=True)}
+    for name in ("cl.exe","link.exe"):
+        need(active(name)==(toolset/"bin/Hostx64/x64"/name).resolve(strict=True),
+             "consumer compiler/linker outside selected toolset")
+    return tools
+
+
+def consumer_preparation_tools(repo, dxc, shared, receipt):
+    tools = _active_preparation_tools(repo, dxc)
+    expected = preparation_tool_digests(shared, receipt)
+    need(all(members.sha(tools[key]) == value for key, value in expected.items()),
+         "activated consumer tools differ from authenticated preparation")
+    return tools
+
+
+def _admit_native_preparation(plan, shared, expected_digest, dxc, repo):
     receipt = authenticate_preparation(plan, shared, expected_digest, repo)
     need(receipt["mode"] == "full", "native install requires full preparation")
-    build = work / "release-template"
+    return receipt, consumer_preparation_tools(repo, dxc, shared, receipt)
+
+
+def _read_prepared_member(shared, name, expected_hash):
+    raw = members.member(shared, name).read_bytes()
+    need(isinstance(expected_hash, str) and HEX64.fullmatch(expected_hash) and rs.sha(raw) == expected_hash,
+         "production preparation member differs from receipt: " + name)
+    return raw
+
+
+def _copy_prepared_helper(shared, out, expected_hash):
+    from ci import release_inputs
+    name = release_inputs.SHARED_DIGEST
+    write_new(out, name, _read_prepared_member(shared, name, expected_hash))
+
+
+def install_shared_preparation(plan, shared, work, expected_digest, dxc, repo=ROOT):
+    shared = ordinary_root(Path(shared).absolute())
+    admitted = _admit_native_preparation(plan, shared, expected_digest, dxc, repo)
+    return _install_admitted_preparation(shared, work, *admitted)
+
+
+def _install_admitted_preparation(shared,work,receipt,tools):
+    from ci import release_inputs
+    need(receipt["mode"] == "full", "native install requires full preparation")
+    files = receipt["files"]
+    cache = _read_prepared_member(shared, "CMakeCache.txt", files["CMakeCache.txt"])
+    # Reuse the stock cache parser on only the authenticated byte snapshot.
+    # No producer object tree or template is copied here.
+    with tempfile.TemporaryDirectory(prefix="verified-cache-", dir=work) as temporary:
+        cache_view = Path(temporary)
+        write_new(cache_view, "CMakeCache.txt", cache)
+        entries = release_inputs.cache_entries(cache_view)
+    build=work/"release-template"
     build.mkdir()
-    write_new(build, "CMakeCache.txt", members.member(shared, "CMakeCache.txt").read_bytes())
-    need(same(release_inputs.configuration(shared), receipt["build_facts"]),
-         "production preparation local toolchain differs from its producer")
-    release_inputs.install(build, shared)
-    write_new(build, release_inputs.SHARED_DIGEST,
-              members.member(shared, release_inputs.SHARED_DIGEST).read_bytes())
-    need(same(receipt["build_facts"], release_inputs.configuration(build)),
-         "installed production preparation configuration changed")
+    # The exporter and immutable installer require a local configuration view,
+    # not a copy of the producer's path-bearing CMake cache/object tree.
+    effective=receipt["build_facts"]["effective"]
+    lines=[]
+    for key,value in effective.items():
+        kind,observed=entries[key]
+        need(value==observed and not any(c in value for c in "\r\n"),"invalid release cache fact")
+        lines.append(f"{key}:{kind}={value}")
+    lines.extend(f"{key}:FILEPATH={path.as_posix()}" for key,path in tools.items())
+    write_new(build,"CMakeCache.txt",("\n".join(lines)+"\n").encode())
+    # Match the stock installer configuration predicate without independently
+    # reopening its producer signature or copying unauthenticated member bytes.
+    need(same(release_inputs.configuration(build), receipt["build_facts"]),
+         "local release configuration differs from the verified producer")
+    for name in release_inputs.MEMBERS:
+        raw = _read_prepared_member(shared, name, files[name])
+        need(bool(raw), "invalid release input: " + name)
+        write_new(build, name, raw)
+    _copy_prepared_helper(shared, build, files[release_inputs.SHARED_DIGEST])
     return build
 
 
@@ -587,14 +784,19 @@ def _owned_native_arm(request, repo=ROOT):
 
 
 def build_native(repo, plan, target, out, work, dxc, *, owner=None,
-                 shared=None, shared_digest=None):
+                 shared=None, shared_digest=None, admitted=None):
     from ci import native_build, release_inputs, runner_budget
     jobs = runner_budget.hosted_build_slots() if owner else runner_budget.build_slots()
     definition, original, _ = native_source(repo, plan, target)
     if target["graph_authority"] == "derived-from-tracked-json":
         write_new(out, "source/" + definition["graph"], original)
+    helper_hash = None
     if shared is not None:
-        build = install_shared_preparation(plan, shared, work, shared_digest, repo)
+        shared = ordinary_root(Path(shared).absolute())
+        receipt, local_tools = (admitted if admitted is not None else
+                                _admit_native_preparation(plan, shared, shared_digest, dxc, repo))
+        helper_hash = receipt["files"][release_inputs.SHARED_DIGEST]
+        build = _install_admitted_preparation(shared, work, receipt, local_tools)
         template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
         build_facts = release_inputs.configuration(build)
     else:
@@ -627,7 +829,7 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None,
     # Verify golden vectors once in the owning scope; every process copies and
     # independently admits the pinned helper via controlled_exports. Each arm
     # owns its source scratch, shader cache and CMake/Ninja/link directory.
-    with _verified_nw02_executable(helper, work) as (binary, helper_hash):
+    with _verified_nw02_executable(helper, work, expected_hash=helper_hash) as (binary, helper_hash):
         shared = {"NW_CI_SHARED_DIGEST_HELPER": str(binary),
                   "NW_CI_SHARED_DIGEST_SHA256": helper_hash,
                   "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
@@ -760,6 +962,8 @@ def _film_stage(request, stage, repo=ROOT):
         need(same(receipt, {**identity, "files": inventory(prepared)}),
              "linker modified the sealed film preparation")
         write_new(local, "link-facts.json", encode(release_inputs.configuration(build)))
+        cmake=Path(release_inputs.cache_entries(build)["CMAKE_COMMAND"][1])
+        write_new(local,"link-cmake.sha256",members.sha(cmake).encode("ascii"))
     else:
         raise ValueError("unknown owned film stage")
 
@@ -773,21 +977,25 @@ def _retain_film_profile(out, profile, player):
             "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
 
 
-def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_helper=None):
+def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_preparation=None,
+                         shared_helper_hash=None, expected_tools=None):
     from ci import runner_budget
+    need((shared_preparation is None and shared_helper_hash is None) or
+         (shared_preparation is not None and shared_helper_hash is not None and expected_tools is not None),
+         "shared film helper requires authenticated file and tool identities")
     jobs = runner_budget.hosted_build_slots()
     helper_dir = work / "film-helper"
     helper_dir.mkdir()
     def command(stage, request):
         return [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
                 "film-stage", "--stage", stage, "--request", str(request)]
-    if shared_helper is None:
+    if shared_preparation is None:
         helper_request = helper_dir / "request.json"
         write_new(helper_dir, helper_request.name, encode({"plan": plan}))
         _owned_production_command(owner, owner.family(), "production/film-helper",
                                   command("helper", helper_request), repo, jobs, "build")
     else:
-        write_new(helper_dir, "nw_graph_cli.exe", Path(shared_helper).read_bytes())
+        _copy_prepared_helper(Path(shared_preparation), helper_dir, shared_helper_hash)
     helper = members.member(helper_dir, "nw_graph_cli.exe")
     requests = {}
     for profile in delivery_profiles(plan):
@@ -808,9 +1016,9 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_he
     names = [p["name"] for p in delivery_profiles(plan)]
     def run(*tasks):
         runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
-    if shared_helper is not None:
+    if shared_preparation is not None:
         from nw03_compiler import _verified_nw02_executable
-        verified_context = _verified_nw02_executable(helper, helper_dir)
+        verified_context = _verified_nw02_executable(helper, helper_dir, expected_hash=shared_helper_hash)
     else:
         verified_context = nullcontext((helper, members.sha(helper)))
     with verified_context as (verified, helper_hash):
@@ -828,6 +1036,9 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_he
     for profile in delivery_profiles(plan):
         local = work / profile["name"]
         facts = object_json(members.member(local, "link-facts.json").read_bytes())
+        if expected_tools is not None:
+            observed={**facts["tools"],"CMAKE_COMMAND":members.member(local,"link-cmake.sha256").read_text(encoding="ascii")}
+            need(same(observed,expected_tools),"actual film link tools differ from authenticated preparation")
         need(build_facts is None or same(facts, build_facts), "shared film build changed pinned configuration/tools")
         build_facts = facts
         profiles[profile["name"]] = _retain_film_profile(out, profile, local / "nodewerk-player.exe")
@@ -835,13 +1046,14 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_he
 
 
 def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_build=None,
-               shared_build=None, run_export=None, shared_helper=None):
+               shared_build=None, run_export=None, shared_preparation=None, shared_helper_hash=None, expected_tools=None):
     if owner:
         need(profiles_to_build is None and shared_build is None and run_export is None,
              "the owned shipping pipeline requires its complete profile and build scope")
         return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner,
-                                    shared_helper=shared_helper)
-    need(shared_helper is None, "shared helper requires the owned production pipeline")
+                                    shared_preparation=shared_preparation, shared_helper_hash=shared_helper_hash,
+                                    expected_tools=expected_tools)
+    need(shared_preparation is None and shared_helper_hash is None, "shared helper requires the owned production pipeline")
     from ci import release_inputs
     run_export = subprocess.run if run_export is None else run_export
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
@@ -885,13 +1097,17 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
     need(os.name == "nt", "production executables require the pinned Windows builder")
     need((shared is None) == (shared_digest is None),
          "shared production preparation path and digest must be supplied together")
+    need(not (owned or plan["role"] == CANDIDATE_ROLE) or shared is not None,
+         "hosted production requires its authenticated shared preparation")
     if shared is not None:
         need(owned, "shared production preparation requires the owned hosted builder")
-        authenticate_preparation(plan, shared, shared_digest, repo)
+        receipt = authenticate_preparation(plan, shared, shared_digest, repo)
         shared = Path(shared).absolute()
     target = selected(plan, identifier)
     out, dxc = Path(out).absolute(), Path(dxc).resolve(strict=True)
     need(not out.exists() and not out.is_symlink() and dxc.is_file(), "new production output and pinned DXC required")
+    if shared is not None:
+        local_tools=consumer_preparation_tools(repo,dxc,shared,receipt)
     out.mkdir(parents=True)
     ordinary_root(out)
     stage_sources(repo, target, out)
@@ -906,9 +1122,11 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
         try:
             options = {"owner": owner}
             if target["kind"] == "native":
-                options.update(shared=shared, shared_digest=shared_digest)
+                options.update(shared=shared, shared_digest=shared_digest, admitted=(receipt, local_tools))
             else:
-                options.update(shared_helper=None if shared is None else shared / "nw_graph_cli.exe")
+                from ci import release_inputs
+                options.update(shared_preparation=shared, shared_helper_hash=receipt["files"][release_inputs.SHARED_DIGEST],
+                               expected_tools=preparation_tool_digests(shared, receipt))
             profiles, build_facts = builder(repo, plan, target, out, work, dxc, **options)
         except BaseException:
             print(f"Production build failed; quarantined scratch: {work}", flush=True)
@@ -2052,6 +2270,10 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("prepare-budget")
+    stage=sub.add_parser("prepare-stage")
+    stage.add_argument("--request",required=True,type=Path)
+    stage.add_argument("--stage",required=True,choices=("validate","seal","retire"))
     planning = sub.add_parser("plan")
     planning.add_argument("--output", type=Path)
     preparation = sub.add_parser("prepare")
@@ -2093,6 +2315,14 @@ def main(argv=None):
             item = selected(plan, args.target)
             if args.artifact_key is not None:
                 need(item["artifact_key"] == args.artifact_key, "caller target artifact identity differs")
+            return
+        if args.command=="prepare-budget":
+            cutoff=preparation_cutoff()
+            with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as output:
+                print(f"hard_end={cutoff!r}",file=output)
+            return
+        if args.command=="prepare-stage":
+            _preparation_stage(args.request,args.stage)
             return
         if args.command in ("verify-profile","prepare-profile-demand"):
             _verify_profile_worker(args.request,prepare=args.command == "prepare-profile-demand")

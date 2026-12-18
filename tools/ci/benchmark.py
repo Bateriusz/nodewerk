@@ -19,30 +19,48 @@ def duration(a,b):
 
 READINESS = {
     # GPU starts only after both immutable inputs are admitted.
-    "gpu": ("gpu-runtime", {"gpu": "native-artifacts", "canonical": "windows-production"}),
-    "generated": ("generated-runtime", {"generated": "generated-artifacts"}),
+    "gpu": ("gpu-runtime", {"gpu": ("native-artifacts", "windows-native-proofs"), "canonical": ("windows-production",)}),
+    "generated": ("generated-runtime", {"generated": ("generated-artifacts", "windows-native-proofs")}),
 }
 
 
 def readiness_timeline(executed):
     """Report actual scheduling lag, not setup or download duration."""
     reports = {}
+    marker_plans = set()
+    # Select one layout from executed provider jobs, never from whichever
+    # Ready markers happen to survive. A successful markerless split owner
+    # must not let a legacy receipt substitute for its missing evidence.
+    split = any(names[0] in executed
+                for _, required in READINESS.values() for names in required.values()
+                if len(names) == 2)
     for family, (consumer, required) in READINESS.items():
         if consumer not in executed:
             continue
         target = executed[consumer]
         roles = {}
-        for role, name in required.items():
-            producer = executed.get(name)
-            pattern = rf"Ready {role} [a-f0-9]{{64}} [1-9][0-9]* [a-f0-9]{{64}}"
-            markers = [
-                step for step in (producer or {}).get("steps", [])
-                if step["conclusion"] == "success" and re.fullmatch(pattern, step["name"])
-            ]
+        for role, names in required.items():
+            pattern = rf"Ready {role} ([a-f0-9]{{64}}) [1-9][0-9]* [a-f0-9]{{64}}"
+            markers = []
+            for name in names:
+                for step in executed.get(name, {}).get("steps", []):
+                    if step.get("conclusion") == "success" and step["name"].startswith(f"Ready {role} "):
+                        match = re.fullmatch(pattern, step["name"])
+                        if not match:
+                            raise ValueError(f"malformed readiness marker for {role}")
+                        markers.append((name, step, match[1]))
             if len(markers) != 1:
                 raise ValueError(f"missing unique successful readiness marker for {role}")
+            name, step, plan = markers[0]
+            producer = executed[name]
+            expected = names[0] if split else names[-1]
+            if name != expected:
+                raise ValueError(f"mixed readiness producer layouts: {role} marker on {name}; expected {expected}")
+            marker_plans.add(plan)
+            if len(marker_plans) != 1:
+                raise ValueError("readiness markers belong to different plans")
             try:
-                completed = markers[0]["completed_at"]
+                completed = step["completed_at"]
                 duration(producer["started_at"], completed)
                 duration(completed, producer["completed_at"])
                 roles[role] = {
@@ -73,7 +91,7 @@ def measure(run, listing):
         run["run_attempt"]<1 or type(listing.get("total_count")) is not int or
         len(jobs)!=listing["total_count"] or not jobs or len({j["id"] for j in jobs})!=len(jobs)):
         raise ValueError("unsuccessful run or incomplete/duplicated jobs (combine all API pages)")
-    if any(j.get("run_id")!=run["id"] or j.get("run_attempt")!=run["run_attempt"]
+    if any(type(j.get("run_attempt")) is not int or j.get("run_id")!=run["id"] or j.get("run_attempt")!=run["run_attempt"]
            or j.get("head_sha")!=run["head_sha"] or j.get("status")!="completed"
            or j.get("conclusion") not in ("success","skipped") for j in jobs):
         raise ValueError("foreign run/attempt/head or unqualified job")
@@ -100,6 +118,8 @@ def measure(run, listing):
         if len(anchors)!=1:raise ValueError("missing unique verified tested checkout and tree from successful verdict")
         identity=dict(zip(("tested_source","tested_tree"),anchors[0]))
     executed = {job["name"]: job for job in jobs if job["conclusion"] == "success"}
+    if identity and len(executed) != sum(j["conclusion"] == "success" for j in jobs):
+        raise ValueError("duplicate successful CI job display name")
     readiness = readiness_timeline(executed) if identity else {}
     return {**identity,"run":run["html_url"],"run_id":run["id"],"trigger":run.get("event"),
             "head":run["head_sha"],"attempt":run["run_attempt"],"jobs":rows,"readiness":readiness,

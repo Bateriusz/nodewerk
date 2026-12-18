@@ -39,7 +39,8 @@ from nw08_cache import (  # noqa: E402
 )
 from nw08_editor import CurvePoint, EditResult, EditorError  # noqa: E402
 from nw08_film_retime import FilmKeyCatalog, FilmKeyRef  # noqa: E402
-from nw08_preview import PreviewFrame, PreviewRecord  # noqa: E402
+from nw08_preview import PreviewError, PreviewFrame, PreviewRecord  # noqa: E402
+import nw06_frame_color_source as frame_color_source  # noqa: E402
 from nw08_studio import DEFAULT_GPU_CACHE_BUDGET, StudioApplication  # noqa: E402
 
 
@@ -157,6 +158,7 @@ class PreviewDispatcher:
         if portable_digest_active() and _hosted_preview_workers.get() is None:
             raise RuntimeError("portable Studio preview requires a joined worker scope")
         with self._lock:
+            frame_color_source.refuse_consumer(self.application.session.document, PreviewError)
             if self._latest is not None:
                 self.application.cancel_preview(self._latest)
             try:
@@ -1034,6 +1036,9 @@ class StudioWindow:
             self.play_audio()
 
     def play_audio(self) -> None:
+        if frame_color_source.marked(self.application.session.document):
+            self.status.configure(text=frame_color_source.DIAGNOSTIC)
+            return
         self.stop_audio()
         if not self.application.export_settings.get("audio_song_path"):
             self.status.configure(text="Choose a procedural song in Export Settings")
@@ -1075,6 +1080,9 @@ class StudioWindow:
             self.status.configure(text=f"Audio playback failed: {exc}")
 
     def preview(self) -> None:
+        if frame_color_source.marked(self.application.session.document):
+            self.status.configure(text=frame_color_source.DIAGNOSTIC)
+            return
         self.stop_audio()
         token = self.dispatcher.request(self.application.session.timeline_tick)
         if token is None:
@@ -1094,6 +1102,9 @@ class StudioWindow:
         )
 
     def reinitialize_device(self) -> None:
+        if frame_color_source.marked(self.application.session.document):
+            self.status.configure(text=frame_color_source.DIAGNOSTIC)
+            return
         self.stop_audio()
         try:
             generation = self.application.reinitialize_device()

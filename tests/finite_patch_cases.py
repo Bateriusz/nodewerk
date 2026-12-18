@@ -43,6 +43,36 @@ def edit(doc, field, action):
     doc.nodes["film"].params[field] = [json.dumps(value,sort_keys=True,separators=(",",":"))]
 
 
+def material_effects_document(*, material=True, effects=True, postlight=False, policy=True):
+    """One finite face, one ordinary peer, and stationary shared shading."""
+    doc = document(closed=False,peer=True)
+    def options(p):
+        if material or postlight:
+            fields = {}
+            if material:
+                fields["solid"] = dict(
+                    color=dict(axes=[[.25,0,0],[0,.25,0]],phase=[.125,.25],
+                               low=[.125,.25,.375],high=[.75,.625,.5]),
+                    bump=dict(axes=[[.25,0,0],[0,.25,0]],phase=[.125,.25],height=.125))
+            if postlight:
+                fields["receiver"] = dict(postlight=dict(
+                    ground=[.5]*3,
+                    course=dict(pattern="rounded_rect_array",axes=[[.25,0,0],[0,.25,0]],
+                        phase=[.125,.375],low=[.25]*3,high=[.5,.4,.3],
+                        flat_half=[.125,.125],inverse_edge=[8,8],columns=2,rows=2,
+                        column_step=[.5,0],row_step=[.25,.5]),
+                    wash=dict(axes=[[.125,0,0],[0,.125,0]],phase=[.125,.375],
+                              low=[.5]*3,high=[.25,.5,.5])))
+            p["solid_surface"] = dict(version=3 if postlight else 1,materials=fields)
+        if effects:
+            p["effects"] = dict(bloom=dict(radius=1,threshold=.5,intensity=.25),
+                                tonemap=dict(operator="reinhard",exposure=1,gamma=2.2))
+        if policy:
+            p["point_shadow_casters"] = dict(version=2,exclude=[],lights=["lamp"])
+    edit(doc,"production",options)
+    return doc
+
+
 def combined():
     from test_nw13_unlit_planar import combined_document
     doc = combined_document()

@@ -100,10 +100,14 @@ notice, Python/Tk and 54 PE images/385 import edges passed the actual
 candidate census. No additional app-local CRT was required.
 
 The automatic route is implemented inside the **existing Production Demos**
-workflow. After exact merged-main admission, the Studio Windows producer
-starts independently of the demo plan/retirement/matrix. It calls the same
-portable producer used for the successful candidate (no second Studio
-compile, full demo build, GPU/WARP execution or extra permanent workflow).
+workflow. The Studio Windows producer waits for the main plan job to succeed
+and confirm exact merged-main eligibility, including its retirement and demo
+planning steps. It then runs independently of shared demo preparation and
+the demo matrix. A failed or ineligible main plan prevents Studio delivery;
+a failed demo preparation or demo build does not by itself block it. The
+Studio verifier requires both the main plan and the Studio build. The Windows
+job calls the same portable producer used for the successful candidate (no
+second Studio compile, full demo build, GPU/WARP execution or extra workflow).
 The main runtime/receipt role is nw57.studio-main.v1 with pr_number=0,
 actual main push event, source SHA/tree/ref/repository/run/attempt; a
 focused candidate retains its original role and cannot be promoted. Main

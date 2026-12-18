@@ -262,6 +262,20 @@ def test_production_consumers_authenticate_one_shared_preparation_before_setup()
     assert "needs: [plan, prepare]" in distribute
     assert "shared_artifact_id: ${{ needs.prepare.outputs.artifact_id }}" in distribute
     assert "shared_digest: ${{ needs.prepare.outputs.preparation_digest }}" in distribute
+    candidate = production.split("\n  candidate-prepare:\n", 1)[1].split("\n  distribute-candidate:\n", 1)[0]
+    for lane in (prepare, candidate):
+        assert lane.count("production_distribution.py prepare-budget") == 1
+        assert lane.count("GH_TOKEN: ${{ github.token }}") == 1
+        assert "timeout-minutes: 20" in lane
+        metadata, build = lane.split("production_distribution.py prepare-budget", 1)
+        assert metadata.index("Authenticate the plan") < metadata.index("uses: ./.github/actions/windows-build")
+        assert "NW_PREPARE_HARD_END: ${{ steps.budget.outputs.hard_end }}" in build
+        assert "GH_TOKEN" not in build and "GITHUB_TOKEN" not in build
+        assert build.index("production_distribution.py prepare --plan") < build.index("Bind the shared preparation receipt")
+    studio, verifier = production.split("\n  studio-build:\n", 1)[1].split("\n  studio-verify:\n", 1)
+    assert "    needs: plan\n" in studio and "needs.plan.outputs.eligible == 'true'" in studio
+    assert "    needs: [plan, studio-build]\n" in verifier
+    assert "needs.prepare" not in studio + verifier and "needs.distribute" not in studio + verifier
     demo = workflow("production-demo.yml")
     build = demo.split("  verify-and-publish:\n", 1)[0]
     assert build.index("Download the immutable shared production preparation") < build.index("Verify shared preparation before Windows setup") < build.index("uses: ./.github/actions/windows-build")
@@ -308,7 +322,11 @@ def test_production_candidate_guard_admits_drafts_and_rejects_stale_or_foreign_s
                            "targets": '["sample.theta"]', "profiles": '["FHD"]'}}}
     pr = {"state": "open", "draft": True, "head": {"sha": sha, "ref": "topic",
           "repo": {"full_name": repository}}, "base": {"ref": "main", "repo": {"full_name": repository}}}
-    assert run_guard("production.yml", index="Require exact current candidate source and selection", context=context, pr=pr).returncode == 0
+    producer_boundaries = ("Require exact current candidate source and selection",
+                           "Reject stale production for candidate preparation",
+                           "Reject a superseded main for candidate preparation")
+    for step in producer_boundaries:
+        assert run_guard("production.yml", index=step, context=context, pr=pr).returncode == 0
     boundary_names = ("Reject stale production before checkout and Windows setup",
                       "Reject a superseded main before transferring inputs",
                       "Reject a superseded main before independent verification",
@@ -323,7 +341,8 @@ def test_production_candidate_guard_admits_drafts_and_rejects_stale_or_foreign_s
         elif change == "foreign": bad["head"]["repo"]["full_name"] = "foreign/repo"
         elif change == "wrong-branch": bad["head"]["ref"] = "other"
         elif change == "wrong-base": bad["base"]["ref"] = "release"
-        assert run_guard("production.yml", index="Require exact current candidate source and selection", context=context, pr=bad).returncode != 0
+        for step in producer_boundaries:
+            assert run_guard("production.yml", index=step, context=context, pr=bad).returncode != 0
         for step in boundary_names:
             assert run_guard("production-demo.yml", index=step, context=context, pr=bad,
                              PRODUCTION_SOURCE=sha, PRODUCTION_PR="234").returncode != 0

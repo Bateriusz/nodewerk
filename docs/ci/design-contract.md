@@ -211,7 +211,14 @@ owned-build rule as PR Build rather than the legacy serial command list.
 Current Windows integration likewise separates GPU/capability production,
 generated-runtime production and the neutral/proof owner. Readiness jobs
 depend on the exact producer for their own input and attest its immutable
-upload promptly; GPU readiness never waits for generated-runtime work.
+upload promptly. Only the canonical mid-job upload may require residual polling
+after the GPU input producer completes. Never reclassify a known terminal
+producer as undiscovered: the first-attempt discovery and terminal/archive
+propagation windows also bound API retries and cannot reset on disappearance.
+An unrelated NW-07 diagnostic failure remains final-verdict material but
+cannot invalidate a canonical upload by failing its producer. Timing tools
+must identify a single authenticated marker owner in the applicable historical
+or split layout, join a single plan, and distinguish queue time from execution.
 Supported historical explicit deliveries retain a legacy combined producer
 because their reviewed planners predate the split.
 

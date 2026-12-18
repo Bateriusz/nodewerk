@@ -411,6 +411,11 @@ CompileResult CompileGraphPackage(const graph::GraphSnapshot& snapshot,
                                   const std::string& dxc_executable,
                                   const CompilerOptions& options) {
     CompileResult result;
+    if (graph::HasFrameColorAuthoringSource(snapshot)) {
+        result.diagnostics.push_back(MakeDiagnostic("source_only_frame_color",
+            graph::kFrameColorAuthoringOnlyDiagnostic, "", "", "", "package_validation"));
+        return result;
+    }
     LoweringResult lowering = LowerGraphSnapshot(snapshot, options);
     result.diagnostics = lowering.diagnostics;
     if (!lowering.ok()) return result;
