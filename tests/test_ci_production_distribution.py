@@ -105,6 +105,38 @@ def test_sample_enrollment_includes_public_only(monkeypatch, plan):
     assert samples[0]["inputs"] == public["inputs"]
 
 
+def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, tmp_path):
+    root = tmp_path / "preparation"
+    signature = {"effective": {"CMAKE_BUILD_TYPE": "MinSizeRel"}, "tools": {}}
+    for relative, raw in ((
+        "staging/procedural_image_player/nw_procedural_image_player.exe", b"MZtemplate"),
+        ("nw_graph_cli.exe", b"MZhelper"),
+        ("CMakeCache.txt", b"# immutable producer cache facts\n"),
+        ("release-signature.json", shipping.encode(signature)),
+    ):
+        shipping.write_new(root, relative, raw)
+    receipt = {"version": 1, "role": shipping.SHARED_ROLE, "plan": plan["id"],
+               **{key: plan[key] for key in ("source", "tree", "repository", "run", "attempt")},
+               "toolchain": plan["toolchain"], "build_facts": signature,
+               "files": shipping.inventory(root)}
+    raw = shipping.encode(receipt)
+    shipping.write_new(root, "preparation.json", raw)
+    digest = rs.sha(raw)
+
+    assert shipping.authenticate_preparation(plan, root, digest) == receipt
+    with pytest.raises(ValueError, match="authenticated producer"):
+        shipping.authenticate_preparation(plan, root, "0" * 64)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZchanged")
+    with pytest.raises(ValueError, match="inventory differs"):
+        shipping.authenticate_preparation(plan, root, digest)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZhelper")
+    changed = {**receipt, "attempt": "9"}
+    changed_raw = shipping.encode(changed)
+    (root / "preparation.json").write_bytes(changed_raw)
+    with pytest.raises(ValueError, match="source/run/attempt/role"):
+        shipping.authenticate_preparation(plan, root, rs.sha(changed_raw))
+
+
 def test_real_public_samples_preserve_catalog_and_fixture_exclusions(plan):
     samples = rs.catalog(ROOT, plan["source"])
     public = {slug for slug, item in samples.items()

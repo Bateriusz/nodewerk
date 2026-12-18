@@ -231,6 +231,50 @@ def test_build_commands_cover_native_tools_and_reuse_local_headers(tmp_path):
     assert not any(part in ("pytest", "--film-capture") for command in commands.values() for part in command)
 
 
+def test_owned_diagnostic_build_uses_measured_parallel_waves(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from ci import runner_budget
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: 4)
+    calls, batches = [], []
+
+    class Owner:
+        def call(self, name, family, argv, *, cwd, env, phase):
+            calls.append((name, argv, env["NW_CI_CPU_SLOTS"], phase))
+            return SimpleNamespace(returncode=0)
+
+        def family(self):
+            return object()
+
+    def schedule(tasks, *, owner, max_workers=None, total=None):
+        batches.append([(name, max_workers, total) for name, _, _ in tasks])
+        for _, _, action in tasks:
+            action(1, owner.family())
+
+        class Report:
+            def require_success(self):
+                return []
+
+        return Report()
+
+    monkeypatch.setattr(runner_budget, "OwnedBuilds", lambda *args: Owner())
+    monkeypatch.setattr(runner_budget, "run_independent_owned", schedule)
+    record = {"configuration": {}, "commands": []}
+    dev.run_hosted_build(tmp_path / "out", {"role": "diagnostic"}, tmp_path,
+                         record, diagnostic=True)
+
+    assert [name for name, _, _ in batches[0]] == ["release-headers", "python-checks"]
+    assert [name for name, _, _ in batches[1]] == ["release", "studio", "diagnostics"]
+    assert record["configuration"]["outer_workers"] == 3
+    assert record["configuration"]["child_budgets"] == [2, 1, 1]
+    assert [entry[0] for entry in calls[-2:]] == [
+        "diagnostics/configure-diagnostics", "diagnostics/build-diagnostics"]
+    assert calls[-1][1][-2:] == ["--parallel", "1"]
+    workflow = (ROOT / ".github/workflows/diagnostic-artifacts.yml").read_text()
+    assert "development.py build --diagnostic --owned-parallel" in workflow
+
+
 def test_output_manifest_is_bound_to_actual_bytes(tmp_path):
     for relative in dev.BUILD_OUTPUTS.values():
         path = tmp_path / relative

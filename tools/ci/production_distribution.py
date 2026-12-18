@@ -8,7 +8,7 @@ Only the workflow may publish, after checking that the source is still main.
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 import hashlib
 import json
@@ -31,6 +31,7 @@ import production_targets
 import nw13_physical_film as members
 
 ROLE = "production-three-resolution.v1"
+SHARED_ROLE = "production-release-template.v1"
 NATIVE_ROLE = "native-projected-shipping.v1"
 FILM_ROLE = "whole-film-shipping.v1"
 POINT_SHADOW_PROGRAMS = "point_shadow_programs"
@@ -304,6 +305,115 @@ def pinned_dxc_version(capability):
     return version
 
 
+def _build_release_template(repo, work, dxc, owner=None):
+    """Build the one immutable Release template/helper pair used by consumers."""
+    from ci import release_inputs, runner_budget
+    jobs = runner_budget.hosted_build_slots() if owner else runner_budget.build_slots()
+    print(f"Production CMake/Ninja slots: {jobs}", flush=True)
+    build = work / "release-template"
+    configure = ["cmake", "--preset", "nw07-release", "-B", str(build),
+                 "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
+                 "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()]
+    compile = ["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
+               "--parallel", str(jobs)]
+    if owner:
+        configure += ["-DNW_CI_SINGLE_LINK_TARGET=nw_procedural_image_player",
+                      f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
+        family = owner.family()
+        _owned_production_command(owner, family, "production/template-configure", configure,
+                                  repo, jobs, "configure")
+        _owned_production_command(owner, family, "production/template-build", compile,
+                                  repo, jobs, "build")
+        # Same verified Release tree; no second configuration or concurrent write.
+        _owned_production_command(owner, family, "production/digest-helper",
+                                  ["cmake", "--build", str(build), "--target", "nw_graph_cli",
+                                   "--parallel", str(jobs)], repo, jobs, "build")
+    else:
+        subprocess.run(configure, cwd=repo, check=True)
+        subprocess.run(compile, cwd=repo, check=True)
+        subprocess.run(["cmake", "--build", str(build), "--target", "nw_graph_cli",
+                        "--parallel", str(jobs)], cwd=repo, check=True)
+    return build, release_inputs.configuration(build)
+
+
+def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
+    """Publish only immutable release inputs, never a mutable CMake object tree."""
+    validate_plan(plan, repo)
+    need(os.name == "nt", "production template preparation requires Windows")
+    out = Path(out).absolute()
+    dxc = Path(dxc).resolve(strict=True)
+    need(not out.exists() and not out.is_symlink() and dxc.is_file(),
+         "new production preparation output and pinned DXC required")
+    if owned:
+        from ci.runner_budget import OwnedBuilds
+        need(os.environ.get("GITHUB_ACTIONS") == "true", "owned preparation requires hosted CI")
+        owner = OwnedBuilds(2400, 180, 1200, 20)
+        work = owned_scratch_root(tempfile.mkdtemp(prefix="production-preparation-"))
+        try:
+            build, build_facts = _build_release_template(repo, work, dxc, owner)
+        except BaseException:
+            print(f"Production preparation failed; quarantined scratch: {work}", flush=True)
+            raise
+        else:
+            shutil.rmtree(work)
+    else:
+        with tempfile.TemporaryDirectory(prefix="production-preparation-") as temporary:
+            build, build_facts = _build_release_template(
+                repo, owned_scratch_root(temporary), dxc)
+    from ci import release_inputs
+    release_inputs.stage(build, out, shared_digest=True)
+    write_new(out, "CMakeCache.txt", (build / "CMakeCache.txt").read_bytes())
+    receipt = {"version": 1, "role": SHARED_ROLE, "plan": plan["id"],
+               **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+               "toolchain": plan["toolchain"], "build_facts": build_facts,
+               "files": inventory(out)}
+    write_new(out, "preparation.json", encode(receipt))
+    return receipt
+
+
+def authenticate_preparation(plan, root, expected_digest, repo=ROOT):
+    """Authenticate immutable preparation bytes before consumer tools or builds."""
+    validate_plan(plan, repo)
+    root = ordinary_root(Path(root).absolute())
+    raw = members.member(root, "preparation.json").read_bytes()
+    need(isinstance(expected_digest, str) and HEX64.fullmatch(expected_digest) is not None
+         and rs.sha(raw) == expected_digest,
+         "production preparation receipt differs from its authenticated producer")
+    receipt = object_json(raw)
+    expected = {"version": 1, "role": SHARED_ROLE, "plan": plan["id"],
+                **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+                "toolchain": plan["toolchain"]}
+    need(set(receipt) == {*expected, "build_facts", "files"}
+         and all(same(receipt[key], value) for key, value in expected.items()),
+         "production preparation source/run/attempt/role differs")
+    actual = inventory(root, excluded=("preparation.json",))
+    need(same(receipt["files"], actual), "production preparation inventory differs")
+    signature = object_json(members.member(root, "release-signature.json").read_bytes())
+    need(same(receipt["build_facts"], signature), "production preparation configuration differs")
+    for relative in ("staging/procedural_image_player/nw_procedural_image_player.exe",
+                     "nw_graph_cli.exe"):
+        need(relative in actual, "production preparation is missing " + relative)
+    return receipt
+
+
+def install_shared_preparation(plan, shared, work, expected_digest, repo=ROOT):
+    """Recreate a private immutable-input view in the consumer's own scratch root."""
+    from ci import release_inputs
+    shared = ordinary_root(Path(shared).absolute())
+    receipt = authenticate_preparation(plan, shared, expected_digest, repo)
+    build = work / "release-template"
+    build.mkdir()
+    write_new(build, "CMakeCache.txt", members.member(shared, "CMakeCache.txt").read_bytes())
+    need(same(release_inputs.configuration(shared), receipt["build_facts"]),
+         "production preparation local toolchain differs from its producer")
+    release_inputs.install(build, shared)
+    write_new(build, release_inputs.SHARED_DIGEST,
+              members.member(shared, release_inputs.SHARED_DIGEST).read_bytes())
+    need(same(receipt["build_facts"], release_inputs.configuration(build)),
+         "installed production preparation configuration changed")
+    return build
+
+
 def _native_arm(repo, plan, graph, audio, arm, arm_work, template, dxc):
     import nw13_artifact_measure as measurement
     import nw13_physical_inspection as inspection
@@ -366,34 +476,20 @@ def _owned_native_arm(request, repo=ROOT):
                                                   "attempt": plan["attempt"], "content": observed}))
 
 
-def build_native(repo, plan, target, out, work, dxc, *, owner=None):
+def build_native(repo, plan, target, out, work, dxc, *, owner=None,
+                 shared=None, shared_digest=None):
     from ci import native_build, release_inputs, runner_budget
     jobs = runner_budget.hosted_build_slots() if owner else runner_budget.build_slots()
-    print(f"Production CMake/Ninja slots: {jobs}", flush=True)
     definition, original, _ = native_source(repo, plan, target)
     if target["graph_authority"] == "derived-from-tracked-json":
         write_new(out, "source/" + definition["graph"], original)
-    build = work / "release-template"
-    configure = ["cmake", "--preset", "nw07-release", "-B", str(build),
-                 "-DNW_BUILD_AUDIO=OFF", "-DNW_ENFORCE_PINNED_TOOLCHAIN=ON",
-                 "-DNW_DXC_EXECUTABLE=" + dxc.as_posix()]
-    compile = ["cmake", "--build", str(build), "--target", "nw_procedural_image_player",
-               "--parallel", str(jobs)]
-    if owner:
-        configure += ["-DNW_CI_SINGLE_LINK_TARGET=nw_procedural_image_player",
-                      f"-DNW_CI_SINGLE_LINK_THREADS={jobs}"]
-        family = owner.family()
-        _owned_production_command(owner, family, "production/template-configure", configure, repo, jobs, "configure")
-        _owned_production_command(owner, family, "production/template-build", compile, repo, jobs, "build")
-        # Same verified Release tree; no second configuration or concurrent write.
-        _owned_production_command(owner, family, "production/digest-helper",
-                                  ["cmake", "--build", str(build), "--target", "nw_graph_cli",
-                                   "--parallel", str(jobs)], repo, jobs, "build")
+    if shared is not None:
+        build = install_shared_preparation(plan, shared, work, shared_digest, repo)
+        template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
+        build_facts = release_inputs.configuration(build)
     else:
-        subprocess.run(configure, cwd=repo, check=True)
-        subprocess.run(compile, cwd=repo, check=True)
-    template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
-    build_facts = release_inputs.configuration(build)
+        build, build_facts = _build_release_template(repo, work, dxc, owner)
+        template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
     profiles = {}
 
     def prepare(profile):
@@ -567,21 +663,22 @@ def _retain_film_profile(out, profile, player):
             "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
 
 
-def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
+def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_helper=None):
     from ci import runner_budget
     jobs = runner_budget.hosted_build_slots()
     helper_dir = work / "film-helper"
     helper_dir.mkdir()
-    helper_request = helper_dir / "request.json"
-    write_new(helper_dir, helper_request.name, encode({"plan": plan}))
     def command(stage, request):
         return [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
                 "film-stage", "--stage", stage, "--request", str(request)]
-    _owned_production_command(owner, owner.family(), "production/film-helper",
-                              command("helper", helper_request), repo, jobs, "build")
+    if shared_helper is None:
+        helper_request = helper_dir / "request.json"
+        write_new(helper_dir, helper_request.name, encode({"plan": plan}))
+        _owned_production_command(owner, owner.family(), "production/film-helper",
+                                  command("helper", helper_request), repo, jobs, "build")
+    else:
+        write_new(helper_dir, "nw_graph_cli.exe", Path(shared_helper).read_bytes())
     helper = members.member(helper_dir, "nw_graph_cli.exe")
-    shared = {"NW_CI_SHARED_DIGEST_HELPER": str(helper), "NW_CI_SHARED_DIGEST_SHA256": members.sha(helper),
-              "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
     requests = {}
     for profile in PROFILES:
         local = work / profile["name"]
@@ -601,12 +698,21 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
     names = [p["name"] for p in PROFILES]
     def run(*tasks):
         runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
-    # Pipeline the sole mutable cache writer with the sole mutable link-tree
-    # writer. No concurrent cache or CMake writers and no repeated packaging.
-    run(task("prepare", names[0]))
-    for current, following in zip(names, names[1:]):
-        run(task("link", current), task("prepare", following))
-    run(task("link", names[-1]))
+    if shared_helper is not None:
+        from nw03_compiler import _verified_nw02_executable
+        verified_context = _verified_nw02_executable(helper, helper_dir)
+    else:
+        verified_context = nullcontext((helper, members.sha(helper)))
+    with verified_context as (verified, helper_hash):
+        shared = {"NW_CI_SHARED_DIGEST_HELPER": str(verified),
+                  "NW_CI_SHARED_DIGEST_SHA256": helper_hash,
+                  "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
+        # Pipeline the sole mutable cache writer with the sole mutable link-tree
+        # writer. No concurrent cache or CMake writers and no repeated packaging.
+        run(task("prepare", names[0]))
+        for current, following in zip(names, names[1:]):
+            run(task("link", current), task("prepare", following))
+        run(task("link", names[-1]))
 
     profiles, build_facts = {}, None
     for profile in PROFILES:
@@ -619,11 +725,13 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner):
 
 
 def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_build=None,
-               shared_build=None, run_export=None):
+               shared_build=None, run_export=None, shared_helper=None):
     if owner:
         need(profiles_to_build is None and shared_build is None and run_export is None,
              "the owned shipping pipeline requires its complete profile and build scope")
-        return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner)
+        return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner,
+                                    shared_helper=shared_helper)
+    need(shared_helper is None, "shared helper requires the owned production pipeline")
     from ci import release_inputs
     run_export = subprocess.run if run_export is None else run_export
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
@@ -659,9 +767,16 @@ def guide(plan, target):
     return "\n".join(lines).encode()
 
 
-def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False):
+def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
+          shared=None, shared_digest=None):
     validate_plan(plan, repo)
     need(os.name == "nt", "production executables require the pinned Windows builder")
+    need((shared is None) == (shared_digest is None),
+         "shared production preparation path and digest must be supplied together")
+    if shared is not None:
+        need(owned, "shared production preparation requires the owned hosted builder")
+        authenticate_preparation(plan, shared, shared_digest, repo)
+        shared = Path(shared).absolute()
     target = selected(plan, identifier)
     out, dxc = Path(out).absolute(), Path(dxc).resolve(strict=True)
     need(not out.exists() and not out.is_symlink() and dxc.is_file(), "new production output and pinned DXC required")
@@ -677,7 +792,12 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False):
         owner = OwnedBuilds(2400, 180, 1200, 20)
         work = owned_scratch_root(tempfile.mkdtemp(prefix="production-distribution-"))
         try:
-            profiles, build_facts = builder(repo, plan, target, out, work, dxc, owner=owner)
+            options = {"owner": owner}
+            if target["kind"] == "native":
+                options.update(shared=shared, shared_digest=shared_digest)
+            else:
+                options.update(shared_helper=None if shared is None else shared / "nw_graph_cli.exe")
+            profiles, build_facts = builder(repo, plan, target, out, work, dxc, **options)
         except BaseException:
             print(f"Production build failed; quarantined scratch: {work}", flush=True)
             raise
@@ -1801,6 +1921,15 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     planning = sub.add_parser("plan")
     planning.add_argument("--output", type=Path)
+    preparation = sub.add_parser("prepare")
+    preparation.add_argument("--plan", required=True, type=Path)
+    preparation.add_argument("--out", required=True, type=Path)
+    preparation.add_argument("--dxc", required=True, type=Path)
+    preparation.add_argument("--owned", action="store_true")
+    preparation_check = sub.add_parser("verify-preparation")
+    preparation_check.add_argument("--plan", required=True, type=Path)
+    preparation_check.add_argument("--root", required=True, type=Path)
+    preparation_check.add_argument("--expected-digest", required=True)
     native_arm = sub.add_parser("native-arm")
     native_arm.add_argument("--request", required=True, type=Path)
     for mode in ("verify-profile","prepare-profile-demand"):
@@ -1816,6 +1945,8 @@ def main(argv=None):
         if command == "build":
             child.add_argument("--dxc", required=True, type=Path)
             child.add_argument("--owned", action="store_true")
+            child.add_argument("--shared-preparation", type=Path)
+            child.add_argument("--shared-digest")
         else:
             child.add_argument("--parallel", action="store_true")
     args = parser.parse_args(argv)
@@ -1836,8 +1967,15 @@ def main(argv=None):
                 args.output.write_bytes(encode(result))
         else:
             plan = object_json(args.plan.read_bytes())
-            result = (build(plan, args.target, args.out, args.dxc, owned=args.owned) if args.command == "build"
-                      else verify(plan, args.target, args.root, parallel=args.parallel))
+            if args.command == "prepare":
+                result = prepare_shared(plan, args.out, args.dxc, owned=args.owned)
+            elif args.command == "verify-preparation":
+                result = authenticate_preparation(plan, args.root, args.expected_digest)
+            elif args.command == "build":
+                result = build(plan, args.target, args.out, args.dxc, owned=args.owned,
+                               shared=args.shared_preparation, shared_digest=args.shared_digest)
+            else:
+                result = verify(plan, args.target, args.root, parallel=args.parallel)
         print(json.dumps(result, sort_keys=True, allow_nan=False))
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, "production distribution rejected: " + str(error) + "\n")
