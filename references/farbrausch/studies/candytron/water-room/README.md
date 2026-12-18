@@ -9,6 +9,31 @@ are outside this graph. The shared `rotate_mat` material adaptation retains
 Nodewerk's existing procedural stand-in outline for the “030” glyphs, not the
 original font.
 
+## Attribution and adaptation
+
+This study adapts *fr-030: candytron* by Farbrausch. The pinned upstream
+[Candytron project-data notice][data-notice] releases the project files,
+meshes and music in that directory under [CC BY 3.0 Unported][cc-by-3].
+The [original production credits][credits] name chaos (engine and tool
+code), ryg (mesh engine, post-processing, packing and tool code), gizmo
+(textures, models, animation and timing), and kb (music, sound code and
+voice synthesis).
+
+- **Room geometry and motion:** The source room mesh was translated into
+  an editable control cage and uses Nodewerk subdivisions and materials.
+  The fixed view, animated room parent and source clock were adapted from
+  the original cut. The three lights retain their entry-world directions
+  rather than following the original moving directions.
+- **Materials and post:** The procedural “030” outline is a Nodewerk
+  stand-in, not the original font. The ordered RGB effects and Label 9
+  multiply layer were translated into Nodewerk's RGB8 filter and layer operations;
+  this is not a pixel-identical rendering.
+- **Not included:** The animated actor, deforming Water surface and
+  original soundtrack are not part of this study. The CSL and PAC are
+  sources for comparison; no original demo executable or PAC is bundled.
+  The notice above covers the named upstream project data, not broader
+  reuse rights for other assets or binaries.
+
 ## Source and clock
 
 The [original script][csl] at fr_public
@@ -52,3 +77,6 @@ Design: [R0][r0] and [R1][r1]. The reusable RGB8 v5 operator landed in
 [r1]: https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7834901694
 [issue]: https://github.com/Bateriusz/nodewerk/issues/359
 [operator]: https://github.com/Bateriusz/nodewerk/pull/360
+[data-notice]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE
+[credits]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32
+[cc-by-3]: https://creativecommons.org/licenses/by/3.0/
