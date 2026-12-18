@@ -150,7 +150,7 @@ def test_selected_incoming_up_and_varying_effective_poses_fit_one_continuous_cer
     incoming = (0.,1.,.125)
     prev = shot("preceding",0,200,(.125,-.125,1.),(0.,-1.,0.))
     next_shot = shot("certified",200,380,(.25,.25,1.125),incoming,transition,80)
-    scene = SimpleNamespace(shots=(prev,next_shot),contiguous_shots=True,cuts=set(),film_surfaces=None)
+    scene = SimpleNamespace(shots=(prev,next_shot),contiguous_shots=True,cuts=set(),film_surfaces=None, film_camera_optics=None)
     keys = (bank.BankKey(200,bank.q24(359.75)),bank.BankKey(380,bank.q24(361.)))
     track = bank.BankTrack(200,380,keys)
     phase = proof.PhaseBand.segment(*keys,200,279)

@@ -24,7 +24,7 @@ public:
         constexpr std::uint64_t header=120u, shotBytes=84u, windowBytes=8u;
         if (data.size()<header || data.size()>(std::numeric_limits<std::uint32_t>::max)()) return {};
         const auto word=[&](std::uint64_t offset) { return Word(data,offset); };
-        if (word(0)!=0x3153464eu || word(4)!=5u ||
+        if (word(0)!=0x3153464eu || word(4)!=7u ||
             word(60)!=0u || word(68)!=0u || word(108)!=0u || word(116)!=0u) return {};
         const auto coreEnd=std::uint64_t(word(112))+4ull*word(116);
         const auto shots=std::uint64_t(word(80)), shotCount=std::uint64_t(word(84));

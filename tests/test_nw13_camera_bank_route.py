@@ -2,7 +2,7 @@
 
 Only shader binary production is a test double. The saved source, CPU
 lowering, NFS, Common dispatch, portable NWP checks and role binding are real.
-No test enables bank-bearing v5 in the existing player.
+No test enables bank-bearing v7 in the existing player.
 """
 from dataclasses import replace
 from hashlib import sha256
@@ -175,18 +175,18 @@ def test_separate_bank_tail_binds_selected_stock_clock_but_old_routes_refuse_it(
     phases = (16_730_613, 0, 46_603, 46_603)
     fields = tuple(y for pair in zip(dates, phases, strict=True) for y in pair)
     assert tail == struct.pack("<4s14I", b"BKN1", 1, 4, 0, 0, 0, 4, *fields)
-    diagnostic_v5 = core[:4] + struct.pack("<I", 5) + core[8:] + tail
-    assert len(diagnostic_v5) == 1032 and diagnostic_v5[8:len(core)] == core[8:]
-    assert wire.decode_bank(diagnostic_v5) == tracks
-    assert not stock_wire.validate(diagnostic_v5)
+    diagnostic_v7 = core[:4] + struct.pack("<I", wire.BANK_VERSION) + core[8:] + tail
+    assert len(diagnostic_v7) == 1032 and diagnostic_v7[8:len(core)] == core[8:]
+    assert wire.decode_bank(diagnostic_v7) == tracks
+    assert not stock_wire.validate(diagnostic_v7)
 
     # Even with coherent resource/parameter extents and the unchanged stock
-    # frame, the existing NWP writer must not serialize that diagnostic v5.
+    # frame, the existing NWP writer must not serialize that diagnostic v7.
     _raw, stock_package = portable_package(doc, authored, tmp_path, monkeypatch)
     pending = replace(stock_package,
-        resources=[replace(r, size_bytes=len(diagnostic_v5)) if r.resource_id == 16 else r
+        resources=[replace(r, size_bytes=len(diagnostic_v7)) if r.resource_id == 16 else r
                    for r in stock_package.resources],
-        parameters=[replace(p, value=diagnostic_v5, component_count=len(diagnostic_v5)//4)
+        parameters=[replace(p, value=diagnostic_v7, component_count=len(diagnostic_v7)//4)
                     if p.parameter_id == 16 and p.type == "film_scene_v1" else p
                     for p in stock_package.parameters])
     with pytest.raises(nwp.PackageValidationError) as rejected:
@@ -344,7 +344,7 @@ def build_bank_witness(tmp_path):
         core = cores[rid]
         tail = wire.encode_tail(core, {0: track})
         assert len(tail) == 60 and sha256(tail).hexdigest() == BANK_PAIR[name][2]
-        raw[name] = core[:4] + struct.pack("<I", 5) + core[8:] + tail
+        raw[name] = core[:4] + struct.pack("<I", wire.BANK_VERSION) + core[8:] + tail
         assert wire.decode_bank(raw[name]) == {0: track}
     return parent, doc, bindings, cores[16], raw
 

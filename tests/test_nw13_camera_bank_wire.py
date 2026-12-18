@@ -94,8 +94,8 @@ def case():
     track2 = _bank(8000,12000,first=1.,last=359.)
     unordered = {2:track2,0:track0}
     tail = wire.encode_tail(core,unordered)
-    # Construct raw v5 for isolated codecs only; the live writers and
-    # validators remain v1-4 and must not accept this independent witness.
+    # Construct raw v7 for isolated codecs only; the live writers and
+    # validators remain v1-6 and must not accept this independent witness.
     raw = core[:4]+struct.pack("<I",wire.BANK_VERSION)+core[8:]+tail
     return core, unordered, raw
 
@@ -124,7 +124,7 @@ def test_reviewed_35_key_size_and_explicit_zero_track(case,cpp):
     tracks = {0:bank.BankTrack(0,4000,keys)}
     tail = wire.encode_tail(core,tracks)
     assert len(tail)==308
-    raw = core[:4]+struct.pack("<I",5)+core[8:]+tail
+    raw = core[:4]+struct.pack("<I",wire.BANK_VERSION)+core[8:]+tail
     assert wire.decode_bank(raw)==tracks
     cpp(raw,tracks)
 
@@ -145,7 +145,9 @@ def mutations(core,raw):
         "legacy 2 with tail":_set(raw,4,2),
         "legacy 3 with tail":_set(raw,4,3),
         "legacy 4 with tail":_set(raw,4,4),
-        "unknown future version":_set(raw,4,6),
+        "legacy 5 with tail":_set(raw,4,5),
+        "legacy 6 with tail":_set(raw,4,6),
+        "unknown future version":_set(raw,4,8),
         "emitter count":_set(raw,60,1),
         "velocity count":_set(raw,68,1),
         "activity count":_set(raw,108,1),

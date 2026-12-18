@@ -360,7 +360,7 @@ def test_prepared_bank_windows_bind_two_source_passages_cuts_offset_and_reentry(
         tail = wire.encode_tail(core,{0:source.read(raw).banks[0].track})
         clock=(clip.start,clip.end,clip.local_start)
         observed=driver.BankCueObservation(clip.sources["graph"],clock,(1920,1080),16+i,
-                    core[:4]+struct.pack("<I",5)+core[8:]+tail)
+                    core[:4]+struct.pack("<I",wire.BANK_VERSION)+core[8:]+tail)
         windows=[]
         receipt=driver.certify_linked_bank_windows(parent,i,raw,observed,observe_window=windows.append)
         assert receipt.window_count == len(windows) and receipt.worst_orientation_error_sq_1080p <= Fraction(2,25)**2
@@ -392,7 +392,7 @@ def test_prepared_bank_windows_bind_two_source_passages_cuts_offset_and_reentry(
     with pytest.raises(bank.CameraBankError,match="declaration does not match"):
         driver.certify_linked_bank_windows(parent,1,json.dumps(stale),samples[1])
     # Original immutable v1 lowering did not change; the stock path still
-    # refuses these v5 tables. No scheduled Bank shader/native proof here.
+    # refuses these v7 tables. No scheduled Bank shader/native proof here.
     import film_scene_table
     assert all(not film_scene_table.validate(o.scene_bytes) for o in samples.values())
     assert lower(path)[2] == ordinary

@@ -339,7 +339,7 @@ def certify_camera_windows(scene, tracks, extent, *, tangent_ranges, visit_budge
 
 @dataclass(frozen=True)
 class BankCueObservation:
-    """Independent candidate identity; scene_bytes is the *bound* diagnostic v5."""
+    """Independent candidate identity; scene_bytes is the *bound* diagnostic v7."""
     child_sha256: str
     clock: tuple[int, int, int]
     extent: tuple[int, int]
@@ -351,9 +351,9 @@ def certify_linked_bank_windows(parent, ordinal, raw_bank, observed, *, observe_
     """CPU proof for one ordinary linked saved child at its authored extent.
 
     Replay the stock parent selection, not the candidate's camera or metadata.
-    Compare the isolated v5 bytes to that v1 core + its authored canonical tail.
+    Compare the isolated v7 bytes to that v1 core + its authored canonical tail.
     The tangent belongs only to the proposed Bank primary, NOT stock DXIL Tan.
-    Nothing here authenticates a sealed program, schedules v5, or enables it.
+    Nothing here authenticates a sealed program, schedules v7, or enables it.
     """
     import json
     from dataclasses import replace

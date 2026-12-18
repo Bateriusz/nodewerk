@@ -1,4 +1,4 @@
-"""Isolated binary BKN1 codec. It does not activate NFS1 version 5.
+"""Isolated binary BKN1 codec. It does not activate NFS1 version 7.
 
 The complete core, schedule, raster and numeric admission remain the
 responsibility of the eventual full NWP reader; a well-formed tail is not a
@@ -15,7 +15,7 @@ from film_camera_bank import BankKey, BankTrack, CameraBankError
 NFS_MAGIC = 0x3153464E
 NFS_HEADER_BYTES = 120
 NFS_CORE_VERSION = 1
-BANK_VERSION = 5
+BANK_VERSION = 7
 BANK_MAGIC = 0x314E4B42
 WORD = struct.Struct("<I")
 DIRECTORY = struct.Struct("<4I")
@@ -68,7 +68,7 @@ def encode_tail(v1_core,tracks):
 
     The caller must pass the entire particle-free v1 core and a nonempty
     mapping of real stock shot indices to canonical controls. This routine
-    does not modify the core, enable v5 or publish a complete NFS table.
+    does not modify the core, enable v7 or publish a complete NFS table.
     """
     data = _bytes(v1_core)
     end,shot_base,shot_count = _core(data,NFS_CORE_VERSION)
@@ -99,7 +99,7 @@ def encode_tail(v1_core,tracks):
 
 
 def decode_bank(scene):
-    """Read an isolated raw v5 view; backing bytes must be stable during parsing."""
+    """Read an isolated raw v7 view; backing bytes must be stable during parsing."""
     data = _bytes(scene)
     core_end,shot_base,shot_count = _core(data,BANK_VERSION)
     if len(data)-core_end < DIRECTORY.size:

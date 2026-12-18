@@ -1,7 +1,7 @@
 #ifndef NW13_FILM_CAMERA_BANK_BUFFER_HLSL
 #define NW13_FILM_CAMERA_BANK_BUFFER_HLSL
 
-// The caller binds the independently validated particle-free NFS1 v5 scene to
+// The caller binds the independently validated particle-free NFS1 v7 scene to
 // the ordinary R32_UINT scene SRV. word() addresses that SRV in bytes. Use the
 // stock camera selector's actual incoming shot ordinal and clamped local
 // presentation tick, never a camera/window lookup invented for bank or actionAt.
