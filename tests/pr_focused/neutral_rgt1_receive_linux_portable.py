@@ -765,6 +765,15 @@ def closed_failure_fixture(case):
     pytest.fail("fixture must not return")
 
 
+@pytest.fixture
+def stock_verifier_paths(monkeypatch):
+    # A focused selection must not depend on imports from earlier tests.
+    tools = Path(__file__).resolve().parents[2] / "tools"
+    monkeypatch.syspath_prepend(str(tools))
+    monkeypatch.syspath_prepend(str(tools / "ci"))
+
+
+@pytest.mark.usefixtures("stock_verifier_paths")
 @pytest.mark.skipif(sys.platform != "linux", reason="actual LinuxOwner process group model")
 @pytest.mark.parametrize(("case", "phase", "cause"), [
     ("reader-setup", "reader", "wrong-reader-setup-identity"),
@@ -844,6 +853,7 @@ def test_owner_separates_replay_from_delayed_or_failed_observation(tmp_path):
     assert (fault_path/"observed.json").is_file()
 
 
+@pytest.mark.usefixtures("stock_verifier_paths")
 @pytest.mark.skipif(sys.platform != "linux", reason="stock Linux verifier wrapper")
 def test_stock_validator_spawn_failure_and_controlled_process_rejection(tmp_path, monkeypatch):
     from time import monotonic
