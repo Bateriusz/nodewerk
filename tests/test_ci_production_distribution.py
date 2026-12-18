@@ -105,11 +105,14 @@ def test_sample_enrollment_includes_public_only(monkeypatch, plan):
     assert samples[0]["inputs"] == public["inputs"]
 
 
-def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, tmp_path):
+def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, tmp_path, monkeypatch):
+    from ci import release_inputs
     root = tmp_path / "preparation"
     signature = {"effective": {"CMAKE_BUILD_TYPE": "MinSizeRel"}, "tools": {}}
     for relative, raw in ((
         "staging/procedural_image_player/nw_procedural_image_player.exe", b"MZtemplate"),
+        ("shaders/generated/compute_fixture_dxil.h", b"compute header"),
+        ("shaders/generated/display_fixture_dxil.h", b"display header"),
         ("nw_graph_cli.exe", b"MZhelper"),
         ("CMakeCache.txt", b"# immutable producer cache facts\n"),
         ("release-signature.json", shipping.encode(signature)),
@@ -124,6 +127,13 @@ def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, t
     digest = rs.sha(raw)
 
     assert shipping.authenticate_preparation(plan, root, digest) == receipt
+    monkeypatch.setattr(release_inputs, "configuration", lambda *_: signature)
+    work = tmp_path / "consumer-work"
+    work.mkdir()
+    installed = shipping.install_shared_preparation(plan, root, work, digest)
+    assert installed == work / "release-template"
+    for relative in (*release_inputs.MEMBERS, release_inputs.SHARED_DIGEST, "CMakeCache.txt"):
+        assert (installed / relative).read_bytes() == (root / relative).read_bytes()
     with pytest.raises(ValueError, match="authenticated producer"):
         shipping.authenticate_preparation(plan, root, "0" * 64)
     (root / "nw_graph_cli.exe").write_bytes(b"MZchanged")

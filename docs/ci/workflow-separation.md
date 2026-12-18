@@ -188,6 +188,16 @@ request shipping. Its `demo-...-FHD-QHD-UHD-<source>-attempt-<attempt>` download
 for successfully verified demos. The intermediate `production-input-...`
 archives are not the published production result.
 
+The Production matrix admits the complete current shipping catalog within the
+GitHub concurrency budget; its bound follows the catalog rather than a fixed
+four-demo wave. One Windows preparation owner builds the common Release
+template and canonical graph-digest helper once per run. The preparation is
+bound to the exact plan, source, tree, run and attempt, authenticated before
+consumer tool setup, and installed into each consumer's private scratch root
+with local toolchain, hash and golden-vector checks. Independent native arms
+never share object trees, mutable caches or generated players. The separate
+Linux verifier and its publication freshness gates are unchanged.
+
 A complete production rerun uses a new attempt identity, including in its final
 download names. Earlier independently verified peer artifacts remain immutable;
 do not overwrite them or combine them with a different attempt's receipt.

@@ -276,7 +276,7 @@ No physical claim is inferred. Explicit legacy delivery profiles and the
 existing exact authenticated historical NW-23 comparison retain their
 original named contract. Reproduction investigations remain opt-in.
 
-Portable engine shards and the Windows Python harness use role-parameterized reusable workflows. Windows split owners share exact YAML command bodies where identical; role guards and evidence-producing step names remain separate. Do not copy command bodies into another owner.
+Portable engine shards and the Windows Python harness use role-parameterized reusable workflows. Windows split owners share exact YAML command bodies where identical; role guards and evidence-producing step names remain separate. Do not copy command bodies into another owner. Current-source manual diagnostics use the same measured owned-build scheduler as PR Build; release headers remain the only shared build barrier, while Release, Studio and diagnostic trees receive disjoint CPU/RAM budgets.
 
 For all new validation (including Standard tasks), apply the
 [controlling CI design rule](ci/design-contract.md#ci-design-and-change-admission)

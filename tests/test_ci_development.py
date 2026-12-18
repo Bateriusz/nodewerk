@@ -233,7 +233,7 @@ def test_build_commands_cover_native_tools_and_reuse_local_headers(tmp_path):
 
 def test_owned_diagnostic_build_uses_measured_parallel_waves(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from ci import runner_budget
+    import runner_budget
 
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: 4)
