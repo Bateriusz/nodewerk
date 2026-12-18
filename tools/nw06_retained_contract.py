@@ -63,7 +63,7 @@ RENDER_OPERATORS = frozenset({"nw.render.retained_passes"})
 OPTIONAL_INPUTS = {"nw.render.retained_passes": frozenset({"texture_aux"})}
 V2 = "2.0.0"
 V2_OPERATORS = {
-    **{key:value for key,value in OPERATORS.items() if key not in ("nw.mesh.subdivided_shell", RAMP15, GLOW15, TONE15, PERLIN15, ADD15)},
+    **{key:value for key,value in OPERATORS.items() if key not in ("nw.mesh.subdivided_shell", RAMP15, GLOW15, TONE15, PERLIN15)},
     "nw.texture.render_once": (*OPERATORS["nw.texture.render_once"][:3], {
         **OPERATORS["nw.texture.render_once"][3], "rgb_curve": "string"}),
     "nw.render.retained_passes": (*OPERATORS["nw.render.retained_passes"][:2], {
