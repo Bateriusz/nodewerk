@@ -1,10 +1,10 @@
 # Candytron Water room reference
 
-This editable source study covers the room and the ordered RGB post of the
+This editable source study covers the room, actor travel and ordered RGB post of the
 original Water interval. It is not the Candytron master or a complete Water
 reconstruction. It does not ship a standalone package or artifact. The three
 directional lights use their original **entry-world** directions throughout the
-study; moving directions, the animated actor, and the deforming Water surface
+study; moving directions, skeletal deformation and the deforming Water surface
 are outside this graph. The shared `rotate_mat` material adaptation retains
 Nodewerk's existing procedural stand-in outline for the “030” glyphs, not the
 original font.
@@ -28,7 +28,7 @@ voice synthesis).
   stand-in, not the original font. The ordered RGB effects and Label 9
   multiply layer were translated into Nodewerk's RGB8 filter and layer operations;
   this is not a pixel-identical rendering.
-- **Not included:** The animated actor, deforming Water surface and
+- **Not included:** The actor's changing pose, deforming Water surface and
   original soundtrack are not part of this study. The CSL and PAC are
   sources for comparison; no original demo executable or PAC is bundled.
   The notice above covers the named upstream project data, not broader
@@ -49,6 +49,28 @@ moving Label 38 parent are distinct. The graph owns local ticks
 `[0,349083)`; its existing camera source-clock window pins original origin
 4,712,621 and exclusive end 5,061,704. Both room motion and the Label 9
 multiply layer consume this phase, not time normalized by local duration.
+
+## Actor travel
+
+The [original script][csl] at lines 2510–2525 uses Babe keys 6–8, one
+subdivision, the shared blue_room_babe_mat and Label 31. This adaptation
+holds the **middle pose**, key 7, throughout. The original mesh and animation
+are credited to gizmo under the project-data notice above. The editable
+key-7 controls, UVs, winding, half-edge ranks and two material passes come
+from the repository's Rotate Josie child (CSL 1991–1997). For each control,
+undo the old translation and turn rotation, then apply the Water turn
+rotation and translation (2512–2513). The identical uniform scale cancels.
+The rounded controls are an adaptation, not a byte-exact animated mesh.
+
+The actor precedes the room in draw order. Its first affine stage applies
+the original Scene transform. Its last stage applies Label 31 rotation
+(Spline 64) and translation (65). A translation-only parent adds Spline 66
+before the common Label 38 transform. Keeping these as separate curves
+preserves the independent knot at phase 12271 and avoids rotating the
+second offset. Both translations use the original clock and sum to signed
+Q16 [-26624,72448,1123840] at entry. See CSL 3813–3825 and 4325–4328.
+Spline 59 skeletal motion is still absent. This study remains outside the
+linked master and leaves its marker score unchanged.
 
 ## Ordered post
 
