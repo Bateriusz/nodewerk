@@ -383,3 +383,15 @@ def test_hierarchy_linker_preserves_reentry_and_standard_profile_admission(nativ
         assert not tables[0].resource_ids.intersection(tables[1].resource_ids)-set(tables[0].header[19:21])
         proof = parser.parse_ownership(model)
         assert len(proof.banks) == 2 and len(proof.body_spans) == 3
+
+
+def test_hierarchy_skinned_package_reader_and_resource_plan(native_reader, tmp_path, monkeypatch):
+    from test_nw06_raster_skin import bad_models, chain_model, structural_models, with_scalar
+
+    for i, model in enumerate((*structural_models(tmp_path), chain_model())):
+        roundtrip(native_reader, tmp_path, model)
+        if i == 0:
+            roundtrip(native_reader, tmp_path, with_scalar(model))
+        for name, bad in bad_models(model):
+            code = "package_resource_binding_contract" if name == "wrong_slot" else "package_raster_schedule"
+            reject(native_reader, tmp_path, bad, monkeypatch, name, codes=(code,))

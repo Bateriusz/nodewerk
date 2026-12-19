@@ -4445,6 +4445,10 @@ def export_graph(
             )
         raise failure from exc
 
+    if settings.frozen_embedded_specialization and any(
+            node.operator_id == "nw.mesh.skinned_cage" for node in optimized.nodes):
+        raise ExportError("skinned raster requires the full package player",
+                          dependency_path=["raster_parts_v8", "frozen_embedded_specialization"])
     if nw06_export.uses_nw06(optimized) and settings.frames_in_flight != 2:
         raise ExportError("NW-06 raster export requires exactly two frames in flight",
                           dependency_path=["settings", "frames_in_flight"])

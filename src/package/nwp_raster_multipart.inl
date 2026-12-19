@@ -27,6 +27,7 @@ struct RasterPart {
     std::uint32_t ps, root, material, reserved;
 };
 
+#include "nwp_raster_skin.inl"
 #include "nwp_raster_hierarchy.inl"
 
 struct RasterSourceDraw {
@@ -46,7 +47,7 @@ constexpr std::array<std::uint32_t, 9u> kRasterSourceFirstRows{0u, 2u, 4u, 6u, 8
 
 bool ReadRasterPartTable(const ParameterRecord& parameter, std::uint32_t& table,
                          std::vector<RasterPart>& parts) {
-    if (parameter.type == kRasterHierarchyPartsType) {
+    if (IsRasterHierarchyPartsType(parameter.type)) {
         RasterHierarchyTable hierarchy;
         if (!ReadRasterHierarchyTable(parameter,hierarchy)) return false;
         table = hierarchy.header[3]; parts = std::move(hierarchy.parts);
@@ -145,15 +146,17 @@ bool CageTriangles(const std::vector<std::uint8_t>& indices, std::uint32_t count
 // The authenticated frozen specialization omits the general validator.
 // Share the raw IA bank checks with it, before any GPU allocation. Resolve
 // IDs through the table so equal-sized banks and parameter order are harmless.
-bool ValidateRasterCageBanks(const Package& package) {
+bool ValidateRasterGeometryBanks(const Package& package,
+                                 std::map<std::uint32_t,RasterSkinClock>* clocks = nullptr) {
     using T = OperandType;
     if (std::none_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
-            return IsRasterCagePayload(p.type) || p.type == kRasterCagePartsType || p.type == kRasterSourcePartsType || p.type == kRasterHierarchyPartsType;
+            return IsRasterCagePayload(p.type) || IsRasterSkinPayload(p.type) || p.type == kRasterCagePartsType ||
+                   p.type == kRasterSourcePartsType || IsRasterHierarchyPartsType(p.type);
         })) return std::none_of(package.resources.begin(), package.resources.end(),
-            [](const auto& r) { return !RasterCagePayloadType(r).empty(); });
+            [](const auto& r) { return !RasterCagePayloadType(r).empty() || !RasterSkinPayloadType(r).empty(); });
 
     RasterResources resources;
-    std::set<std::uint32_t> raw, owned, created;
+    std::set<std::uint32_t> raw, skin_raw, owned, created;
     std::map<std::uint32_t, const ParameterRecord*> params;
     std::set<std::string_view> names;
     std::uint64_t total = 0u;
@@ -162,18 +165,23 @@ bool ValidateRasterCageBanks(const Package& package) {
         if (!RasterCagePayloadType(r).empty()) {
             if (!RasterCageDescriptorShape(r)) return false;
             raw.insert(r.resource_id);
+        } else if (!RasterSkinPayloadType(r).empty()) {
+            if (!RasterSkinDescriptorShape(r)) return false;
+            skin_raw.insert(r.resource_id);
         }
     }
     for (const auto& p : package.parameters) {
         if (!params.emplace(p.parameter_id, &p).second || !names.insert(p.name).second) return false;
-        if (!IsRasterCagePayload(p.type)) continue;
-        if (!raw.count(p.parameter_id)) return false;
+        const bool skin_payload = IsRasterSkinPayload(p.type);
+        if (!skin_payload && !IsRasterCagePayload(p.type)) continue;
+        if (!(skin_payload ? skin_raw : raw).count(p.parameter_id)) return false;
         const auto& r = *resources.at(p.parameter_id);
-        if (p.type != RasterCagePayloadType(r) || p.name != "nw.buffer.init." + std::to_string(p.parameter_id) ||
+        if (p.type != (skin_payload ? RasterSkinPayloadType(r) : RasterCagePayloadType(r)) ||
+            p.name != "nw.buffer.init." + std::to_string(p.parameter_id) ||
             p.phase != "initialization" || p.value.size() != r.size_bytes || p.component_count != r.size_bytes / 4u ||
             p.timeline_start_frame || p.timeline_end_frame || p.timeline_step || p.timeline_interpolation != "none") return false;
         total += p.value.size();
-        if (total > kMaxCageBankBytes) return false;
+        if (total > kMaxRasterGeometryBytes) return false;
     }
     std::map<std::uint32_t, std::size_t> uploads;
     for (std::size_t i = 0u; i < package.initialization.size(); ++i) {
@@ -181,8 +189,8 @@ bool ValidateRasterCageBanks(const Package& package) {
         for (const auto& a : op.operands) {
             if (a.type != T::ResourceRef || !params.count(a.u32)) continue;
             const auto type = std::string_view(params.at(a.u32)->type);
-            const bool cage_table = type == kRasterCagePartsType || type == kRasterSourcePartsType || type == kRasterHierarchyPartsType;
-            if (!IsRasterCagePayload(type) && !cage_table) continue;
+            const bool cage_table = type == kRasterCagePartsType || type == kRasterSourcePartsType || IsRasterHierarchyPartsType(type);
+            if (!IsRasterCagePayload(type) && !IsRasterSkinPayload(type) && !cage_table) continue;
             if (op.opcode == "init.create_resource") {
                 if (!RasterSignature(op, op.opcode, {T::ResourceRef}) || !created.insert(a.u32).second) return false;
             } else if (op.opcode == "init.upload_resource") {
@@ -204,14 +212,42 @@ bool ValidateRasterCageBanks(const Package& package) {
         return uploads.at(index);
     };
     for (const auto& p : package.parameters) {
-        if (p.type == kRasterHierarchyPartsType) {
+        if (IsRasterHierarchyPartsType(p.type)) {
             RasterHierarchyTable hierarchy;
             if (!ReadRasterHierarchyTable(p,hierarchy) || !resources.count(p.parameter_id) ||
-                !RasterHierarchyDescriptorShape(*resources.at(p.parameter_id)) ||
-                resources.at(p.parameter_id)->binding_slot != 8u || resources.at(p.parameter_id)->size_bytes != p.value.size() ||
+                !RasterHierarchyTableShape(*resources.at(p.parameter_id),p.type) ||
+                resources.at(p.parameter_id)->size_bytes != p.value.size() ||
                 !uploads.count(p.parameter_id)) return false;
             auto previous_upload = uploads.at(p.parameter_id);
             for (const auto& proto : hierarchy.directory[0]) {
+                if (proto[5] == 1u) {
+#if NW05_FROZEN_EMBEDDED_SPECIALIZATION
+                    (void)clocks;
+                    return false;
+#else
+                    if (!clocks) return false;
+                    const auto& skin = *hierarchy.skin;
+                    const auto vertex = proto[1], index = proto[2];
+                    const auto no_upload = [&](std::uint32_t id, std::uint32_t slot, std::uint64_t size) {
+                        if (!resources.count(id) || params.count(id) || names.count("nw.buffer.init."+std::to_string(id))) return false;
+                        const auto& r = *resources.at(id);
+                        return r.pass_family == kRasterSkinFamily && r.binding_slot == slot &&
+                            RasterSkinDescriptorShape(r) && r.size_bytes == size;
+                    };
+                    if (!no_upload(vertex,2u,32u*skin.counts.Vertices()) ||
+                        !no_upload(skin.scratch,1u,4u*skin.counts.ScratchWords()) ||
+                        !skin_raw.count(skin.recipe) || !skin_raw.count(index) || !params.count(skin.recipe) ||
+                        !params.count(index) || !owned.insert(skin.recipe).second || !owned.insert(index).second ||
+                        params.at(skin.recipe)->type != kRasterSkinRecipeType || params.at(index)->type != kRasterSkinIndicesType ||
+                        !uploads.count(skin.recipe) || !uploads.count(index) ||
+                        previous_upload >= uploads.at(skin.recipe) || uploads.at(skin.recipe) >= uploads.at(index)) return false;
+                    RasterSkinClock clock{};
+                    if (!ReadRasterSkinRecipe(*params.at(skin.recipe),*params.at(index),skin.counts,clock) ||
+                        !clocks->emplace(p.parameter_id,clock).second) return false;
+                    previous_upload = uploads.at(index);
+                    continue;
+#endif
+                }
                 RasterPart primary{};
                 primary.vertex = proto[1]; primary.index = proto[2]; primary.vertex_count = proto[3]; primary.index_count = proto[4];
                 const auto received = prove_pair(primary,previous_upload);
@@ -260,6 +296,7 @@ bool ValidateRasterCageBanks(const Package& package) {
     for (const auto& op : package.frame) for (const auto& a : op.operands) {
         if (a.type == T::ResourceRef && raw.count(a.u32) && op.opcode != "frame.set_indexed_mesh") return false;
     }
+    raw.insert(skin_raw.begin(),skin_raw.end());
     return !raw.empty() && owned == raw;
 }
 

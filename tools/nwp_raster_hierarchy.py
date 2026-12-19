@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from math import gcd
 import struct
 
+import nwp_raster_skin as skin
 from nwp_raster import INIT, SURFACE, UINT, _exact, _root, _shader, require
 from nwp_raster_grouped import Draw as GroupedDraw
 
@@ -43,8 +44,17 @@ class Table:
         return self.header[3]
 
     @property
+    def skinned(self):
+        return self.header[0] == skin.IDENTITY[0]
+
+    @property
+    def upload_ids(self):
+        return (self.table_id, *(r for p in self.prototypes
+                                 for r in ((self.header[37], p[2]) if p[5] == 1 else p[1:3])))
+
+    @property
     def resource_ids(self):
-        return frozenset((self.table_id, *self.header[19:25],
+        return frozenset((self.table_id, *self.header[19:25], *self.header[37:39],
                           *(r for p in self.prototypes for r in p[1:3]),
                           *(g[7] for g in self.groups), *(i[1] for i in self.images),
                           *(d.arguments for d in self.draws)))
@@ -80,12 +90,15 @@ def _image_extent(width, height):
     return levels, texels
 
 
-def decode(payload):
-    require(type(payload) is bytes and HEADER_BYTES <= len(payload) <= MAX_TABLE_BYTES
+def decode(payload, *, skinned=False):
+    header = skin.HEADER_BYTES if skinned else HEADER_BYTES
+    maximum = skin.TABLE_LIMIT if skinned else MAX_TABLE_BYTES
+    identity = skin.IDENTITY if skinned else (MAGIC, REVISION)
+    require(type(payload) is bytes and header <= len(payload) <= maximum
             and len(payload) % 4 == 0, "RPT7 table byte extent is invalid")
-    h = struct.unpack_from("<36I", payload)
-    require(h[:3] == (MAGIC, REVISION, len(payload)) and h[3] != 0
-            and h[15:17] == (1024, 1024) and h[34:] == (0, 0),
+    h = struct.unpack_from(f"<{header//4}I", payload)
+    require(h[:3] == (*identity, len(payload)) and h[3] != 0
+            and h[15:17] == (1024, 1024) and h[34:36] == (0, 0),
             "RPT7 identity, fixed scene or reserved words differ")
     require(all(lo <= count <= hi for count, (lo, hi) in zip(h[4:11], COUNTS, strict=True))
             and h[4] <= h[7] <= 2 * h[4] and h[8] <= h[7]
@@ -95,7 +108,7 @@ def decode(payload):
             and len({h[i] for i in (3, *range(19, 25))}) == 7,
             "RPT7 header resource owners alias or are zero")
     viewport, denominator = output_domain(h[13], h[14], h[32:34], h[17:19])
-    cursor, directories = HEADER_BYTES, []
+    cursor, directories = header, []
     for i, count in enumerate(h[4:11]):
         stride = 80 if i == 6 else 32
         require(h[25 + i] == cursor and cursor + stride * count <= len(payload),
@@ -107,8 +120,13 @@ def decode(payload):
         cursor += stride * count
     require(cursor == len(payload), "RPT7 table has trailing data")
     prototypes, scenes, groups, materials, images, lights, draw_rows = directories
+    if skinned:
+        layout = skin.Layout(*h[45:50])
+        require(h[36] < len(prototypes) and h[50:] == (layout.scratch, 0)
+                and prototypes[h[36]][3:6] == (layout.vertices, 6*layout.corners, 1)
+                and all(row[1] == 1 for row in lights), "RPT8 actor, scratch or light differs")
     require(all(3 <= p[3] <= 65536 and 3 <= p[4] <= 98304 and p[4] % 3 == 0
-                and p[5] in (2, 3) and p[6:] == (0, 0) for p in prototypes),
+                and (p[5] in (2, 3) or (skinned and p[0] == h[36])) and p[6:] == (0, 0) for p in prototypes),
             "RPT7 prototype shape/version is invalid")
     mesh_ids = tuple(r for p in prototypes for r in p[1:3])
     require(all(mesh_ids) and len(set(mesh_ids)) == len(mesh_ids), "RPT7 prototype allocations alias")
@@ -179,20 +197,20 @@ def decode(payload):
             and used_prototypes == set(range(len(prototypes))) and used_scenes == set(range(len(scenes)))
             and len({g[2] for g in groups}) == len(groups), "RPT7 has unused rows or reused leaf ownership")
     require({s[4] for s in scenes if s[4]} == {g[7] for g in groups}, "RPT7 has an unowned scene bank")
-    resource_owners = (*[h[i] for i in (3, *range(19, 25))], *mesh_ids,
+    resource_owners = (*[h[i] for i in (3, *range(19, 25))], *mesh_ids, *h[37:39],
                        *(g[7] for g in groups), *(i[1] for i in images), *arguments)
     require(all(resource_owners) and len(set(resource_owners)) == len(resource_owners),
             "RPT7 distinct resource owners alias")
-    shader_ids = tuple(value for d in draw_rows for value in d[11:13])
-    root_ids = tuple(d[13] for d in draw_rows)
+    shader_ids = (*h[39:44], *(value for d in draw_rows for value in d[11:13]))
+    root_ids = (*h[44:45], *(d[13] for d in draw_rows))
     require(all(shader_ids) and len(set(shader_ids)) == len(shader_ids)
             and all(root_ids) and len(set(root_ids)) == len(root_ids), "RPT7 draw role identities alias")
     return Table(h, prototypes, scenes, groups, materials, images, lights,
                  tuple(Draw(*d) for d in draw_rows), viewport, denominator)
 
 
-def relocate(payload, resource_ids, root_ids, shader_ids):
-    table = decode(payload)
+def relocate(payload, resource_ids, root_ids, shader_ids, *, skinned=False):
+    table = decode(payload, skinned=skinned)
     words = list(struct.unpack(f"<{len(payload) // 4}I", payload))
 
     def remap(index, mapping):
@@ -201,6 +219,12 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
                 "RPT7 relocation has an unresolved typed reference")
         words[index] = mapping[old]
 
+    if skinned:
+        remap(37, resource_ids)
+        remap(38, resource_ids)
+        for index in range(39, 44):
+            remap(index, shader_ids)
+        remap(44, root_ids)
     for index in (3, *range(19, 25)):
         remap(index, resource_ids)
     for kind, columns in ((0, (1, 2)), (1, (4,)), (2, (7,)), (3, (2,)), (4, (1,))):
@@ -218,7 +242,7 @@ def relocate(payload, resource_ids, root_ids, shader_ids):
             remap(offset + 20 * row + col, shader_ids)
         remap(offset + 20 * row + 13, root_ids)
     relocated = struct.pack(f"<{len(words)}I", *words)
-    decode(relocated)  # Reject typed maps that alias separate owners.
+    decode(relocated, skinned=skinned)  # Reject typed maps that alias separate owners.
     return words[3], relocated
 
 
@@ -228,7 +252,7 @@ def descriptor_shape(r):
         return False
     slot, size = r.binding_slot, r.size_bytes
     if slot == 8:
-        return (r.name, r.usage) == ("parts", "srv") and 416 <= size <= MAX_TABLE_BYTES and size % 16 == 0
+        return (r.name, r.usage) == ("parts", "srv") and 416 <= size <= skin.TABLE_LIMIT and size % 16 == 0
     if BANK_SLOT <= slot < BANK_SLOT + 8:
         return ((r.name, r.usage) == (f"instance_bank{slot - BANK_SLOT}", "uav_srv")
                 and 80 <= size <= 32 * 80 and size % 80 == 0)
@@ -241,9 +265,9 @@ def descriptor_shape(r):
 def tables(parameters, resources):
     result, roots = {}, {}
     for p in parameters:
-        if p.type != TYPE:
+        if p.type not in (TYPE, skin.TABLE):
             continue
-        table = decode(p.value)
+        table = decode(p.value, skinned=p.type == skin.TABLE)
         rid, r = table.table_id, resources.get(table.table_id)
         require(r is not None and descriptor_shape(r) and r.binding_slot == 8 and r.size_bytes == len(p.value)
                 and p.parameter_id == rid and p.name == f"nw.buffer.init.{rid}" and p.phase == "initialization"
@@ -271,6 +295,8 @@ def frame_prefix(body, table, color, depth, resources, roots, pipelines, binding
     h = table.header
     require(h[19:23] == (1, 2, color, depth), "RPT7 header has foreign clock/output/attachments")
     for p in table.prototypes:
+        if p[5] == 1:
+            continue
         for rid, slot, size in ((p[1], VERTEX_SLOT, 32 * p[3]), (p[2], INDEX_SLOT, 4 * p[4])):
             r = resources.get(rid)
             require(r is not None and cage_shape(r) and r.binding_slot == slot and r.size_bytes == size,
@@ -282,7 +308,7 @@ def frame_prefix(body, table, color, depth, resources, roots, pipelines, binding
                 "RPT7 placement argument order differs")
     for row in table.images:
         _storage(resources, row[1], IMAGE_SLOT + row[0], 4 * row[5])
-    at, previous_mesh, shaders = 3, None, set()
+    at, previous_mesh, shaders = 3 + (skin.PREFIX_COUNT if table.skinned else 0), None, set(h[39:44])
     for draw in table.draws:
         require(draw.vs in pipelines and pipelines[draw.vs] ==
                 (draw.ps, draw.root, color, depth, table.materials[draw.material_id][5])
@@ -350,7 +376,7 @@ def prove_initialization(table, uploads, init_blocks, resources, roots, shaders,
             used_shaders.add(sid)
             used_blocks.add(start)
             order.append(start)
-    upload_order = tuple(uploads.get(rid) for rid in (table.table_id, *(r for p in table.prototypes for r in p[1:3])))
+    upload_order = tuple(uploads.get(rid) for rid in table.upload_ids)
     dependency_order = (*upload_order, order[0])
     require(all(at is not None for at in upload_order) and order == sorted(order)
             and all(a < b for a, b in zip(dependency_order, dependency_order[1:])),

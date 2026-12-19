@@ -553,15 +553,25 @@ inline constexpr std::string_view kRasterGeneratedPartsType = "raster_parts_v5";
 inline constexpr std::string_view kRasterSourcePartsType = "raster_parts_v6";
 inline constexpr std::string_view kRasterSourceSurface = "graphics.nw06.raster_surface.v4";
 inline constexpr std::string_view kRasterHierarchyPartsType = "raster_parts_v7";
+inline constexpr std::string_view kRasterSkinPartsType = "raster_parts_v8";
+inline constexpr std::string_view kRasterSkinRecipeType = "raster_skin_v1";
+inline constexpr std::string_view kRasterSkinIndicesType = "raster_skin_indices_v1";
+inline constexpr std::string_view kRasterSkinFamily = "compute.nw06.raster_skin";
 inline constexpr std::string_view kRasterHierarchySurface = "graphics.nw06.raster_surface.v5";
 inline constexpr std::string_view kRasterCageVerticesType = "raster_cage_vertices_v1";
 inline constexpr std::string_view kRasterCageIndicesType = "raster_cage_indices_v1";
 constexpr bool IsRasterCagePayload(std::string_view type) noexcept {
     return type == kRasterCageVerticesType || type == kRasterCageIndicesType;
 }
+constexpr bool IsRasterHierarchyPartsType(std::string_view type) noexcept {
+    return type == kRasterHierarchyPartsType || type == kRasterSkinPartsType;
+}
+constexpr bool IsRasterSkinPayload(std::string_view type) noexcept {
+    return type == kRasterSkinRecipeType || type == kRasterSkinIndicesType;
+}
 constexpr bool IsRasterPartsType(std::string_view type) noexcept {
     return type == kRasterPartsType || type == kRasterGroupedPartsType || type == kRasterCagePartsType ||
-           type == kRasterGeneratedPartsType || type == kRasterSourcePartsType || type == kRasterHierarchyPartsType;
+           type == kRasterGeneratedPartsType || type == kRasterSourcePartsType || IsRasterHierarchyPartsType(type);
 }
 inline constexpr std::string_view kRasterSubdivisionStencilType = "raster_subdivision_stencils_v1";
 inline constexpr std::uint32_t kMaxRasterSubdivisionStencilBytes = 376u * 1024u + 44u;
@@ -569,7 +579,8 @@ inline constexpr std::string_view kRasterMeshTopologyType = "raster_mesh_topolog
 inline constexpr std::string_view kRasterMeshTopologyName = "mesh_topology";
 inline constexpr std::uint32_t kMaxRasterMeshTopologyBytes = 108u * 4096u + 12u + 24u;
 constexpr bool IsRasterInitializationType(std::string_view type) noexcept {
-    return IsRasterPartsType(type) || IsRasterCagePayload(type) || type == kRasterSubdivisionStencilType ||
+    return IsRasterPartsType(type) || IsRasterCagePayload(type) || IsRasterSkinPayload(type) ||
+        type == kRasterSubdivisionStencilType ||
         type == kRasterMeshTopologyType;
 }
 inline bool IsRasterMeshTopologyResource(const ResourceDescriptor& r) noexcept {
@@ -590,6 +601,13 @@ inline std::string_view RasterCagePayloadType(const ResourceDescriptor& r) noexc
     if (r.pass_family != "compute.nw06.raster_init" || r.usage != "srv") return {};
     if (r.binding_slot == 29u && r.name == "cage_vertices") return kRasterCageVerticesType;
     if (r.binding_slot == 30u && r.name == "cage_indices") return kRasterCageIndicesType;
+    return {};
+}
+
+inline std::string_view RasterSkinPayloadType(const ResourceDescriptor& r) noexcept {
+    if (r.pass_family != "compute.nw06.raster_init" || r.usage != "srv") return {};
+    if (r.binding_slot == 25u && r.name == "skin_recipe") return kRasterSkinRecipeType;
+    if (r.binding_slot == 26u && r.name == "skin_indices") return kRasterSkinIndicesType;
     return {};
 }
 

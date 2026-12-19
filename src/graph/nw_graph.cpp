@@ -2038,6 +2038,16 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
     }
     {
         OperatorSchema schema = BaseOperator(
+            "nw.mesh.skinned_cage", OperatorKind::CpuControl,
+            "Closed skinned cage with one source-ordered subdivision", InitializationFrequency(),
+            Frequency::Initialization, "nw.lower.cpu.recipe");
+        schema.outputs = {ResourcePort("out", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor())};
+        schema.params = {RequiredParam(StringParam("recipe", ""))};
+        schema.resource_descriptor = MeshDescriptor();
+        registry.Register(std::move(schema));
+    }
+    {
+        OperatorSchema schema = BaseOperator(
             "nw.mesh.indexed_cage", OperatorKind::CpuControl,
             "Editable closed indexed polygon cage", InitializationFrequency(),
             Frequency::Initialization, "nw.lower.cpu.recipe");
@@ -2056,7 +2066,8 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                                          SemanticVersion{3, 0, 0}, SemanticVersion{4, 0, 0},
                                          SemanticVersion{5, 0, 0}, SemanticVersion{6, 0, 0},
                                          SemanticVersion{7, 0, 0}, SemanticVersion{8, 0, 0},
-                                         SemanticVersion{9, 0, 0}, SemanticVersion{10, 0, 0}, SemanticVersion{11, 0, 0}}) {
+                                         SemanticVersion{9, 0, 0}, SemanticVersion{10, 0, 0}, SemanticVersion{11, 0, 0},
+                                         SemanticVersion{12, 0, 0}}) {
         OperatorSchema schema = BaseOperator(
             "nw.render.raster_passes", OperatorKind::GpuPass,
             "Closed indexed LDR raster passes with explicit generated inputs",
@@ -2095,7 +2106,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
                 schema.inputs.push_back(Port(port, LogicalType::Material, Residency::Cpu));
             schema.inputs.push_back(Port("rotor", LogicalType::SceneTable, Residency::Cpu));
         }
-        if (version == SemanticVersion{11, 0, 0}) {
+        if (version == SemanticVersion{11, 0, 0} || version == SemanticVersion{12, 0, 0}) {
             schema.inputs = {Port("camera", LogicalType::Camera, Residency::Cpu)};
             for (std::uint32_t i = 0u; i < 4u; ++i) {
                 schema.inputs.push_back(ResourcePort("mesh_"+std::to_string(i),LogicalType::MeshRecipe,Residency::Gpu,MeshDescriptor()));
@@ -2111,7 +2122,7 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
             RequiredParam(IntParam("duration_ticks", 0, true, 1.0, 4294967295.0)),
             RequiredParam(VectorParam("content_aspect", ParamType::Vec2)),
             OptionalAuthoredParam(StringParam("screen_layers", ""))};
-        if (version == SemanticVersion{11, 0, 0}) {
+        if (version == SemanticVersion{11, 0, 0} || version == SemanticVersion{12, 0, 0}) {
             schema.params.back() = RequiredParam(StringParam("screen_layers", ""));
             schema.params.push_back(RequiredParam(StringParam("draw_groups", "")));
             schema.params.push_back(RequiredParam(StringParam("rgb_filter", "")));
@@ -4696,7 +4707,7 @@ ParseResult ParseGraphText(std::string_view text,
                 if (line_end == std::string_view::npos) break;
                 continue;
             }
-            if (node.operator_id == "nw.mesh.indexed_cage" &&
+            if ((node.operator_id == "nw.mesh.indexed_cage" || node.operator_id == "nw.mesh.skinned_cage") &&
                 (values.size() != 1u || values.front().empty() || values.front().size() > 512u * 1024u)) {
                 result.diagnostics.push_back(MakeDiagnostic(
                     DiagnosticCode::InvalidParameterValue,
@@ -4708,11 +4719,13 @@ ParseResult ParseGraphText(std::string_view text,
                 (node.operator_version == SemanticVersion{3, 0, 0} || node.operator_version == SemanticVersion{4, 0, 0} ||
                  node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0} ||
                  node.operator_version == SemanticVersion{7, 0, 0} || node.operator_version == SemanticVersion{8, 0, 0} ||
-                 node.operator_version == SemanticVersion{9, 0, 0} || node.operator_version == SemanticVersion{11, 0, 0}) &&
+                 node.operator_version == SemanticVersion{9, 0, 0} || node.operator_version == SemanticVersion{11, 0, 0} ||
+                 node.operator_version == SemanticVersion{12, 0, 0}) &&
                 spec->type == ParamType::String && values.size() != 1u) {
                 result.diagnostics.push_back(MakeDiagnostic(
                     DiagnosticCode::InvalidParameterType,
-                    (node.operator_version == SemanticVersion{11, 0, 0} ? "raster v11 parameter '" :
+                    (node.operator_version == SemanticVersion{12, 0, 0} ? "raster v12 parameter '" :
+                     node.operator_version == SemanticVersion{11, 0, 0} ? "raster v11 parameter '" :
                      node.operator_version == SemanticVersion{9, 0, 0} ? "raster v9 parameter '" :
                      node.operator_version == SemanticVersion{8, 0, 0} ? "raster v8 parameter '" :
                      node.operator_version == SemanticVersion{7, 0, 0} ? "raster v7 parameter '" :
@@ -5287,7 +5300,8 @@ void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
         }
         if ((schema.id == "nw.mesh.box" && spec.id == "tessellation") ||
             ((schema.id == "nw.render.raster_passes" || schema.id == "nw.render.multipart" || schema.id == "nw.render.retained_passes") && spec.id == "content_aspect")) {
-            const bool hierarchy = schema.id == "nw.render.raster_passes" && schema.version == SemanticVersion{11, 0, 0};
+            const bool hierarchy = schema.id == "nw.render.raster_passes" &&
+                (schema.version == SemanticVersion{11, 0, 0} || schema.version == SemanticVersion{12, 0, 0});
             const double upper = schema.id == "nw.mesh.box" ? 16.0 : hierarchy ? 65535.0 : 4294967295.0;
             for (std::uint32_t i = 0; i < value.component_count; ++i) {
                 const double component = value.components[i];
@@ -5946,7 +5960,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         const bool source_scene_raster = node.operator_id == "nw.render.raster_passes" &&
             node.operator_version == SemanticVersion{10, 0, 0};
         const bool hierarchy_scene_raster = node.operator_id == "nw.render.raster_passes" &&
-            node.operator_version == SemanticVersion{11, 0, 0};
+            (node.operator_version == SemanticVersion{11, 0, 0} || node.operator_version == SemanticVersion{12, 0, 0});
         const std::string two_point_raster_label = node.operator_version == SemanticVersion{7, 0, 0}
             ? "raster v7" : "raster v6";
         for (const auto& input : node.inputs) {
@@ -6255,7 +6269,9 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 std::string light_error;
                 if (raster_port) {
                     if (hierarchy_scene_raster) {
-                        if (!(directional_v4 || point_v3) || !raster_light_bindings.insert(source_node.id).second)
+                        if (node.operator_version == SemanticVersion{12, 0, 0} && !directional_v4)
+                            light_error = "raster v12 requires distinct directional v4 producers";
+                        else if (!(directional_v4 || point_v3) || !raster_light_bindings.insert(source_node.id).second)
                             light_error = "raster v11 requires distinct directional v4 or point v3 producers";
                     } else if (source_scene_raster) {
                         if (!directional_v4 || !raster_light_bindings.insert(source_node.id).second)
@@ -6467,7 +6483,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         const bool source_scene = node.operator_id == "nw.render.raster_passes" &&
             node.operator_version == SemanticVersion{10, 0, 0};
         const bool hierarchy_scene = node.operator_id == "nw.render.raster_passes" &&
-            node.operator_version == SemanticVersion{11, 0, 0};
+            (node.operator_version == SemanticVersion{11, 0, 0} || node.operator_version == SemanticVersion{12, 0, 0});
+        const bool skinned_scene = hierarchy_scene && node.operator_version == SemanticVersion{12, 0, 0};
         const bool indexed_raster = node.operator_id == "nw.render.raster_passes" &&
             (node.operator_version == SemanticVersion{5, 0, 0} || node.operator_version == SemanticVersion{6, 0, 0} ||
              node.operator_version == SemanticVersion{7, 0, 0} || node.operator_version == SemanticVersion{8, 0, 0} ||
@@ -6521,7 +6538,10 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         }
         for (const auto& input : node.inputs) {
             const auto upstream = mesh_input(&node, input.port);
-            if (is_cage_recipe(upstream)) {
+            if (is(upstream, "nw.residency.generate_mesh") &&
+                is(mesh_input(upstream, "mesh"), "nw.mesh.skinned_cage")) {
+                valid &= skinned_scene && input.port.starts_with("mesh_");
+            } else if (is_cage_recipe(upstream) || is(upstream, "nw.mesh.skinned_cage")) {
                 valid &= is(&node, "nw.residency.generate_mesh") && input.port == "mesh";
             } else if (is(upstream, "nw.residency.generate_mesh") &&
                        is_cage_recipe(mesh_input(upstream, "mesh"))) {
@@ -6549,12 +6569,16 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             valid &= meshes==materials;
             const auto camera=mesh_input(&node,"camera");claim(camera);
             valid &= versioned(camera,"nw.camera.tracked",4u);
+            std::uint32_t actors = 0u;
             for(std::uint32_t i=0u;i<meshes;++i){
                 const auto bridge=mesh_input(&node,"mesh_"+std::to_string(i));claim(bridge);
                 const auto recipe=mesh_input(bridge,"mesh");claim(recipe);
+                const bool actor = is(recipe, "nw.mesh.skinned_cage");
+                if (actor) ++actors;
                 valid &= is(bridge,"nw.residency.generate_mesh") &&
-                    (versioned(recipe,"nw.mesh.indexed_cage",2u)||versioned(recipe,"nw.mesh.indexed_cage",3u));
+                    (actor || versioned(recipe,"nw.mesh.indexed_cage",2u)||versioned(recipe,"nw.mesh.indexed_cage",3u));
             }
+            valid &= actors == (skinned_scene ? 1u : 0u);
             for(std::uint32_t i=0u;i<materials;++i){
                 auto material=mesh_input(&node,"material_"+std::to_string(i));
                 std::set<std::string> chain;
@@ -6592,7 +6616,7 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             std::set<std::string> light_owners;
             for(std::uint32_t i=0u;i<lights;++i){
                 const auto light=mesh_input(&node,"light_"+std::to_string(i));claim(light);
-                valid &= versioned(light,"nw.light.directional",4u)||versioned(light,"nw.light.point",3u);
+                valid &= versioned(light,"nw.light.directional",4u)||(!skinned_scene && versioned(light,"nw.light.point",3u));
                 if(light)valid &= light_owners.insert(light->id).second;
             }
             std::uint32_t presents=0u;
@@ -6608,7 +6632,8 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             source.node_id = node.id;
             source.operator_id = node.operator_id;
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
-                hierarchy_scene ? "raster v11 requires a closed dense hierarchy, explicit materials and typed private source owners"
+                skinned_scene ? "raster v12 requires one skinned cage and a closed directional hierarchy"
+                    : hierarchy_scene ? "raster v11 requires a closed dense hierarchy, explicit materials and typed private source owners"
                     : generated ? "raster v9 generated groups require shared carrier instances, a room and a tracked camera"
                     : node.operator_version == SemanticVersion{9, 0, 0}
                     ? "raster v9 requires a generated indexed cage and a generated subdivided box"
@@ -8445,7 +8470,7 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
     }
     if (op == "nw.texture.channels15" || op == "nw.texture.ramp15" || IsWork15Filter(op) || IsJoinedWork15(op) ||
         op == "nw.mesh.displaced_pair" || op == "nw.mesh.section_surface" ||
-        op == "nw.mesh.indexed_cage" ||
+        op == "nw.mesh.indexed_cage" || op == "nw.mesh.skinned_cage" ||
         op == "nw.scene.repeated_affine" || op == "nw.camera.tracked") {
         const auto& port = snapshot.OutputContract(node.id)->front();
         outputs["out"] = MakeText(port.type, op + ":" + snapshot.StructuralHash(node.id), port.residency);
