@@ -449,7 +449,7 @@ class Renderer:
                              point_occlusion=True)
         return hit is not None
 
-    def _direct(self,hit,view_direction,*,projection=None):
+    def _direct(self,hit,view_direction,*,projection=None,relief_camera=None):
         material = self.scene.materials[hit.material]
         normal = hit.normal
         unlit = self.scene.film_unlit_uv
@@ -472,10 +472,17 @@ class Renderer:
         base, shading_normal = material.base_color[:3], normal
         fields = self.scene.film_solid_surfaces
         field = fields.get(hit.material) if fields else None
+        live_relief = field is not None and field.relief is not None and field.relief.height != 0
         if field is not None:
             inverse = self.scene.film_portable_transforms[hit.object_id]
             p = film_solid_surface.material_point(inverse,hit.position)
             base, shading_normal = film_solid_surface.response(field,inverse,p,normal,base)
+            if live_relief:
+                if relief_camera is None:
+                    raise RenderError("rounded_relief requires the resolved primary camera")
+                from film_solid_relief import response
+                shading_normal = response(field.postlight.course,field.relief,inverse,p,hit.position,
+                                          normal,view_direction,relief_camera)
         postlight = field.postlight if field is not None else None
         projected=self.scene.film_projected_surfaces
         if projected and projection is None:
@@ -522,6 +529,10 @@ class Renderer:
             attenuation = falloff * intensity / (1.0 + distance * distance)
             casts = policy is None or policy.lights is None or light.id in policy.lights
             shadow = 0.0 if casts and self._shadowed(hit.position, at, hit.object_id) else 1.0
+            if live_relief:
+                ndotl = _dot(shading_normal,direction)
+                if ndotl <= 0.0:
+                    continue
             if light.id in source_receivers:
                 half_vector = _normalize(_sub(direction,view_direction))
                 specular = max(0.0, _dot(shading_normal,half_vector)) ** max(2.0,64.0*(1.0-material.roughness))
@@ -544,13 +555,16 @@ class Renderer:
             return [x*y for x,y in zip(color,factor(postlight,p),strict=True)]
         return color
 
-    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0, *, projection=None) -> tuple[float,float,float]:
+    def shade(self, hit: Hit, view_direction: Sequence[float], bounce: int = 0, *, projection=None, relief_camera=None) -> tuple[float,float,float]:
         # Preserve the historical blend order while avoiding recursion for
         # legitimate high-bounce materials.
         layers=[]
         while True:
-            color=(self._direct(hit,view_direction) if projection is None else
-                   self._direct(hit,view_direction,projection=projection))
+            if relief_camera is not None:
+                color = self._direct(hit,view_direction,projection=projection,relief_camera=relief_camera)
+            else:
+                color = (self._direct(hit,view_direction) if projection is None else
+                         self._direct(hit,view_direction,projection=projection))
             material=self.scene.materials[hit.material]
             if bounce>=self.reflection_bounces or material.metallic<=.2:break
             normal=hit.normal
@@ -614,6 +628,12 @@ class Renderer:
                    else math.tan(math.radians(camera.fov_degrees) * 0.5))
         optics = self.scene.film_camera_optics
         left,top,content_width,content_height = optics.rectangle(width,height) if optics else (0,0,width,height)
+        relief_camera = None
+        if any(field.relief is not None and field.relief.height
+               for field in (self.scene.film_solid_surfaces or {}).values()):
+            x_step = (2 * tangent * camera.aspect) / content_width
+            y_step = (-2 * tangent) / content_height
+            relief_camera = (camera.position,forward,tuple(v*x_step for v in right),tuple(v*y_step for v in up))
         image = [0.0] * (region_width * region_height * 4)
         depth = [math.inf] * (region_width * region_height)
         if primary_tags is not None:
@@ -648,8 +668,11 @@ class Renderer:
                     else:
                         if primary_tags is not None:
                             primary_tags[local_pixel] = 2 if hit.material == self.scene.film_ordered_planar.sky else 1
-                        color = (self.shade(hit,direction) if projection is None else
-                                 self.shade(hit,direction,projection=projection))
+                        if relief_camera is not None:
+                            color = self.shade(hit,direction,projection=projection,relief_camera=relief_camera)
+                        else:
+                            color = (self.shade(hit,direction) if projection is None else
+                                     self.shade(hit,direction,projection=projection))
                         depth[local_pixel] = min(depth[local_pixel],(hit.distance + near_distance) * view_projection)
                     if medium:
                         end = far_distance if hit is None else min(far_distance, hit.distance + near_distance)

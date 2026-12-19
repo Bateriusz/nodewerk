@@ -124,7 +124,7 @@ def authored_cues(film):
                 rows=binding["materials"]
                 active=any("color" in row or ("bump" in row and row["bump"]["height"]!=0)
                            for row in rows.values())
-                if binding["version"] in (2,3):
+                if binding["version"] in (2,3,4):
                     scene=json.loads(root.params["scene"][0])
                     ids=tuple(m["id"] for m in scene["materials"])
                     used={obj["material"] for obj in scene["objects"]}
@@ -132,7 +132,12 @@ def authored_cues(film):
                     canonical=[
                         (slot,name,tuple(o["id"] for o in scene["objects"] if o["material"]==name),asdict(post[name]))
                         for slot,name in enumerate(ids) if name in post]
-                    marker=solid.POSTLIGHT_MARKER if binding["version"]==2 else solid.ROUNDED_RECT_MARKER
+                    if binding["version"] == 4:
+                        profiles = solid.relief_bindings(binding, post)
+                        canonical = [(*row, asdict(profiles[row[1]]) if row[1] in profiles else None)
+                                     for row in canonical]
+                    marker={2: solid.POSTLIGHT_MARKER, 3: solid.ROUNDED_RECT_MARKER,
+                            4: solid.relief.MARKER}[binding["version"]]
                     features.append(Feature(solid.KEY,binding["version"],_digest((binding,canonical)),marker,
                                             ("CSMain","FilmPrepare","FilmRefit")))
                 elif active:
@@ -228,6 +233,7 @@ def known_material_markers():
     from film_screen_layers_hlsl import MARKER as SCREEN
     from film_point_shadow_casters import MARKER as CASTERS, MARKER_V2 as CASTERS_V2
     from film_convex_fields import MARKER as CONVEX
+    from film_solid_relief import MARKER as RELIEF
     from film_quad_fracture import MARKER as FRACTURE
     from film_finite_receivers import MARKER as RECEIVER
     from film_camera_optics import MARKER as OPTICS, ZOOM_MARKER
@@ -236,7 +242,7 @@ def known_material_markers():
     from film_unlit_uv import MARKER as UNLIT
     from film_ordered_planar import MARKER as PLANAR
     from film_finite_patches import MARKER as PATCHES
-    return frozenset((SOLID,POSTLIGHT,ROUNDED,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,
+    return frozenset((SOLID,POSTLIGHT,ROUNDED,RELIEF,PROJECTED,SCREEN,CASTERS,CASTERS_V2,CONVEX,FRACTURE,
                       RECEIVER,OPTICS,ZOOM_MARKER,SOURCE_LIGHTS,RIBBONS,UNLIT,PLANAR,PATCHES))
 
 

@@ -51,11 +51,11 @@ def source_control():
 
 @pytest.fixture(scope="module")
 def live_source_control():
-    after = (ROOT/native.SOURCE).read_bytes()
-    if native.digest(after) != native.LIVE_AFTER_SHA:
-        from nw45_point_shadow_source import historical_projection
-        after = historical_projection(after)
-    return _source_controls(after)
+    from nw45_point_shadow_source import calibration_source, current_relief_projection, historical_projection
+
+    # Current relief and archived material/camera calibration are distinct.
+    current_relief_projection((ROOT/native.SOURCE).read_bytes())
+    return _source_controls(historical_projection(calibration_source()))
 
 
 def _stage_historical_cli_source(tmp_path, monkeypatch):
@@ -76,6 +76,24 @@ def _stage_historical_cli_source(tmp_path, monkeypatch):
 
 def test_live_gallery_target_preserves_frozen_material_witnesses(live_source_control, monkeypatch):
     before, after, control, _ = live_source_control
+    from nw45_point_shadow_source import CURRENT_BASE_SHA, CURRENT_RELIEF_SHA, current_relief_projection
+
+    live = (ROOT/native.SOURCE).read_bytes()
+    base = current_relief_projection(live)
+    assert native.digest(live) == CURRENT_RELIEF_SHA
+    assert native.digest(base) == CURRENT_BASE_SHA
+    _, _, current_scene, current_prod = native.parsed(live)
+    _, _, base_scene, base_prod = native.parsed(base)
+    assert current_scene == base_scene
+    current_solid = current_prod["solid_surface"]
+    assert current_solid["version"] == 4
+    current_solid["version"] = 3
+    north = current_solid["materials"]["brick_terminal_north"]
+    assert north["postlight"]["course"]["phase"] == [.09375,0]
+    assert north.pop("rounded_relief") == dict(flat_half=[0,0],height=.45,inverse_edge=[3,5],phase_offset=[0,.03125])
+    assert current_prod == base_prod
+    with pytest.raises(ValueError, match="current relief source drift"):
+        current_relief_projection(live.replace(b"hotel_screen", b"hotel_screen_changed", 1))
     historical = subprocess.check_output(
         ["git", "show", f"f34a48da10bf7c118a6ff5a118e65a49961279cf:{native.SOURCE}"], cwd=ROOT)
     assert native.digest(after) == "35f903f6c1739a428852acdab7a516a511fe54ef4a9f6deeb4a5171dff167b41"

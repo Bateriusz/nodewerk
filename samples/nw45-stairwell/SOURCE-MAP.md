@@ -449,6 +449,17 @@ In the slab-only increment's fixed FHD CPU comparison, 14 rays that
 previously hit below Y 3 reached the background. Those rays clear the
 source slab envelope.
 
+## North-wall relief adaptation
+
+The selected `brick_terminal_north` material uses rounded-course relief v4
+with height 0.45, flat half-widths (0, 0), inverse edges (3, 5), and relative
+phase (0, 0.03125). The profile is an editable adaptation of the observed
+registered V-mortar response. Its phase is independent of the source-derived
+course placement above. On the current north slab, keep the course phase
+(0.09375, 0), lighting and geometry unchanged. This increment addresses local shading relief.
+Original height-chain reconstruction, historical bitmap filtering, RGB
+fidelity and physical acceptance remain open.
+
 ## Terminal timber supports
 
 The drawable fixture branch `17098 → 17095 → 17009 → 17003 → 16980`
