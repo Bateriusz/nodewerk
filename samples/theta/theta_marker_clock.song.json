@@ -1,5 +1,5 @@
 {
-  "duration_ticks": 6678261,
+  "duration_ticks": 7346087,
   "format": "nw13.instrument-sequence",
   "instruments": [
     {
@@ -475,6 +475,20 @@
           "frequency_millihz": 392000,
           "instrument": "tone_middle",
           "tick": 6636522,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 494000,
+          "instrument": "tone_middle",
+          "tick": 6678261,
+          "velocity": 0.3
+        },
+        {
+          "duration": 1400,
+          "frequency_millihz": 392000,
+          "instrument": "tone_middle",
+          "tick": 7325218,
           "velocity": 0.3
         }
       ]
