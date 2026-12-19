@@ -193,6 +193,10 @@ No fixed latency target. Compare actual stage logs, runner allocation and
 the measured NW-56 baseline; keep independent evidence and peer delivery.
 Record applicable redistribution, clean-host and physical acceptance
 separately. Obtain independent Astra/Sol review, exact-head integration
-and owner authorization before merge. The separate main retirement
-environment/App still requires effective permission and denial evidence.
-Do not merge the three artwork PRs merely to obtain playable packages.
+and owner authorization before merge. The main retirement path uses only the
+`plan` job's job-scoped `actions: write` workflow-token permission on an exact
+eligible main push; candidate jobs remain read-only. Effective service
+permission and negative evidence that candidate or foreign runs cannot retire
+production runs still remain required before adoption. This Actions-only
+route does not provision a separate environment or App. Do not merge the
+three artwork PRs merely to obtain playable packages.

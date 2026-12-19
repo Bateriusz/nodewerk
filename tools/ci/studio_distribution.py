@@ -1,10 +1,11 @@
-"""NW-57 PR-scoped portable Studio delivery, not a public release publisher.
+"""NW-57 portable Studio delivery through GitHub Actions artifacts.
 
-The existing PR Focused Tests owner runs this candidate producer on pinned
-Windows. No write-capable credential, new workflow, demo build or GPU render.
-A candidate is retained only after ZIP readback and packaged-interpreter
-GUI/compile smoke succeed. Public independent verification and promotion are
-separate R2 readiness gates.
+The existing PR Focused Tests owner runs this producer on pinned Windows for
+a PR-scoped candidate, and the main-only Production Demos job reuses it for
+integrated main. Neither path has a write-capable credential, external
+publication, demo build or GPU render. A package is retained only after ZIP
+readback and packaged-interpreter GUI/compile smoke succeed. Independent Linux
+verification of the main producer remains a separate job in studio_release.
 """
 from __future__ import annotations
 

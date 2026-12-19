@@ -72,9 +72,11 @@ original full catalog and three-resolution role. Candidate role and artifact
 names include PR/source/ref/run/attempt and selected extents. No integration,
 physical, or shipping approval follows from candidate delivery. Keep its
 read-only GITHUB_TOKEN, cache isolation and distinct concurrency scope. Main
-retirement uses a separate main-only protected credential; see the
-[NW-57 authority and rollout contract](nw57-delivery.md). Never activate the
-new retirement route before its environment and scoped App are verified.
+retirement runs only in the main-push `plan` job through that job's scoped
+workflow-token `actions: write` permission; candidate jobs remain read-only.
+Before adoption, verify the effective workflow permission and denial of
+retirement from candidate contexts. No separate environment or App is part
+of this route; see the [NW-57 authority and rollout contract](nw57-delivery.md).
 Main Studio delivery is an independent job chain of the same Production Demos
 workflow: one portable Windows producer, separate Linux exact-source/archive/
 upstream verification, then an immutable run/attempt-bound Actions artifact.

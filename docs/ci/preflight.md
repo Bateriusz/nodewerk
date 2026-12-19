@@ -139,10 +139,13 @@ Record applicable evidence before hosted qualification:
   source-scoped concurrency and cancellation of only older admitted production
   push run numbers; stale reruns and delayed shards cannot cancel newer work.
   Verify candidate mode, same-source separation, stale/fork/closed PR rejection,
-  selected-profile producer/receiver inventory, and scoped main-only retirement
-  credential denial on candidate refs. The NW-57 protected environment/App
-  service tests and portable Studio readiness probes are not replaced by YAML
-  checks (see [delivery and rollout](nw57-delivery.md)).
+  selected-profile producer/receiver inventory, and that only the main-push
+  `plan` job carries job-scoped `actions: write` for retirement while candidate
+  jobs remain read-only. Verify the effective workflow-token permission and
+  denial of cancellation from candidate contexts; YAML checks do not replace
+  that service evidence or the portable Studio readiness probes. No separate
+  environment or App is part of this Actions-only route (see
+  [delivery and rollout](nw57-delivery.md)).
   Verify the Studio producer/independent verifier role, exact same-attempt
   transfer bytes and independent pinned upstream acquisition; final Actions
   artifact is created only after verification and a fresh main check.
