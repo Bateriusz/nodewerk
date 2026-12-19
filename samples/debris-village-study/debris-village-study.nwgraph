@@ -90,6 +90,12 @@ node hund_street nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production hund-street.nwgraph
   input previous fade_black.out
+node intro_clothes_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235033
+  param label "Opening beats 0-16: clothes lines (single pass)"
+  param local_start 0
+  param production intro-clothes-01.nwgraph
+  input previous clips.out
 node parking_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Parking hall"
@@ -115,20 +121,20 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b
+  param sha256 bce113779eded1f37df0f069bf29ec7a6bdc40ab1ac3eef318f8d1c8a226a861
   param source silent-clock.song.json
 node sequence nw.film.compose@2.0.0 frequency=initialization residency=logical
-  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[6345875,7756069],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
+  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[6580908,7991102],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
   input clips hund_source.out
   input clock clock.out
   input score score.out
   input titles titles.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
-  param label "Reduced village facade"
+  param label "Study cut to village at beat 784 (beats 16-784 omitted)"
   param local_start 0
   param production facade.nwgraph
-  input previous clips.out
+  input previous intro_clothes_01.out
 node stairs nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Full stair approach"

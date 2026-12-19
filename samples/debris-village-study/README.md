@@ -1,7 +1,12 @@
 # NW-42 village study and retained facades
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
-`debris-village-study.nwgraph` in Nodewerk Studio. The linked scene documents
+`debris-village-study.nwgraph` in Nodewerk Studio. This **study montage** starts with the [opening clothes-line pass](intro-clothes-01.md)
+at source beats [0,16). It cuts directly to [784,1248) at presentation tick
+235033. Beats [16,784) are omitted. No silent filler or pause represents them.
+The first 16 beats cover one concurrent layer only. In particular, title,
+fade and script passes are missing. The linked scene documents
+`intro-clothes-01.nwgraph`,
 `facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
@@ -12,6 +17,15 @@ and `hund-source.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
 cameras and viewport. Keep the master, linked scenes and score together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
+
+### Reading the timing evidence
+
+Earlier sections and the Tumble/Hund source map use village-local ticks,
+with beat 784 at zero. Add 235033 to those presentation times for this
+montage. Child-local times, including retained passes and the fade, stay
+unchanged. The final two cuts play at [6580908,6815940) and
+[6815940,7050973). Global glare now owns [6580908,7991102), clipped by
+the end of the study. No glare is active in the opening.
 
 ## Retained red and clothing facades
 
@@ -1169,13 +1183,14 @@ does not establish complete visual fidelity or completion of the demo.
 
 ## Remaining source groups and a production route
 
-The connected study runs from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+Following the isolated opening pass, the village section runs from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
 | Remaining source span | Observed families to inventory and author |
 | --- | --- |
-| [0,160) | Intro/credits and additional clothes/Rorschach camera layers. |
+| [0,16) | Clothes-line pass linked. Remaining title, scripts, environment, fade and composition open. |
+| [16,160) | Additional clothes, credits and Rorschach camera layers. |
 | [160,272) | Cube, bridge/crossing and train. |
 | [272,464) | Park, wool and pipe passages. |
 | [464,640) | Tower/bridge, noise and wool sequences. |
@@ -1200,10 +1215,10 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all twenty linked graphs and the silent 48 kHz score.
+declares all twenty-one linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b`.
-The connected clip duration and source score endpoint are both **6,815,940 ticks** (141.998750 seconds). The Tumble/Hund addition preserves the preceding eighteen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
+`bce113779eded1f37df0f069bf29ec7a6bdc40ab1ac3eef318f8d1c8a226a861`.
+The connected clip duration and source score endpoint are both **7,050,973 ticks** (146.895271 seconds). The Tumble/Hund addition preserves the preceding eighteen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
