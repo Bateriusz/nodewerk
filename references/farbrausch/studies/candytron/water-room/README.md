@@ -69,8 +69,8 @@ before the common Label 38 transform. Keeping these as separate curves
 preserves the independent knot at phase 12271 and avoids rotating the
 second offset. Both translations use the original clock and sum to signed
 Q16 [-26624,72448,1123840] at entry. See CSL 3813–3825 and 4325–4328.
-Spline 59 skeletal motion is still absent. This study remains outside the
-linked master and leaves its marker score unchanged.
+Spline 59 skeletal motion is still absent. The linked master uses a separate
+[editable copy](../../../../../samples/candytron/water.nwgraph) of this study.
 
 ## Ordered post
 
