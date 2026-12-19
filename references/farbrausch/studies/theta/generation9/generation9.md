@@ -6,7 +6,7 @@ walls and two sampled tracks. The assembled presentation still ends at 320.
 
 Adapted from Farbrausch's [fr-038: theta, final 1.01](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/theta/theta_final.k)
 (SHA-256 `abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48`).
-The [credits and attribution](README.md#attribution-and-license-for-this-sample-and-its-packaged-content)
+The [credits and attribution](../../../../../samples/theta/README.md#attribution-and-license-for-this-sample-and-its-packaged-content)
 apply to this adaptation under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
 ## Source and conversion
