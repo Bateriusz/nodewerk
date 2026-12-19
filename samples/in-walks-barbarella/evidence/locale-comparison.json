@@ -1,0 +1,27 @@
+{
+  "baseline_commit": "ad4a1be72a5859d532b4b36dbf2e7948391604df",
+  "width": 80,
+  "height": 45,
+  "cpu_reference": true,
+  "comparison_sha256": "887669c5629e1d5f5a2223458f0571bbc078da3601c0096aa9aed46ccebfd8d4",
+  "readings": [
+    {
+      "chapter": "orchid_lounge",
+      "tick": 1944000,
+      "baseline_graph_sha256": "8082fb1e1377d89dfb4cf33f1441cd264d9078c95c0efc166e581e3f08183248",
+      "candidate_graph_sha256": "f46c1e7bf758904b4c97635b07fffb97b6afd0b46fdb972293e0781a2562d0cf",
+      "baseline_rgb_sha256": "dd4dc7c23ea20ed9ab46f85eb1e5e9cfd3a362326f451deb2477db5cd1f14824",
+      "candidate_rgb_sha256": "6a11afe46e5776f0f0e1478bb0a2a818dc8984ed9af59a023d201e391dd31ffd"
+    },
+    {
+      "chapter": "after_the_threshold",
+      "tick": 7788000,
+      "baseline_graph_sha256": "e43d0e1448b55cec8de2d297b6b59c1f646b3487774cea80fe3bfc96cb726d10",
+      "candidate_graph_sha256": "b5a6417e36e893f5498ba89ce89fc7dbd021e83b13c09b0d094e61924cd0a346",
+      "baseline_rgb_sha256": "9ca1a4391d1dbfeafd94e7d1c66926f7dad20e3c9160c35a54014c802b02248c",
+      "candidate_rgb_sha256": "a1107889336c56418263b4010d656117e192a9bbb97813fcefc70022378369cc"
+    }
+  ],
+  "soundtrack_sha256": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",
+  "score_end": 10939392
+}
