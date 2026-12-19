@@ -419,6 +419,63 @@ class FilmRetimeDialog:
         self.on_apply(result, len(refs))
 
 
+def _canvas_pixel(value) -> int:
+    from fractions import Fraction
+
+    # Tk 8.6 RoundCoord (tkCanvUtil.c): nearest integer, ties away
+    # from zero. Do this once with exact rational canvas coordinates.
+    half = Fraction(1, 2)
+    return math.floor(value + half) if value >= 0 else math.ceil(value - half)
+
+
+@dataclass(frozen=True)
+class _GraphCanvasView:
+    session: Any
+    document: Any
+    geometry: Any
+    pixel_rectangles: dict[str, tuple[int, int, int, int]]
+    width: int
+    height: int
+
+
+@dataclass(frozen=True)
+class _GraphCanvasDrag:
+    view: _GraphCanvasView
+    node_id: str
+    x: Any
+    y: Any
+
+
+def _developer_notes(app, env):
+    """Report cached Studio facts and activation hints only. Never resolve PATH or launch tools."""
+    target = env.get("VSCMD_ARG_TGT_ARCH", "").lower()
+    if not target:
+        activation = "x64 activation not recorded. Open an x64 developer prompt."
+    elif target != "x64":
+        activation = "Wrong developer target. Activate x64."
+    else:
+        activation = "x64 target declared. Installation and versions unverified."
+    compiler = ("VC tools configured. Pinned clang-cl version unknown."
+                if env.get("VCToolsInstallDir") else "VC tools configuration missing. Compiler installation unknown.")
+    linker = ("PortableGit link.exe is not the MSVC linker. Check the pinned linker configuration."
+              if "portablegit" in env.get("PATH", "").lower() else
+              "Linker identity unknown. Verify the pinned linker in the developer prompt.")
+    sdk = ("Windows SDK configured. Version unverified." if env.get("WindowsSdkDir") and
+           env.get("WindowsSDKVersion") else "Windows SDK configuration incomplete.")
+    cached = getattr(getattr(app, "pipeline", None), "toolchain", None)
+    version = getattr(cached, "dxc_version", "")
+    if not getattr(app, "dxc_executable", ""):
+        dxc = "DXC path missing. Use Studio's bundled DXC."
+    elif version in ("", "unknown", "unavailable", None):
+        dxc = "DXC configured but its version is unavailable."
+    elif version not in ("1.8.2407", "1.8.2407.7", "1.8.2407.12"):
+        dxc = "Cached DXC version differs from the 1.8.2407 pin. Check bundled DXC."
+    else:
+        dxc = "Configured DXC matches the cached version pin only."
+    return [activation, compiler, linker, sdk, dxc,
+            "NW-02 helper identity unknown. Verify the canonical helper in the development checkout."]
+
+
 class StudioWindow:
     """Interactive editor window over :class:`StudioApplication`."""
 
@@ -430,7 +487,8 @@ class StudioWindow:
         self.ttk = ttk
         self.root = root
         self.application = application
-        self._dragged: str | None = None
+        self._graph_view = None
+        self._graph_drag = None
         self.curve_editor = CurveEditorBinding(application)
         self.dispatcher = PreviewDispatcher(application)
         self.actions = GuiActions(application)
@@ -442,20 +500,24 @@ class StudioWindow:
         self._schedule_preview_poll()
 
     # -- construction -----------------------------------------------------
-    def _build(self) -> None:
-        tk, ttk = self.tk, self.ttk
-        self.root.title("Nodewerk Studio — NW-08 Authoring")
-        self.root.geometry("1280x820")
-        menubar = tk.Menu(self.root)
-        file_menu = tk.Menu(menubar, tearoff=False)
+    def _build_file_menu(self, menubar: Any) -> None:
+        file_menu = self.tk.Menu(menubar, tearoff=False)
         file_menu.add_command(label="New NW-07 Proof", command=self.new_proof)
         file_menu.add_command(label="Open…", command=self.open_graph)
         file_menu.add_command(label="Save As…", command=self.save_graph)
         file_menu.add_command(label="Export Settings…", command=self.edit_export_settings)
         file_menu.add_command(label="Export…", command=self.export)
+        file_menu.add_command(label="EXE export availability…", command=self.show_exe_export_availability)
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self.root.destroy)
         menubar.add_cascade(label="File", menu=file_menu)
+
+    def _build(self) -> None:
+        tk, ttk = self.tk, self.ttk
+        self.root.title("Nodewerk Studio — NW-08 Authoring")
+        self.root.geometry("1280x820")
+        menubar = tk.Menu(self.root)
+        self._build_file_menu(menubar)
         edit_menu = tk.Menu(menubar, tearoff=False)
         edit_menu.add_command(label="Undo", command=self.undo)
         edit_menu.add_command(label="Redo", command=self.redo)
@@ -472,8 +534,23 @@ class StudioWindow:
         outer.add(graph_frame, weight=3)
         outer.add(inspector, weight=2)
 
-        self.canvas = tk.Canvas(graph_frame, background="#111827", highlightthickness=0)
-        self.canvas.pack(fill=tk.BOTH, expand=True)
+        graph_controls = ttk.Frame(graph_frame)
+        graph_controls.pack(fill=tk.X)
+        ttk.Button(graph_controls, text="Center selected", command=self.center_graph_selection).pack(side=tk.LEFT)
+        self._graph_status = ttk.Label(graph_controls, text="")
+        self._graph_status.pack(side=tk.LEFT, padx=8)
+
+        graph_view = ttk.Frame(graph_frame)
+        graph_view.pack(fill=tk.BOTH, expand=True)
+        graph_view.rowconfigure(0, weight=1)
+        graph_view.columnconfigure(0, weight=1)
+        self.canvas = tk.Canvas(graph_view, background="#111827", highlightthickness=0)
+        horizontal = ttk.Scrollbar(graph_view, orient=tk.HORIZONTAL, command=self.canvas.xview)
+        vertical = ttk.Scrollbar(graph_view, orient=tk.VERTICAL, command=self.canvas.yview)
+        self.canvas.configure(xscrollcommand=horizontal.set, yscrollcommand=vertical.set)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        vertical.grid(row=0, column=1, sticky="ns")
         self.canvas.bind("<ButtonPress-1>", self._canvas_press)
         self.canvas.bind("<B1-Motion>", self._canvas_drag)
         self.canvas.bind("<ButtonRelease-1>", self._canvas_release)
@@ -766,56 +843,96 @@ class StudioWindow:
             return
         self._after_edit(result)
 
+    def _canvas_size_for(self, geometry) -> tuple[int, int]:
+        # Tk 8.6 stores scroll bounds and viewport origins as C ints
+        # (generic/tkCanvas.h). Translate the world bounds to zero for display
+        # and leave room for the viewport. Never clamp a persisted coordinate.
+        bounds = geometry.scroll_region
+        width = math.ceil(bounds.right - bounds.left)
+        height = math.ceil(bounds.bottom - bounds.top)
+        limit = (1 << 31) - 1
+        if width + self.canvas.winfo_width() > limit or height + self.canvas.winfo_height() > limit:
+            raise ValueError("Graph is too wide or tall for the Tk canvas; saved positions are unchanged.")
+        return width, height
+
     def refresh_graph(self) -> None:
-        self.canvas.delete("all")
+        from fractions import Fraction
+
+        from nw08_graph_layout import resolve_layout
+
         session = self.application.session
-        layout = session.layout()
-        positions: dict[str, tuple[float, float]] = {}
-        for index, node_id in enumerate(session.node_ids):
-            x, y = layout.get(node_id, (40.0 + (index % 4) * 220.0, 40.0 + (index // 4) * 120.0))
-            positions[node_id] = (x, y)
+        previous = self._graph_view
+        self.canvas.delete("all")
+        try:
+            geometry = resolve_layout(session.node_ids, session.layout())
+            width, height = self._canvas_size_for(geometry)
+        except (ValueError, OverflowError) as exc:
+            self._graph_view = self._graph_drag = None
+            self.canvas.configure(scrollregion="")
+            self._graph_status.configure(text=str(exc))
+            return
+
+        bounds = geometry.scroll_region
+        same_session = previous is not None and previous.session is session
+        same_geometry = (same_session and previous.document is session.document
+                         and previous.geometry == geometry)
+        if not same_geometry:
+            self._graph_drag = None
+        if same_session:
+            old_bounds = previous.geometry.scroll_region
+            left = old_bounds.left + Fraction(self.canvas.canvasx(0))
+            top = old_bounds.top + Fraction(self.canvas.canvasy(0))
+        else:
+            left, top = bounds.left, bounds.top
+        if not same_geometry:
+            pixels = {
+                node_id: (_canvas_pixel(rect.left - bounds.left), _canvas_pixel(rect.top - bounds.top),
+                          _canvas_pixel(rect.right - bounds.left), _canvas_pixel(rect.bottom - bounds.top))
+                for node_id, rect in geometry.rectangles.items()
+            }
+            self._graph_view = _GraphCanvasView(session, session.document, geometry, pixels, width, height)
+        self._graph_status.configure(text="")
+        self.canvas.configure(scrollregion=(0, 0, width, height))
+        if not same_session or (old_bounds.left, old_bounds.top) != (bounds.left, bounds.top):
+            # Limit only the viewport fraction, not world geometry. A previous
+            # view can be arbitrarily far from the new compact world bounds.
+            self.canvas.xview_moveto(float(min(1, max(0, (left - bounds.left) / width))))
+            self.canvas.yview_moveto(float(min(1, max(0, (top - bounds.top) / height))))
+
+        # Drawing and hit testing share the same integer canvas pixels. The
+        # exact world model remains separate for dragging and persistence.
+        positions = self._graph_view.pixel_rectangles
         for connection in session.connections():
             source = positions.get(connection["source_node"])
             target = positions.get(connection["target_node"])
-            if not source or not target:
-                continue
-            self.canvas.create_line(
-                source[0] + 170,
-                source[1] + 26,
-                target[0],
-                target[1] + 26,
-                fill="#64748b",
-                arrow=self.tk.LAST,
-            )
+            if source is not None and target is not None:
+                self.canvas.create_line(source[2], (source[1] + source[3]) / 2,
+                                        target[0], (target[1] + target[3]) / 2,
+                                        fill="#64748b", arrow=self.tk.LAST)
+
         selection = set(session.selection)
-        for node_id, (x, y) in positions.items():
+        for node_id in geometry.draw_order:
             node = session.node(node_id)
+            x, y, right, bottom = positions[node_id]
             fill = "#1d4ed8" if node_id in selection else "#1f2937"
-            self.canvas.create_rectangle(
-                x,
-                y,
-                x + 170,
-                y + 52,
-                fill=fill,
-                outline="#93c5fd",
-                tags=(f"node:{node_id}",),
-            )
-            self.canvas.create_text(
-                x + 8,
-                y + 8,
-                anchor="nw",
-                fill="#e5e7eb",
-                text=node_id,
-                tags=(f"node:{node_id}",),
-            )
-            self.canvas.create_text(
-                x + 8,
-                y + 28,
-                anchor="nw",
-                fill="#94a3b8",
-                text=node.operator_id,
-                tags=(f"node:{node_id}",),
-            )
+            tags = (f"node:{node_id}",)
+            self.canvas.create_rectangle(x, y, right, bottom, fill=fill, outline="#93c5fd", tags=tags)
+            self.canvas.create_text(x + 8, y + 8, anchor="nw", fill="#e5e7eb", text=node_id, tags=tags)
+            self.canvas.create_text(x + 8, y + 28, anchor="nw", fill="#94a3b8",
+                                    text=node.operator_id, tags=tags)
+
+    def center_graph_selection(self) -> None:
+        view = self._active_graph_view()
+        if view is None:
+            return
+        selected = view.session.selection
+        rect = view.pixel_rectangles.get(selected[0]) if selected else None
+        if rect is None:
+            return
+        left = (rect[0] + rect[2] - self.canvas.winfo_width()) / 2
+        top = (rect[1] + rect[3] - self.canvas.winfo_height()) / 2
+        self.canvas.xview_moveto(float(left / view.width))
+        self.canvas.yview_moveto(float(top / view.height))
 
     def refresh_diagnostics(self) -> None:
         self.diagnostics_list.delete(0, self.tk.END)
@@ -1038,7 +1155,7 @@ class StudioWindow:
             return
         self.stop_audio()
         if not self.application.export_settings.get("audio_song_path"):
-            self.status.configure(text="Choose a procedural song in Export Settings")
+            self.status.configure(text="Set --audio-song at Studio startup for scene preview")
             return
         tick = self.application.session.timeline_tick
         token = self.dispatcher.request(tick)
@@ -1304,103 +1421,200 @@ class StudioWindow:
                 return
             self.stop_audio()
             self.application.save_audio_score_budget_as(path, json.loads(budget))
-            self.status.configure(text="validated score copy selected for preview/export")
+            self.status.configure(text="Score copy selected for preview. Film Package retains its linked score.")
             self.refresh_state()
         except (EditorError, ValueError, TypeError) as exc:
             self.status.configure(text=f"score budget edit rejected: {exc}")
 
-    def edit_export_settings(self) -> None:
-        from tkinter import simpledialog
+    def show_exe_export_availability(self) -> None:
+        from tkinter import messagebox
 
-        self.stop_audio()
-        values: dict[str, str] = {}
-        prompts = (
-            ("dxc", "DXC executable", self.application.dxc_executable),
-            ("player_template", "Player template", self.application.player_template),
-            ("cache_dir", "Compiler cache directory", self.application.cache_dir),
-            ("optimization", "Optimization (O0..O3)", self.application.optimization),
-            ("audio_song", "Procedural song JSON (empty for silent)", self.application.export_settings.get("audio_song_path", "")),
-            ("memory", "Export memory budget in bytes (empty for profile default)",
-             str(self.application.export_settings.get("memory_budget") or "")),
+        notes = ["No developer tools were checked or started."]
+        document = self.application.session.document
+        if document is not None:
+            from nw08_export_form import ExportSettingsForm, SettingsSnapshot
+            from nw08_export_request import DeveloperPreflight, ExportAction, GraphKind
+            from nw20_composition import is_composition
+
+            kind = GraphKind.COMPOSITION if is_composition(document) else GraphKind.SCENE
+            form = ExportSettingsForm(SettingsSnapshot(kind), DeveloperPreflight.NOT_CHECKED)
+            availability = form.availability(ExportAction.EXE)
+            if not availability.apply_allowed:
+                notes.append(availability.message)
+            notes.append(form.media_note(ExportAction.EXE))
+        notes.append(
+            "Creating a standalone EXE requires an activated, pinned x64 developer "
+            "toolchain and the canonical digest helper in a Nodewerk checkout. "
+            "Package export is separate and does not require the developer EXE toolchain."
         )
-        for key, label, current in prompts:
-            value = simpledialog.askstring(
-                "Export settings", label, initialvalue=current, parent=self.root
-            )
-            if value is None:
-                return
-            values[key] = value
-        try:
-            memory = int(values["memory"]) if values["memory"].strip() else None
-            if memory is not None and not 1 <= memory <= 2**63 - 1:
-                raise EditorError("export memory budget must be positive signed-64-bit bytes")
-            self.application.configure_export(
-                dxc_executable=values["dxc"],
-                player_template=values["player_template"],
-                cache_dir=values["cache_dir"],
-                optimization=values["optimization"],
-                settings={**self.application.export_settings, "audio_song_path": values["audio_song"],
-                          "memory_budget": memory},
-            )
-        except (EditorError, ValueError) as exc:
-            self.status.configure(text=str(exc))
-            return
-        self.status.configure(text="export settings updated")
-        self.refresh_state()
+        notes.extend(_developer_notes(self.application, os.environ))
+        messagebox.showinfo("EXE export availability", "\n\n".join(notes), parent=self.root)
+
+    def edit_export_settings(self) -> None:
+        self._package_dialog(False)
 
     def export(self) -> None:
-        from tkinter import filedialog
+        self._package_dialog(True)
 
-        directory = filedialog.askdirectory(title="Export directory")
-        if not directory:
+    def _package_dialog(self, publish: bool) -> None:
+        from nw08_export_form import ExportSettingsForm, SettingsSnapshot, show_export_settings
+        from nw08_export_request import GraphKind
+        from nw20_composition import is_composition
+
+        app = self.application
+        session = app.session
+        document = session.document
+        if document is None or not is_composition(document):
+            self.status.configure(text="Package export requires a film composition. Scene preview is available.")
             return
+        generation, source = session.snapshot_generation, session.source_path
+        if source is None:
+            self.status.configure(text="Save the composition before exporting its linked sources.")
+            return
+
+        def current():
+            return (app.session is session and session.document is document
+                    and session.snapshot_generation == generation and session.source_path == source)
+
+        before = SettingsSnapshot(GraphKind.COMPOSITION)
+        saved = getattr(self, "_package_settings", None)
+        if saved and saved[0] is session and saved[1] is document and saved[2:4] == (generation, source):
+            before = saved[4]
         try:
-            report = self.actions.export_to(directory)
-        except Exception as exc:  # pragma: no cover - export backend boundary
-            self.status.configure(text=f"export failed: {exc}")
-            return
-        if report.get("delivery_state") == "whole-film-package":
-            self.status.configure(text=f"exported one film package ({report['package_bytes']} bytes, "
-                                       f"{report['clip_count']} clips, {report['title_count']} titles)")
-            self.refresh_state()
-            return
-        self.status.configure(
-            text=(
-                f"exported {report['package_bytes']} package bytes, "
-                f"{report['executable_bytes']} executable bytes"
-            )
-        )
-        self.refresh_state()
+            choice = show_export_settings(self.root, ExportSettingsForm(before), package_mode=True,
+                                          publish=publish)
+            if choice is None:
+                return
+            if not current():
+                raise EditorError("Composition changed. Reopen export settings.")
+            if not publish:
+                self._package_settings = (session, document, generation, source, choice)
+                self.status.configure(text="Package settings updated for this composition")
+                return
+
+            import nw05_export
+            from nw08_editor import parse_graph_text
+            from pathlib import Path
+            parsed, diagnostics = parse_graph_text(session.source_text, source_name=str(source))
+            if (parsed is None or any(d.get("severity") == "error" for d in diagnostics)
+                    or not is_composition(parsed)):
+                raise EditorError("Invalid composition")
+            output = Path(choice.destination)
+            intent = choice.package
+            options = nw05_export.ExportSettings()
+            if intent.byte_ceiling is not None:
+                from dataclasses import replace
+                options = replace(options, byte_ceiling=intent.byte_ceiling)
+            if (not output.is_absolute() or output.is_symlink() or not output.is_dir()
+                    or any(output.iterdir()) or not current()):
+                raise EditorError("Select an existing empty destination folder for the current composition")
+            nw05_export.export_film_composition(
+                parsed, output, settings=options, optimization=intent.optimization,
+                render_profile=intent.render_profile, dxc_executable=app.dxc_executable or None,
+                cache_dir=app.cache_dir or None)
+            self.status.configure(text=f"Film package exported to {output}")
+        except Exception as exc:
+            self.status.configure(text=f"Package export failed: {exc}")
 
     # -- layout dragging -------------------------------------------------
-    def _node_at(self, x: float, y: float) -> str | None:
+    def _active_graph_view(self) -> _GraphCanvasView | None:
+        view = self._graph_view
         session = self.application.session
-        layout = session.layout()
-        for index, node_id in enumerate(session.node_ids):
-            nx, ny = layout.get(
-                node_id,
-                (40.0 + (index % 4) * 220.0, 40.0 + (index // 4) * 120.0),
-            )
-            if nx <= x <= nx + 170 and ny <= y <= ny + 52:
+        if view is not None and view.session is session and view.document is session.document:
+            return view
+        return None
+
+    def _world_point(self, view: _GraphCanvasView, x: float, y: float):
+        from fractions import Fraction
+
+        bounds = view.geometry.scroll_region
+        return (bounds.left + Fraction(self.canvas.canvasx(x)),
+                bounds.top + Fraction(self.canvas.canvasy(y)))
+
+    def _node_at(self, x: float, y: float) -> str | None:
+        view = self._active_graph_view()
+        if view is None:
+            return None
+        cx, cy = self.canvas.canvasx(x), self.canvas.canvasy(y)
+        for node_id in reversed(view.geometry.draw_order):
+            left, top, right, bottom = view.pixel_rectangles[node_id]
+            # Half-open filled pixels, not the decorative outline or text.
+            if left <= cx < right and top <= cy < bottom:
                 return node_id
         return None
 
     def _canvas_press(self, event: Any) -> None:
+        self.canvas.delete("graph-drag")
+        self._graph_drag = None
+        view = self._active_graph_view()
         node_id = self._node_at(event.x, event.y)
-        if node_id:
-            self._dragged = node_id
-            self.application.select(node_id)
-            self.refresh_graph()
+        if view is None or node_id is None:
+            return
+        x, y = self._world_point(view, event.x, event.y)
+        self.application.select(node_id)
+        self.refresh_graph()
+        if self._active_graph_view() is view:
+            self._graph_drag = _GraphCanvasDrag(view, node_id, x, y)
+
+    def _dragged_origin(self, drag: _GraphCanvasDrag, event: Any):
+        view = self._active_graph_view()
+        if view is not drag.view:
+            return None
+        x, y = self._world_point(view, event.x, event.y)
+        rect = view.geometry.rectangles[drag.node_id]
+        return rect.left + (x - drag.x), rect.top + (y - drag.y)
 
     def _canvas_drag(self, event: Any) -> None:
-        if not self._dragged:
+        self.canvas.delete("graph-drag")
+        drag = self._graph_drag
+        if drag is None:
             return
-        self.application.set_layout(self._dragged, event.x, event.y)
-        self.refresh_graph()
+        point = self._dragged_origin(drag, event)
+        if point is None:
+            return
+        x, y = point
+        rect = drag.view.geometry.rectangles[drag.node_id]
+        bounds = drag.view.geometry.scroll_region
+        lx, ly = x - bounds.left, y - bounds.top
+        right, bottom = lx + rect.right - rect.left, ly + rect.bottom - rect.top
+        limit_x = (1 << 31) - 1 - self.canvas.winfo_width()
+        limit_y = (1 << 31) - 1 - self.canvas.winfo_height()
+        if -limit_x <= lx <= right <= limit_x and -limit_y <= ly <= bottom <= limit_y:
+            self.canvas.create_rectangle(_canvas_pixel(lx), _canvas_pixel(ly),
+                                         _canvas_pixel(right), _canvas_pixel(bottom),
+                                         outline="#93c5fd", dash=(3, 3), tags=("graph-drag",))
 
-    def _canvas_release(self, _event: Any) -> None:
-        self._dragged = None
+    def _canvas_release(self, event: Any) -> None:
+        from fractions import Fraction
+
+        from nw08_graph_layout import resolve_layout
+
+        drag, self._graph_drag = self._graph_drag, None
+        self.canvas.delete("graph-drag")
+        problem = ""
+        point = self._dragged_origin(drag, event) if drag is not None else None
+        if point is not None:
+            rect = drag.view.geometry.rectangles[drag.node_id]
+            if point != (rect.left, rect.top):
+                session = drag.view.session
+                try:
+                    x, y = map(float, point)
+                    # GraphEditor stores floats. A real drop in an extreme world
+                    # region must not silently round to a different canvas pixel.
+                    if any(abs(Fraction(v) - exact) >= Fraction(1, 2)
+                           for v, exact in zip((x, y), point, strict=True)):
+                        raise ValueError("The drop cannot be represented in saved layout coordinates.")
+                    positions = session.layout()
+                    if resolve_layout(session.node_ids, positions) != drag.view.geometry:
+                        raise ValueError("The graph layout changed during the drag.")
+                    positions[drag.node_id] = (x, y)
+                    self._canvas_size_for(resolve_layout(session.node_ids, positions))
+                    self.application.set_layout(drag.node_id, x, y)
+                except (EditorError, OverflowError, ValueError):
+                    problem = "Cannot place the node at that canvas position; saved positions are unchanged."
         self.refresh()
+        if problem:
+            self._graph_status.configure(text=problem)
 
     def _on_diagnostic_select(self, _event: Any = None) -> None:
         selection = self.diagnostics_list.curselection()
