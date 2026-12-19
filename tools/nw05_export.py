@@ -3828,6 +3828,8 @@ def export_graph(
     graph_path = Path(graph_path)
     output_directory = Path(output_directory)
     document = nw03.load_graph(graph_path)
+    import nw06_frame_color_source
+    nw06_frame_color_source.refuse_consumer(document, ExportError)
     import nw20_composition
     if nw20_composition.is_composition(document):
         if any(arg is not None for arg in (allocation_query, prepare_staging, generated_shaders_override,
@@ -4628,7 +4630,13 @@ def export_graph(
                 slots = {shader.shader_id for shader in package.shaders if shader.entry_point == grouped.STENCIL_ENTRY}
                 if slots != {record["shader"] for record in stencils}:
                     raise ExportError("frozen RPT5 CPU verification requires exact stencil ownership")
-                if stencils:
+                import nwp_raster_mesh_topology as topology
+                mesh_tables = topology.fingerprints(package.parameters, package.root_signatures, package.initialization)
+                if {shader.shader_id for shader in package.shaders if shader.entry_point == topology.ENTRY} != {
+                    row["shader"] for row in mesh_tables
+                }:
+                    raise ExportError("frozen RPT5 CPU verification requires exact mesh topology ownership")
+                if stencils or mesh_tables:
                     manifest["rpt5_frozen_asset_verification"] = FROZEN_RPT5_ASSET_VERIFICATION
             manifest["manifest_sha256"] = "sha256:v1:" + hashlib.sha256(
                 nwp.canonical_json_bytes(

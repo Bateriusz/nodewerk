@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 import zlib
 
 import pytest
@@ -103,6 +104,210 @@ def test_sample_enrollment_includes_public_only(monkeypatch, plan):
     samples = [t for t in catalog if t["kind"] == "sample"]
     assert [t["id"] for t in samples] == ["sample.theta"]
     assert samples[0]["inputs"] == public["inputs"]
+
+
+def test_shared_preparation_is_bound_to_plan_attempt_and_exact_inventory(plan, tmp_path, monkeypatch):
+    from ci import release_inputs
+    root = tmp_path / "preparation"
+    producer=tmp_path/"producer"
+    consumer=tmp_path/"consumer"
+    vc=consumer/"vc"
+    bin_dir=vc/"bin/Hostx64/x64"
+    producer.mkdir(); bin_dir.mkdir(parents=True)
+    names={"CMAKE_COMMAND":"cmake.exe","CMAKE_CXX_COMPILER":"cl.exe","CMAKE_LINKER":"link.exe",
+           "CMAKE_MAKE_PROGRAM":"ninja.exe","NW_DXC_EXECUTABLE":"dxc.exe",
+           "CMAKE_TOOLCHAIN_FILE":"msvc-x64.cmake"}
+    for key,name in names.items():
+        data=(ROOT/"cmake/toolchains"/name).read_bytes() if key=="CMAKE_TOOLCHAIN_FILE" else name.encode()
+        for directory in (producer,bin_dir):
+            (directory/name).write_bytes(data); (directory/name).chmod(0o755)
+    monkeypatch.setenv("VCToolsInstallDir",str(vc))
+    monkeypatch.setenv("PATH",str(bin_dir)+os.pathsep+os.environ["PATH"])
+    cache="".join(f"{key}:STRING={value}\n" for key,value in release_inputs.EXPECTED.items())
+    cache+="".join(f"{key}:FILEPATH={producer/name}\n" for key,name in names.items())
+    (producer/"CMakeCache.txt").write_text(cache)
+    signature=release_inputs.configuration(producer)
+    for relative,raw in ((release_inputs.MEMBERS[0],b"MZtemplate"),
+         (release_inputs.MEMBERS[1],b"compute header"),(release_inputs.MEMBERS[2],b"display header"),
+         (release_inputs.SHARED_DIGEST,b"MZhelper"),("CMakeCache.txt",cache.encode()),
+         ("cmake.sha256",rs.sha(b"cmake.exe").encode()),("release-signature.json",shipping.encode(signature))):
+        shipping.write_new(root,relative,raw)
+    receipt = {"version": 1, "role": shipping.SHARED_ROLE, "plan": plan["id"],
+               **{key: plan[key] for key in ("source", "tree", "repository", "run", "attempt")},
+               "toolchain": plan["toolchain"], "build_facts": signature,
+               "files": shipping.inventory(root)}
+    raw = shipping.encode(receipt)
+    shipping.write_new(root, "preparation.json", raw)
+    digest = rs.sha(raw)
+
+    assert shipping.authenticate_preparation(plan, root, digest) == receipt
+    work=tmp_path/"consumer-work"
+    work.mkdir()
+    dxc=bin_dir/"dxc.exe"
+    installed=shipping.install_shared_preparation(plan,root,work,digest,dxc)
+    assert release_inputs.configuration(installed)==signature
+    assert str(producer) not in (installed/"CMakeCache.txt").read_text()
+    assert release_inputs.cache_entries(installed)["CMAKE_COMMAND"][1]==(bin_dir/"cmake.exe").as_posix()
+    for relative in (*release_inputs.MEMBERS,release_inputs.SHARED_DIGEST):
+        assert (installed/relative).read_bytes()==(root/relative).read_bytes()
+    # Authentic receipt and all producer paths remain unchanged; both stock
+    # consumer entry points must reject the local tool before doing any work.
+    with monkeypatch.context() as m:
+        m.setattr(shipping,"os",SimpleNamespace(name="nt",environ=os.environ))
+        for tool in ("cl.exe","link.exe","dxc.exe","ninja.exe","cmake.exe"):
+            path=bin_dir/tool
+            path.write_bytes(b"changed")
+            for kind in ("native","film"):
+                target=next(t for t in plan["targets"] if t["kind"]==kind)
+                out=tmp_path/("invalid-"+tool+"-"+kind)
+                with pytest.raises(ValueError,match="activated consumer tools"):
+                    shipping.build(plan,target["id"],out,dxc,owned=True,shared=root,shared_digest=digest)
+                assert not (out/shipping.RECEIPT).exists()
+            path.write_bytes(tool.encode())
+    with pytest.raises(ValueError, match="authenticated producer"):
+        shipping.authenticate_preparation(plan, root, "0" * 64)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZchanged")
+    with pytest.raises(ValueError, match="inventory differs"):
+        shipping.authenticate_preparation(plan, root, digest)
+    (root / "nw_graph_cli.exe").write_bytes(b"MZhelper")
+    changed = {**receipt, "attempt": "9"}
+    changed_raw = shipping.encode(changed)
+    (root / "preparation.json").write_bytes(changed_raw)
+    with pytest.raises(ValueError, match="source/run/attempt/role"):
+        shipping.authenticate_preparation(plan, root, rs.sha(changed_raw))
+
+
+@pytest.mark.parametrize("owned", [False, True])
+def test_prepare_shared_stages_before_cleanup_and_preserves_owned_failure_scratch(
+        plan, tmp_path, monkeypatch, owned):
+    from ci import release_inputs, runner_budget
+    monkeypatch.setattr(shipping, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if owned else "false")
+    import time
+    monkeypatch.setenv("NW_PREPARE_HARD_END",str(time.monotonic()+500))
+    monkeypatch.setattr(runner_budget,"hosted_build_slots",lambda:2)
+    def stage_command(owner,family,name,cmd,repo,slots,phase):
+        assert owner.hard_end==float(os.environ["NW_PREPARE_HARD_END"])
+        assert owner.work_end+20<=owner.hard_end
+        shipping._preparation_stage(Path(cmd[cmd.index("--request")+1]),cmd[-1],repo)
+    monkeypatch.setattr(shipping,"_owned_production_command",stage_command)
+    cmake=tmp_path/"cmake.exe"
+    cmake.write_bytes(b"CMake")
+    cache="CMAKE_COMMAND:FILEPATH="+str(cmake)+"\n"
+    if owned:
+        import io
+        from ci import wait_oracle
+        from email.utils import formatdate
+        from datetime import datetime, timezone
+        clock=[50000.]
+        beginning=1700000000
+        env={**os.environ,"GITHUB_JOB":"prepare","RUNNER_NAME":"test runner","RUNNER_OS":"Windows","GH_TOKEN":"fixture"}
+        row={"id":123,"name":"prepare","status":"in_progress","conclusion":None,
+             "head_sha":plan["source"],"run_id":int(plan["run"]),"run_attempt":int(plan["attempt"]),
+             "runner_name":env["RUNNER_NAME"],"started_at":datetime.fromtimestamp(beginning,timezone.utc).isoformat()}
+        class Response(io.BytesIO):
+            headers={"Date":formatdate(beginning+60,usegmt=True)}
+        count=[1]
+        def urlopen(request,timeout):
+            assert "/attempts/"+plan["attempt"]+"/jobs" in request.full_url and timeout<=20
+            clock[0]+=2
+            return Response(json.dumps({"jobs":[row]*count[0],"total_count":count[0]}).encode())
+        with monkeypatch.context() as m:
+            m.setattr(wait_oracle,"urlopen",urlopen)
+            m.setattr(wait_oracle,"_bounded_open",lambda req,timeout,end:wait_oracle.urlopen(req,timeout))
+            m.setattr(time,"monotonic",lambda:clock[0])
+            m.setattr(time,"time",lambda:beginning+60)
+            assert shipping.preparation_cutoff(env)==50000+1200-61-120
+            row["runner_name"]="foreign"
+            with pytest.raises(ValueError,match="identity"):shipping.preparation_cutoff(env)
+            row["runner_name"]=env["RUNNER_NAME"]
+            Response.headers["Age"]="1"
+            with pytest.raises(ValueError,match="cached"):shipping.preparation_cutoff(env)
+            Response.headers.pop("Age")
+            Response.headers["Date"]=formatdate(beginning,usegmt=True)
+            with pytest.raises(ValueError,match="stale"):shipping.preparation_cutoff(env)
+            Response.headers["Date"]=formatdate(beginning+60,usegmt=True)
+            count[0]=0
+            with pytest.raises(ValueError,match="ambiguous"):shipping.preparation_cutoff(env)
+    builds, staged = [], []
+
+    def build(repo, work, dxc, owner=None, *, measure=True):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_bytes(cache.encode("utf-8"))
+        (tree / "template.bin").write_bytes(b"template")
+        builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def stage(tree, out, *, shared_digest):
+        assert shared_digest and tree.is_dir()
+        assert (tree / "CMakeCache.txt").read_text(encoding="utf-8") == cache
+        assert (tree / "template.bin").read_bytes() == b"template"
+        staged.append(tree)
+        shipping.write_new(out, "release-signature.json", b"{}")
+        shipping.write_new(out, "payload.bin", b"payload")
+
+    monkeypatch.setattr(shipping, "_build_release_template", build)
+    monkeypatch.setattr(release_inputs, "stage", stage)
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"dxc")
+    out = tmp_path / "prepared"
+    receipt = shipping.prepare_shared(plan, out, dxc, owned=owned)
+    assert staged == builds and not builds[0].exists()
+    assert receipt["role"] == shipping.SHARED_ROLE
+    assert (out / "CMakeCache.txt").read_bytes() == cache.encode()
+
+    if owned:
+        # Expiry inside a slow final rename must not leave the upload path.
+        with monkeypatch.context() as m:
+            clock=[time.monotonic()]
+            end=clock[0]+300
+            m.setenv("NW_PREPARE_HARD_END",str(end))
+            owner_type=runner_budget.OwnedBuilds
+            m.setattr(runner_budget,"OwnedBuilds",lambda *a,**kw:owner_type(*a,clock=lambda:clock[0],**kw))
+            rename=Path.rename
+            def during_promotion(path,dest):
+                result=rename(path,dest)
+                if Path(dest).name=="late-promotion":clock[0]=end
+                return result
+            m.setattr(Path,"rename",during_promotion)
+            with pytest.raises(ValueError,match="during promotion"):
+                shipping.prepare_shared(plan,tmp_path/"late-promotion",dxc,owned=True)
+            assert not (tmp_path/"late-promotion").exists()
+        def unretired(owner,family,name,cmd,repo,slots,phase):
+            if name.endswith("-retire"):
+                raise RuntimeError("retirement unconfirmed")
+            stage_command(owner,family,name,cmd,repo,slots,phase)
+        with monkeypatch.context() as m:
+            m.setattr(shipping,"_owned_production_command",unretired)
+            with pytest.raises(RuntimeError,match="retirement unconfirmed"):
+                shipping.prepare_shared(plan,tmp_path/"unretired",dxc,owned=True)
+        assert not (tmp_path/"unretired").exists()
+        with monkeypatch.context() as m:
+            m.setenv("NW_PREPARE_HARD_END",str(time.monotonic()+5))
+            with pytest.raises(ValueError,match="cutoff"):
+                shipping.prepare_shared(plan,tmp_path/"exhausted",dxc,owned=True)
+        assert not (tmp_path/"exhausted").exists()
+    failed_builds = []
+
+    def failing_build(repo, work, dxc, owner=None, *, measure=True):
+        tree = work / "release-template"
+        tree.mkdir()
+        (tree / "CMakeCache.txt").write_text(cache, encoding="utf-8")
+        failed_builds.append(tree)
+        return tree, {"effective": {}, "tools": {}}
+
+    def failing_stage(tree, out, *, shared_digest):
+        assert tree.is_dir()
+        raise RuntimeError("injected staging failure")
+
+    monkeypatch.setattr(shipping, "_build_release_template", failing_build)
+    monkeypatch.setattr(release_inputs, "stage", failing_stage)
+    failed_out = tmp_path / "failed-preparation"
+    with pytest.raises(RuntimeError, match="injected staging failure"):
+        shipping.prepare_shared(plan, failed_out, dxc, owned=owned)
+    assert failed_builds[0].is_dir() == owned
+    assert not failed_out.exists()
 
 
 def test_real_public_samples_preserve_catalog_and_fixture_exclusions(plan):
@@ -813,6 +1018,30 @@ def test_film_build_reuses_one_root_serially(tmp_path, monkeypatch, plan):
                        ["production/film-QHD/link", "production/film-UHD/prepare"],
                        ["production/film-UHD/link"]]
 
+    # Post-link facts are checked for each actual profile, not just for
+    # inter-profile consistency after the mutable shared tree is reused.
+    link_tools={"CMAKE_LINKER":"1"*64}
+    for selected_profile in ("FHD","QHD","UHD",None):
+        class ProfileTools(Owner):
+            def call(self,name,family,command,**kw):
+                super().call(name,family,command,**kw)
+                if name.endswith("/link"):
+                    local=Path(command[-1]).parent
+                    (local/"link-facts.json").write_text(json.dumps({"tools":link_tools}))
+                    (local/"link-cmake.sha256").write_text(("3" if local.name==selected_profile else "2")*64)
+        suffix=selected_profile or "all-match"
+        w,o=tmp_path/("tool-work-"+suffix),tmp_path/("tool-out-"+suffix)
+        w.mkdir(); o.mkdir()
+        shipping.stage_sources(ROOT,target,o)
+        args=(ROOT,plan,target,o,w,tmp_path/"dxc.exe")
+        kw={"owner":ProfileTools(),"expected_tools":{**link_tools,"CMAKE_COMMAND":"2"*64}}
+        if selected_profile:
+            with pytest.raises(ValueError,match="actual film link tools"):
+                shipping.build_film(*args,**kw)
+            assert not (o/shipping.RECEIPT).exists()
+        else:
+            assert len(shipping.build_film(*args,**kw)[0])==3
+
     failed_out, failed_work = tmp_path / "failed-out", tmp_path / "failed-work"
     failed_out.mkdir(); failed_work.mkdir()
     shipping.stage_sources(ROOT, target, failed_out)
@@ -1210,9 +1439,120 @@ def test_owned_zero_stencil_demand_never_invokes_helper_or_lowers_source(tmp_pat
         shipping.receive_profile_stencil_demand(tmp_path,b"stale request",prepared["authority"],profile)
 
 
+def _rpt5_topology_only_source(path, tessellation=(10,10,7), *, linked=False, master_begin=0):
+    from offline_rpt5_sealed_linux import topology_only_source_text
+    path.write_text(topology_only_source_text(tessellation,linked=linked,master_begin=master_begin),encoding="utf-8")
+    return path
+
+
+def test_rpt5_topology_only_linked(tmp_path, codec_dxc, plan, monkeypatch):
+    from nwp_raster_grouped import STENCIL_TYPE
+    import nwp_raster_mesh_topology as topology
+    from raster_shader_verify import RasterShaderReplay
+    from test_nw06_raster_package import encode_invalid
+
+    out = tmp_path / "linked-topology"
+    source = out / "source"
+    source.mkdir(parents=True)
+    leaves = tuple(_rpt5_topology_only_source(source / name, tess, linked=True, master_begin=begin)
+                   for name,tess,begin in (("peer-a.nwgraph",(10,10,7),0),("peer-b.nwgraph",(10,7,10),4800)))
+    base = ROOT / "fixtures/whole_film"
+    master = (base / "signal.nwgraph").read_text(encoding="utf-8")
+    for child in leaves:
+        master = master.replace('"lantern.production.json"', '"' + child.name + '"', 1)
+    master = master.replace("  param local_start 4800\n","  param local_start 0\n")
+    (source / "linked.nwgraph").write_text(master,encoding="utf-8")
+    # signal.song.json has one authored SOPHO-B control peer; keep the exact
+    # original audio and its declared hash rather than substituting a score.
+    for name in ("signal.song.json", "sopho-b-control-00.json"):
+        shutil.copyfile(base / name, source / name)
+    target = {"id":"fixture.rpt5-topology-only", "kind":"film", "graph":"linked.nwgraph"}
+    document,film = shipping.read_film(target,out)
+    profile = shipping.PROFILES[0]
+    exported = tmp_path / "linked-topology-build"
+    report = whole.export(document,exported,dxc="synthetic-codec-test",generic_assets=True,render_profile="1080p")
+    raw = (exported / "film.nwp").read_bytes()
+    model = nwp.decode_package(raw,allow_dev=False)
+    assert not any(p.type == STENCIL_TYPE for p in model.parameters)
+    owners = topology.fingerprints(model.parameters,model.root_signatures,model.initialization)
+    a,b = (next(p for p in model.parameters if p.parameter_id == row["owner"]) for row in owners)
+    assert len(a.value) == len(b.value) and a.value[:-24] != b.value[:-24]
+    assert all(row["normal_mode"] == 1 and row["groups"] == 180 for row in owners)
+    sealed = {s.shader_id:s.blob for s in model.shaders if s.entry_point == topology.ENTRY}
+    assert sorted(sealed) == sorted(row["shader"] for row in owners)
+
+    def install(package):
+        image = pe(package)
+        parsed = dict(report,delivery_state="whole-film-executable",native_assets_verified=True,
+                      package_bytes=len(package),package_sha256=rs.sha(package),
+                      executable_bytes=len(image),executable_sha256=rs.sha(image))
+        dest = out / "FHD"
+        dest.mkdir(exist_ok=True)
+        for name,value in (("film.nwp",package),("nodewerk-player.exe",image),
+                           ("composition.json",shipping.encode(parsed))):
+            (dest / name).write_bytes(value)
+        (out/shipping.RECEIPT).write_bytes(shipping.encode({"package_sha256":rs.sha(package),
+            "files":shipping.inventory(out,excluded=(shipping.RECEIPT,))}))
+        return {key:plan[key] for key in ("repository","source","tree","run","attempt")} | {
+            "target":target["id"],"profile":"FHD","receipt_sha256":shipping.members.sha(out/shipping.RECEIPT),
+            "artifact":{"id":"4242","sha256":"e"*64}}
+
+    observed = []
+    def fixture_verify(self, *, hlsl, slot, actual_dxil, mesh_shape, **kwargs):
+        assert kwargs["entry_point"] == topology.ENTRY and mesh_shape == (1,1922,2136,11520,1)
+        assert "float3 normal=0;" in hlsl and "Load2(" not in hlsl and "rsqrt(" not in hlsl
+        if actual_dxil != sealed[slot]:
+            raise ValueError("foreign sealed topology DXIL at an actual slot")
+        observed.append(slot)
+        key = (hlsl,mesh_shape)
+        if key not in self.compiled:
+            self.compiled[key] = True
+            self.tooling.compile_count += 1
+        self.tooling.checked_slots += 1
+        return dict(windows_dxil_sha256=rs.sha(actual_dxil),linux_dxil_sha256=rs.sha(actual_dxil),
+                    canonical_ir_sha256=rs.sha(hlsl.encode()))
+    monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
+    authority = install(raw)
+    row = {"role":shipping.FILM_ROLE,"extent":profile["extent"],"inbox_imports":[],"shared_build":"shared-film-build"}
+    proof = shipping.verify_film(target,out,profile,row,replay_authority=authority)
+    assert proof["version"] == 2 and list(proof["roles"]) == [topology.TYPE]
+    receipt = proof["roles"][topology.TYPE]
+    assert receipt["matched_slots"] == 2 and receipt["distinct_compiles"] == 1 and observed == list(sealed)
+    demand = shipping._profile_stencil_demand(target,out,profile,authority)
+    assert not demand["demand"]["stencils"] and len(demand["demand"]["topology"]) == 2
+    shipping.join_profile_stencil_proof(demand,proof)
+
+    slot_swap = deepcopy(proof)
+    one,two = slot_swap["roles"][topology.TYPE]["records"]
+    one["shader"],two["shader"] = two["shader"],one["shader"]
+    with pytest.raises(ValueError,match="owner/slot coverage"):
+        shipping.join_profile_stencil_proof(demand,slot_swap)
+
+    # Raw parameter relocation authenticates each cue, even at equal size.
+    owner_swap = replace(model,parameters=[replace(p,value=b.value) if p == a else replace(p,value=a.value)
+                                          if p == b else p for p in model.parameters])
+    with monkeypatch.context() as unauthorized_encoding:
+        bad_owners = encode_invalid(owner_swap,unauthorized_encoding)
+    assert bad_owners != raw
+    valid, diagnostics = nwp.validate_package_bytes(bad_owners,allow_dev=False)
+    assert not valid and any(d["code"] == "package_raster_schedule" and
+                             d["message"] == "mesh topology names a foreign owner" for d in diagnostics), diagnostics
+
+    # Structurally valid swapped data with the original cue IDs must fail
+    # independent authenticated-source verification, not just wire validation.
+    body_swap = replace(model,parameters=[replace(p,value=b.value[:-24]+a.value[-24:]) if p == a else
+                                        replace(p,value=a.value[:-24]+b.value[-24:]) if p == b else p
+                                        for p in model.parameters])
+    bad_body = nwp.encode_package(body_swap)
+    assert bad_body != raw and nwp.decode_package(bad_body,allow_dev=False)
+    with pytest.raises(ValueError,match="whole-film source/score/resources/commands differ from independent lowering"):
+        shipping.verify_film(target,out,profile,row,replay_authority=install(bad_body))
+
+
 def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, codec_dxc, plan, monkeypatch):
     from raster_subdivision_verify import ROLE
     from nwp_raster_grouped import STENCIL_ENTRY
+    from nwp_raster_mesh_topology import ENTRY as TOPOLOGY_ENTRY, TYPE as TOPOLOGY
     from raster_shader_verify import RasterShaderReplay
 
     target = shipping.selected(plan,"sample.candytron")
@@ -1226,6 +1566,8 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
     raw = (exported / "film.nwp").read_bytes()
     model = nwp.decode_package(raw,allow_dev=False)
     slot, = (row for row in model.shaders if row.entry_point == STENCIL_ENTRY)
+    mesh_slot, = (row for row in model.shaders if row.entry_point == TOPOLOGY_ENTRY)
+    expected = {row.shader_id:row.blob for row in (slot,mesh_slot)}
 
     def install(raw):
         image = pe(raw)
@@ -1249,17 +1591,20 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
         shipping.verify_film(target,out,profile,row)
     observed = []
 
-    def fixture_verify(self, *, hlsl, slot: int, actual_dxil, stencil_count, **kwargs):
-        assert stencil_count == 1026 and kwargs["entry_point"] == STENCIL_ENTRY and hlsl
+    def fixture_verify(self, *, hlsl, slot: int, actual_dxil, stencil_count=None, mesh_shape=None, **kwargs):
+        assert hlsl
+        if kwargs["entry_point"] == STENCIL_ENTRY:
+            assert stencil_count == 1026 and mesh_shape is None
+        else:
+            assert kwargs["entry_point"] == TOPOLOGY_ENTRY and mesh_shape == (7,1026,1184,6144,0)
         observed.append(slot)
-        if actual_dxil != expected.blob:
+        if actual_dxil != expected[slot]:
             raise ValueError("valid fixture storage cannot substitute actual program bytes")
         self.tooling.checked_slots += 1
         self.tooling.compile_count += 1
         return dict(windows_dxil_sha256=rs.sha(actual_dxil), linux_dxil_sha256=rs.sha(actual_dxil),
                     canonical_ir_sha256=rs.sha(hlsl.encode()))
 
-    expected = slot
     monkeypatch.setattr(RasterShaderReplay,"verify",fixture_verify)
     envelope = shipping.verify_film(target,out,profile,row,replay_authority=authority)
     prepared = shipping._profile_stencil_demand(target,out,profile,authority)
@@ -1280,15 +1625,30 @@ def test_rpt5_candidate_fails_without_sealed_actual_program_proof(tmp_path, code
         shipping.join_profile_stencil_proof(prepared,altered)
     proof = shipping.program_replay_roles(envelope)[ROLE]
     assert proof["binding"]["package_sha256"] == rs.sha(raw)
-    assert proof["matched_slots"] == 1 and observed == [slot.shader_id]
+    mesh_proof = shipping.program_replay_roles(envelope)[TOPOLOGY]
+    assert envelope["version"] == 2 and mesh_proof["records"][0]["shader"] == mesh_slot.shader_id
+    assert proof["matched_slots"] == mesh_proof["matched_slots"] == 1 and observed == [slot.shader_id,mesh_slot.shader_id]
+    without_topology = dict(envelope,version=1,roles={ROLE:proof})
+    with pytest.raises(ValueError,match="missing or unexpected sealed mesh topology proof"):
+        shipping.join_profile_stencil_proof(prepared,without_topology)
     from test_nw06_retained_sampled_recipe_controls import source_blob
     donor = source_blob("valid different codec fixture", "cs_6_0")
-    assert donor != slot.blob
-    changed = replace(model,shaders=[replace(s,blob=donor) if s == slot else s for s in model.shaders])
+    for damaged, expected_calls in ((slot,[slot.shader_id]), (mesh_slot,[slot.shader_id,mesh_slot.shader_id])):
+        assert donor != damaged.blob
+        observed.clear()
+        changed = replace(model,shaders=[replace(s,blob=donor) if s == damaged else s for s in model.shaders])
+        authority = install(nwp.encode_package(changed))
+        with pytest.raises(ValueError,match="fixture storage cannot substitute actual program bytes"):
+            shipping.verify_film(target,out,profile,row,replay_authority=authority)
+        assert observed == expected_calls
+    mesh, = (p for p in model.parameters if p.type == TOPOLOGY)
+    altered = bytearray(mesh.value)
+    altered[4108 + 24576 + 32768 + 4] ^= 1  # Finite, in-domain UV; structurally valid but not authored.
+    changed = replace(model, parameters=[replace(p,value=bytes(altered)) if p == mesh else p for p in model.parameters])
     authority = install(nwp.encode_package(changed))
-    with pytest.raises(ValueError,match="fixture storage cannot substitute actual program bytes"):
+    with pytest.raises(ValueError,match="source/score/resources/commands differ"):
         shipping.verify_film(target,out,profile,row,replay_authority=authority)
-    assert observed == [slot.shader_id, slot.shader_id]
+
 
 def _rpt5_static_pe(manifest):
     """Structure-only PE control, with no executable behavior."""
@@ -1546,8 +1906,10 @@ def test_rpt5_frozen_loader_receipt_requires_same_typed_binary_and_both_outcomes
 
 
 def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path, codec_dxc, monkeypatch):
-    from raster_subdivision_verify import verify_standalone
-    from nwp_raster_grouped import STENCIL_ENTRY
+    import time
+    from raster_subdivision_verify import ROLE, receive_ordinary_zip, stage_ordinary_zip, verify_standalone
+    from nwp_raster_grouped import STENCIL_ENTRY, STENCIL_TYPE
+    from nwp_raster_mesh_topology import ENTRY as TOPOLOGY_ENTRY, TYPE as TOPOLOGY
     from raster_shader_verify import RasterShaderReplay
     from test_nw06_raster_generated_groups import SOURCE
 
@@ -1560,10 +1922,15 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
     raw = artifact.package_bytes
     manifest = exporter.optimizer.manifest_bytes(artifact.manifest)
     workload, = (s for s in artifact.package.shaders if s.entry_point == STENCIL_ENTRY)
+    topology, = (s for s in artifact.package.shaders if s.entry_point == TOPOLOGY_ENTRY)
     seen = []
 
-    def fixture_verify(self, *, hlsl, slot, actual_dxil, stencil_count, **kwargs):
-        assert stencil_count == 1026 and kwargs["entry_point"] == STENCIL_ENTRY
+    def fixture_verify(self, *, hlsl, slot, actual_dxil, stencil_count=None, mesh_shape=None, **kwargs):
+        if kwargs["entry_point"] == STENCIL_ENTRY:
+            assert stencil_count == 1026 and mesh_shape is None
+        else:
+            assert kwargs["entry_point"] == TOPOLOGY_ENTRY and mesh_shape in (
+                (7,1026,1184,6144,0), (1,1922,2136,11520,1))
         seen.append((slot,actual_dxil))
         self.tooling.checked_slots += 1
         self.tooling.compile_count += 1
@@ -1576,9 +1943,85 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
         verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
     assert not seen
     import raster_subdivision_verify
-    monkeypatch.setattr(raster_subdivision_verify,"_verify_standalone_pe",lambda *args:None)
-    proof = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
-    assert proof["mode"] == "standalone" and proof["binding"]["pe_sha256"] == rs.sha(image)
-    assert seen == [(workload.shader_id,workload.blob)]
+    with monkeypatch.context() as mixed:
+        mixed.setattr(raster_subdivision_verify,"_verify_standalone_pe",lambda *args:None)
+        envelope = verify_standalone(SOURCE,raw,image,manifest,binding={"input":"fixture only"})
+    assert envelope["format"] == "nodewerk.standalone-raster-replays" and envelope["roles"].keys() == {ROLE,TOPOLOGY}
+    for proof in envelope["roles"].values():
+        assert proof["mode"] == "standalone" and proof["binding"]["pe_sha256"] == rs.sha(image)
+    assert seen == [(workload.shader_id,workload.blob),(topology.shader_id,topology.blob)]
     with pytest.raises(ValueError,match="does not bind"):
         verify_standalone(SOURCE,raw,image,manifest+b" ",binding={"input":"fixture only"})
+
+    # Mock the native build with an unbound structural PE. The ordinary
+    # exporter still discovers imports, seals the manifest and emits its
+    # own profile-named files. The receiver checks the sealed PE itself.
+    from zipfile import ZipFile
+    template = tmp_path / "template.exe"
+    unbound, _, offset, _ = _rpt5_static_pe(b"")
+    unbound[offset+8:offset+16] = bytes(8)
+    template.write_bytes(unbound)
+    monkeypatch.setattr(exporter,"_build_specialized_player",lambda path,*args,**kwargs: path.read_bytes())
+    source = _rpt5_topology_only_source(tmp_path / "standalone-zero.nwgraph")
+    authored = source.read_bytes()
+    exported = tmp_path / "standalone-zero-export"
+    result = exporter.export_graph(source,exported,settings=exporter.ExportSettings(player_template=str(template)),
+                                   dxc_executable="synthetic-codec-test")
+    zero = result.artifacts[nwp.COMMON_PROFILE_ID]
+    assert not any(p.type == STENCIL_TYPE for p in zero.package.parameters)
+    slot, = (s for s in zero.package.shaders if s.entry_point == TOPOLOGY_ENTRY)
+    manifest = exporter.optimizer.manifest_bytes(zero.manifest)
+    zipped = tmp_path / "ordinary-standalone.zip"
+    end = time.monotonic() + 30
+    stage_ordinary_zip(source,exported,zipped,source_sha256=rs.sha(authored),expires=end)
+    expected = {"source.nwgraph":authored,"standalone.nwp":zero.package_bytes,
+                "standalone.exe":zero.executable_bytes,"link-manifest.json":manifest}
+    with ZipFile(zipped) as archive:
+        assert len(archive.infolist()) == 4 and {k:archive.read(k) for k in archive.namelist()} == expected
+    raw_archive = zipped.read_bytes()
+    identity = {"repository":"Bateriusz/nodewerk","source":"a"*40,"tree":"b"*40,"run":"155","attempt":"1",
+                "source_sha256":rs.sha(authored),
+                "artifact":{"id":"321","size":len(raw_archive),"sha256":rs.sha(raw_archive)}}
+    seen.clear()
+    verified = receive_ordinary_zip(zipped,identity,expires=end)
+    assert list(verified["roles"]) == [TOPOLOGY] and seen == [(slot.shader_id,slot.blob)]
+    proof = verified["roles"][TOPOLOGY]
+    assert proof["mode"] == "standalone" and proof["binding"]["artifact"] == identity["artifact"]
+    assert proof["binding"]["source_sha256"] == identity["source_sha256"]
+    assert proof["records"][0]["normal_mode"] == 1
+    with pytest.raises(ValueError,match="source differs from authenticated Git"):
+        receive_ordinary_zip(zipped,dict(identity,source_sha256="0"*64))
+    with pytest.raises(ValueError,match="archive differs from authenticated original"):
+        receive_ordinary_zip(zipped,dict(identity,artifact={**identity["artifact"],"sha256":"0"*64}))
+    # A missing player or an intact package from the mixed export cannot be
+    # staged. Neither failure may publish a partial ZIP or overwrite evidence.
+    rejected = tmp_path / "rejected.zip"
+    with pytest.raises(FileExistsError):
+        stage_ordinary_zip(source,exported,zipped,source_sha256=rs.sha(authored),expires=end)
+    with pytest.raises(ValueError,match="deadline expired"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256=rs.sha(authored),expires=0)
+    with pytest.raises(ValueError,match="source differs from authenticated Git"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256="0"*64,expires=end)
+    player = exported / zero.executable_name
+    player.unlink()
+    with pytest.raises(ValueError,match="missing or linked ordinary export member standalone.exe"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256=rs.sha(authored),expires=end)
+    player.write_bytes(zero.executable_bytes)
+    player.with_suffix(".nwp").write_bytes(raw)
+    with pytest.raises(ValueError,match="does not bind package and manifest"):
+        stage_ordinary_zip(source,exported,rejected,source_sha256=rs.sha(authored),expires=end)
+    assert not rejected.exists() and zipped.read_bytes() == raw_archive
+
+    # Authenticate each altered archive independently so the receiver must
+    # reject the actual roster and binding, even with a matching ZIP digest.
+    missing = dict(expected)
+    del missing["standalone.exe"]
+    for members,reason in ((missing,"member roster"),({**expected,"standalone.exe":image},"does not bind")):
+        with ZipFile(rejected,"w") as archive:
+            for name,data in members.items():
+                archive.writestr(name,data)
+        damaged = rejected.read_bytes()
+        authority = dict(identity,artifact={"id":"322","size":len(damaged),"sha256":rs.sha(damaged)})
+        with pytest.raises(ValueError,match=reason):
+            receive_ordinary_zip(rejected,authority,expires=end)
+    assert seen == [(slot.shader_id,slot.blob)]

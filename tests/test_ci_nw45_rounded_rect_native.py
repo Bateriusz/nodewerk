@@ -445,7 +445,7 @@ def test_diagnostic_frame_does_not_replace_failed_qualification(tmp_path,source_
 
 def test_isolated_witness_keeps_peer_steps_and_required_completion():
     workflow = (ROOT/".github/workflows/ci.yml").read_text()
-    job = workflow.split("\n  windows-native-proofs:\n",1)[1].split("\n  generated-runtime:\n",1)[0]
+    job = workflow.split("\n  windows-native-proofs:\n",1)[1].split("\n  native-artifacts:\n",1)[0]
     steps = job.split("\n    - ")
     def step_index(label):
         matches = [i for i,block in enumerate(steps) if label in block]
@@ -466,7 +466,8 @@ def test_isolated_witness_keeps_peer_steps_and_required_completion():
     assert "always()" in steps[upload] and "nw45_isolated_observation.outcome == 'failure'" in steps[upload]
     assert "github.run_attempt" in steps[upload] and "steps.isolated_wall.outputs.artifact-id" in job
     assert "NW45_INFOQUEUE_DIAGNOSTIC" not in job and "--diagnose-room-before" not in job
-    for name in ("Seal generated payload", "Run required NW-04 native lifecycle", "Anchor Work Graphs delivery digest"):
+    assert "Seal generated payload" in workflow.split("\n  native-artifacts:\n",1)[1]
+    for name in ("Run required NW-04 native lifecycle", "Anchor Work Graphs delivery digest"):
         assert job.index(name) < job.index("id: nw45_isolated_observation")
 
 

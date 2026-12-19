@@ -179,6 +179,29 @@ remain mandatory failure-containment controls, not optimization targets.
 Report observed before/after results and uncertainty; do not claim speedup
 from offline inspection, fewer YAML lines or an unobserved run.
 
+For current Production Demos, the common Release template and canonical graph
+digest helper are one authenticated preparation per run. The producer retains
+only immutable inputs and their measured configuration signature; consumers
+install them into private scratch roots and repeat local tool, hash and golden
+vector checks before independent arms run. The catalog fan-out may admit all
+current disjoint demo owners at once within the GitHub concurrency budget. A
+known fixed wave smaller than the catalog is not a resource bound and must not
+be kept by default. Manual current-source diagnostics follow the same adaptive
+owned-build rule as PR Build rather than the legacy serial command list.
+Current Windows integration likewise separates GPU/capability production,
+generated-runtime production and the neutral/proof owner. Readiness jobs
+depend on the exact producer for their own input and attest its immutable
+upload promptly. Only the canonical mid-job upload may require residual polling
+after the GPU input producer completes. Never reclassify a known terminal
+producer as undiscovered: the first-attempt discovery and terminal/archive
+propagation windows also bound API retries and cannot reset on disappearance.
+An unrelated NW-07 diagnostic failure remains final-verdict material but
+cannot invalidate a canonical upload by failing its producer. Timing tools
+must identify a single authenticated marker owner in the applicable historical
+or split layout, join a single plan, and distinguish queue time from execution.
+Supported historical explicit deliveries retain a legacy combined producer
+because their reviewed planners predate the split.
+
 ## Portable pytest capacity and qualification
 
 This policy takes effect after independent final review, applicable green CI,
