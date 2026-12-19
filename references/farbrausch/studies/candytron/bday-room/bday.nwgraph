@@ -1,0 +1,104 @@
+nwgraph 1
+profile nw.common.d3d12.fl12_0.sm6_0.v1 sha256:v1:d2c53aeaebb76024b3ec89f59814a00e84aaa5131e190a802ede0a956302e17a
+setting optimization O2
+setting deterministic true
+setting api d3d12
+setting feature_level 12_0
+setting shader_model 6_0
+setting frequency_policy strict
+setting shader_blob_policy stable
+setting quantization_policy none
+setting quantization_bits 0
+setting quantization_step 0
+setting nw06_ticks_per_second 48000
+setting nw06_output_width 1920
+setting nw06_output_height 1080
+setting nw06_frames_in_flight 2
+setting nw06_frame_step_numerator 800
+setting nw06_frame_step_denominator 1
+
+node box nw.mesh.box@1.0.0 frequency=initialization
+  param tessellation 1 2 2
+  param scale -0.9961090087890625 -0.80010986328125 -0.9961090087890625
+  param translation 0 -0.0699615478515625 0
+
+node smooth nw.mesh.subdivide@1.0.0 frequency=initialization
+  input mesh box.out
+  param iterations 2
+  param alpha 1
+  param normals smooth_sine
+
+node mesh_gpu nw.residency.generate_mesh@1.0.0 frequency=initialization residency=gpu
+  input mesh smooth.out
+
+node glow nw.texture.layered@1.0.0 frequency=initialization
+  param recipe "{\"version\":1,\"width\":256,\"height\":256,\"base_rgba8\":[0,0,0,0],\"layers\":[{\"type\":\"glow_rect\",\"center\":[0.69439697265625,0.3581695556640625],\"radius\":[1.37890625,1.21875],\"half_size\":[0,0],\"rgba8\":[154,121,137,255],\"alpha\":0.545745849609375,\"power\":0.0030975341796875},{\"type\":\"glow_rect\",\"center\":[0.5,0.5],\"radius\":[0.49200439453125,0.4711761474609375],\"half_size\":[0,0],\"rgba8\":[101,25,0,255],\"alpha\":0.27398681640625,\"power\":0.08343505859375},{\"type\":\"glow_rect\",\"center\":[0.216339111328125,0.6507568359375],\"radius\":[0.44439697265625,0.7578125],\"half_size\":[0,0],\"rgba8\":[139,140,197,255],\"alpha\":0.6826171875,\"power\":0.021942138671875},{\"type\":\"glow_rect\",\"center\":[0.628936767578125,0.7548980712890625],\"radius\":[0.4711761474609375,0.4076995849609375],\"half_size\":[0,0],\"rgba8\":[138,158,210,255],\"alpha\":0.6340179443359375,\"power\":0.0318603515625},{\"type\":\"glow_rect\",\"center\":[0.5,0.5],\"radius\":[0.23809814453125,0.1418914794921875],\"half_size\":[0,0.05950927734375],\"rgba8\":[116,29,0,255],\"alpha\":0.6905517578125,\"power\":0.0764923095703125},{\"type\":\"glow_rect\",\"center\":[0.5,0.5],\"radius\":[0.1121368408203125,0.1151123046875],\"half_size\":[0.3838348388671875,0.394744873046875],\"rgba8\":[72,126,151,255],\"alpha\":0.3404388427734375,\"power\":0.2312164306640625}]}"
+
+node glow_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture glow.out
+
+node digits nw.texture.layered@1.0.0 frequency=initialization
+  param recipe "{\"version\":1,\"width\":256,\"height\":256,\"base_rgba8\":[6,5,8,0],\"layers\":[{\"type\":\"glyph_outline\",\"rgba8\":[167,169,167,255],\"contours_q16\":{\"0\":[[[6554,13107],[13107,3932],[24904,0],[40632,0],[52429,3932],[58982,13107],[62259,32768],[58982,52429],[52429,61604],[40632,65536],[24904,65536],[13107,61604],[6554,52429],[3277,32768]],[[19005,16384],[16384,32768],[19005,49152],[24904,55050],[40632,55050],[46531,49152],[49152,32768],[46531,16384],[40632,10486],[24904,10486]]],\"3\":[[[6554,7864],[16384,1311],[42598,0],[57672,7864],[61604,19661],[54395,29491],[45875,32768],[57016,36700],[62915,47186],[59638,57672],[45875,64881],[19661,65536],[6554,58982],[2621,50463],[15729,45875],[20316,53084],[40632,54395],[47841,49152],[45875,41943],[36045,38666],[23593,38666],[23593,27525],[37356,27525],[45875,22282],[46531,15073],[40632,11141],[20972,11796],[16384,18350],[3932,14418]]]},\"placements\":[{\"glyph\":\"0\",\"origin_q16\":[2263,6553],\"scale_q16\":[15848,16445]},{\"glyph\":\"3\",\"origin_q16\":[18111,6553],\"scale_q16\":[15848,16445]},{\"glyph\":\"0\",\"origin_q16\":[33959,6553],\"scale_q16\":[15848,16445]}]}]}"
+
+node digits_gpu nw.residency.generate_texture@1.0.0 frequency=initialization residency=gpu
+  input texture digits.out
+
+node scene nw.scene.affine@1.0.0 frequency=initialization
+  param transforms "{\"version\":1,\"clock\":{\"numerator\":147,\"denominator\":160,\"samples_per_beat\":20045,\"event_beats\":14},\"stages\":[{\"scale\":[2.482421875,5.046875,5.42578125],\"rotation_turns\":[0,-0.1100921630859375,0],\"translation\":[-0.5136795043945312,0.9140625,0.623046875]},{\"scale\":[26.78515625,5.84375,11.76171875],\"rotation_turns\":[0.013885498046875,0.279693603515625,-0.1656341552734375],\"translation\":[-2.4570388793945312,-0.21488189697265625,0]},{\"scale\":[1,1,1],\"rotation_turns\":[-0.0724029541015625,-0.0525665283203125,-0.0386810302734375],\"translation\":[0.0499725341796875,0.10494232177734375,-0.18489837646484375]}]}"
+
+node scene_gpu nw.residency.generate_instances@1.0.0 frequency=initialization residency=gpu
+  input scene scene.out
+
+node camera nw.camera.fixed@1.0.0 frequency=frame
+  param position -0.5175857543945312 0.03435516357421875 -1.7343826293945312
+  param euler_radians 0.1002960205078125 6.53125 0
+  param projection_scale 1.62890625 2.1713318824768066
+  param near 0.0625
+  param far 128
+
+node point nw.light.point@1.0.0 frequency=frame
+  param position 0.0499725341796875 0.10494232177734375 -0.18489837646484375
+  param diffuse 0.46484375 0 0.21875
+  param ambient 0.08203125 0.0625 0.75390625
+  param range 51.9375
+  param amplitude 0.5102691650390625
+  param attenuation 1 0 0
+
+node glow_material nw.material.raster_pass@1.0.0 frequency=frame
+  input texture glow_gpu.out
+  param coordinates camera_normal
+  param uv_scale 1 1 1
+  param uv_rotation 0 0 0
+  param uv_translation 0 0 0
+  param diffuse 0.99609375 0.99609375 0.99609375
+  param ambient 0.921875 0.921875 0.921875
+  param emissive 0.37890625 0.37890625 0.37890625
+  param blend replace
+  param depth read_write
+  param cull back
+
+node text_material nw.material.raster_pass@1.0.0 frequency=frame
+  input texture digits_gpu.out
+  input previous glow_material.out
+  param coordinates camera_position
+  param uv_scale 1.00054931640625 1.00054931640625 1.00054931640625
+  param uv_rotation 0 0 0
+  param uv_translation 0.499725341796875 0.499725341796875 0.499725341796875
+  param diffuse 1 1 1
+  param ambient 1 1 1
+  param emissive 0 0 0
+  param blend add
+  param depth read_write
+  param cull back
+
+node render nw.render.raster_passes@1.0.0 frequency=frame residency=gpu
+  input mesh mesh_gpu.out
+  input scene scene_gpu.out
+  input material text_material.out
+  input camera camera.out
+  input light point.out
+  param duration_ticks 291812
+  param content_aspect 4 3
+
+node screen nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image render.image
