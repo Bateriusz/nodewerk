@@ -10,6 +10,7 @@ import nw06_retained_dots as dots
 import nw06_retained_image_program as images
 import nw06_retained_pose_bank as pose
 import nw06_retained_procedural_shaders as geometry
+import nw06_retained_procedural_tables as geometry_tables
 import nw06_retained_shell_shaders as shell_shaders
 import nw06_retained_shell_wire as shell
 import nw06_retained_spatial_shaders as post_shaders
@@ -20,13 +21,26 @@ import nwp_retained_spatial as spatial
 from nw06_retained_aperture import Aperture
 
 FINGERPRINT_KEY = "retained_procedural_compositions_v1"
-RECIPE_TYPES = frozenset((pose.TYPE,shell.TYPE,dots.TYPE,outward.TYPE,procedural.TYPE,images.TYPE))
+RECIPE_TYPES = frozenset((pose.TYPE,shell.TYPE,dots.TYPE,outward.TYPE,procedural.TYPE,images.TYPE,geometry_tables.TYPE))
 
 
 from nwp_retained_v12_schedule import _build_schedule, resource_rows
 
 
 def lower(document,scene,extent=None):
+    return _lower(document,scene,extent,typed=False)
+
+
+def _lower_typed_transport(document,scene,extent=None):
+    """Internal wire lowering; the caller owns authenticated source admission."""
+    return _lower(document,scene,extent,typed=True)
+
+
+def _lower_typed_for_neutral(document,scene,extent=None):
+    return _lower_typed_transport(document,scene,extent)
+
+
+def _lower(document,scene,extent,*,typed):
     import nw03_compiler as compiler
     import nwp_package as nwp
     from nw06_raster import RasterLeafProgram, RasterShader
@@ -38,7 +52,11 @@ def lower(document,scene,extent=None):
                                    *scene.plan.header[30:]))
     post=spatial.Bank.plan(spatial.RESOURCE,abi.TABLE,scene.aperture.storage,
                            scene.viewport[2:],scene.spatial_post)
-    recipes=[];image_stages=[]
+    if typed:
+        rows=tuple((*row[:2],layout.PROCEDURAL_TABLES,*row[3:11],layout.PROCEDURAL_TABLES_BASE+i)
+                   if row[2]==layout.PROCEDURAL else row for i,row in enumerate(plan.geometries))
+        plan=replace(plan,geometries=rows)
+    recipes=[];image_stages=[];typed_sources={}
     for i,geo in enumerate(scene.assembly):
         rid=plan.geometries[i][1]
         if plan.geometries[i][2]==layout.SHELL:
@@ -51,6 +69,10 @@ def lower(document,scene,extent=None):
             mod=procedural
             packet=procedural.payload(geo,abi.TABLE,i)
         recipes.append((rid,mod.TYPE,mod.SLOT,mod.RESOURCE_NAME,packet))
+        if plan.geometries[i][2]==layout.PROCEDURAL_TABLES:
+            typed_sources[i], payload=geometry.geometry_tables(geo,abi.TABLE,i,rid)
+            recipes.append((plan.geometries[i][11],geometry_tables.TYPE,geometry_tables.SLOT,
+                            geometry_tables.RESOURCE_NAME,payload))
     for i,img in enumerate(scene.image):
         mod=dots if plan.images[i][6]==layout.DOTS else images
         recipes.append((layout.IMAGE_RECIPES[i],mod.TYPE,mod.SLOT,mod.RESOURCE_NAME,mod.payload(img,abi.TABLE,i)))
@@ -81,6 +103,7 @@ def lower(document,scene,extent=None):
             "arguments":lambda:common.arguments(plan.draws[spec.index],layout.VERSION),
             "attenuation":graphics.stock.attenuation,
             "procedural":lambda:geometry.geometry(scene.assembly[spec.index]),
+            "procedural_tables":lambda:typed_sources[spec.index],
             "shell_seed":shell_shaders.seed,
             "shell_step":lambda:shell_shaders.step(spec.level),
             "shell_emit":shell_shaders.emit,

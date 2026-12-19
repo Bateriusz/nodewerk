@@ -14,6 +14,7 @@ struct RetainedV12Shape {
     std::uint32_t pose_recipe = 0u, static_rows = 1u;
     std::uint32_t image_a = 0u, image_b = 0u;
     std::vector<RetainedCompositionGeometry> geometry;
+    std::array<std::uint32_t,8u> geometry_tables{};
     std::vector<RetainedV12Image> images;
     std::vector<RetainedV12Material> materials;
     std::vector<RetainedCompositionBatch> batches;
@@ -72,21 +73,29 @@ bool ReadRetainedV12Header(const ParameterRecord& parameter, RetainedV12Shape& s
     std::set<std::uint32_t> resource_ids{h.table, h.spatial_resource, shape.pose_recipe};
     std::uint64_t total_vertices = 0u, total_prototypes = 0u;
     std::uint32_t skies = 0u;
+    bool typed_geometry=false,literal_geometry=false;
     for (auto i = 0u; i < h.geometry_count; ++i) {
         const auto at = g_at + 12u * i;
         RetainedCompositionGeometry g{word(at+1u),word(at+2u),word(at+3u),word(at+4u),
             word(at+7u),word(at+8u),word(at+9u),word(at+10u)};
-        if (word(at) != i || !g.recipe || !resource_ids.insert(g.recipe).second || !props(g.version, 3, 5) ||
+        if (word(at) != i || !g.recipe || !resource_ids.insert(g.recipe).second || !props(g.version, 3, 6) ||
             g.first != total_vertices || word(at+5u) != g.first || word(at+6u) != g.vertices ||
             !props(g.vertices, 3u, 3u*16384u) || g.vertices % 3u || g.material > 65535u || g.source_pass > 65535u ||
-            !props(g.primitives, 1, 64) || !props(g.placements, 1, 2048) || word(at+11u)) return false;
-        if (g.version != 4u && (g.source_pass || g.primitives != 1u || g.placements != 1u ||
+            !props(g.primitives, 1, 64) || !props(g.placements, 1, 2048)) return false;
+        const auto bank=word(at+11u);
+        if(g.version==6u) {
+            if(!bank||!resource_ids.insert(bank).second)return false;
+            shape.geometry_tables[i]=bank;
+            typed_geometry=true;
+        }else if(bank)return false;
+        literal_geometry=literal_geometry||g.version==4u;
+        if (g.version != 4u && g.version != 6u && (g.source_pass || g.primitives != 1u || g.placements != 1u ||
             (g.vertices != 144u && g.vertices != 576u && g.vertices != 2304u))) return false;
         if (g.version == 3u) ++skies;
         total_vertices += g.vertices;total_prototypes += g.primitives;
         shape.geometry.push_back(g);
     }
-    if (total_vertices != 3u * h.stored_triangles || total_prototypes > 64u || skies != 1u) return false;
+    if (total_vertices != 3u * h.stored_triangles || total_prototypes > 64u || skies != 1u || (typed_geometry&&literal_geometry)) return false;
     shape.image_a = word(i_at+2u);shape.image_b = word(i_at+3u);
     if (!shape.image_a || !shape.image_b || !resource_ids.insert(shape.image_a).second ||
         !resource_ids.insert(shape.image_b).second) return false;

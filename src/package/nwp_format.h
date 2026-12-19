@@ -232,12 +232,15 @@ inline constexpr std::string_view kRetainedSurfaceV12 = "graphics.nw06.retained_
 inline constexpr std::string_view kRetainedOutputV12 = "compute.nw06.retained_output.v12";
 inline constexpr std::string_view kRetainedDrawsTypeV12 = "retained_draws_v12";
 inline constexpr std::string_view kRetainedProceduralTypeV12 = "retained_procedural_geometry_v1";
+inline constexpr std::string_view kRetainedProceduralTablesTypeV12 = "retained_procedural_tables_v1";
+inline constexpr std::uint32_t kMaxRetainedProceduralTableBytesV12 = 7348288u;
 inline constexpr std::string_view kRetainedOutwardTypeV12 = "retained_outward_shell_v1";
 inline constexpr std::string_view kRetainedImageTypeV12 = "retained_image_program_v1";
 inline constexpr std::string_view kRetainedPoseTypeV12 = "retained_frame_pose_v1";
 inline constexpr std::uint32_t kMaxRetainedDrawBytesV12 = 3328u * 4u;
 inline constexpr std::uint32_t RetainedV12PayloadLimit(std::string_view type) noexcept {
     if (type == kRetainedProceduralTypeV12) return 128u * 1024u;
+    if (type == kRetainedProceduralTablesTypeV12) return kMaxRetainedProceduralTableBytesV12;
     if (type == kRetainedOutwardTypeV12) return 160u * 1024u + 36u;
     if (type == kRetainedImageTypeV12) return 48u + 16u * 44u + 36u + 24u;
     if (type == kRetainedPoseTypeV12) return 16u * 1024u;
@@ -360,6 +363,8 @@ inline std::string_view RetainedV12PayloadType(const ResourceDescriptor& r) noex
         r.depth || r.array_size != 1u || r.mip_levels != 1u || !r.size_bytes || r.size_bytes % 4u) return {};
     if (r.binding_slot == 14u && r.name == "procedural_geometry_recipe" &&
         r.size_bytes <= RetainedV12PayloadLimit(kRetainedProceduralTypeV12)) return kRetainedProceduralTypeV12;
+    if (r.binding_slot == 23u && r.name == "procedural_geometry_tables" &&
+        r.size_bytes <= kMaxRetainedProceduralTableBytesV12) return kRetainedProceduralTablesTypeV12;
     if (r.binding_slot == 15u && r.name == "subdivided_shell_recipe") {
         for (const auto bytes : {10848u, 40832u, 138784u}) {
             if (r.size_bytes == bytes) return kRetainedShellRecipeType;

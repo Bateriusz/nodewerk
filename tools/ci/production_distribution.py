@@ -1468,8 +1468,30 @@ def program_replay_roles(proof):
     raise ValueError("unrecognized historical program replay proof")
 
 
+_CAMPAIGN_FORMAT = "nodewerk.film-local-rgt1-replays"
+_CAMPAIGN_ORDINALS = (0, 1, 2, 5, 6)
+
+
+def _campaign_replay_roles(proof):
+    """Only call after authenticating the exact retired Theta FHD request."""
+    from retained_v12_delivery import ROLE, validate_receipt
+    common = {POINT_SHADOW_PROGRAMS, QUAD_FRACTURE_PROGRAMS, RETAINED_SAMPLING_PROGRAMS}
+    need(type(proof) is dict and set(proof) == {"format", "version", "roles"} and
+         proof["format"] == _CAMPAIGN_FORMAT and type(proof["version"]) is int and
+         proof["version"] == 1 and type(proof["roles"]) is dict,
+         "wrong Theta campaign replay envelope")
+    roles = proof["roles"]
+    need({ROLE, RETAINED_SAMPLING_PROGRAMS} <= roles.keys() <= common | {ROLE},
+         "missing or foreign Theta campaign replay role")
+    owned = validate_receipt(roles[ROLE])
+    need(owned["binding"]["target"] == "sample.theta" and owned["binding"]["profile"] == "FHD" and
+         tuple(row["ordinal"] for row in owned["records"]) == _CAMPAIGN_ORDINALS,
+         "wrong Theta campaign binding or RGT1 ordinal roster")
+    return roles
+
+
 def verify_linked_programs(document, film, model, lowered, extent, *, archive, sampled_remaining, expires=None,
-                           stencil_binding=None):
+                           stencil_binding=None, _campaign_rgt1=None):
     from film_role_demand import SharedCommonReplay
     from point_shadow_shader_verify import verify_programs as verify_point_shadows
     from quad_fracture_shader_verify import verify_programs as verify_quad_fracture
@@ -1498,8 +1520,21 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
     if expires is not None:
         sampled_remaining = min(sampled_remaining, expires - time.monotonic())
         need(sampled_remaining > 0, "film replay exceeded its verification deadline")
+    typed = [] if _campaign_rgt1 is not None else None
+    if typed is not None:
+        need(stencil_binding is None and stencil is None and topology is None and expires is not None,
+             "RGT1 cannot share stencil or topology custody")
+    options = {} if typed is None else {"_typed_records_out": typed, "_absolute_expires": expires}
     sampled = verify_retained_sampling(document, film, model, lowered, extent, archive=archive,
-                                       remaining=sampled_remaining)
+                                       remaining=sampled_remaining, **options)
+    if typed is not None:
+        from retained_v12_delivery import ROLE, make_receipt
+        need(sampled is not None and time.monotonic() < expires, "missing sampled campaign ledger or deadline")
+        roles = {role: proof for role, proof in ((POINT_SHADOW_PROGRAMS, point),
+                 (QUAD_FRACTURE_PROGRAMS, fracture), (RETAINED_SAMPLING_PROGRAMS, sampled)) if proof is not None}
+        roles[ROLE] = make_receipt(_campaign_rgt1, film.digest, extent, sorted(typed, key=lambda row: row["slot"]))
+        campaign = {"format": _CAMPAIGN_FORMAT, "version": 1, "roles": roles}
+        return campaign
     if stencil is not None or topology is not None:
         programs = {role:value for role,value in (
             (STENCIL,stencil), (TOPOLOGY,topology), (POINT_SHADOW_PROGRAMS,point),
@@ -1514,22 +1549,56 @@ def verify_linked_programs(document, film, model, lowered, extent, *, archive, s
     return point if point is not None else sampled
 
 
-def _reopen_film_structure(target, root, profile, row):
-    """Recheck the sealed package structure; this alone is not delivery verification."""
+def _reopen_film_structure(target, root, profile, row, *, replay_authority=None, expires=None,
+                           _original_history_input=None,_film_local=None):
     import nw20_whole_film as whole
     import nwp_package as nwp
     from film_pe import embedded_package
     from cube_delivery import _render_facts
-    document, film = read_film(target, root)
     directory = root / profile["name"]
     image = members.member(directory, "nodewerk-player.exe").read_bytes()
     raw = members.member(directory, "film.nwp").read_bytes()
-    report = object_json(members.member(directory, "composition.json").read_bytes())
+    report_raw = members.member(directory, "composition.json").read_bytes()
+    report = object_json(report_raw)
     need(embedded_package(image) == raw, "whole-film PE does not embed the delivered package")
+    def exact_files():
+        source=film_source(target,root)
+        return dict(target=target["id"],profile=profile["name"],
+            receipt_raw=members.member(root,RECEIPT).read_bytes(),
+            graph_raw=members.member(source.parent,source.name).read_bytes(),
+            package_raw=raw,pe_raw=image,manifest_raw=report_raw)
+    if _original_history_input is not None:
+        from retained_v12_delivery import historical_member_check
+        need(expires is not None and time.monotonic()<expires,"missing or expired historical audit deadline")
+        def read_source(name,size):
+            member=members.member(root/"source",name)
+            with member.open("rb") as stream:
+                return stream.read(size+1)
+        historical_member_check(*_original_history_input,read_source=read_source,**exact_files())
+    document,film=read_film(target,root)
+    # Choose the current policy from trusted source, not delivered metadata.
+    binding=None
+    if _film_local is not None:
+        from ci.film_local_delivery import check_rgt1_replay
+        check_rgt1_replay(_film_local,target,root,profile,replay_authority,expires)
+        need(_original_history_input is None,"historical archive cannot use candidate transport")
+    if _film_local is not None and target["id"] == "sample.theta":
+        from retained_v12_delivery import bind_current
+        need(expires is not None and time.monotonic() < expires and any(
+            n.operator_id == "nw.render.retained_passes" and n.version == "16.0.0"
+            for child in whole.raster_inputs(film).values() for n in child.nodes.values()),
+            "missing Theta RGT1 source owner or deadline")
+        binding = bind_current(replay_authority, graph_member="source/" + film_source(target,root).name,
+                               **exact_files())
     model = nwp.decode_package(raw, allow_dev=False)
     extent = tuple(profile["extent"])
     atlas = whole.overlay_atlas(film, extent)
-    resources, params, init, frame, signature, shaders, maximum = whole.lower_program(document, film, atlas, extent)
+    if binding is None:
+        lowered=whole.lower_program(document,film,atlas,extent)
+    else:
+        from retained_v12_delivery import lower_current
+        lowered=lower_current(document,film,atlas,extent)
+    resources, params, init, frame, signature, shaders, maximum = lowered
     need((list(model.resources), list(model.parameters), list(model.initialization), list(model.frame),
           list(model.root_signatures), model.audio_song) ==
          (resources, params, init, frame, whole.program_roots(signature), film.score),
@@ -1561,6 +1630,8 @@ def _reopen_film_structure(target, root, profile, row):
     topology = topology_wire.fingerprints(params, whole.program_roots(signature), init)
     if topology:
         fingerprint[topology_wire.FINGERPRINT] = topology
+    if binding is not None:
+        need(not stencils and not topology, "RGT1 cannot share stencil or topology custody")
     if whole.uses_reference_lowering(document) and profile["render_profile"] == "2160p":
         import nw21_whole_uhd_promotion as promotion
         shaders, promoted = promotion.specialize(shaders, fingerprint, frame, resources, params)
@@ -1593,12 +1664,24 @@ def _reopen_film_structure(target, root, profile, row):
     need(same(row, {"role": FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                     "inbox_imports": pe_imports(directory / "nodewerk-player.exe")}), "whole-film delivery role differs")
     lowered = resources, params, init, frame, signature, shaders, maximum
-    return document, film, model, extent, lowered, stencils, topology, raw, image, directory
+    opened = document, film, model, extent, lowered, stencils, topology, raw, image, directory
+    if _film_local is not None or _original_history_input is not None:
+        need(expires is not None and time.monotonic() < expires, "owned reopen deadline expired")
+        return (*opened, binding)
+    return opened
 
 
 def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=900, expires=None,
                 replay_authority=None, sealed_receipt=None):
-    document,film,model,extent,lowered,stencils,topology,raw,image,directory = _reopen_film_structure(target,root,profile,row)
+    opened = _reopen_film_structure(target,root,profile,row)
+    return _verify_reopened_film(target,root,profile,opened,archive=archive,
+        sampled_remaining=sampled_remaining,expires=expires,replay_authority=replay_authority,sealed_receipt=sealed_receipt)
+
+
+def _verify_reopened_film(target, root, profile, opened, *, archive=None, sampled_remaining=900,
+                          expires=None, replay_authority=None, sealed_receipt=None):
+    document,film,model,extent,lowered,stencils,topology,raw,image,directory = opened[:10]
+    binding = opened[10] if len(opened) == 11 else None
     frame,shaders = lowered[3],lowered[5]
     # Descriptors and a source fingerprint do not authenticate actual.blob.
     identity = None
@@ -1616,6 +1699,13 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
                     "manifest_sha256":members.sha(members.member(directory, "composition.json"))}
         if expires is None:
             expires = time.monotonic() + sampled_remaining
+    if binding is not None:
+        need(target["id"] == "sample.theta" and profile["name"] == "FHD" and not stencils and not topology,
+             "foreign or mixed campaign proof request")
+        campaign = verify_linked_programs(document, film, model, lowered, extent, archive=archive,
+            sampled_remaining=sampled_remaining, expires=expires, _campaign_rgt1=binding)
+        _campaign_replay_roles(campaign)
+        return campaign
     proof = verify_linked_programs(document, film, model, lowered, extent, archive=archive,
                                    sampled_remaining=sampled_remaining, expires=expires, stencil_binding=identity)
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
@@ -1630,6 +1720,18 @@ def verify_film(target, root, profile, row, *, archive=None, sampled_remaining=9
         _match_typed_peer_slots(roles,model,extent,source_digest=film.digest,source_shaders=shaders,
                                 demanded=_source_typed_peer_slots(document,film,model,lowered,extent))
     return proof
+
+
+def verify_historical_theta_fhd(target,root,profile,row,*,authenticated_origin,original_zip,archive=None,expires):
+    """Dedicated read-only audit. No ordinary verifier/receipt can take this route."""
+    from retained_v12_delivery import HISTORICAL_FORMAT
+    document,film,model,extent,lowered,*_,binding=_reopen_film_structure(target,root,profile,row,expires=expires,
+        _original_history_input=(authenticated_origin,original_zip))
+    need(binding is None,"historical read-only audit cannot bind a current producer")
+    observed=verify_linked_programs(document,film,model,lowered,extent,archive=archive,
+                                  sampled_remaining=900,expires=expires)
+    return {"format":HISTORICAL_FORMAT,"version":1,"status":"read-only-audit","qualifies_current":False,
+            "original_artifact":authenticated_origin["artifact"]["id"],"observed":observed}
 
 
 def verify_build_facts(facts, plan, repo, *, native=False):
@@ -1862,7 +1964,7 @@ DEMAND_RECORD = "stencil-demand.json"
 DEMAND_MAX_BYTES = 2 << 20
 
 
-def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=None):
+def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=None, candidate=False):
     """Independently lower source only in an owned command, never a finish callback."""
     from contextlib import nullcontext
     import nw20_whole_film as whole
@@ -1879,7 +1981,7 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
     result = {"authority":authority,"extent":profile["extent"],"demand":None}
     # This proves only absence in the independently inspected package. The
     # actual verifier must still compare the package to authenticated source.
-    if not expected and not expected_topology:
+    if not expected and not expected_topology and not candidate:
         return result
 
     artifact_identity(authority.get("artifact"))
@@ -1910,6 +2012,92 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
     return result
 
 
+RGT1_DEMAND_RECORD="rgt1-demand.json"
+RGT1_DEMAND_MAX=2 << 20
+
+
+def prepare_profile_rgt1_demand(target,root,profile,row,authority,expires,*,_film_local=None,_reopened=None):
+    """Project the exact campaign demand inside its owner using the existing reopen."""
+    from retained_sampling_shader_verify import _typed_rdl12_neutral_demands
+    from retained_v12_delivery import prepare_join, project_common
+    need(_film_local is not None and _reopened is not None and expires is not None and
+         time.monotonic() < expires and target["id"] == "sample.theta" and profile["name"] == "FHD",
+         "linked source demand not active or deadline expired")
+    document,film,model,extent,lowered,stencils,topology,_,_,_,binding = _reopened
+    need(binding is not None and not stencils and not topology, "foreign or mixed Theta source demand")
+    selected,typed = _typed_rdl12_neutral_demands(document,film,model,lowered,extent)
+    prepared = prepare_join(authority=authority,binding=binding,film=film,extent=extent,selected=selected,typed=typed,
+                            common=project_common(film,model,lowered),expires=expires)
+    need(prepared["sampled"] and tuple(row["ordinal"] for row in prepared["typed"]) == _CAMPAIGN_ORDINALS,
+         "wrong Theta source-selected RGT1 ordinal roster or missing sampled demand")
+    return prepared
+
+
+def seal_profile_rgt1_demand(folder,request_raw,prepared):
+    sealed=encode({"request_sha256":rs.sha(request_raw),"prepared":prepared})
+    need(len(sealed)<=RGT1_DEMAND_MAX,"oversize typed source demand")
+    write_new(folder,RGT1_DEMAND_RECORD,sealed)
+
+
+def receive_profile_rgt1_demand(folder,request_raw,authority,profile):
+    with members.member(folder,RGT1_DEMAND_RECORD).open("rb") as stream:
+        raw=stream.read(RGT1_DEMAND_MAX+1)
+    need(len(raw)<=RGT1_DEMAND_MAX,"oversize typed source demand")
+    envelope=object_json(raw)
+    need(set(envelope)=={"request_sha256","prepared"} and envelope["request_sha256"]==rs.sha(request_raw),
+         "foreign typed source demand request")
+    from retained_v12_delivery import check_prepared
+    return check_prepared(envelope["prepared"],authority,profile["extent"])
+
+
+def join_profile_rgt1_proof(prepared,proof,expires):
+    from retained_v12_delivery import join_prepared
+    roles = _campaign_replay_roles(proof)
+    join_prepared(roles,prepared,expires=expires)
+    return roles
+
+
+def verify_profile_rgt1_join(target,root,profile,row,proof,authority,expires):
+    """Former offline promotion is not authority for the campaign."""
+    raise ValueError("linked source demand not active outside the owned Film-local campaign")
+
+
+def _campaign_ordered_peers(document,film,model,lowered,extent,authority,expires):
+    """Reuse the source-only projectors, with the original order of each peer role."""
+    from retained_sampling_shader_verify import demands
+    from retained_v12_delivery import prepare_join, project_common
+    source = prepare_join(authority=authority,binding=None,film=film,extent=extent,
+        selected=demands(document,film,model,lowered,extent),typed=(),expires=expires,
+        common=project_common(film,model,lowered))
+    peers = {role: entry["programs"] for role,entry in source["common"].items()}
+    if source["sampled"]:
+        peers[RETAINED_SAMPLING_PROGRAMS] = source["sampled"]
+    return peers
+
+
+def _campaign_profile_demand(target,root,profile,row,authority,opened,expires,request):
+    """Seal both the presence and absence of roles from the one authenticated reopen."""
+    document,film,model,extent,lowered,stencils,topology,raw,image,directory,binding = opened
+    result = {"authority": authority, "extent": profile["extent"], "demand": None, "rgt1": None}
+    if binding is not None:
+        result["rgt1"] = prepare_profile_rgt1_demand(target,root,profile,row,authority,expires,
+                                                    _film_local=request,_reopened=opened)
+    else:
+        identity = {**authority, "graph_sha256": members.sha(film_source(target,root)),
+                    "package_sha256": rs.sha(raw), "pe_sha256": rs.sha(image),
+                    "manifest_sha256": members.sha(members.member(directory,"composition.json"))}
+        shaders, sources = {r.shader_id:r for r in model.shaders}, lowered[5]
+        def hashes(slot):
+            return {"hlsl_sha256":sources[slot-1].hlsl_sha256,"windows_dxil_sha256":rs.sha(shaders[slot].blob)}
+        result["demand"] = dict(binding=identity,source_digest=film.digest,
+            stencils=[{**entry,**hashes(entry["shader"])} for entry in stencils],
+            peers=_campaign_ordered_peers(document,film,model,lowered,extent,authority,expires))
+        if topology:
+            result["demand"]["topology"] = [{**entry,**hashes(entry["shader"])} for entry in topology]
+    need(time.monotonic() < expires, "campaign source demand expired")
+    return result
+
+
 def seal_profile_stencil_demand(scratch, request_raw, prepared):
     envelope = {"request_sha256":rs.sha(request_raw),"prepared":prepared}
     raw = encode(envelope)
@@ -1917,7 +2105,7 @@ def seal_profile_stencil_demand(scratch, request_raw, prepared):
     write_new(scratch,DEMAND_RECORD,raw)
 
 
-def receive_profile_stencil_demand(scratch, request_raw, authority, profile):
+def receive_profile_stencil_demand(scratch, request_raw, authority, profile, *, qualification=False):
     """Bounded immutable receipt read for a retired demand command."""
     with members.member(scratch,DEMAND_RECORD).open("rb") as stream:
         raw = stream.read(DEMAND_MAX_BYTES+1)
@@ -1926,17 +2114,40 @@ def receive_profile_stencil_demand(scratch, request_raw, authority, profile):
     need(set(envelope) == {"request_sha256","prepared"} and envelope["request_sha256"] == rs.sha(request_raw),
          "foreign sealed source demand request")
     prepared = envelope["prepared"]
-    need(set(prepared) == {"authority","extent","demand"} and same(prepared["authority"],authority)
+    extra = {"rgt1"} if qualification else set()
+    need(set(prepared) == {"authority","extent","demand"} | extra and same(prepared["authority"],authority)
          and prepared["extent"] == profile["extent"], "foreign sealed source demand authority")
+    if qualification:
+        theta = authority["target"] == "sample.theta"
+        need(theta == (prepared["rgt1"] is not None) and theta == (prepared["demand"] is None),
+             "wrong sealed campaign demand discriminant")
+        if theta:
+            from retained_v12_delivery import check_prepared
+            check_prepared(prepared["rgt1"],authority,profile["extent"])
     return prepared
 
 
-def join_profile_stencil_proof(prepared, proof):
+def join_profile_stencil_proof(prepared, proof, *, candidate=False, qualification=False, expires=None):
     """Check exact receipt parts using only the retired independent demand result."""
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
     from raster_mesh_topology_verify import ROLE as TOPOLOGY, validate_receipt as validate_topology
+    need(not (candidate and qualification) and ("rgt1" in prepared) == qualification,
+         "wrong campaign or candidate demand envelope")
     demand = prepared["demand"]
+    if qualification:
+        theta = prepared["authority"]["target"] == "sample.theta"
+        need(theta == (prepared["rgt1"] is not None) and theta == (demand is None),
+             "wrong sealed campaign demand discriminant")
+    if qualification and prepared["rgt1"] is not None:
+        need(demand is None and prepared["authority"]["target"] == "sample.theta" and expires is not None,
+             "foreign or mixed campaign source demand")
+        return join_profile_rgt1_proof(prepared["rgt1"],proof,expires)
     roles = program_replay_roles(proof)
+    if candidate or qualification:
+        need(demand is not None, "missing candidate source demand")
+    elif demand is not None:
+        need(demand["stencils"] or demand.get("topology"),
+             "missing or unexpected sealed stencil proof at verifier join")
 
     def projected(row, template):
         return {key:row.get(key) for key in template}
@@ -1956,12 +2167,23 @@ def join_profile_stencil_proof(prepared, proof):
     need(set(roles)-{STENCIL,TOPOLOGY} == set(demand["peers"]), "typed peer proof roles differ from independent source demand")
     for role,expected in demand["peers"].items():
         peer = roles[role]
-        rows = peer.get("programs", peer.get("records"))
-        sorted_rows = sorted(rows,key=lambda row:(row["slot"],row["entry"]))
-        need(peer["extent"] == prepared["extent"] and peer.get("source_digest",peer.get("source")) == demand["source_digest"]
-             and len(sorted_rows) == len(expected) and all(projected(row,entry) == entry
-             for row,entry in zip(sorted_rows,expected,strict=True)),
-             "typed peer source, extent or sealed actual slot roster differs at verifier join")
+        rows = _validate_typed_peer(role,peer) if candidate or qualification else peer.get("programs", peer.get("records"))
+        same_owner = (peer["extent"] == prepared["extent"] and
+                      peer.get("source_digest",peer.get("source")) == demand["source_digest"])
+        if qualification:
+            # These two replay-derived digests are validated above, but cannot
+            # be produced by the independent source projection before replay.
+            seen = [{k:v for k,v in row.items() if k not in {"linux_dxil_sha256","canonical_ir_sha256"}}
+                    for row in rows]
+            need(same_owner and seen == expected,
+                 "campaign ordered source binding or actual slot differs at verifier join")
+        else:
+            sorted_rows = sorted(rows,key=lambda row:(row["slot"],row["entry"]))
+            need(same_owner and len(sorted_rows) == len(expected) and all(projected(row,entry) == entry
+                 for row,entry in zip(sorted_rows,expected,strict=True)),
+                 "typed peer source, extent or sealed actual slot roster differs at verifier join")
+    if qualification:
+        return roles
 
 
 def verify_profile_stencil_join(target, root, profile, proof, binding):
