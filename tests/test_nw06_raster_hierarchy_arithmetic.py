@@ -211,9 +211,11 @@ def _check_blend_seed(binary):
     assert recipe.seed_blend == post.SeedBlend((0, 0, 44), 64) and recipe.seed_gain_code is None
     hlsl = post.seed(recipe)
     assert hlsl.count(post.BLEND_SEED_HLSL) == 1
-    assert hlsl.index("RptColor sample=RptBilinear") < hlsl.index("uint2 value=RptBlendSeedNumerator")
-    assert hlsl.index("uint2 value=RptBlendSeedNumerator") < hlsl.index("code[c]=RptQ8") < hlsl.index("SpatialOutput[pixel]")
-    assert hlsl.count("SpatialOutput[pixel]") == 1
+    body = hlsl[hlsl.index("void RasterSpatialSeedCS("):]
+    assert body.index("RptColor sample=RptBilinear") < body.index("uint2 value=RptBlendSeedNumerator")
+    assert body.index("uint2 value=RptBlendSeedNumerator") < body.index("code[c]=RptQ8(value,denominator);")
+    assert body.index("code[c]=RptQ8(value,denominator);") < body.index("SpatialOutput[pixel]")
+    assert body.count("SpatialOutput[pixel]") == 1
 
     # Compare one real selected neutral graph on the portable composition path
     # at FHD. The full before/after comparison needs both independent plans.
