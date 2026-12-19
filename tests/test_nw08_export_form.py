@@ -30,6 +30,23 @@ def settings(kind, status=None):
 
 
 class PackageActionTests(unittest.TestCase):
+    def test_advisory_tool_hints_do_not_probe(self):
+        from nw08_gui import _developer_notes
+        app = SimpleNamespace(dxc_executable="", pipeline=SimpleNamespace(
+            toolchain=SimpleNamespace(dxc_version="unavailable")))
+        with patch("subprocess.Popen", side_effect=AssertionError), patch("shutil.which", side_effect=AssertionError):
+            missing = " ".join(_developer_notes(app, {}))
+            for word in ("not recorded", "configuration missing", "SDK configuration incomplete",
+                         "DXC path missing", "NW-02 helper identity unknown"):
+                self.assertIn(word, missing)
+            app.dxc_executable = "bundled/dxc.exe"
+            app.pipeline.toolchain.dxc_version = "1.7"
+            hints = " ".join(_developer_notes(app, {"PATH": "PortableGit", "VSCMD_ARG_TGT_ARCH": "x86"}))
+            for word in ("Wrong developer target", "PortableGit", "differs"):
+                self.assertIn(word, hints)
+            app.pipeline.toolchain.dxc_version = "1.8.2407.7"
+            self.assertIn("cached version pin only", " ".join(_developer_notes(app, {})))
+
     def test_isolated_composition_action(self):
         import tempfile
         from unittest.mock import Mock

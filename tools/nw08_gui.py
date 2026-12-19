@@ -444,6 +444,36 @@ class _GraphCanvasDrag:
     y: Any
 
 
+def _developer_notes(app, env):
+    """Report cached Studio facts and activation hints only. Never resolve PATH or launch tools."""
+    target = env.get("VSCMD_ARG_TGT_ARCH", "").lower()
+    if not target:
+        activation = "x64 activation not recorded. Open an x64 developer prompt."
+    elif target != "x64":
+        activation = "Wrong developer target. Activate x64."
+    else:
+        activation = "x64 target declared. Installation and versions unverified."
+    compiler = ("VC tools configured. Pinned clang-cl version unknown."
+                if env.get("VCToolsInstallDir") else "VC tools configuration missing. Compiler installation unknown.")
+    linker = ("PortableGit link.exe is not the MSVC linker. Check the pinned linker configuration."
+              if "portablegit" in env.get("PATH", "").lower() else
+              "Linker identity unknown. Verify the pinned linker in the developer prompt.")
+    sdk = ("Windows SDK configured. Version unverified." if env.get("WindowsSdkDir") and
+           env.get("WindowsSDKVersion") else "Windows SDK configuration incomplete.")
+    cached = getattr(getattr(app, "pipeline", None), "toolchain", None)
+    version = getattr(cached, "dxc_version", "")
+    if not getattr(app, "dxc_executable", ""):
+        dxc = "DXC path missing. Use Studio's bundled DXC."
+    elif version in ("", "unknown", "unavailable", None):
+        dxc = "DXC configured but its version is unavailable."
+    elif version not in ("1.8.2407", "1.8.2407.7"):
+        dxc = "Cached DXC version differs from the 1.8.2407 pin. Check bundled DXC."
+    else:
+        dxc = "Configured DXC matches the cached version pin only."
+    return [activation, compiler, linker, sdk, dxc,
+            "NW-02 helper identity unknown. Verify the canonical helper in the development checkout."]
+
+
 class StudioWindow:
     """Interactive editor window over :class:`StudioApplication`."""
 
@@ -1120,7 +1150,7 @@ class StudioWindow:
     def play_audio(self) -> None:
         self.stop_audio()
         if not self.application.export_settings.get("audio_song_path"):
-            self.status.configure(text="Choose a procedural song in Export Settings")
+            self.status.configure(text="Set --audio-song at Studio startup for scene preview")
             return
         tick = self.application.session.timeline_tick
         token = self.dispatcher.request(tick)
@@ -1380,7 +1410,7 @@ class StudioWindow:
                 return
             self.stop_audio()
             self.application.save_audio_score_budget_as(path, json.loads(budget))
-            self.status.configure(text="validated score copy selected for preview/export")
+            self.status.configure(text="Score copy selected for preview. Film Package retains its linked score.")
             self.refresh_state()
         except (EditorError, ValueError, TypeError) as exc:
             self.status.configure(text=f"score budget edit rejected: {exc}")
@@ -1406,6 +1436,7 @@ class StudioWindow:
             "toolchain and the canonical digest helper in a Nodewerk checkout. "
             "Package export is separate and does not require the developer EXE toolchain."
         )
+        notes.extend(_developer_notes(self.application, os.environ))
         messagebox.showinfo("EXE export availability", "\n\n".join(notes), parent=self.root)
 
     def edit_export_settings(self) -> None:
