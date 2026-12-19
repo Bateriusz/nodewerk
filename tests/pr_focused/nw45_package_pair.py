@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import time
+import threading
 from types import FunctionType
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -44,8 +45,12 @@ def worker(packet):
     runtime = scratch / "native"
     runtime.mkdir()
     tools, helper = api.stage_tools(runtime, scratch / "setup", ctx, start)
-    end = min(start + api.SETUP + api.PREPARE - 20, time.monotonic() + api.PREPARE)
-    api.need(time.monotonic() < start + api.SETUP, "late setup")
+    transition = time.monotonic()
+    api.need(transition < start + api.SETUP - 20, "late setup")
+    end = min(start + api.SETUP + api.PREPARE - 20, transition + api.PREPARE - 20)
+    marker = scratch / "phase.tmp"
+    marker.write_text(str(end), encoding="ascii")
+    marker.rename(scratch / "prepare.end")
     job = scratch / "programs.json"
     api.save(job, dict(out=str(scratch), scratch=str(runtime), context=ctx,
                        prepared_runtime=(start, tools, helper), expires=end))
@@ -54,6 +59,7 @@ def worker(packet):
     active = {"nw02": helper, "dxc": files["dxc.exe"],
               **{name: files[name] for name in api.focused.DXC_FILES[1:]}}
     version = api.compiler.query_dxc_version(active["dxc"]["path"])
+    api.need(version == "1.8.2407.7", "unexpected DXC recheck")
     api.guard.verify_tools(active, api.guard.Deadline(end, "package tool recheck"))
     api.save(scratch / "verified.json", dict(version=version, tools=active, sdk=tools["windows_sdk_version"]))
     api.need(time.monotonic() < end, "late package preparation")
@@ -87,6 +93,27 @@ def check_pair(api, scratch):
     return results
 
 
+def supervise(stop, family, marker, setup_end, prepare):
+    # Cancel the enclosing Windows Job even when a nested probe stops returning.
+    try:
+        cutoff = setup_end
+        preparing = False
+        while not stop.is_set():
+            if not preparing and marker.exists():
+                end = float(marker.read_text(encoding="ascii"))
+                if not 0 < end <= setup_end + prepare:
+                    raise ValueError("invalid phase cutoff")
+                cutoff = end
+                preparing = True
+            left = cutoff - time.monotonic()
+            if left <= 0:
+                family.fail("packages", "phase-timeout", "prepare" if preparing else "setup")
+                return
+            stop.wait(min(.05, left))
+    except BaseException as exc:
+        family.fail("packages", "phase-monitor", str(exc))
+
+
 def produce(tmp_path):
     api = stock()
     ctx = admission(api)
@@ -100,9 +127,18 @@ def produce(tmp_path):
                                           hard_end=start + limit)
 
     def launch(slots, family):
-        return api.process(owner, family, "packages",
-                           [sys.executable, "-IB", Path(__file__).resolve(), "packages", packet],
-                           directory=ROOT, logs=None, slots=slots)
+        stop = threading.Event()
+        monitor = threading.Thread(target=supervise, args=(
+            stop, family, scratch / "prepare.end", start + api.SETUP - 20, api.PREPARE))
+        monitor.start()
+        try:
+            return api.process(owner, family, "packages",
+                               [sys.executable, "-IB", Path(__file__).resolve(), "packages", packet],
+                               directory=ROOT, logs=None, slots=slots)
+        finally:
+            stop.set()
+            monitor.join(timeout=1)
+            api.need(not monitor.is_alive(), "phase monitor did not retire")
 
     api.runner_budget.run_independent_owned(
         [("packages", "relief-packages", launch)], owner=owner).require_success()
@@ -127,6 +163,11 @@ def produce(tmp_path):
     dest.parent.mkdir(exist_ok=True)
     seal.remaining("publish package evidence")
     stage.rename(dest)
+    try:
+        seal.remaining("confirm package evidence publication")
+    except BaseException:
+        dest.rename(stage)
+        raise
 
 
 def test_relief_package_pair(tmp_path, capsys):
