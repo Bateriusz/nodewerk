@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "children": [
+    "afterlight.nwgraph",
+    "horizon.nwgraph",
+    "labyrinth.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "PROMPT.md",
+    "README.md"
+  ],
+  "tools": [
+    "build.ps1",
+    "project.py",
+    "test_gargantua_project.py"
+  ],
+  "evidence": [
+    "evidence/README.md",
+    "evidence/comparison.png",
+    "evidence/receipt.json",
+    "evidence/refinement.png",
+    "evidence/refinement.json",
+    "evidence/off-axis.png",
+    "evidence/light-in-orbit.png",
+    "evidence/preview-01.png",
+    "evidence/preview-02.png",
+    "evidence/preview-03.png",
+    "evidence/preview-04.png",
+    "evidence/preview-05.png",
+    "evidence/preview-sheet.png"
+  ]
+}
