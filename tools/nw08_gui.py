@@ -20,7 +20,7 @@ import struct
 import sys
 import tempfile
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +31,7 @@ REPO_ROOT = TOOLS_DIR.parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+from nw03_compiler import portable_digest_active  # noqa: E402
 from nw08_cache import (  # noqa: E402
     CompletionDecision,
     DeviceLostError,
@@ -109,7 +110,7 @@ _hosted_preview_workers = ContextVar("nw08-hosted-preview-workers", default=None
 
 @contextmanager
 def _joined_hosted_preview_workers():
-    """Only hosted proof requests inherit context and drain before cleanup."""
+    """Drain all workers using a scoped native helper before its cleanup."""
     workers = []
     binding = _hosted_preview_workers.set(workers)
     try:
@@ -154,6 +155,8 @@ class PreviewDispatcher:
         return self._latest
 
     def request(self, tick: int | None = None) -> GenerationToken | None:
+        if portable_digest_active() and _hosted_preview_workers.get() is None:
+            raise RuntimeError("portable Studio preview requires a joined worker scope")
         with self._lock:
             frame_color_source.refuse_consumer(self.application.session.document, PreviewError)
             if self._latest is not None:
@@ -1465,14 +1468,23 @@ def run_gui(
     except Exception as exc:  # pragma: no cover - headless display
         print(f"cannot create GUI root: {exc}", file=sys.stderr)
         return 1
-    window = StudioWindow(root, application)
+    # Ordinary portable GUI requests must inherit the admitted helper and
+    # retain it until every cancelled/superseded worker has stopped. Developer
+    # and hosted GUI lifetime behavior remains unchanged outside this mode.
+    scope = _joined_hosted_preview_workers() if portable_digest_active() else nullcontext()
+    window = None
     try:
-        root.mainloop()
+        with scope:
+            window = StudioWindow(root, application)
+            root.mainloop()
     finally:
         # The Tk widgets are already destroyed; close the native process
         # directly (quit stops audio before retirement), not UI callbacks.
-        window.dispatcher.cancel()
-        window.application.close()
+        if window is not None:
+            window.dispatcher.cancel()
+            window.application.close()
+        else:
+            application.close()
     return 0
 
 

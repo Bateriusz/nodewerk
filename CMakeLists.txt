@@ -343,7 +343,7 @@ target_include_directories(nw_package_player PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/package"
 )
 target_compile_features(nw_package_player PUBLIC cxx_std_20)
-nw_apply_player_profile(nw_package_player)
+nw_apply_player_profile(nw_package_player QUIET_PACKAGE_READER)
 target_compile_definitions(nw_package_player PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
     NW06_COMPILE_INDEXED_INSTANCED_INDIRECT=$<BOOL:${NW06_COMPILE_INDEXED_INSTANCED_INDIRECT}>
@@ -352,11 +352,6 @@ if(NW05_FROZEN_EMBEDDED_SPECIALIZATION)
     target_compile_definitions(nw_package_player PRIVATE
         NW05_FROZEN_EMBEDDED_SPECIALIZATION=1
     )
-endif()
-if(MSVC)
-    target_compile_options(nw_package_player PRIVATE /W0)
-else()
-    target_compile_options(nw_package_player PRIVATE -w)
 endif()
 
 # Fully validating external-package decoder for diagnostic fixtures.  The
@@ -373,18 +368,13 @@ target_include_directories(nw_package_player_diagnostic PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src/package"
 )
 target_compile_features(nw_package_player_diagnostic PUBLIC cxx_std_20)
-nw_apply_player_profile(nw_package_player_diagnostic)
+nw_apply_player_profile(nw_package_player_diagnostic QUIET_PACKAGE_READER)
 target_compile_definitions(nw_package_player_diagnostic PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
 )
 target_compile_definitions(nw_package_player_diagnostic PRIVATE
     NW05_FROZEN_EMBEDDED_SPECIALIZATION=0
 )
-if(MSVC)
-    target_compile_options(nw_package_player_diagnostic PRIVATE /W0)
-else()
-    target_compile_options(nw_package_player_diagnostic PRIVATE -w)
-endif()
 
 # Host-only NW-06 contract check: decodes an exported common package and runs
 # the exact native capability derivation/validation used by PackagePlayer

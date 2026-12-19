@@ -6,6 +6,7 @@ workflows authenticate their dispatch/PR identity before checking out this code.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -216,6 +217,18 @@ def _focused_declarations(document):
 def focused_workload(root, identity, selected, runner):
     """Route exact focused selectors; this is scheduling, not merge authorization."""
     if runner == "ubuntu":
+        # Explicit module-level declarations are data, never imported or executed.
+        # Reject the wrong runner before pytest collection or native provisioning.
+        for path in sorted({item.split("::", 1)[0] for item in selected}):
+            module = ast.parse((root / path).read_text(encoding="utf-8-sig"), filename=path)
+            for statement in module.body:
+                if isinstance(statement, ast.Assign) and any(
+                    isinstance(target, ast.Name) and target.id == "NW_CI_REQUIRED_RUNNER"
+                    for target in statement.targets
+                ):
+                    if not isinstance(statement.value, ast.Constant) or statement.value.value != "windows":
+                        raise ValueError(f"{path}: invalid NW_CI_REQUIRED_RUNNER declaration")
+                    raise ValueError(f"{path}: requires runner=windows, not ubuntu")
         return "linux-portable"
     if runner != "windows":
         raise ValueError("unknown focused runner")

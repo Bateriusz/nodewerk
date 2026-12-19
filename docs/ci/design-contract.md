@@ -42,7 +42,7 @@ source, workflow, run, attempt and role. Historical `qualified_run` redelivery
 keeps its existing exact synthetic-merge/attempt verifier and is not broadened
 to generic dispatch results.
 
-Main updates own production distribution. Each registered shipping native
+Main updates own shipping production distribution. Each registered shipping native
 demo, Cube and non-fixture editable sample has one independently verified
 download containing FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Neutral fixture-only
 samples remain in engine integration when their claims are selected; authored
@@ -62,6 +62,28 @@ newer push or use global cross-source concurrency. Retain independently
 verified peers if a different demo fails, and leave the overall failed run red.
 Offline shipping
 does not claim visual fidelity, audible synchronization or hardware performance.
+
+NW-57 manual Production Demos reuses the same planner, native export owners
+and independent verification. Authenticate the open same-repository PR/base/
+branch/full head before checkout; repeat freshness before build, transfer,
+verification and upload. Derive the closed, nonempty demo/extent selection
+from the exact dispatch and selected checkout in each owner. Main keeps its
+original full catalog and three-resolution role. Candidate role and artifact
+names include PR/source/ref/run/attempt and selected extents. No integration,
+physical, or shipping approval follows from candidate delivery. Keep its
+read-only GITHUB_TOKEN, cache isolation and distinct concurrency scope. Main
+retirement runs only in the main-push `plan` job through that job's scoped
+workflow-token `actions: write` permission; candidate jobs remain read-only.
+Before adoption, verify the effective workflow permission and denial of
+retirement from candidate contexts. No separate environment or App is part
+of this route; see the [NW-57 authority and rollout contract](nw57-delivery.md).
+Main Studio delivery is an independent job chain of the same Production Demos
+workflow: one portable Windows producer, separate Linux exact-source/archive/
+upstream verification, then an immutable run/attempt-bound Actions artifact.
+No candidate can enter that chain. No external storage, release credentials,
+mutable index or promotion job. Only the verified artifact is the download;
+retain redistribution/clean-host acceptance and separate physical evidence.
+See the [NW-57 delivery contract](nw57-delivery.md#main-studio-delivery).
 
 Preserve the current hash-verified portable tool cache and exact preinstalled
 MSVC/LLVM selection. Each current hosted runner detects its own effective CPU
@@ -951,3 +973,9 @@ open until that evidence is obtained. At final adoption, link the accepted
 implementation and representative run/attempt here and directly from AGENTS,
 the playbook and preflight; do not label the candidate example as fully
 qualified or claim measured speedup from the earlier partial observations.
+
+Windows-only focused modules may declare the literal module-level
+`NW_CI_REQUIRED_RUNNER = "windows"`. A Linux dispatch selecting such a module
+must fail during workload classification before pytest, with the required
+runner in the diagnostic. This does not grant parallel-workload admission
+or relax the existing rejection of unexpected skips.

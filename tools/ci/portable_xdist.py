@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from importlib import import_module
 from importlib.metadata import version
 import json
 import math
@@ -282,11 +283,21 @@ def run(*, root: Path, selectors: list[str], owned_nodes: list[str], selected: l
             os.environ.pop("NW56_NEUTRAL_NATIVE_QUALIFICATION")
         os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         os.environ[NESTED] = "1"
+        # The preceding collection can import both the local filter and
+        # xdist.plugin (e.g. tests importing xdist). Register already-loaded
+        # plugins before pytest handles -p, rather than asking it to rewrite
+        # modules that are already imported. Keep -p for fresh worker
+        # processes and let pytest import xdist itself if still unloaded.
+        plugin = import_module(PLUGIN)
+        plugins = [plugin]
+        if "xdist.plugin" in sys.modules:
+            plugins.append(sys.modules["xdist.plugin"])
+        plugins.append(audit)
         rc = pytest.main(["-q", "-p", "xdist.plugin", "-p", PLUGIN, "-p", "no:cacheprovider",
                           "-o", "addopts=", "--rootdir", str(repository), "-n", str(workers),
                           "--max-worker-restart=0", "--dist=load", "--durations=25", "-rs",
                           "--junitxml", str((output / "junit.xml").resolve()), "--basetemp",
-                          str(Path(scratch.name) / "fixtures"), "--", *selectors], plugins=[audit])
+                          str(Path(scratch.name) / "fixtures"), "--", *selectors], plugins=plugins)
     finally:
         for name, old in prior.items():
             if old is None:

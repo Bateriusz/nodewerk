@@ -29,7 +29,7 @@ def script(name, index=0):
     return textwrap.dedent(blocks[index])
 
 
-def run_guard(name, *, index=0, context=None, pr=None, main=None, prs=None, plan=None, artifact=None, **env):
+def run_guard(name, *, index=0, context=None, pr=None, main=None, prs=None, plan=None, artifact=None, relation=None, **env):
     """Run actual inline JavaScript, stubbing only GitHub HTTP and summary APIs."""
     assert shutil.which("node"), "Node is required for executable workflow guard tests"
     sha = "a" * 40
@@ -39,6 +39,7 @@ def run_guard(name, *, index=0, context=None, pr=None, main=None, prs=None, plan
         "pr": pr or {"state": "open", "head": {"sha": sha, "ref": "topic",
             "repo": {"full_name": "Bateriusz/nodewerk"}}, "base": {"ref": "main", "sha": "b" * 40}},
         "main": main or {"sha": sha}, "prs": prs or [], "plan": plan or {}, "artifact": artifact or {},
+        "relation": relation or {"merge_base_commit": main or {"sha": sha}, "status": "ahead"},
     }
     harness = """
 const data = JSON.parse(process.env.PROBE_DATA);
@@ -48,7 +49,8 @@ const summary = {addHeading() {return this}, addRaw() {return this}, async write
 const core = {setOutput(key, value) {output[key] = value}, summary};
 const github = {paginate: async () => data.prs, rest: {
   pulls: {get: async () => ({data: data.pr})},
-  repos: {getCommit: async () => ({data: data.main}), listPullRequestsAssociatedWithCommit() {}},
+  repos: {getCommit: async () => ({data: data.main}), listPullRequestsAssociatedWithCommit() {},
+          compareCommitsWithBasehead: async () => ({data: data.relation})},
   actions: {getArtifact: async () => ({data: data.artifact})}}};
 const require = (name) => {if (name !== 'fs') throw Error('unexpected dependency');
   return {readFileSync: () => JSON.stringify(data.plan)}};
@@ -260,6 +262,20 @@ def test_production_consumers_authenticate_one_shared_preparation_before_setup()
     assert "needs: [plan, prepare]" in distribute
     assert "shared_artifact_id: ${{ needs.prepare.outputs.artifact_id }}" in distribute
     assert "shared_digest: ${{ needs.prepare.outputs.preparation_digest }}" in distribute
+    candidate = production.split("\n  candidate-prepare:\n", 1)[1].split("\n  distribute-candidate:\n", 1)[0]
+    for lane in (prepare, candidate):
+        assert lane.count("production_distribution.py prepare-budget") == 1
+        assert lane.count("GH_TOKEN: ${{ github.token }}") == 1
+        assert "timeout-minutes: 20" in lane
+        metadata, build = lane.split("production_distribution.py prepare-budget", 1)
+        assert metadata.index("Authenticate the plan") < metadata.index("uses: ./.github/actions/windows-build")
+        assert "NW_PREPARE_HARD_END: ${{ steps.budget.outputs.hard_end }}" in build
+        assert "GH_TOKEN" not in build and "GITHUB_TOKEN" not in build
+        assert build.index("production_distribution.py prepare --plan") < build.index("Bind the shared preparation receipt")
+    studio, verifier = production.split("\n  studio-build:\n", 1)[1].split("\n  studio-verify:\n", 1)
+    assert "    needs: plan\n" in studio and "needs.plan.outputs.eligible == 'true'" in studio
+    assert "    needs: [plan, studio-build]\n" in verifier
+    assert "needs.prepare" not in studio + verifier and "needs.distribute" not in studio + verifier
     demo = workflow("production-demo.yml")
     build = demo.split("  verify-and-publish:\n", 1)[0]
     assert build.index("Download the immutable shared production preparation") < build.index("Verify shared preparation before Windows setup") < build.index("uses: ./.github/actions/windows-build")
@@ -270,17 +286,132 @@ def test_stale_reruns_and_delayed_shards_cannot_cancel_newer_main_work():
     production = workflow("production.yml")
     header = production.split("jobs:\n", 1)[0]
     assert "concurrency:" in header
-    assert "group: nodewerk-production-main-${{ github.sha }}" in header
-    assert "cancel-in-progress: true" in header
-    shard = production.split("  distribute:\n", 1)[1]
-    assert "needs: [plan, prepare]" in shard and "if: needs.plan.outputs.eligible == 'true'" in shard
+    scope = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+    assert scope in header
+    assert "nodewerk-production-main-{0}" in header
+    assert "nodewerk-production-candidate-run-{0}-attempt-{1}-{2}" in header
+    assert "cancel-in-progress: ${{ " + scope in header
+    shard = production.split("  distribute:\n", 1)[1].split("  candidate-plan:\n", 1)[0]
+    assert "needs: [plan, prepare]" in shard and scope in shard
+    assert "needs.plan.outputs.eligible == 'true'" in shard
+    candidate = production.split("  distribute-candidate:\n", 1)[1].split("  studio-build:\n", 1)[0]
+    assert "shared_artifact_id: ${{ needs.candidate-prepare.outputs.artifact_id }}" in candidate
+    assert "shared_digest: ${{ needs.candidate-prepare.outputs.preparation_digest }}" in candidate
+    assert "needs: [candidate-plan, candidate-prepare]" in candidate and "cancel-in-progress: false" in candidate
+    assert "group: nodewerk-production-candidate-target-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-" in candidate
+    assert "github.event_name == 'workflow_dispatch'" in candidate
     group = re.search(r"^      group: (.+)$", shard, re.MULTILINE).group(1)
-    def key(sha):
-        return group.replace("${{ github.sha }}", sha).replace("${{ matrix.artifact_key }}", "demo-a")
-    assert key("a" * 40) != key("b" * 40), "an admitted old shard must not cancel newer source work"
+    assert scope in group
+    assert "format('nodewerk-production-{0}-{1}', github.sha, matrix.artifact_key)" in group
+    fallback = "format('nodewerk-production-candidate-inert-main-caller-run-{0}-attempt-{1}-{2}-{3}', github.run_id, github.run_attempt, github.sha, matrix.artifact_key)"
+    assert fallback in group, "even an unadmitted caller must not enter the main concurrency group"
     context = main_context()
     assert run_guard("production-demo.yml", context=context, PRODUCTION_SOURCE="a" * 40).returncode == 0
     assert run_guard("production-demo.yml", context=context, PRODUCTION_SOURCE="a" * 40,
                      main={"sha": "b" * 40}).returncode != 0
     build = workflow("production-demo.yml").split("  verify-and-publish:\n", 1)[0]
     assert build.index("Reject stale production") < build.index("uses: actions/checkout") < build.index("uses: ./.github/actions/windows-build")
+
+
+def test_production_candidate_guard_admits_drafts_and_rejects_stale_or_foreign_sources():
+    sha = "a" * 40
+    repository = "Bateriusz/nodewerk"
+    context = {"eventName": "workflow_dispatch", "sha": sha, "ref": "refs/heads/topic",
+               "runId": 123, "repo": {"owner": "Bateriusz", "repo": "nodewerk"},
+               "payload": {"inputs": {"pr": "234", "source": sha,
+                           "targets": '["sample.theta"]', "profiles": '["FHD"]'}}}
+    pr = {"state": "open", "draft": True, "head": {"sha": sha, "ref": "topic",
+          "repo": {"full_name": repository}}, "base": {"ref": "main", "repo": {"full_name": repository}}}
+    producer_boundaries = ("Require exact current candidate source and selection",
+                           "Reject stale production for candidate preparation",
+                           "Reject a superseded main for candidate preparation")
+    for step in producer_boundaries:
+        assert run_guard("production.yml", index=step, context=context, pr=pr).returncode == 0
+    boundary_names = ("Reject stale production before checkout and Windows setup",
+                      "Reject a superseded main before transferring inputs",
+                      "Reject a superseded main before independent verification",
+                      "Reject a superseded main before publication")
+    for step in boundary_names:
+        assert run_guard("production-demo.yml", index=step, context=context, pr=pr,
+                         PRODUCTION_SOURCE=sha, PRODUCTION_PR="234").returncode == 0
+    for change in ("closed", "stale", "foreign", "wrong-branch", "wrong-base"):
+        bad = copy.deepcopy(pr)
+        if change == "closed": bad["state"] = "closed"
+        elif change == "stale": bad["head"]["sha"] = "b" * 40
+        elif change == "foreign": bad["head"]["repo"]["full_name"] = "foreign/repo"
+        elif change == "wrong-branch": bad["head"]["ref"] = "other"
+        elif change == "wrong-base": bad["base"]["ref"] = "release"
+        for step in producer_boundaries:
+            assert run_guard("production.yml", index=step, context=context, pr=bad).returncode != 0
+        for step in boundary_names:
+            assert run_guard("production-demo.yml", index=step, context=context, pr=bad,
+                             PRODUCTION_SOURCE=sha, PRODUCTION_PR="234").returncode != 0
+    for key, value in (("targets", "[]"), ("profiles", '["8K"]'), ("profiles", '["FHD","FHD"]'),
+                       ("source", "b" * 40), ("pr", "0")):
+        bad = copy.deepcopy(context)
+        bad["payload"]["inputs"][key] = value
+        assert run_guard("production.yml", index="Require exact current candidate source and selection", context=bad, pr=pr).returncode != 0
+    assert run_guard("production.yml", index="Require exact current candidate source and selection", context={**context, "ref": "refs/heads/main"}, pr=pr).returncode != 0
+
+
+    bad_base = {"merge_base_commit": {"sha": "b" * 40}, "status": "diverged"}
+    assert run_guard("production.yml", index="Require exact current candidate source and selection",
+                     context=context, pr=pr, relation=bad_base).returncode != 0
+    assert run_guard("production-demo.yml", index=boundary_names[-1], context=context, pr=pr,
+                     relation=bad_base, PRODUCTION_SOURCE=sha, PRODUCTION_PR="234").returncode != 0
+
+
+def test_candidate_and_retirement_use_distinct_authority_and_artifact_namespace():
+    text = workflow("production.yml")
+    header, jobs = text.split("jobs:\n", 1)
+    assert ": write" not in header
+    ordinary, rest = jobs.split("  candidate-plan:\n", 1)
+    candidate, studio = rest.split("  studio-build:\n", 1)
+    assert ": write" not in candidate and ": write" not in studio
+    assert "actions: write" in ordinary and "Retire only older admitted production pushes" in ordinary
+    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in ordinary
+    assert "Plan enrolled shipping demos at all three extents" in ordinary
+    assert "production-plan-${{ github.run_id }}-${{ github.run_attempt }}" in ordinary
+    assert "name: demo-${{ matrix.id }}" in ordinary
+    assert "candidate-demo-${{ matrix.id }}" in candidate
+    assert "production-candidate-plan-${{ github.run_id }}-${{ github.run_attempt }}" in candidate
+    assert not any(word in text for word in ("studio-publish:", "create-github-app-token", "secrets.", "environment:"))
+    demo = workflow("production-demo.yml")
+    assert ": write" not in demo and "secrets." not in demo
+    assert "candidate-pr-${{ inputs.pr }}-demo-" in demo
+    assert "if: inputs.pr != '0'" in demo and "if: inputs.pr == '0'" in demo
+    assert "Publish one independently verified three-resolution demo" in demo
+    assert "PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}" in demo
+    assert "PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.build.outputs.archive_digest }}" in demo
+    raw = demo.split("    - name: Authenticate and open only the original candidate producer ZIP", 1)[1].split("    - name:", 1)[0]
+    assert "if: inputs.pr != '0'" in raw and "production_transfer.py" in raw
+    assert "PRODUCTION_TRANSFER_TOKEN" in raw and demo.count("PRODUCTION_TRANSFER_TOKEN") == 1
+    assert "uses: actions/download-artifact" not in raw
+    # All freshness boundaries share the same source-admission implementation.
+    first = script("production-demo.yml", "Reject stale production before checkout and Windows setup")
+    for step in ("Reject a superseded main before transferring inputs",
+                 "Reject a superseded main before independent verification",
+                 "Reject a superseded main before publication"):
+        assert script("production-demo.yml", step) == first
+
+
+def test_studio_main_jobs_are_independent_and_never_admit_pr_dispatch():
+    production = workflow("production.yml")
+    build = production.split("  studio-build:\n", 1)[1].split("  studio-verify:\n", 1)[0]
+    verify = production.split("  studio-verify:\n", 1)[1]
+    assert "needs: plan" in build and "needs: [plan, studio-build]" in verify
+    for job in (build, verify):
+        assert "github.event_name == 'push'" in job
+        assert "github.ref == 'refs/heads/main'" in job
+        assert "github.repository == 'Bateriusz/nodewerk'" in job
+        assert job.index("Require exact current merged main Studio source") < job.index("actions/checkout")
+        assert "persist-credentials: false" in job
+        assert "secrets." not in job and ": write" not in job
+    assert "studio-publish:" not in production
+    assert "studio_distribution.py build-main" in build
+    assert "studio_release.py --artifact-id" in verify
+    assert verify.index("studio_release.py --artifact-id") < verify.index("Recheck main immediately before final Studio upload") < verify.index("Upload independently verified Studio download")
+    assert "nodewerk-studio-win-x64-${{ github.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}" in verify
+    assert "retention-days: 14" in verify and "overwrite:" not in verify
+    assert "steps.upload.outputs.artifact-url" in verify
+    assert "studio_release.py" not in workflow("production-demo.yml")

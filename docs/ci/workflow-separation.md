@@ -76,7 +76,7 @@ Alternatives considered:
 | Diagnostic Artifacts | Explicit dispatch with exact source SHA | General compiler/player/Studio diagnostic executables and exact hashes/configuration. No physical PASS or production qualification. |
 | Qualification Artifacts | Explicit dispatch with exact source/profile | Existing tested build and independent verifier routes for selected offline qualification material. No implicit physical dispatch. Current candidate native exports follow the same bounded adaptive scheduling contract as RTX native exports. Historical redelivery uses the original exact verifier and immutable artifacts. |
 | RTX Artifacts | Explicit dispatch with exact source/profile | Existing immutable GPU, compact or native-film hardware bundles and verified delivery receipts. Keep same-head reviews, CI and physical handoff conditions. Producing the bundle does not run hardware or satisfy physical acceptance. Current candidate native exports share one bounded adaptive arm/reference pool; historical redelivery stays unchanged. |
-| Production | Main update after integration; exact current main | Registered native productions, Cube and non-fixture editable release samples. Each demo download contains FHD 1920x1080, QHD 2560x1440 and UHD 3840x2160. Offline build and independent source/package/PE verification only. No full-size hosted render, CPU crops or diagnostic package. |
+| Production Demos | Main update after integration, or explicit same-repository open PR branch dispatch | Main: all registered demos at FHD/QHD/UHD. Manual: selected enrolled demos and extents (FHD default), explicitly marked premerge. Shared offline build and independent source/package/PE verification. Integrated main also runs independent portable Studio build/verify and uploads the verified ZIP as an immutable Actions artifact; never on candidate refs. No full-size hosted render, CPU crops or diagnostic package. |
 
 Physical Validation remains an independent, explicitly requested trusted-main
 workflow. Existing audition workflows retain their manual scopes.
@@ -182,29 +182,39 @@ Both native export steps use the
 [current native artifact export contract](design-contract.md#current-native-artifact-export).
 The historical delivery and redelivery compatibility routes are distinct.
 
-Production has no PR or manual trigger. A main push associated with a merged
-PR starts `Production Demos`; direct main pushes without a merged PR do not
-request shipping. Its `demo-...-FHD-QHD-UHD-<source>-attempt-<attempt>` downloads appear separately
+A main push associated with a merged PR starts `Production Demos`; direct
+main pushes without a merged PR do not request shipping. Manual dispatch on
+the actual open PR branch, including Draft, requires its current full head
+SHA, PR number, and JSON arrays of enrolled demo IDs and selected extents.
+See [NW-57 delivery and rollout](nw57-delivery.md) for admission, authority,
+examples and the unqualified rollout prerequisites. Its `demo-...-FHD-QHD-UHD-<source>-attempt-<attempt>` downloads appear separately
 for successfully verified demos. The intermediate `production-input-...`
 archives are not the published production result.
 
 The Production matrix admits the complete current shipping catalog within the
 GitHub concurrency budget; its bound follows the catalog rather than a fixed
-four-demo wave. One Windows preparation owner builds the common Release
-template and canonical graph-digest helper once per run. The preparation is
-bound to the exact plan, source, tree, run and attempt, authenticated before
-consumer tool setup, and installed into each consumer's private scratch root
-with local toolchain, hash and golden-vector checks. Paths in the producer's
-CMake cache do not select consumer tools: both consumer families compare their
-activated MSVC compiler/linker, explicit DXC, Ninja, CMake and source toolchain
-file with the sealed bytes. The film path also checks the actual configuration
-of each linked profile. Independent native arms never share object trees,
-mutable caches or generated players. The separate Linux verifier and its
-publication freshness gates are unchanged.
+four-demo wave. One Windows preparation owner serves the exact admitted
+plan once per run. Main and candidates selecting any native target prepare
+the common Release template and canonical graph-digest helper. A film-only
+or sample-only candidate prepares only the helper and its authenticated
+active-tool identities, not a Release build or CMake cache. A mixed plan's
+film shards use the verified helper, not the Release template.
 
-The 20-minute preparation limit includes setup. A read-only, exact-attempt
-job lookup binds its provider start time to a conservative same-runner
-monotonic cutoff. The owner reserves two minutes for transfer and 20 seconds
+The version 2 receipt binds mode, exact file inventory, plan, source, tree,
+run and attempt, and is authenticated before consumer setup. Every consumer
+compares local MSVC compiler/linker, explicit DXC, Ninja, CMake and tracked
+toolchain-file bytes with those sealed by the preparation. Paths in a full
+producer's CMake cache never select consumer tools. The film path also
+checks actual tool bytes for each linked profile and admits the helper
+against golden vectors in its private scratch. Independent native arms never
+share object trees, mutable caches or generated players. The separate Linux
+verifier and publication freshness gates are unchanged.
+
+The 20-minute preparation limit includes setup. The direct production.yml
+workflow checks its exact provider ref, immutable source/checkout and event
+before a read-only, exact-attempt lookup of its own job (main prepare or
+candidate-prepare). The lookup binds the provider start to a conservative
+same-runner monotonic cutoff. The owner reserves two minutes for transfer and 20 seconds
 within its own limit for retirement. Validation, compile, sealing and private
 scratch cleanup must retire before the pending directory becomes eligible
 for upload. A failed preparation blocks the whole batch; a fast failure is
@@ -392,7 +402,7 @@ claim visual fidelity, audible synchronization or hardware performance.
   toolchains, foreign object trees or previous-head proof results.
 * Cancel superseded PR Build runs within that PR. Production uses source-scoped
   concurrency and per-source/demo shard groups; only after current-main
-  admission may its planner cancel older production push run numbers.
+  admission may its isolated main retirement owner cancel older production push run numbers.
   Recheck freshness and never cancel a newer source. Stale shards cannot
   publish; avoid a global main cancellation group. Explicit integration,
   diagnostics, focused and hardware campaigns retain separate exact identities.

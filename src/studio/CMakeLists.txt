@@ -54,6 +54,7 @@ foreach(_nw08_required_header IN ITEMS
   endif()
 endforeach()
 
+include("${NW_STUDIO_ROOT}/cmake/ToolchainManifest.cmake")
 include("${NW_STUDIO_ROOT}/cmake/BuildProfiles.cmake")
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
@@ -131,10 +132,7 @@ add_library(nw08_package_player STATIC
 target_include_directories(nw08_package_player PUBLIC
   "${NW_STUDIO_ROOT}/src"
   "${NW_STUDIO_ROOT}/src/package")
-nw_apply_player_profile(nw08_package_player)
-if(MSVC)
-  target_compile_options(nw08_package_player PRIVATE /W0)
-endif()
+nw_apply_player_profile(nw08_package_player QUIET_PACKAGE_READER)
 
 add_executable(nodewerk-studio-preview nw_studio_preview_host.cpp
   "${NW_STUDIO_ROOT}/src/audio/procedural_audio.cpp"

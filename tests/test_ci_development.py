@@ -835,3 +835,15 @@ def test_current_artifact_native_exports_flatten_reference_and_independent_arms(
     text = (ROOT / ".github/workflows/ci.yml").read_text()
     assert text.count("if ($env:NATIVE_OWNED -eq 'true') { $exportMode = @('--owned') }") == 2
     assert text.count("inputs.candidate_delivery && 'auto' || fromJSON(needs.plan.outputs.plan).delivery != 'none'") == 4
+
+def test_focused_workload_rejects_declared_windows_test_before_collection(test_root):
+    path = test_root / "tests/test_windows.py"
+    path.write_text('NW_CI_REQUIRED_RUNNER = "windows"\nraise RuntimeError("do not import")\n')
+    assert dev.focused_workload(test_root, {}, ["tests/test_small.py"], "ubuntu") == "linux-portable"
+    for choice in ("tests/test_windows.py", "tests/test_windows.py::test_example"):
+        with pytest.raises(ValueError, match="requires runner=windows"):
+            dev.focused_workload(test_root, {}, ["tests/test_small.py", choice], "ubuntu")
+        assert dev.focused_workload(test_root, {}, [choice], "windows") == "native-serial"
+    path.write_text("NW_CI_REQUIRED_RUNNER = get_runner()\n")
+    with pytest.raises(ValueError, match="invalid NW_CI_REQUIRED_RUNNER"):
+        dev.focused_workload(test_root, {}, ["tests/test_windows.py"], "ubuntu")
