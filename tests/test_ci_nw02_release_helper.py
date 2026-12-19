@@ -148,12 +148,12 @@ def api(inputs):
     _, provider = bundle(inputs)
     origin = provider.origin
     job = dict(id=provider.job, run_id=origin.run, run_attempt=origin.attempt, name=custody.PRODUCER,
-               head_sha=origin.workflow_sha, status="completed", conclusion="success",
+               head_sha=origin.provider_head, status="completed", conclusion="success",
                steps=[dict(name=f"Ready release-template {origin.plan} {provider.artifact} {provider.payload_sha256}",
                            conclusion="success")])
     artifact = dict(id=provider.artifact, expired=False, digest=f"sha256:{provider.archive_sha256}",
                     name=f"release-template-{origin.attempt}-{origin.plan}-{provider.payload_sha256}",
-                    workflow_run=dict(id=origin.run, head_sha=origin.workflow_sha),
+                    workflow_run=dict(id=origin.run, head_sha=origin.provider_head),
                     size_in_bytes=provider.archive_size)
     now = [0.]
     calls = []
@@ -381,3 +381,72 @@ def test_windows_owned_frame_clamps_job_and_proof_before_start(route, work, expe
     else:
         custody._owned(route, owner, 144., tmp_path, {}, work=work)
     assert seen == [(f"nw02-release-helper/{route}", expected, expected+20.)]
+
+
+@pytest.fixture
+def runner_identity(tmp_path, monkeypatch):
+    file = tmp_path / "event.json"
+    # Observed from the same reference run: synthetic checkout vs job and
+    # workflow_run artifact metadata; they are not interchangeable.
+    merge = "6c6c43ddaa7430c174562ecfae87f8c89a018708"
+    head = "199ac2ff932cdc5cd6d1444911588f5178f32ad6"
+    for key, value in {
+        "GITHUB_ACTIONS": "true", "GITHUB_EVENT_PATH": str(file),
+        "GITHUB_REPOSITORY": "Bateriusz/nodewerk", "GITHUB_RUN_ID": "50380792562",
+        "GITHUB_RUN_ATTEMPT": "1", "GITHUB_SHA": merge,
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    def bind(event, raw, *, planned_source=merge, plan_event=None):
+        file.write_text(json.dumps(raw), encoding="utf-8")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+        return custody.Origin.from_env({"id": "c"*64, "tree": "b"*40,
+                                       "revision": planned_source, "event": plan_event or event})
+
+    return bind, merge, head
+
+
+def test_pr_metadata_and_sealed_checkout_keep_distinct_authenticated_axes(runner_identity, inputs):
+    bind, merge, head = runner_identity
+    event = {"action": "ready_for_review", "pull_request": {
+        "base": {"sha": "a"*40}, "head": {"sha": head},
+    }}
+    origin = bind("pull_request", event)
+    assert (origin.source, origin.provider_head, origin.tree) == (merge, head, "b"*40)
+    _, signature, helper = inputs
+    raw, provider = bundle((origin, signature, helper))
+    assert custody._admitted_bytes(raw, provider, "1"*64)[0] == helper
+    with pytest.raises(ValueError, match="payload identity"):
+        custody._admitted_bytes(raw, replace(provider, origin=replace(origin, source=head)), "1"*64)
+    with pytest.raises(ValueError, match="foreign event"):
+        bind("pull_request", event, planned_source=head)
+    event["pull_request"]["head"]["sha"] = merge
+    with pytest.raises(ValueError, match="PR head"):
+        bind("pull_request", event)
+
+
+@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch"])
+def test_non_pr_provider_and_current_checkout_use_trigger_sha(runner_identity, event):
+    bind, merge, pr_head = runner_identity
+    origin = bind(event, {"inputs": {}, "pull_request": {"head": {"sha": pr_head}}})
+    assert origin.provider_head == origin.source == merge
+    with pytest.raises(ValueError, match="foreign event"):
+        bind(event, {}, plan_event="pull_request")
+
+
+def test_explicit_historical_source_is_not_the_current_provider(runner_identity):
+    bind, _merge, head = runner_identity
+    with pytest.raises(ValueError, match="historical"):
+        bind("workflow_dispatch", {"inputs": {"source": head}}, planned_source=head)
+
+
+@pytest.mark.parametrize("crossed", ["job", "archive"])
+def test_pr_provider_metadata_cannot_substitute_synthetic_checkout(api, crossed):
+    client, provider, job, artifact, now, _ = api
+    # The fixture already carries a distinct source and provider head.
+    if crossed == "job":
+        job["head_sha"] = provider.origin.source
+    else:
+        artifact["workflow_run"]["head_sha"] = provider.origin.source
+    with pytest.raises(ValueError, match="foreign"):
+        custody._provider(client, provider.origin, wait=False, clock=lambda: now[0])

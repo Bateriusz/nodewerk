@@ -69,20 +69,31 @@ class Origin:
     plan: str
     source: str
     tree: str
-    workflow_sha: str
+    provider_head: str
 
     def __post_init__(self):
         require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", self.repository)
                 and all(type(n) is int and 0 < n < 10**20 for n in (self.run, self.attempt))
                 and SHA.fullmatch(self.plan)
-                and all(REV.fullmatch(s) for s in (self.source, self.tree, self.workflow_sha)),
+                and all(REV.fullmatch(s) for s in (self.source, self.tree, self.provider_head)),
                 "invalid NW-02 provider origin")
 
     @classmethod
     def from_env(cls, plan):
+        # The worker has already called product_plan.check(plan). For a PR
+        # that check independently authenticates the synthetic merge (with the
+        # advertised head as its second parent). Actions job/archive metadata
+        # identify that PR head, not the synthetic checkout or sealed source.
+        event, source, _base, head, _profile = product_plan.facts()
+        require(event == plan["event"] and source == plan["revision"] == os.environ["GITHUB_SHA"],
+                "foreign event or historical NW-02 checkout")
+        if event == "pull_request":
+            require(isinstance(head, str) and REV.fullmatch(head) and head != source,
+                    "invalid authenticated NW-02 PR head")
+        else:
+            head = source
         return cls(os.environ["GITHUB_REPOSITORY"], int(os.environ["GITHUB_RUN_ID"]),
-                   int(os.environ["GITHUB_RUN_ATTEMPT"]), plan["id"], plan["revision"],
-                   plan["tree"], os.environ["GITHUB_SHA"])
+                   int(os.environ["GITHUB_RUN_ATTEMPT"]), plan["id"], source, plan["tree"], head)
 
 
 @dataclass(frozen=True)
@@ -105,7 +116,7 @@ def _provider(api, origin, *, wait, clock=time.monotonic, pause=time.sleep):
         if owners:
             owner, = owners
             require(owner.get("run_id") == origin.run and owner.get("run_attempt") == origin.attempt
-                    and owner.get("head_sha") == origin.workflow_sha
+                    and owner.get("head_sha") == origin.provider_head
                     and type(owner.get("id")) is int and owner["id"] > 0
                     and owner_id in (None, owner["id"])
                     and owner.get("conclusion") in (None, "success")
@@ -119,7 +130,7 @@ def _provider(api, origin, *, wait, clock=time.monotonic, pause=time.sleep):
             if marker and (wait or owner.get("conclusion") == "success"):
                 artifact = api.get("/actions/artifacts/" + marker[0], allow_missing=True)
                 if artifact is not None:
-                    require(artifact.get("workflow_run", {}).get("head_sha") == origin.workflow_sha
+                    require(artifact.get("workflow_run", {}).get("head_sha") == origin.provider_head
                             and type(artifact.get("id")) is int
                             and type(artifact.get("size_in_bytes")) is int
                             and 0 < artifact["size_in_bytes"] <= MAX_ZIP,
