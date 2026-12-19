@@ -17,8 +17,9 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `start02.nwgraph`, clips 05/12 | Source-selected room, fixed 4:3 view, editable key-5 actor cage, Label 45/Spline 0 translation, two source point lamps, Spline 2 projected X, Spline 1 late color and the initial FXColor addition | Editable grouped raster v7 through the ordinary compiler. Original-driver image fidelity remains open |
 | `start.nwgraph`, clip 06 | Editable room and two independently translated copies of the shared 72-placement carrier bank, three ordered lights, look-at camera, RGB pre-add and the Spline 17 late layer | Grouped raster v9 uses the ordinary package and link path. Original-driver appearance remains open |
 | `water.nwgraph`, beats 216–232 | Room and actor travel with two independent translations and ordered RGB8 post | Partial, see [Water](#water-source-schedule) |
+| `bday.nwgraph`, beats 232–245.375 | Inward room, viewport and two ordered passes | Partial, see [Bday](#bday-room) |
 | Other five clips and five children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
-| `neutral-clock.song.json` | Independently authored marker score, endpoint 5,061,704 | Transport aid, not the original soundtrack |
+| `neutral-clock.song.json` | Independently authored marker score, endpoint 5,353,516 | Transport aid, not the original soundtrack |
 
 The complete original demo is not implemented. Existing timing coverage is not
 visual fidelity. The old physical transport observation and owner visual
@@ -364,7 +365,7 @@ all twenty cues, unchanged origins and the unchanged compiled score
 
 ## Export and acceptance boundary
 
-The current compile closure has seventeen inputs: master, fifteen children
+The current compile closure has eighteen inputs: master, sixteen children
 and marker score. Cataloged documentation and source-kit tools do not add
 runtime scenes. Studio edit/reopen/compile/restore and the existing three
 profile real-DXC/C++ tests retain their neutral controls and separately
@@ -596,3 +597,24 @@ is absent. The glyph is a procedural approximation. The transport score
 retains the first twenty markers and appends cut_20 at tick 4712621.
 The linked NWAS digest is
 `379ebed05daff4c9987d0a28ac511c538f6d73ed88c760d419d4ad57cf4420c8`.
+
+## Bday room
+
+The shipping child initially matches the [standalone study](../../references/farbrausch/studies/candytron/bday-room/bday.md).
+Adapted from [Farbrausch and contributors, Candytron](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2295-L2348)
+under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+The inward box at lines 1877–1892 uses two subdivision levels instead of
+three. The halved scene and camera preserve projection. The two passes
+reuse the Bunt glyph adaptation. Only one of the three lights is present.
+
+The dispatch at lines 4277–4286 selects [232,245.375). Round each absolute
+boundary as ceil(ceil(beat × 20045) × 160 / 147). Water ends at 5061704
+and the 291812-tick room ends at 5353516. The 14-beat local clock envelope
+does not extend the clip. This marker score does not resolve the original
+420 versus 443.375 ending.
+
+The room is static. Spline 39 adds Y scale, while the initial affine
+track supports X scale. The key-3 actor, star travel (40), blend (41),
+and the sum of rotations 42 and 43 between extrusion stages remain open.
+The direct room omits the blur, crash zoom, color merge and white overlay.
+No original music, motion parity, visual or physical acceptance is claimed.
