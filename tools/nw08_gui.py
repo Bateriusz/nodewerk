@@ -466,7 +466,7 @@ def _developer_notes(app, env):
         dxc = "DXC path missing. Use Studio's bundled DXC."
     elif version in ("", "unknown", "unavailable", None):
         dxc = "DXC configured but its version is unavailable."
-    elif version not in ("1.8.2407", "1.8.2407.7"):
+    elif version not in ("1.8.2407", "1.8.2407.7", "1.8.2407.12"):
         dxc = "Cached DXC version differs from the 1.8.2407 pin. Check bundled DXC."
     else:
         dxc = "Configured DXC matches the cached version pin only."

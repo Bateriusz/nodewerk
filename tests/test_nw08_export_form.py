@@ -44,8 +44,9 @@ class PackageActionTests(unittest.TestCase):
             hints = " ".join(_developer_notes(app, {"PATH": "PortableGit", "VSCMD_ARG_TGT_ARCH": "x86"}))
             for word in ("Wrong developer target", "PortableGit", "differs"):
                 self.assertIn(word, hints)
-            app.pipeline.toolchain.dxc_version = "1.8.2407.7"
-            self.assertIn("cached version pin only", " ".join(_developer_notes(app, {})))
+            for version in ("1.8.2407.7", "1.8.2407.12"):
+                app.pipeline.toolchain.dxc_version = version
+                self.assertIn("cached version pin only", " ".join(_developer_notes(app, {})))
 
     def test_isolated_composition_action(self):
         import tempfile
