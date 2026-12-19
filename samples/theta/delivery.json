@@ -3,6 +3,7 @@
   "children": [
     "counterorbit.nwgraph",
     "generation11.nwgraph",
+    "generation5.nwgraph",
     "grid_cascade.nwgraph",
     "highway_lattice.nwgraph",
     "interlock.nwgraph",
@@ -28,6 +29,6 @@
   ],
   "score": {
     "source": "theta_marker_clock.song.json",
-    "sha256": "dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620"
+    "sha256": "5c4b999301216919f86b81df192346d1b83e2160dd56f5678f4c81abe7e0db7f"
   }
 }
