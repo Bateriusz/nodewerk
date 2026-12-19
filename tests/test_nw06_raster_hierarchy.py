@@ -383,3 +383,42 @@ def test_hierarchy_linker_preserves_reentry_and_standard_profile_admission(nativ
         assert not tables[0].resource_ids.intersection(tables[1].resource_ids)-set(tables[0].header[19:21])
         proof = parser.parse_ownership(model)
         assert len(proof.banks) == 2 and len(proof.body_spans) == 3
+
+
+@pytest.mark.parametrize("glare", [None, True])
+def test_mixed_plain_v1_compaction_only_on_complete_overflow(monkeypatch, glare):
+    import nw06_indexed_cage as cage
+    monkeypatch.setattr(cage, "bake", lambda *a, **kw: pytest.fail("unexpected bake"))
+    plain = SimpleNamespace(operator_id="nw.render.raster_passes", version="1.0.0")
+    legacy = SimpleNamespace(nodes={"render": plain})
+    docs = {0: legacy, 1: hierarchy_document(), 2: legacy, 3: _source_document()}
+    film = SimpleNamespace(clips=[SimpleNamespace(graph=s) for s in "ABAC"], glare=glare)
+    profiles = [(1920, 1080), (2560, 1440), (3840, 2160)]
+    normal = catalog.make_plan(film, docs, profiles[0])
+    full = normal.reserved_bytes
+    minimum = full - (catalog.MIB - catalog.PLAIN_V1_LIMIT)
+    prefix = full - catalog.COMPOSITOR_QUOTA[0]
+    if glare:
+        prefix -= normal.rows[-2].source_bytes
+    for limit in (full, full - 1, prefix, minimum):
+        monkeypatch.setattr(catalog, "MASTER_SOURCE_LIMIT", limit)
+        plans = [catalog.make_plan(film, docs, extent) for extent in profiles]
+        for plan in plans:
+            assert plan.rows == plans[0].rows and plan.owners == normal.owners
+            assert plan.rows[0].occurrences == (0, 2)
+            assert plan.rows[1:] == normal.rows[1:]
+            assert plan.reserved_bytes == (full if limit == full else minimum)
+            assert plan.rows[0].source_bytes == (catalog.MIB if limit == full else catalog.PLAIN_V1_LIMIT)
+    with plan.preparing(0):
+        role = compiler.GeneratedShader("VS", "VS", "vs_6_0", "neutral",
+                                        "x" * (catalog.PLAIN_V1_LIMIT + 1), (), "VS", ())
+    with pytest.raises(compiler.CompilerError, match="source bytes above"):
+        plan.accept(0, [role])
+    assert not plan.accepted
+    monkeypatch.setattr(catalog, "MASTER_SOURCE_LIMIT", minimum - 1)
+    with pytest.raises(compiler.CompilerError, match="source reservation exceeds"):
+        catalog.make_plan(film, docs, profiles[0])
+    monkeypatch.setattr(catalog, "MASTER_SOURCE_LIMIT", full - 1)
+    legacy.nodes["other"] = SimpleNamespace(operator_id=next(iter(export.retained_contract.RENDER_OPERATORS)))
+    with pytest.raises(compiler.CompilerError, match="source reservation exceeds"):
+        catalog.make_plan(film, docs, profiles[0])
