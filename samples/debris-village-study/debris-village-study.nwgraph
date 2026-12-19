@@ -91,8 +91,8 @@ node hund_street nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production hund-street.nwgraph
   input previous fade_black.out
 node intro_clothes_01 nw.film.clip@1.0.0 frequency=initialization residency=logical
-  param duration 470065
-  param label "Opening beats 0-32: clothes lines (two cameras)"
+  param duration 705098
+  param label "Opening beats 0-48: clothes lines (three cameras)"
   param local_start 0
   param production intro-clothes-01.nwgraph
   input previous clips.out
@@ -121,17 +121,17 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 05cc638f0d77cb1fb4f644785ea1bad610f1f28a7dc7b111909f97bee6ef1174
+  param sha256 8bac0df3d91575a3b615bf45d671fe75e2a36517c07ad3ae59e34684ba09e34c
   param source silent-clock.song.json
 node sequence nw.film.compose@2.0.0 frequency=initialization residency=logical
-  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[6815940,8226134],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
+  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[7050973,8461167],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
   input clips hund_source.out
   input clock clock.out
   input score score.out
   input titles titles.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
-  param label "Study cut to village at beat 784 (beats 32-784 omitted)"
+  param label "Study cut to village at beat 784 (beats 48-784 omitted)"
   param local_start 0
   param production facade.nwgraph
   input previous intro_clothes_01.out
