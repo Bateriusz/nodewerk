@@ -4,9 +4,9 @@ NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
 [original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
 as the structural reference. The authored half-open beat intervals and packed
 render targets are documented in the [29-interval work map](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7465418543).
-This editable draft is one stock Common composition with 14 scene sources,
-20 of those intervals, and one independently generated marker score. It ends
-at beat 216, tick 4,712,621 at 48 kHz (98.180 seconds). The complete demo is
+This editable draft is one stock Common composition with 15 scene sources,
+21 of those intervals, and one independently generated marker score. It ends
+at beat 232, tick 5,061,704 at 48 kHz (105.452 seconds). The complete demo is
 not implemented. There is no final audiovisual acceptance claim.
 
 ## Open or compile
@@ -44,10 +44,10 @@ source. The offline asset/transport checks do not prove physical playback.
 `delivery.json` opts into the shared
 [version 2 sample-local score contract](../../docs/ci/editable-release-samples.md)
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126).
-It declares the exact fourteen linked scene peers, this README, the source ledger, the build
+It declares the exact fifteen linked scene peers, this README, the source ledger, the build
 helper and the local marker score. The declared NWAS digest matches the
 master score node; the score and connected visual endpoint are both
-4,712,621 ticks. When editing the score, regenerate its compiled NWAS
+5,061,704 ticks. When editing the score, regenerate its compiled NWAS
 digest and keep both declarations and the connected endpoint in sync.
 The standard existing lane independently verifies source, score, package
 and ZIP; no sample helper is executed by CI. Enrollment is not qualified
@@ -56,7 +56,7 @@ The Bunt integration populated the first child. The start004 work adds a
 room and a source-derived editable actor. The start003 increment adds a second
 source-derived room and assigns the returning cue its own authored local
 origin. Its grouped raster v6 graph adds the editable key-3 actor and its
-two source lamps in both occurrences. The delivery inventory retains fourteen
+two source lamps in both occurrences. The delivery inventory retains fifteen
 scene graphs and the marker score. [start003 source mapping](SOURCE-MAP.md#start003-room-actor-and-returning-cue)
 
 Start02 replaces the earlier room approximation in clips 05 and 12 with the
@@ -105,6 +105,20 @@ marker score keep their existing timing. The glyph-outline approximation,
 original driver precision and authored native frame comparison remain
 explicit boundaries. [Rotate Josie source mapping](SOURCE-MAP.md#rotate-josie-source-schedule)
 
+## Water, beats 216–232
+
+Clip 21 links `water.nwgraph` at master tick 4,712,621 and local tick zero.
+The moving actor and room share Label 38. The actor holds key 7 while
+following the rotation and both additive position curves from Label 31.
+The ordered RGB8 filter and late multiply run on the original sample clock.
+See the [Water source mapping](SOURCE-MAP.md#water-source-schedule).
+
+The first 20 clips retain their original bounds. The marker score adds one
+710 Hz note at the cut. The master now has 16 raster intervals and five
+environment studies. Eight later intervals remain unlinked. The water
+surface, skeletal motion, moving light directions, original font, music,
+native playback and visual comparison remain open.
+
 ## Paired blue room, beats 184–216
 
 Open `blau_raum_fx8.nwgraph` or `blau_raum_fx8_2.nwgraph` to edit the
@@ -122,12 +136,10 @@ radial Crashzoom passes. Presentation-domain Merge and every late color
 layer store logical RGB8 values separately; the second cue applies add
 before multiply. The RPT7 aspect words bind centered 4:3 presentation.
 
-These source-derived graphs bring the current draft to 15 raster intervals
-out of 20. Five environment-study intervals, nine later source intervals,
-the original song and final visual acceptance remain open. The fresh
+At the paired blue-room revision, 15 of 20 intervals used raster scenes. The fresh
 `farb`/`rausch` polygon outlines approximate the original Arial/GDI text.
-Current evidence covers source geometry, finite CPU preparation and both
-independent readers of the complete FHD structural catalog. The film retains
+Evidence for that revision covers source geometry, finite CPU preparation and both
+independent readers of the complete FHD structural catalog. That film retained
 all twenty intervals and 445 unchanged peer/compositor source roles. Production
 shader compilation and native observation qualification continue separately.
 [Paired blue-room source mapping](SOURCE-MAP.md#paired-blue-room-source-schedule)
@@ -170,7 +182,7 @@ The shared opening's separate A/SDF/B/A fixture compares direct and linked
 output and includes a changed mesh/image variant and a repeated first scene.
 Its success must be observed on the actual candidate. A compiled shader,
 valid package or successful artifact upload alone is not native image proof.
-The full twenty-cue film additionally needs its own Windows delivery and
+The full linked film additionally needs its own Windows delivery and
 physical playback assessment. No original-image parity or audiovisual
 acceptance is claimed for this draft.
 
