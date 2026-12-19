@@ -28,6 +28,58 @@ def settings(kind, status=None):
     return ExportSettingsForm(SettingsSnapshot(kind), status)
 
 
+
+class PackageActionTests(unittest.TestCase):
+    def test_isolated_composition_action(self):
+        import tempfile
+        from unittest.mock import Mock
+        import nw05_export
+
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            session = SimpleNamespace(document=object(), snapshot_generation=1,
+                                      source_path=root / "source.nwgraph", source_text="draft")
+            app = SimpleNamespace(session=session, dxc_executable="bundled", cache_dir=None,
+                                  player_template="stale.exe", export_settings={"audio_song_path": "old"},
+                                  export_report=Mock(side_effect=AssertionError),
+                                  configure_export=Mock(side_effect=AssertionError))
+            window = SimpleNamespace(application=app, root=None, status=Mock(), stop_audio=Mock())
+            form = settings(GraphKind.COMPOSITION)
+            choice = replace(form.apply(ExportAction.PACKAGE, form.values(ExportAction.PACKAGE)),
+                             destination=raw)
+            with (patch("nw20_composition.is_composition", return_value=True) as kind,
+                  patch("nw08_export_form.show_export_settings") as dialog,
+                  patch("nw08_editor.parse_graph_text", return_value=(session.document, [])) as parse,
+                  patch.object(nw05_export, "export_film_composition") as send):
+                run = lambda: StudioWindow._package_dialog(window, True)
+                dialog.return_value = None
+                run()
+                window.stop_audio.assert_not_called()
+                def change(*args, **kwargs):
+                    session.snapshot_generation += 1
+                    return choice
+                dialog.side_effect = change
+                run()
+                dialog.side_effect = None
+                dialog.return_value = choice
+                sentinel = root / "sentinel"
+                sentinel.write_text("original")
+                run()
+                self.assertEqual(sentinel.read_text(), "original")
+                send.assert_not_called()
+                sentinel.unlink()
+                run()
+                send.assert_called_once()
+                self.assertEqual(parse.call_args.kwargs["source_name"], str(session.source_path))
+                self.assertEqual(send.call_args.kwargs["settings"], nw05_export.ExportSettings())
+                self.assertEqual(send.call_args.kwargs["render_profile"], "1080p")
+                kind.return_value = False
+                run()
+                send.assert_called_once()
+                app.export_report.assert_not_called()
+                app.configure_export.assert_not_called()
+
+
 class _FileMenu:
     def __init__(self):
         self.items = {}

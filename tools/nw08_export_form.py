@@ -2,8 +2,7 @@
 
 Applying this form returns a new in-memory snapshot; it does not call
 StudioApplication.configure_export, probe tools, read preferences, or
-perform an export. The legacy menu and preview configuration remain separate
-until a transaction can safely cross that boundary.
+perform an export. Preview configuration remains separate.
 """
 from __future__ import annotations
 
@@ -45,6 +44,7 @@ class SettingsSnapshot:
     selected_action: ExportAction = ExportAction.PACKAGE
     package: ExportIntent | None = None
     executable: ExportIntent | None = None
+    destination: str = ""
 
     def intent_for(self, action: ExportAction) -> ExportIntent | None:
         if action is ExportAction.PACKAGE:
@@ -148,7 +148,7 @@ def _parse_bytes(caption: str, text: str) -> int | None:
 _MODAL_MAP_TIMEOUT_MS = 1000
 
 
-def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot | None:
+def show_export_settings(parent, form: ExportSettingsForm, *, package_mode=False, publish=False) -> SettingsSnapshot | None:
     """Run one isolated form. Return an accepted snapshot or None on cancel."""
     # Resolve both in-memory drafts and the initial selection before touching
     # Tk. Malformed incoming state must never leave a partial Toplevel.
@@ -301,7 +301,7 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
         ttk.Label(body, text="Action").grid(row=1, column=0, sticky="w")
         action_text = tk.StringVar(dialog, value=current.value)
         action_box = ttk.Combobox(body, textvariable=action_text, state="readonly",
-                                  values=tuple(action.value for action in ExportAction))
+                                  values=(ExportAction.PACKAGE.value,) if package_mode else tuple(action.value for action in ExportAction))
         action_box.grid(row=1, column=1, columnspan=2, sticky="ew")
 
         options = ttk.Frame(body)
@@ -328,6 +328,13 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
             if picked and not completed:
                 variable.set(picked)
 
+        destination = tk.StringVar(dialog, value=form.before.destination) if package_mode else None
+
+        def pick_folder():
+            folder = filedialog.askdirectory(parent=dialog, mustexist=True, title="Empty package folder")
+            if folder:
+                destination.set(folder)
+
         def redraw(_event=None) -> None:
             nonlocal current
             capture()
@@ -348,6 +355,11 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
                     ttk.Button(options, text="Browse…", command=guarded(lambda v=variable, f=field: browse(v, f))).grid(
                         row=row, column=2, padx=(6, 0), pady=2,
                     )
+            if package_mode:
+                row = len(fields[current])
+                ttk.Label(options, text="Empty destination folder").grid(row=row, column=0, sticky="w")
+                ttk.Entry(options, textvariable=destination).grid(row=row, column=1, sticky="ew")
+                ttk.Button(options, text="Browse…", command=guarded(pick_folder)).grid(row=row, column=2)
             state = statuses[current]
             note.configure(text=notes[current])
             availability.configure(text=state.message)
@@ -360,7 +372,11 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
                 return "break"
             capture()
             try:
-                result = form.apply(current, draft[current])
+                if package_mode and (current is not ExportAction.PACKAGE or
+                                     (publish and not destination.get().strip())):
+                    raise ValueError("Choose a destination for Package export.")
+                accepted = form.apply(current, draft[current])
+                result = replace(accepted, destination=destination.get()) if package_mode else accepted
             except ValueError as exc:
                 problem.configure(text=str(exc))
                 return "break"
@@ -401,7 +417,7 @@ def show_export_settings(parent, form: ExportSettingsForm) -> SettingsSnapshot |
                 complete()
 
         ttk.Button(buttons, text="Cancel", command=guarded(cancel)).pack(side="left", padx=(0, 6))
-        apply_button = ttk.Button(buttons, text="Apply settings", command=guarded(apply))
+        apply_button = ttk.Button(buttons, text="Export Package" if publish else "Apply settings", command=guarded(apply))
         apply_button.pack(side="left")
         action_box.bind("<<ComboboxSelected>>", guarded(redraw))
         body.bind("<Configure>", guarded(resize))

@@ -1409,67 +1409,70 @@ class StudioWindow:
         messagebox.showinfo("EXE export availability", "\n\n".join(notes), parent=self.root)
 
     def edit_export_settings(self) -> None:
-        from tkinter import simpledialog
-
-        self.stop_audio()
-        values: dict[str, str] = {}
-        prompts = (
-            ("dxc", "DXC executable", self.application.dxc_executable),
-            ("player_template", "Player template", self.application.player_template),
-            ("cache_dir", "Compiler cache directory", self.application.cache_dir),
-            ("optimization", "Optimization (O0..O3)", self.application.optimization),
-            ("audio_song", "Procedural song JSON (empty for silent)", self.application.export_settings.get("audio_song_path", "")),
-            ("memory", "Export memory budget in bytes (empty for profile default)",
-             str(self.application.export_settings.get("memory_budget") or "")),
-        )
-        for key, label, current in prompts:
-            value = simpledialog.askstring(
-                "Export settings", label, initialvalue=current, parent=self.root
-            )
-            if value is None:
-                return
-            values[key] = value
-        try:
-            memory = int(values["memory"]) if values["memory"].strip() else None
-            if memory is not None and not 1 <= memory <= 2**63 - 1:
-                raise EditorError("export memory budget must be positive signed-64-bit bytes")
-            self.application.configure_export(
-                dxc_executable=values["dxc"],
-                player_template=values["player_template"],
-                cache_dir=values["cache_dir"],
-                optimization=values["optimization"],
-                settings={**self.application.export_settings, "audio_song_path": values["audio_song"],
-                          "memory_budget": memory},
-            )
-        except (EditorError, ValueError) as exc:
-            self.status.configure(text=str(exc))
-            return
-        self.status.configure(text="export settings updated")
-        self.refresh_state()
+        self._package_dialog(False)
 
     def export(self) -> None:
-        from tkinter import filedialog
+        self._package_dialog(True)
 
-        directory = filedialog.askdirectory(title="Export directory")
-        if not directory:
+    def _package_dialog(self, publish: bool) -> None:
+        from nw08_export_form import ExportSettingsForm, SettingsSnapshot, show_export_settings
+        from nw08_export_request import GraphKind
+        from nw20_composition import is_composition
+
+        app = self.application
+        session = app.session
+        document = session.document
+        if document is None or not is_composition(document):
+            self.status.configure(text="Package export requires a film composition. Scene preview is available.")
             return
+        generation, source = session.snapshot_generation, session.source_path
+        if source is None:
+            self.status.configure(text="Save the composition before exporting its linked sources.")
+            return
+
+        def current():
+            return (app.session is session and session.document is document
+                    and session.snapshot_generation == generation and session.source_path == source)
+
+        before = SettingsSnapshot(GraphKind.COMPOSITION)
+        saved = getattr(self, "_package_settings", None)
+        if saved and saved[0] is session and saved[1] is document and saved[2:4] == (generation, source):
+            before = saved[4]
         try:
-            report = self.actions.export_to(directory)
-        except Exception as exc:  # pragma: no cover - export backend boundary
-            self.status.configure(text=f"export failed: {exc}")
-            return
-        if report.get("delivery_state") == "whole-film-package":
-            self.status.configure(text=f"exported one film package ({report['package_bytes']} bytes, "
-                                       f"{report['clip_count']} clips, {report['title_count']} titles)")
-            self.refresh_state()
-            return
-        self.status.configure(
-            text=(
-                f"exported {report['package_bytes']} package bytes, "
-                f"{report['executable_bytes']} executable bytes"
-            )
-        )
-        self.refresh_state()
+            choice = show_export_settings(self.root, ExportSettingsForm(before), package_mode=True,
+                                          publish=publish)
+            if choice is None:
+                return
+            if not current():
+                raise EditorError("Composition changed. Reopen export settings.")
+            if not publish:
+                self._package_settings = (session, document, generation, source, choice)
+                self.status.configure(text="Package settings updated for this composition")
+                return
+
+            import nw05_export
+            from nw08_editor import parse_graph_text
+            from pathlib import Path
+            parsed, diagnostics = parse_graph_text(session.source_text, source_name=str(source))
+            if (parsed is None or any(d.get("severity") == "error" for d in diagnostics)
+                    or not is_composition(parsed)):
+                raise EditorError("Invalid composition")
+            output = Path(choice.destination)
+            intent = choice.package
+            options = nw05_export.ExportSettings()
+            if intent.byte_ceiling is not None:
+                from dataclasses import replace
+                options = replace(options, byte_ceiling=intent.byte_ceiling)
+            if (not output.is_absolute() or output.is_symlink() or not output.is_dir()
+                    or any(output.iterdir()) or not current()):
+                raise EditorError("Select an existing empty destination folder for the current composition")
+            nw05_export.export_film_composition(
+                parsed, output, settings=options, optimization=intent.optimization,
+                render_profile=intent.render_profile, dxc_executable=app.dxc_executable or None,
+                cache_dir=app.cache_dir or None)
+            self.status.configure(text=f"Film package exported to {output}")
+        except Exception as exc:
+            self.status.configure(text=f"Package export failed: {exc}")
 
     # -- layout dragging -------------------------------------------------
     def _active_graph_view(self) -> _GraphCanvasView | None:
