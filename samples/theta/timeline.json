@@ -93,6 +93,14 @@
       "event_index": 5,
       "event_op": 727,
       "label": "Generation 5 lattice"
+    },
+    {
+      "beat_end": 352,
+      "beat_start": 320,
+      "child": "generation9",
+      "event_index": 36,
+      "event_op": 981,
+      "label": "Generation 9 city"
     }
   ],
   "clock": "tick = ceil(beat*480000/23)",
@@ -217,7 +225,7 @@
       "end": 352,
       "scene": "generation9",
       "start": 320,
-      "status": "unbuilt; viewports/camera/material evolution preceding wipe"
+      "status": "Linked repeated city boxes and perimeter, sampled camera and two Screen ramps. Missing bridges, tower, pipes, particles, roll, camera overlays and source shading."
     },
     {
       "end": 416,
@@ -256,7 +264,7 @@
       "status": "Unbuilt interval to the 609-beat SoundEnd in the final project."
     }
   ],
-  "duration_ticks": 6678261,
+  "duration_ticks": 7346087,
   "reference": "b9b6450921937993ee33c138ebab43a6faea788a",
   "reference_end_beat": 609,
   "rights_focus": {
@@ -285,7 +293,7 @@
     "presentation": "Unfilled. No eye plane, mask, traced replacement, original pixels, or chosen alternate is rendered. The stock road, lights, traffic, camera and Screen transitions are independent of this missing landmark.",
     "source_eye_git_blob": "167b54938a0ee48cf45665b5df4dc8035306d293"
   },
-  "score_sha256": "5c4b999301216919f86b81df192346d1b83e2160dd56f5678f4c81abe7e0db7f",
+  "score_sha256": "e73eea5d7ad38561dbd6f6c98679ec2a5fea5aa1652035bab9f0ba1a0ef7a6a5",
   "score_source": "theta_marker_clock.song.json",
   "source_gate_phases": [
     [
@@ -975,6 +983,26 @@
         "event_sha256": "c1f86d384222e79d46ed4c50cd498f195cc707cf242c562292d54e08b255c4e9",
         "child": "generation5",
         "local_samples": [626087, 667826]
+      },
+      {
+        "event": 37,
+        "ops": [525, 517, 491],
+        "beats": [320, 324],
+        "samples": [6678261, 6761740],
+        "source_bytes": [242552, 242664],
+        "event_sha256": "16a8dbc1daacbd304fdf60fccc8ff6178525e7719dee71a3419c5a03c9dca04d",
+        "child": "generation9",
+        "local_samples": [0, 83479]
+      },
+      {
+        "event": 79,
+        "ops": [526, 520, 490],
+        "beats": [351, 352],
+        "samples": [7325218, 7346087],
+        "source_bytes": [247064, 247172],
+        "event_sha256": "9a46230f2bbce136504116138cfdacc078fa96167672cb8fb4fa4664e2bc3f47",
+        "child": "generation9",
+        "local_samples": [646957, 667826]
       }
     ],
     "flash_11_rgb_gain": [

@@ -156,15 +156,29 @@ node clip_21 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   input previous clip_20.out
 
+node clip_22 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "22 bday - inward room"
+  param production "bday.nwgraph"
+  param duration 291812
+  param local_start 0
+  input previous clip_21.out
+
+node clip_23 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param label "23 zusammenbruch - inward room"
+  param production "zusammenbruch.nwgraph"
+  param duration 57271
+  param local_start 0
+  input previous clip_22.out
+
 node title_start nw.film.title_begin@1.0.0 frequency=initialization residency=logical
 
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
   param source "neutral-clock.song.json"
-  param sha256 "379ebed05daff4c9987d0a28ac511c538f6d73ed88c760d419d4ad57cf4420c8"
+  param sha256 "bb6e3120d26569a911803b1510729506c3a66517aa0d6497c70bffeb125599b7"
 
 node compose nw.film.compose@1.0.0 frequency=initialization residency=logical
   input clock clock.out
-  input clips clip_21.out
+  input clips clip_23.out
   input titles title_start.out
   input score score.out
 
@@ -193,4 +207,6 @@ layout clip_18 3996 110
 layout clip_19 4218 110
 layout clip_20 4440 110
 layout clip_21 4662 110
-layout compose 4884 165
+layout clip_22 4884 110
+layout clip_23 5106 110
+layout compose 5328 165

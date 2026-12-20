@@ -28,6 +28,7 @@ import nw03_compiler as compiler
 from ci import engine_film, independent_builds, rebind_package, runner_budget
 import production_distribution as shipping
 import product_plan
+from pr_focused import nw02_release_observation as shadow
 
 ROOT = legacy.ROOT
 EXTENT = (96, 54)
@@ -205,7 +206,7 @@ def compile_cases(work, out, dxc, remaining, slots, *, shared=None):
     return results
 
 
-def build(out,reader,dxc,plan):
+def build(out,reader,dxc,plan,*,shadow_token=""):
     ctx=identity(plan)
     require(sys.platform=="win32","bounded native closed sections require Windows")
     reader,dxc=reader.resolve(strict=True),dxc.resolve(strict=True)
@@ -222,6 +223,9 @@ def build(out,reader,dxc,plan):
         require(budget>0,"bounded closed-section deadline")
         return budget
     receipt={**ctx,"reader_sha256":sha(reader.read_bytes()),"dxc_sha256":sha(dxc.read_bytes()),"cases":{}}
+    observation = shadow.observe_windows(plan, shadow_token, owner)
+    if observation is not None:
+        receipt[shadow.FIELD] = observation
     custody = shared_digest(ctx, owner, remaining) if owner is not None else nullcontext()
     with tempfile.TemporaryDirectory(prefix="loft-crop-") as raw_work, custody as shared:
         work=Path(raw_work).resolve()
@@ -270,9 +274,11 @@ def build(out,reader,dxc,plan):
     receipt["elapsed_seconds"]=round(time.monotonic()-start,6)
     (out/"receipt.json").write_text(json.dumps(receipt,sort_keys=True,allow_nan=False),encoding="utf-8")
     print(f"PASS bounded closed sections: {sum(len(t) for t in CASES.values())} frames",flush=True)
+    if observation is not None:
+        shadow.bind_completed_proof(observation)
 
 
-def verify(out,plan):
+def verify(out,plan,*,shadow_token=""):
     ctx=identity(plan)
     receipt=shipping.object_json((out/"receipt.json").read_bytes())
     require(all(receipt.get(k)==v for k,v in ctx.items()) and set(receipt["cases"])==set(CASES)
@@ -301,6 +307,7 @@ def verify(out,plan):
         require(receipt["negative"]==rejected,"wrong bounded precision rejection")
     require({p.name for p in out.iterdir()}==expected,"unexpected bounded evidence member")
     print("Independently verified six bounded neutral closed-section captures.",flush=True)
+    shadow.receive_linux(plan, shadow_token, present=shadow.FIELD in receipt, claim=receipt.get(shadow.FIELD))
 
 
 def main():
@@ -310,12 +317,13 @@ def main():
     parser.add_argument("--reader",type=Path)
     parser.add_argument("--dxc",type=Path)
     args=parser.parse_args()
+    shadow_token=shadow.take_token()
     plan=json.loads(os.environ["PLAN"])
     if args.mode=="build":
         if args.reader is None or args.dxc is None:parser.error("build requires --reader and --dxc")
-        build(args.directory,args.reader,args.dxc,plan)
+        build(args.directory,args.reader,args.dxc,plan,shadow_token=shadow_token)
     else:
-        verify(args.directory,plan)
+        verify(args.directory,plan,shadow_token=shadow_token)
 
 
 if __name__=="__main__":
