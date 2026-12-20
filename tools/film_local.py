@@ -36,7 +36,7 @@ RECEIPT = "observation.json"
 PROBE = "nw11_capability_probe.exe"
 PLAYER = "nodewerk-player.exe"
 SLUGS = ("nw45-stairwell", "candytron", "debris-village-study", "theta")
-HELPERS = shared.HELPERS + ("film_local_device.py", "film_local.py", "ci/bunt_raster_native.py",
+HELPERS = shared.HELPERS + ("nw06_retained_procedural_tables.py", "film_local_device.py", "film_local.py", "ci/bunt_raster_native.py",
                             "ci/native_wait_observation.py", "ci/nw45_point_shadow_source.py",
                             "ci/nw45_point_shadow_pixels.py", "launch-template.ps1.in")
 PAIR = {"extent": list(source.EXTENT), "tick": source.TICK, "arms": list(pixels.ARMS)}
