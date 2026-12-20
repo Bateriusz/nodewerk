@@ -1195,6 +1195,16 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     with candidate_geometry(target["id"]):
         proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
             sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline, replay_authority=authority)
+        if target["id"] == "sample.theta":
+            sampled = production.program_replay_roles(proof).get(production.RETAINED_SAMPLING_PROGRAMS)
+            need(sampled is not None, "missing Theta replay")
+            rows = production._validate_typed_peer(production.RETAINED_SAMPLING_PROGRAMS, sampled)
+            tripod = [(r["slot"], r["local_slot"]) for r in rows
+                      if r["entry"] == "RetainedV12ProceduralGeometryTableCS"]
+            need(tripod == [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
+                 and not any(r["entry"] == "RetainedV12ProceduralGeometryCS" for r in rows),
+                 "missing or unexpected Theta table replay")
+            print("Theta FHD verified Tripod RGT1 slots", tripod, flush=True)
     demo = demo_row(folder, target["slug"], target)
     stop("independent FHD " + target["slug"], started, deadline)
     return demo, proof
@@ -1642,15 +1652,6 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
         need(prepared is not None and exact(prepared["authority"],expected), "foreign parent-authenticated FHD demand")
         production.join_profile_stencil_proof(prepared,proof)
         sampled = roles.get(production.RETAINED_SAMPLING_PROGRAMS)
-        if demo["target"] == "sample.theta":
-            need(sampled is not None, "missing Theta replay")
-            rows = production._validate_typed_peer(production.RETAINED_SAMPLING_PROGRAMS, sampled)
-            tripod = [(r["slot"], r["local_slot"]) for r in rows
-                      if r["entry"] == "RetainedV12ProceduralGeometryTableCS"]
-            need(tripod == [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
-                 and not any(r["entry"] == "RetainedV12ProceduralGeometryCS" for r in rows),
-                 "missing or unexpected Theta table replay")
-            print("Theta FHD verified Tripod RGT1 slots", tripod, flush=True)
         account = folder / "sampled-clock.json"
         need(account in accounts, "unknown candidate replay clock")
         if sampled is None:
