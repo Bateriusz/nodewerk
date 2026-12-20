@@ -38,6 +38,11 @@ bool ReadRetainedV12Sidecars(const Package& package,RetainedV12Shape& shape,Reta
             continue;
         }
         if(RetainedV12PayloadType(r)!=p.type)return false;
+        if(p.type==kRetainedProceduralTablesTypeV12) {
+            const auto ordinal=ReadU32(p.value.data()+12u);
+            if(ordinal>=shape.geometry.size()||shape.geometry_tables[ordinal]!=rid)return false;
+            continue;
+        }
         if(p.type==kRetainedPoseTypeV12) {
             if(pose||rid!=shape.pose_recipe||!ReadPose(p,shape,data.pose))return false;
             pose=&p;continue;
@@ -65,9 +70,22 @@ bool ReadRetainedV12Sidecars(const Package& package,RetainedV12Shape& shape,Reta
             double support=0.0;
             if(!Shell(p,shape,ordinal,data.shell_levels[ordinal],data.shell_aliases[ordinal],data.radius[ordinal],support))return false;
             if(kind==3u){inward_support=support;inward_radius=data.radius[ordinal];}
-        }else if(p.type!=kRetainedProceduralTypeV12||!retained_v12_detail::Geometry(p,shape,ordinal,data.factored[ordinal],
-                                                                                data.radius[ordinal]))return false;
+        }else {
+            const ParameterRecord* bank=nullptr;
+            if(kind==6u) {
+                const auto bank_id=shape.geometry_tables[ordinal];
+                const auto found=std::find_if(package.parameters.begin(),package.parameters.end(),[&](const auto& q){
+                    return q.parameter_id==bank_id&&q.type==kRetainedProceduralTablesTypeV12;
+                });
+                if(found==package.parameters.end())return false;
+                bank=&*found;
+            }
+            if(p.type!=kRetainedProceduralTypeV12||!retained_v12_detail::Geometry(p,shape,ordinal,
+                        data.factored[ordinal],data.radius[ordinal],bank))return false;
+        }
     }
+    for(auto bank:shape.geometry_tables)
+        if(bank&&std::find(data.uploads.begin(),data.uploads.end(),bank)==data.uploads.end())return false;
     if(!data.post.resource||!pose||geometry.size()!=shape.geometry.size()||
         std::any_of(shape.images.begin(),shape.images.end(),[](const auto& im){return !im.recipe;}))return false;
     for(const auto& batch:shape.batches) {
@@ -131,12 +149,22 @@ bool RetainedV12Init(const Package& package,RetainedProgram& p,const RetainedV12
     for(auto i=0u;i<shape.geometry.size();++i) {
         const auto& g=shape.geometry[i];auto recipe=g.recipe;
         const auto* descriptor=p.resources.at(recipe);
-        if(!bind(150u+i,recipe,g.version==4u?14u:15u,descriptor->size_bytes))return false;
+        if(!bind(150u+i,recipe,(g.version==4u||g.version==6u)?14u:15u,descriptor->size_bytes))return false;
         if(g.version==4u) {
             if(!cursor.InitCompute("RetainedV12ProceduralGeometryCS",procedural_root,
                 {{"vertices","uav",0u,vb},{"indices","uav",1u,ib},{"attributes","uav",2u,live.attributes},
                  {"draw_table","srv",8u,table},{"procedural_geometry_recipe","srv",0u,recipe}},g.vertices)||
                 !ids.Root(51u,procedural_root)||!bind(14u,live.attributes,21u,80ull*shape.static_rows))return false;
+        }else if(g.version==6u) {
+            auto bank=shape.geometry_tables[i];
+            if(!p.resources.count(bank)||!bind(180u+i,bank,23u,p.resources.at(bank)->size_bytes)||
+               !cursor.InitCompute("RetainedV12ProceduralGeometryTableCS",procedural_root,
+                {{"vertices","uav",0u,vb},{"indices","uav",1u,ib},{"attributes","uav",2u,live.attributes},
+                 {"draw_table","srv",8u,table},{"procedural_geometry_recipe","srv",0u,recipe},
+                 {"procedural_geometry_tables","srv",1u,bank}},g.vertices)||
+               !ids.Root(53u,procedural_root)||!bind(14u,live.attributes,21u,80ull*shape.static_rows))return false;
+            const auto& root=*p.roots.at(procedural_root);
+            if(root.blob!=MakeRootSignatureBlob(root.family,root.bindings))return false;
         }else {
             auto shell=[&](std::string_view entry,std::uint32_t& a,std::uint32_t& b,std::uint32_t count){
                 return cursor.InitCompute(entry,shell_root,{{"vertices","uav",0u,vb},{"indices","uav",1u,ib},
