@@ -1819,30 +1819,18 @@ node z_es05_16958_copy1_landing_slab_box nw.geom.box@1.0.0 frequency=initializat
 node z_es05_16958_copy1_landing_slab nw.geom.translate@1.0.0 frequency=initialization residency=logical
   param offset -1.4990005493164062 -1.061005392568667 0
   input child z_es05_16958_copy1_landing_slab_box.out
-node z_es05_16958_copy1_landing_upper_box nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 4 2 3
-node z_es05_16958_copy1_landing_upper_rotate nw.geom.rotate@1.0.0 frequency=initialization residency=logical
+node z_es05_16958_copy1_landing_tilt_box nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 4 1.3643161843822873 3
+node z_es05_16958_copy1_landing_tilt_center nw.geom.translate@1.0.0 frequency=initialization residency=logical
+  param offset 0 -1.2392632760367364 0
+  input child z_es05_16958_copy1_landing_tilt_box.out
+node z_es05_16958_copy1_landing_tilt nw.geom.rotate@1.0.0 frequency=initialization residency=logical
   param axis z
   param degrees -7.147120135050501
-  input child z_es05_16958_copy1_landing_upper_box.out
-node z_es05_16958_copy1_landing_upper_translate nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -1.8896296038532419 0
-  input child z_es05_16958_copy1_landing_upper_rotate.out
-node z_es05_16958_copy1_landing_lower_box nw.geom.box@1.0.0 frequency=initialization residency=logical
-  param half_extents 4 2 3
-node z_es05_16958_copy1_landing_lower_rotate nw.geom.rotate@1.0.0 frequency=initialization residency=logical
-  param axis z
-  param degrees -7.147120135050501
-  input child z_es05_16958_copy1_landing_lower_box.out
-node z_es05_16958_copy1_landing_lower_translate nw.geom.translate@1.0.0 frequency=initialization residency=logical
-  param offset 0 -0.6083060272805576 0
-  input child z_es05_16958_copy1_landing_lower_rotate.out
-node z_es05_16958_copy1_landing_upper_cut nw.geom.intersection@1.0.0 frequency=initialization residency=logical
-  input a z_es05_16958_copy1_landing_slab.out
-  input b z_es05_16958_copy1_landing_upper_translate.out
+  input child z_es05_16958_copy1_landing_tilt_center.out
 node z_es05_16958_copy1_landing nw.geom.intersection@1.0.0 frequency=initialization residency=logical
-  input a z_es05_16958_copy1_landing_upper_cut.out
-  input b z_es05_16958_copy1_landing_lower_translate.out
+  input a z_es05_16958_copy1_landing_slab.out
+  input b z_es05_16958_copy1_landing_tilt.out
 node phase_d_source_es05_far_landing nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a phase_c_source_es04_landing.out
   input b z_es05_16958_copy1_landing.out
@@ -2455,12 +2443,8 @@ layout z_es04_16958_copy0_landing -4600 15850
 layout phase_c_source_es04_landing 2120 9300
 layout z_es05_16958_copy1_landing_slab_box -6300 16200
 layout z_es05_16958_copy1_landing_slab -5900 16200
-layout z_es05_16958_copy1_landing_upper_box -6300 16350
-layout z_es05_16958_copy1_landing_upper_rotate -5900 16350
-layout z_es05_16958_copy1_landing_upper_translate -5500 16350
-layout z_es05_16958_copy1_landing_lower_box -6300 16500
-layout z_es05_16958_copy1_landing_lower_rotate -5900 16500
-layout z_es05_16958_copy1_landing_lower_translate -5500 16500
-layout z_es05_16958_copy1_landing_upper_cut -5050 16300
+layout z_es05_16958_copy1_landing_tilt_box -6300 16350
+layout z_es05_16958_copy1_landing_tilt_center -5900 16350
+layout z_es05_16958_copy1_landing_tilt -5500 16350
 layout z_es05_16958_copy1_landing -4600 16450
 layout phase_d_source_es05_far_landing 2480 9300

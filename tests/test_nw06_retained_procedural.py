@@ -23,6 +23,38 @@ def test_torus_wrap_closes_the_final_major_ring():
     assert seed.faces[-1].corners == (23,3,0,20)
     assert procedural.verify(assembly)==48
 
+    def torus(major, minor):
+        return source("closed_torus", dict(major=major, minor=minor, outer=.5, inner=.125, phase=.5))
+
+    # An independent product check covers the entire finite domain and every
+    # immediately over-limit minor value without generating all topologies.
+    admitted = set()
+    for major in range(3, 65):
+        for minor in range(3, 343):
+            if major * minor <= 1024:
+                checked = procedural.read(torus(major, minor))
+                assert checked.triangles == 2 * major * minor
+                admitted.add((major, minor))
+            else:
+                with pytest.raises(ValueError, match="torus minor"):
+                    procedural.read(torus(major, minor))
+    assert len(admitted) == 3169
+    assert sum(minor <= 16 for major, minor in admitted) == 868
+
+    for major, minor in ((24, 37), (37, 24), (24, 42), (25, 40), (32, 32),
+                         (3, 341), (4, 256), (64, 16)):
+        checked = procedural.read(torus(major, minor))
+        seed, _ = procedural.prepare_part(checked.parts[0])
+        assert len(seed.points) == len(seed.faces) == major * minor
+        assert seed.faces[-1].corners == (major * minor - 1, minor - 1, 0, (major - 1) * minor)
+        assert procedural.verify(checked) == 2 * major * minor
+
+    for major, minor, field in ((0, 3, "major"), (2, 3, "major"), (65, 3, "major"),
+                                (0xffffffff, 3, "major"), (24, 0, "minor"),
+                                (24, 2, "minor"), (24, 0xffffffff, "minor")):
+        with pytest.raises(ValueError, match="torus " + field):
+            procedural.read(torus(major, minor))
+
 
 def test_repeat_preserves_vertex_count_before_geometry_expansion():
     steps=[dict(op="repeat_srt",srt=[1,1,1,0,0,0,1,0,0],count=2)]
