@@ -1,14 +1,13 @@
 """Finite assembly6 INIT shader generation from primitive/operation controls."""
-import struct
-
 import nw06_retained_procedural as procedural
 import nw06_retained_procedural_numeric as numeric
-from nw06_retained_geometry_wire import cylinder_ring
+import nw06_retained_procedural_tables as tables
 from nw06_retained_scalar_curve import FTZ_HLSL
 from nw06_retained_surface_shaders import _BOUNDED_EULER, _CYLINDRICAL_U
 from nw06_retained_shaders import f, v
 
 ENTRY = "RetainedV12ProceduralGeometryCS"
+TABLE_ENTRY = "RetainedV12ProceduralGeometryTableCS"
 
 AFFINE = FTZ_HLSL+_BOUNDED_EULER+"""
 struct Affine32 { float3x3 rows; float3 move; };
@@ -81,15 +80,34 @@ def array(typename, name, values):
     return f"static const {typename} {name}[{len(items)}]={{"+",".join(items)+"};\n"
 
 
-def _bits(value):
-    return struct.unpack("<I",struct.pack("<f",value))[0]
+_HEX_WORDS = frozenset(("Ring", "Latitude", "Longitude", "Box", "Uv0"))
+_FLOAT_ROWS = frozenset(("Box", "Uv0"))
 
 
-def _float2_words(rows,name):
-    return array("uint2",name,(f"uint2(0x{a:08x}u,0x{b:08x}u)" for a,b in rows))
+def _access(key, section, index, typed):
+    return f"{key}{section}({index})" if typed else f"{key}{section}[{index}]"
 
 
-def _primitive(part,key,seed):
+def _table(part, key, ordinal, name, typed):
+    rows = part.rows(name)
+    section, width = next((i, width) for i, (n, width) in enumerate(tables.SECTIONS) if n == name)
+    _type = "uint" + (str(width) if width > 1 else "")
+    target = "float3" if name in _FLOAT_ROWS else _type
+    if not typed:
+        def literal(row):
+            words = (f"0x{x:08x}u" if name in _HEX_WORDS else f"{x}u" for x in row)
+            value = next(words) if width == 1 else f"{_type}(" + ",".join(words) + ")"
+            return f"asfloat({value})" if name in _FLOAT_ROWS else value
+        return array(target, key + name, map(literal, rows))
+    offset = tables.HEADER_WORDS + tables.DIRECTORY_WORDS * ordinal + 6 + 2 * section
+    values = tuple(f"GeometryTables[at+{i}u]" for i in range(width))
+    read = values[0] if width == 1 else f"{_type}(" + ",".join(values) + ")"
+    result = f"asfloat({read})" if name in _FLOAT_ROWS else read
+    return (f"{target} {key}{name}(uint i){{uint at=GeometryTables[{offset}u]+{width}u*i;"
+            f"return {result};}}\n")
+
+
+def _primitive(part,key,table,load):
     kind=part.kind
     if kind=="closed_torus":
         major,minor,outer,inner,phase=part.controls
@@ -105,39 +123,33 @@ float3 {key}Base(uint i){{
 """
     if kind=="capped_cylinder":
         n,bottom=part.controls
-        ring=_float2_words(cylinder_ring(n),key+"Ring")
+        ring=table("Ring")
         low=0 if bottom else -.5
         return ring+f"""
 float3 {key}Base(uint i){{
     uint row=i/{n}u;
-    if(row<2u){{float2 p=asfloat({key}Ring[i%{n}u]);return float3(p.x,{f(low)}+float(row),p.y);}}
+    if(row<2u){{float2 p=asfloat({load('Ring',f'i%{n}u')});return float3(p.x,{f(low)}+float(row),p.y);}}
     precise float3 sum=0;
-    [loop]for(uint j=0u;j<{n}u;++j){{float2 p=asfloat({key}Ring[j]);
+    [loop]for(uint j=0u;j<{n}u;++j){{float2 p=asfloat({load('Ring','j')});
          sum=Q3(sum+Q3(float3(p.x,0,p.y)*{f(numeric.stage(1/n))}));}}
     sum.y={f(low)}+float(i-{2*n}u);return sum;
 }}
 """
     if kind=="capped_sphere":
-        from nw06_retained_prototype import CAP_INVERSE_WORDS, PrototypeSpec, _tables
+        from nw06_retained_prototype import CAP_INVERSE_WORDS
         n,m=part.controls
-        tables,_,rings=_tables(PrototypeSpec("sphere",sectors=n,stacks=m,uv_scale=1.))
-        upper="{"+",".join(f"{i}u" for i in rings[1])+"}"
-        lower="{"+",".join(f"{i}u" for i in rings[0])+"}"
         size=n*(m+1)
-        return (_float2_words(tables["Latitude"],key+"Latitude")+
-                _float2_words(tables["Longitude"],key+"Longitude")+f"""
-static const uint {key}Upper[{n}]={upper};
-static const uint {key}Lower[{n}]={lower};
+        return (table("Latitude")+table("Longitude")+"\n"+table("Upper")+table("Lower").rstrip("\n")+f"""
 float3 {key}Sphere(uint i){{
     uint row=i/{n}u,lon=(i%{n}u+uint(row>0u))%{n}u;
-    float2 lat=asfloat({key}Latitude[row]),turn=asfloat({key}Longitude[lon]);
+    float2 lat=asfloat({load('Latitude','row')}),turn=asfloat({load('Longitude','lon')});
     return float3(Q(turn.x*lat.x),lat.y,Q(turn.y*lat.x));
 }}
 float3 {key}Base(uint i){{
     if(i<{size}u)return {key}Sphere(i);
     precise float3 sum=0;
     [loop]for(uint j=0u;j<{n}u;++j){{
-        uint at=i=={size}u?{key}Lower[j]:{key}Upper[j];
+        uint at=i=={size}u?{load('Lower','j')}:{load('Upper','j')};
         precise float3 item=Q3({key}Sphere(at)*asfloat(0x{CAP_INVERSE_WORDS[n-8]:08x}u));
         sum=Q3(sum+item);
     }}
@@ -146,58 +158,21 @@ float3 {key}Base(uint i){{
 """)
     if kind!="unit_box":
         raise ValueError("assembly6 stencil geometry needs its own compute contract")
-    return array("float3",key+"Box",map(v,seed.points))+f"float3 {key}Base(uint i){{return {key}Box[i];}}\n"
+    return table("Box")+f"""float3 {key}Base(uint i){{return {load('Box','i')};}}\n"""
 
 
-def _part(part,key):
-    seed=procedural.seed(part)
-    geometry,suffix=procedural.prepare_part(part)
-    stages=part.steps[:len(part.steps)-len(suffix)]
-    polygons,fans=procedural.corner_fans(geometry)
-    # This directory contains primitive indices and ordered edges. There are
-    # no substituted transformed positions, UVs, normals or placement rows.
-    p_edges,p_triangles,p_inputs,p_ranges,p_polys,p_hull=[],[],[],[],[],[]
-    fan_offsets={}
-    for face,attributes in zip(seed.faces,geometry.faces,strict=True):
-        offset=len(p_inputs)
-        p_inputs.extend(zip(face.corners,face.uv,strict=True))
-        p_ranges.append((offset,len(face.corners)))
-        p_hull.append(face.mask)
-        def record(polygon,vertex,uv_lookup):
-            fan=fans[(polygon,vertex)]
-            start=fan_offsets.get(fan)
-            if start is None:
-                start=len(p_edges)
-                fan_offsets[fan]=start
-                p_edges.extend(fan)
-            p_triangles.append((vertex,uv_lookup.get(vertex,0xffffffff),start,len(fan)))
-        lookup={vertex:offset+j for j,vertex in enumerate(face.corners)}
-        if face.fan is None:
-            polygon=len(p_polys)
-            p_polys.append(len(p_ranges)-1)
-            for triangle in procedural.corners_of(attributes):
-                for vertex,_ in triangle:
-                    record(polygon,vertex,lookup)
-        else:
-            for triangle in procedural.corners_of(attributes):
-                polygon=len(p_polys)
-                p_polys.append(len(p_ranges)-1)
-                for vertex,_ in triangle:
-                    record(polygon,vertex,lookup)
-    base=_primitive(part,key,seed)
-    if len(polygons)!=len(p_polys):
-        raise ValueError("assembly6 topology and fan directory differ")
-    base+=array("float3",key+"Uv0",(v(q) for _,q in p_inputs))
-    base+=array("uint2",key+"Span",(f"uint2({a}u,{n}u)" for a,n in p_ranges))
-    base+=array("uint",key+"Vertex",(f"{i}u" for i,_ in p_inputs))
-    base+=array("uint",key+"Mask",(f"{i}u" for i in p_hull))
-    base+=array("uint2",key+"Edge",(f"uint2({a}u,{b}u)" for a,b in p_edges))
-    base+=array("uint4",key+"Corner",(f"uint4({i}u,{j}u,{a}u,{n}u)" for i,j,a,n in p_triangles))
-    face_per_vertex=tuple(p_polys[i] for i,polygon in enumerate(polygons)
-                          for _ in procedural.corners_of(polygon) for __ in range(3))
-    if len(face_per_vertex)!=len(p_triangles):
-        raise ValueError("assembly6 per-vertex primitive directory")
-    base+=array("uint",key+"Face",(f"{i}u" for i in face_per_vertex))
+def _part(part, part_data, ordinal, typed):
+    key=f"Part{ordinal}"
+    def table(name):
+        return _table(part_data, key, ordinal, name, typed)
+    def load(name, index):
+        return _access(key, name, index, typed)
+
+    first = next((i for i, s in enumerate(part.steps) if s.op in procedural.REPEATS), len(part.steps))
+    stages, suffix = part.steps[:first], part.steps[first:]
+    base = _primitive(part, key, table, load)
+    for name in ("Uv0", "Span", "Vertex", "Mask", "Edge", "Corner", "Face"):
+        base += table(name)
     initial=1 if part.kind=="capped_cylinder" else 0
     base+=f"float3 {key}P0(uint i,out uint selected){{selected={initial}u;return {key}Base(i);}}\n"
     px=0;has_selection=False;uv=[]
@@ -219,21 +194,21 @@ def _part(part,key):
             }}\n"""
             px=j
         elif step.op in procedural.TRANSFORMS:
-            start=f"{{uint selected;float3 p={key}P{px}({key}Vertex[alias],selected);"
+            start=f"{{uint selected;float3 p={key}P{px}({load('Vertex','alias')},selected);"
             if step.op=="cubic_uv":
-                start+=f"""uint2 r={key}Span[face];bool active={mask}u==0u;
-                if(!active){{active={key}Mask[face]!=0u;
+                start+=f"""uint2 r={load('Span','face')};bool active={mask}u==0u;
+                if(!active){{active={load('Mask','face')}!=0u;
                     if({int(has_selection)}u!=0u){{
                         active=true;
                         [loop]for(uint j=0u;j<r.y;++j){{
-                            uint hit;{key}P{px}({key}Vertex[r.x+j],hit);
+                            uint hit;{key}P{px}({load('Vertex','r.x+j')},hit);
                             active=active&&hit!=0u;
                         }}
                     }}
                 }}
                 if(active){{
-                    uint ignored;float3 a={key}P{px}({key}Vertex[r.x+r.y-1u],ignored);
-                    float3 b={key}P{px}({key}Vertex[r.x],ignored),c={key}P{px}({key}Vertex[r.x+1u],ignored);
+                    uint ignored;float3 a={key}P{px}({load('Vertex','r.x+r.y-1u')},ignored);
+                    float3 b={key}P{px}({load('Vertex','r.x')},ignored),c={key}P{px}({load('Vertex','r.x+1u')},ignored);
                     result=Cubic32(p,{srt(step.values)},Cross32(Q3(b-a),Q3(c-a)));
                 }}"""
             elif step.op=="cylindrical_uv":
@@ -243,7 +218,7 @@ def _part(part,key):
                 start+=f"if({mask}u==0u||(selected&{mask}u)!=0u)result=Point32({input_name},{srt(step.values)});"
             uv.append(start+"}")
     base+=f"""float3 {key}Uv(uint face,uint alias){{
-    float3 result={key}Uv0[alias]; {''.join(uv)} return result;
+    float3 result={load('Uv0','alias')}; {''.join(uv)} return result;
 }}
 """
     factored=bool(suffix and suffix[0].op=="repeat_normal_offset")
@@ -260,51 +235,80 @@ def _part(part,key):
 }}
 """
     static=""
-    if factored:
-        step=suffix[0]
-        static=f"""if(i<{step.values[9]}u)StoreInstance(i,Accumulate({srt(step.values)},i),Q(float(i)*{f(step.values[10])}));"""
+    if factored and not typed:
+        static=_placement_store(suffix[0])
     base+=f"""void {key}Emit(uint i,uint first){{
-    uint lane=i%{len(p_triangles)}u,instance=i/{len(p_triangles)}u,face={key}Face[lane];
-    uint4 row={key}Corner[lane];
+    uint lane=i%{part_data.lanes}u,instance=i/{part_data.lanes}u,face={load('Face','lane')};
+    uint4 row={load('Corner','lane')};
     precise float3 p={key}Position(row.x,instance),normal=0;
     [loop]for(uint j=0u;j<row.w;++j){{
-        uint2 edge={key}Edge[row.z+j];precise float3 a=Q3({key}Position(edge.x,instance)-p),b=Q3({key}Position(edge.y,instance)-p);
+        uint2 edge={load('Edge','row.z+j')};precise float3 a=Q3({key}Position(edge.x,instance)-p),b=Q3({key}Position(edge.y,instance)-p);
         precise float denom=Q(Dot32(a,a)*Dot32(b,b));
         if(denom>1e-20)normal=Q3(normal+Q3(Cross32(a,b)*Q(1.0/denom)));
     }}
     precise float3 uv=0;
     if(row.y!=0xffffffffu)uv={key}Uv(face,row.y);
     else{{
-        uint2 range={key}Span[face];precise float inv=Q(1.0/float(range.y));
+        uint2 range={load('Span','face')};precise float inv=Q(1.0/float(range.y));
         [loop]for(uint j=0u;j<range.y;++j)uv=Q3(uv+Q3({key}Uv(face,range.x+j)*inv));
     }}
     {static}
     StoreVertex(first+i,p,Norm32(normal),uv.xy);
 }}
 """
-    return base,len(p_triangles)*product
+    return base,part_data.lanes*product
 
 
-def geometry(assembly):
+def _placement_store(step):
+    return f"if(i<{step.values[9]}u)StoreInstance(i,Accumulate({srt(step.values)},i),Q(float(i)*{f(step.values[10])}));"
+
+
+def _typed_placement(assembly):
+    # The static palette owns Attributes only when view and stored counts
+    # differ. A syntactic count-one offset does not own even row zero.
+    if assembly.view_triangles == assembly.triangles:
+        return "", ""
+    part, = assembly.parts
+    step, = (s for s in part.steps if s.op in procedural.REPEATS)
+    if not (step.op == "repeat_normal_offset" and 1 < step.values[9] <= 32):
+        raise ValueError("assembly6 typed Attributes owner")
+    return "void Part0Placement(uint i){" + _placement_store(step) + "}\n", "    Part0Placement(i);\n"
+
+
+def _geometry(assembly, parts, *, typed):
     sources, body=[],[]
     offset=0
-    for i,part in enumerate(assembly.parts):
+    for i,(part,part_data) in enumerate(zip(assembly.parts,parts,strict=True)):
         key=f"Part{i}"
-        source,count=_part(part,key)
+        source,count=_part(part,part_data,i,typed)
         sources.append(source)
         body.append(f"if(i<{offset+count}u){{{key}Emit(i-{offset}u,first+{offset}u);return;}}")
         offset+=count
     if offset!=3*assembly.triangles:
         raise ValueError("assembly6 shader topology/index extent")
-    return AFFINE+BINDINGS+_CYLINDRICAL_U+''.join(sources)+f"""
+    binding = "Buffer<uint> GeometryTables:register(t1);\n" if typed else ""
+    entry = TABLE_ENTRY if typed else ENTRY
+    place_decl, place_call = _typed_placement(assembly) if typed else ("", "")
+    return AFFINE+BINDINGS+binding+_CYLINDRICAL_U+''.join(sources)+place_decl+f"""
 [numthreads(64,1,1)]
-void {ENTRY}(uint3 thread:SV_DispatchThreadID){{
+void {entry}(uint3 thread:SV_DispatchThreadID){{
     uint row=DrawTable[18u]+12u*GeometryRecipe[3u],i=thread.x;
-    if(i>=DrawTable[row+4u])return;
+{place_call}    if(i>=DrawTable[row+4u])return;
     uint first=DrawTable[row+3u];
     {''.join(body)}
 }}
 """
+
+
+def geometry(assembly):
+    """Existing historical/default generator; source-only increment leaves it unchanged."""
+    return _geometry(assembly,tables.collect(assembly),typed=False)
+
+
+def geometry_tables(assembly, owner, ordinal, recipe_id):
+    """Return prospective typed INIT HLSL and its sidecar; no exporter activation."""
+    parts, packet = tables.prepare(assembly, owner, ordinal, recipe_id)
+    return _geometry(assembly, parts, typed=True), packet
 
 
 def outward():
