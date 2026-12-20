@@ -16,8 +16,11 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `blau_raum_fx8.nwgraph`, `blau_raum_fx8_2.nwgraph`, beats 184–216 | Exact selected key-5 Babe cage, pillow and signed position-scaled room; hierarchical source TCB transforms, D,D,P lights, five image owners, radial post and late layers | Editable Render11/RPT7 revision-2 pair; exact font coverage and compiled/native comparison remain open |
 | `start02.nwgraph`, clips 05/12 | Source-selected room, fixed 4:3 view, editable key-5 actor cage, Label 45/Spline 0 translation, two source point lamps, Spline 2 projected X, Spline 1 late color and the initial FXColor addition | Editable grouped raster v7 through the ordinary compiler. Original-driver image fidelity remains open |
 | `start.nwgraph`, clip 06 | Editable room and two independently translated copies of the shared 72-placement carrier bank, three ordered lights, look-at camera, RGB pre-add and the Spline 17 late layer | Grouped raster v9 uses the ordinary package and link path. Original-driver appearance remains open |
-| Other eight clips and eight children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
-| `neutral-clock.song.json` | Independently authored marker score, endpoint 4,712,621 | Transport aid, not the original soundtrack |
+| `water.nwgraph`, beats 216–232 | Room and actor travel with two independent translations and ordered RGB8 post | Partial, see [Water](#water-source-schedule) |
+| `bday.nwgraph`, beats 232–245.375 | Inward room, viewport and two ordered passes | Partial, see [Bday](#bday-room) |
+| `zusammenbruch.nwgraph`, beats 245.375–248 | Entry pose, room parent, fixed camera and two ordered passes | Partial, see [Zusammenbruch](#zusammenbruch-room) |
+| Other five clips and five children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
+| `neutral-clock.song.json` | Independently authored marker score, endpoint 5,410,787 | Transport aid, not the original soundtrack |
 
 The complete original demo is not implemented. Existing timing coverage is not
 visual fidelity. The old physical transport observation and owner visual
@@ -356,14 +359,14 @@ equal pixels. Comparing their v3 result to old v2 white is cross-version
 sanity only; it cannot assign a difference solely to the late multiplier or
 establish filter accuracy. `actual_color.rgb8` records the inherited source
 multiplier at that tick, not a uniform frame color. The two current frames
-do not establish native image coverage of all three returns. Complete
-source ownership separately binds occurrences 1, 7 and 10 (zero-based),
+do not establish native image coverage of all three returns. Historical
+source ownership separately bound occurrences 1, 7 and 10 (zero-based),
 all twenty cues, unchanged origins and the unchanged compiled score
 `63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023`.
 
 ## Export and acceptance boundary
 
-The actual compile closure remains sixteen inputs: master, fourteen children
+The current compile closure has nineteen inputs including the master, seventeen children
 and marker score. Cataloged documentation and source-kit tools do not add
 runtime scenes. Studio edit/reopen/compile/restore and the existing three
 profile real-DXC/C++ tests retain their neutral controls and separately
@@ -569,3 +572,93 @@ shader containers do not predict production DXIL sizes.
 The pair raises this draft to 15 source-derived raster intervals of 20.
 Five current environment-study intervals, nine later original intervals,
 the original score and final audiovisual acceptance remain open.
+
+## Water source schedule
+
+The sibling `water.nwgraph` is the editable product copy of the
+[Water study](../../references/farbrausch/studies/candytron/water-room/README.md).
+The master loads only the sibling. The reference stays outside the delivery.
+The [original graph](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2510-L2644)
+and [dispatch](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4314-L4328)
+are from Farbrausch, fr-030 Candytron, adapted under
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+[Original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32)
+include gizmo for the Babe mesh and animation.
+
+The cut uses the first 48 kHz ticks at or beyond beats 216 and 232
+on the source clock, `ceil(beat * 20045 * 160 / 147)`. Local ticks
+[0,349083) span master [4712621,5061704). The fixed view and moving
+parent use the same source clock as the late Spline 63 multiply. The
+editable key-7 cage is adapted from Rotate Josie with Water's local
+transform and one subdivision. Splines 64 and 65 drive rotation and
+translation. The translation-only parent adds Spline 66 at its own knots.
+Room geometry and the ordered RGB8 post follow the study. The pose remains
+fixed, light directions hold their entry values, and the deforming surface
+is absent. The glyph is a procedural approximation. The transport score
+retains the first twenty markers and appends cut_20 at tick 4712621.
+The linked NWAS digest is
+`379ebed05daff4c9987d0a28ac511c538f6d73ed88c760d419d4ad57cf4420c8`.
+
+## Bday room
+
+The shipping child initially matches the [standalone study](../../references/farbrausch/studies/candytron/bday-room/bday.md).
+Adapted from [Farbrausch and contributors, Candytron](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2295-L2348)
+under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+The inward box at lines 1877–1892 uses two subdivision levels instead of
+three. The halved scene and camera preserve projection. The two passes
+reuse the Bunt glyph adaptation. Only one of the three lights is present.
+
+The dispatch at lines 4277–4286 selects [232,245.375). Round each absolute
+boundary as ceil(ceil(beat × 20045) × 160 / 147). Water ends at 5061704
+and the 291812-tick room ends at 5353516. The 14-beat local clock envelope
+does not extend the clip. This marker score does not resolve the original
+420 versus 443.375 ending.
+
+The room is static. Spline 39 adds Y scale, while the initial affine
+track supports X scale. The key-3 actor, star travel (40), blend (41),
+and the sum of rotations 42 and 43 between extrusion stages remain open.
+The direct room omits the blur, crash zoom, color merge and white overlay.
+No original music, motion parity, visual or physical acceptance is claimed.
+
+## Zusammenbruch room
+
+Adapted from [Farbrausch and contributors, Candytron](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2350-L2408)
+under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+[Source license](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE)
+and [original credits](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/fr030_final_readme.txt#L24-L32).
+
+### Time and source
+
+The [dispatch](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4295-L4301)
+selects `zusammenbruch` on [245.375, 248). Convert each boundary independently
+as ceil(ceil(beat × 20045) × 160 / 147). At 48 kHz this yields master ticks
+[5353516, 5410787) and a 57271-tick child. The three-beat integer envelope
+covers that duration. The original player uses `josie_.v2m` at 132 BPM
+(lines 4588–4591). The synthetic score appends cut_22 at tick 5353516 and leaves the original ending unresolved.
+
+### Visible layer
+
+- Adapt [walk_scene_room](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1877-L1892)
+  from the same editable source as Bday. The inward 1×2×2 box uses two of
+  three subdivision levels, producing 258 points and 256 quads.
+- Keep label 3 at its entry transform. Apply the distinct parent at lines
+  2390–2393, then the common parent at 2394–2395. The fixed camera comes
+  from lines 2396–2397. Scene rotations use turns and camera angles use
+  radians. Halve the first stage scale, stage translations, eye, clip
+  distances, lamp position and range to fit the Common position budget.
+  Double the camera-position UV scale to compensate.
+- Use the first point lamp at lines 2369–2373 under the common parent.
+  Its ambient and diffuse channels follow the [source lamp order](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmaterial.cpp#L204-L232).
+  The two `rotate_mat` passes (1454–1489) reuse the Bunt glow rectangles
+  and substitute 030 outlines. Three lamps and specular response remain open.
+
+### Missing layers
+
+The original animates the Babe mesh (keys 11–15, label 11) through
+Spline 47, with a subdivision and `blue_room_babe_mat` before the two
+actor parents. Spline 48 adds X/Y turns to label 3 before the room parent
+(lines 3715–3722, 4122–4123 and 4505–4506). The plain affine v1 path offers
+only an X-scale track. This study leaves the room static and omits the
+actor. The direct viewport also omits the parallel wide blur, color
+operation and merge at lines 2398–2408. No image or hardware acceptance
+is claimed.
