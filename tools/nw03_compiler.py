@@ -83,6 +83,7 @@ _NW02_WINDOWS_IDENTITY = None
 _NW02_WINDOWS_SHA256 = None
 _NW02_WINDOWS_LOCK = Lock()
 _PARALLEL_DIGEST_HELPER = ContextVar("nw02-verified-parallel-helper", default=None)
+_PORTABLE_DIGEST_RUNTIME = ContextVar("nw02-portable-digest-runtime", default=None)
 
 
 @dataclass(frozen=True)
@@ -1029,12 +1030,14 @@ class GraphDocument:
         try:
             native = _native_nw02_digest(self)
         except CanonicalSourceRejected:
-            if _PARALLEL_DIGEST_HELPER.get() is not None or os.environ.get("NODEWERK_NW03_TEST_DIGEST") != "1":
+            if (portable_digest_active() or _PARALLEL_DIGEST_HELPER.get() is not None
+                    or os.environ.get("NODEWERK_NW03_TEST_DIGEST") != "1"):
                 raise
             native = None  # Retain the existing explicit, test-only identity.
         if native is not None:
             return SemanticIdentity(native, "nw02")
-        if _PARALLEL_DIGEST_HELPER.get() is None and os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1":
+        if (not portable_digest_active() and _PARALLEL_DIGEST_HELPER.get() is None
+                and os.environ.get("NODEWERK_NW03_TEST_DIGEST") == "1"):
             # Explicit test-only identity used by packaging/cache tests on hosts
             # without a C++ compiler. Production never takes this path.
             return SemanticIdentity(
@@ -1091,10 +1094,15 @@ NW06_SETTING_BOUNDS = {
     "nw06_frame_step_numerator": (1, 0xFFFFFFFF),
     "nw06_frame_step_denominator": (1, 0xFFFFFFFF),
 }
+NW07_LOOP_SETTING_BOUNDS = {
+    "nw07_loop_ticks": (1, 0xFFFFFFFF),
+    "nw07_loop_seconds": (1, 0xFFFFFFFF),
+}
+_AUTHORED_UINT_SETTING_BOUNDS = {**NW06_SETTING_BOUNDS, **NW07_LOOP_SETTING_BOUNDS}
 
 
 def _normalise_nw06_setting(name: str, raw: Any, *, line: int = 0) -> str:
-    minimum, maximum = NW06_SETTING_BOUNDS[name]
+    minimum, maximum = _AUTHORED_UINT_SETTING_BOUNDS[name]
     token = str(raw)
     # Match the native unsigned ASCII-decimal grammar, including leading zeros.
     # Bound before int() so arbitrarily many leading zeros need no big integer.
@@ -1106,15 +1114,23 @@ def _normalise_nw06_setting(name: str, raw: Any, *, line: int = 0) -> str:
     return str(int(digits))
 
 
+def _validate_nw07_loop_pair(settings: dict[str, str], *, line: int = 0) -> None:
+    if ("nw07_loop_ticks" in settings and "nw07_loop_seconds" in settings
+            and int(settings["nw07_loop_ticks"]) != int(settings["nw07_loop_seconds"]) * 48_000):
+        message = "nw07_loop_ticks and nw07_loop_seconds must agree at 48000 ticks per second"
+        raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message, line=line)])
+
+
 def normalise_nw06_settings(settings: dict[str, str]) -> dict[str, str]:
-    """Validate the six authored values; preserve all other keys and absence."""
+    """Validate native NW-06 and NW-07 loop values, preserving absent keys."""
     result = dict(settings)
-    for name in NW06_SETTING_BOUNDS:
+    for name in _AUTHORED_UINT_SETTING_BOUNDS:
         if name in result:
             result[name] = _normalise_nw06_setting(name, result[name])
     if ("nw06_output_width" in result) != ("nw06_output_height" in result):
         message = "nw06_output_width and nw06_output_height must be authored together"
         raise CompilerError(message, [_diagnostic("invalid_compiler_setting", message)])
+    _validate_nw07_loop_pair(result)
     return result
 
 
@@ -1147,12 +1163,12 @@ _NATIVE_PARAMETER_LEXERS = {
 
 def _nw06_setting_tokens(line: str, legacy: list[str], *,
                         parameter_label: str = "") -> tuple[list[str], str]:
-    """Use native tokens only for NW06 settings and explicit versioned params."""
+    """Use native tokens for admitted NW06/NW07 integers and versioned params."""
     tokens: list[str] = []
     token = ""
     quoted = started = False
     def known(row: list[str]) -> bool:
-        return (len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
+        return (len(row) >= 2 and row[0] == "setting" and row[1] in _AUTHORED_UINT_SETTING_BOUNDS
                 or bool(parameter_label) and bool(row) and row[0] == "param")
 
     legacy_known = known(legacy)
@@ -1182,7 +1198,7 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
                 token, started = "", False
                 if not legacy_known and ((tokens[0] != "setting" and
                         not (parameter_label and tokens[0] == "param")) or
-                        tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
+                        tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in _AUTHORED_UINT_SETTING_BOUNDS):
                     return legacy, ""
         else:
             token += character
@@ -1191,13 +1207,14 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
     candidate = tokens + ([token] if started or token else [])
     unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
                         and any(candidate[1].startswith(name + separator)
-                                for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
+                                for name in _AUTHORED_UINT_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
     if not (known(candidate) or known(legacy) or unterminated_key):
         return legacy, ""
     if quoted:
         return candidate, "unterminated quoted string"
     if known(legacy) and not known(candidate):
-        directive = parameter_label if legacy[0] == "param" else "NW06 setting"
+        directive = (parameter_label if legacy[0] == "param" else
+                     "NW07 loop setting" if legacy[1] in NW07_LOOP_SETTING_BOUNDS else "NW06 setting")
         return candidate, directive + " directive requires native ASCII token separators"
     return candidate, ""
 
@@ -1320,7 +1337,7 @@ def parse_graph_text(
                 )
                 continue
             name, value = tokens[1], " ".join(tokens[2:])
-            if name in NW06_SETTING_BOUNDS:
+            if name in _AUTHORED_UINT_SETTING_BOUNDS:
                 try:
                     value = _normalise_nw06_setting(name, value, line=line_number)
                 except CompilerError as exc:
@@ -1560,6 +1577,10 @@ def parse_graph_text(
     if any(node.operator_id in _frame_color_source.SPECS or node.operator_id == _retained_contract.RAMP15 or _retained_contract.work15_node(node)
            for node in nodes.values()):
         diagnostics.extend(duplicate_inputs)
+    try:
+        _validate_nw07_loop_pair(settings, line=setting_lines.get("nw07_loop_ticks", 0))
+    except CompilerError as exc:
+        diagnostics.extend(exc.diagnostics)
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
     _apply_clamp01_normalisation(nodes)
@@ -2017,12 +2038,110 @@ def verified_parallel_digest_helper(build, *, temporary_root=None):
             yield evidence
 
 
+@dataclass(frozen=True)
+class _PortableDigestRuntime:
+    """An explicitly admitted installed helper, never an ambient tool."""
+    installed: Path
+    executable: Path
+    sha256: str
+    golden: Path
+    golden_sha256: str
+    cache: dict[str, str] = field(default_factory=dict, compare=False)
+    lock: Any = field(default_factory=Lock, compare=False)
+
+    def verify(self):
+        _reject_portable_digest_injection()
+        _verify_portable_member(self.installed, self.sha256)
+        _verify_portable_member(self.executable, self.sha256)
+        _verify_portable_member(self.golden, self.golden_sha256)
+
+
+def portable_digest_active() -> bool:
+    return _PORTABLE_DIGEST_RUNTIME.get() is not None
+
+
+def _reject_portable_digest_injection():
+    if (os.environ.get("NODEWERK_NW03_TEST_DIGEST") is not None or
+            any(name in os.environ for name in (
+                "NW_CI_SHARED_DIGEST_HELPER", "NW_CI_SHARED_DIGEST_SHA256", "NW_CI_SHARED_DIGEST_SOURCE"))):
+        raise CompilerError("portable Studio refuses test or CI helper injection")
+
+
+def _verify_portable_member(path: Path, expected: str):
+    if (not isinstance(expected, str) or re.fullmatch(r"[a-f0-9]{64}", expected) is None
+            or not path.is_absolute() or path.resolve() != path or not path.is_file()
+            or any(p.is_symlink() or getattr(p, "is_junction", lambda: False)()
+                   for p in (path, *path.parents))):
+        raise CompilerError("portable Studio helper/fixture path or digest is invalid")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise CompilerError("portable Studio helper/fixture SHA-256 mismatch")
+
+
+@contextmanager
+def portable_digest_runtime(root: Path, record: dict, *, scratch_parent=None):
+    """Admit a separately verified Studio manifest's canonical NW-02 member.
+
+    The distribution verifier authenticates the manifest against its source
+    and producer. This local runtime check is not a signature for the whole
+    install. It deliberately does not require Git, MSVC, SDK, or PATH.
+    All callers and GUI workers must drain before this scope exits.
+    """
+    if os.name != "nt" or portable_digest_active() or _PARALLEL_DIGEST_HELPER.get() is not None:
+        raise CompilerError("portable Windows helper requires an independent runtime scope")
+    _reject_portable_digest_injection()
+    root = Path(root).absolute()
+    if root.resolve() != root or root != REPO_ROOT or not root.is_dir():
+        raise CompilerError("portable Studio runtime must use the exact installed root")
+    if (not isinstance(record, dict)
+            or set(record) != {"role", "source", "tree", "helper", "golden"}
+            or record["role"] != "nw57.portable-digest.v1"
+            or any(not isinstance(record[k], str) or re.fullmatch(r"[a-f0-9]{40}", record[k]) is None
+                   for k in ("source", "tree"))):
+        raise CompilerError("invalid portable Studio digest receipt")
+    def member(key, expected_path):
+        row = record[key]
+        if (not isinstance(row, dict) or set(row) != {"path", "sha256"}
+                or row["path"] != expected_path):
+            raise CompilerError("invalid portable Studio digest member")
+        path = root / expected_path
+        _verify_portable_member(path, row["sha256"])
+        return path, row["sha256"]
+    installed, expected = member("helper", "bin/nw_graph_cli.exe")
+    golden, golden_hash = member("golden", "fixtures/graphs/golden-field-digests.json")
+    with tempfile.TemporaryDirectory(prefix="nw57-portable-digest-", dir=scratch_parent) as directory:
+        private = Path(directory).resolve(strict=True)
+        executable = private / installed.name
+        shutil.copyfile(installed, executable)
+        # Reuse the existing authoritative protocol probe, but do not expose
+        # the hosted CI ContextVar as portable runtime admission.
+        with _verified_nw02_executable(executable, private, expected_hash=expected):
+            pass
+        runtime = _PortableDigestRuntime(installed, executable, expected, golden, golden_hash)
+        runtime.verify()
+        binding = _PORTABLE_DIGEST_RUNTIME.set(runtime)
+        try:
+            yield
+        finally:
+            _PORTABLE_DIGEST_RUNTIME.reset(binding)
+            with runtime.lock:
+                runtime.verify()
+
+
 def _native_nw02_digest(document: GraphDocument) -> str | None:
+    portable = _PORTABLE_DIGEST_RUNTIME.get()
+    if portable is not None:
+        with portable.lock:
+            portable.verify()  # Even a cache hit must not admit changed bytes.
+            return _native_nw02_digest_impl(document, portable=portable)
+    return _native_nw02_digest_impl(document)
+
+
+def _native_nw02_digest_impl(document: GraphDocument, *, portable=None) -> str | None:
     source_text = _canonical_source_text(document)
     key = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
     scoped = _PARALLEL_DIGEST_HELPER.get()
-    cache = scoped[1] if scoped is not None else _NW02_DIGEST_CACHE
-    executable = scoped[0] if scoped is not None else _ensure_nw02_digest_binary()
+    cache = portable.cache if portable is not None else (scoped[1] if scoped is not None else _NW02_DIGEST_CACHE)
+    executable = portable.executable if portable is not None else (scoped[0] if scoped is not None else _ensure_nw02_digest_binary())
     if executable is None:
         return None
     cached = cache.get(key)
@@ -2032,7 +2151,7 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
     try:
         fd, raw_path = tempfile.mkstemp(
             prefix="nw02-digest-", suffix=".nwgraph",
-            dir=executable.parent if scoped is not None or os.name == "nt" else None,
+            dir=executable.parent if portable is not None or scoped is not None or os.name == "nt" else None,
         )
         temporary = Path(raw_path)
         with os.fdopen(fd, "wb") as stream:
@@ -2042,7 +2161,7 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
             capture_output=True,
             text=True,
             check=False,
-            cwd=executable.parent if scoped is not None or os.name == "nt" else None,
+            cwd=executable.parent if portable is not None or scoped is not None or os.name == "nt" else None,
             timeout=30,
         )
         if process.returncode != 0:
@@ -2071,7 +2190,9 @@ def _native_nw02_digest(document: GraphDocument) -> str | None:
             raise CompilerError("NW-02 canonical helper returned a malformed digest response")
         cache[key] = value
         return value
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        if portable is not None:
+            raise CompilerError("portable Studio native helper execution failed") from exc
         return None
     finally:
         if temporary is not None:
