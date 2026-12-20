@@ -2494,10 +2494,25 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
         assert (folder/"source/graph.nwgraph").read_bytes()==target["id"].encode()
     def verify_facts(facts,*args):
         assert facts=={"fixture":True}
+    # Model the mandatory candidate replay even when the real compiler is stubbed.
+    slots = [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
+    hashes = dict.fromkeys(("hlsl_sha256", "windows_dxil_sha256", "linux_dxil_sha256",
+                            "canonical_ir_sha256"), "d"*64)
+    def theta_proof():
+        records = [dict(slot=slot, local_slot=local_slot, root=2, table=3,
+                        entry="RetainedV12ProceduralGeometryTableCS", family="fixture",
+                        group=[64,1,1], target="cs_6_0", occurrences=[[7,"a"*64]],
+                        expected_program=i, **hashes) for i,(slot,local_slot) in enumerate(slots)]
+        return dict(extent=[1920,1080], source="sha256:v1:"+"c"*64, records=records,
+                    metrics=dict(distinct_compiles=len(records), matched_slots=len(records),
+                                 peak_single_tool_rss_kib=1, wall_seconds_since_first_replay=1),
+                    seconds=1)
     def verify_film(target,folder,profile,row,**kwargs):
         assert profile==delivery.production.PROFILES[0] and row=={"fixture":True}
         seen.append(target["id"])
         bound.append(kwargs["replay_authority"].get("artifact"))
+        if target["id"] == "sample.theta":
+            return theta_proof()
     monkeypatch.setattr(delivery.production,"verify_sources",verify_sources)
     monkeypatch.setattr(delivery.production,"verify_build_facts",verify_facts)
     monkeypatch.setattr(delivery.production,"verify_film",verify_film)
@@ -2522,6 +2537,10 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     assert reopen()=={"production":candidate,"demos":[{"target":t["id"]} for t in targets]}
     assert seen==[t["id"] for t in targets]
     assert bound == [None]*4
+    last = slots.pop()
+    with pytest.raises(ValueError, match="missing or unexpected Theta table replay"):
+        reopen()
+    slots.append(last)
     import shutil
     artifact = {"id":"1234","sha256":"a"*64,"index_sha256":"b"*64}
     packet = tmp_path / artifact["id"]
