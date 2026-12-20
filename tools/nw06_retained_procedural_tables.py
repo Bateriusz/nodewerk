@@ -147,6 +147,8 @@ def _encode(parts, owner, ordinal, recipe_id, rpg):
 
 def prepare(assembly, owner, ordinal, recipe_id):
     """Return one immutable source IR and its exact RGT1 bytes."""
+    # Do not materialize topology for an invalid draw owner or recipe ID.
+    _ids(owner, recipe_id)
     rpg = recipe.payload(assembly, owner, ordinal)
     parts = collect(assembly)
     return parts, _encode(parts, owner, ordinal, recipe_id, rpg)

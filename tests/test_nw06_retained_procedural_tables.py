@@ -240,6 +240,34 @@ class ProceduralTablesTests(unittest.TestCase):
             return source(("closed_torus", dict(major=major, minor=minor,
                                                 outer=.5, inner=.125, phase=.5), []))
 
+        # Invalid ownership must be refused before building any topology.
+        from unittest.mock import patch
+        a, b = torus(24, 37), torus(37, 24)
+        with patch.object(tables, "collect", side_effect=AssertionError("built unowned topology")):
+            for owner, recipe_id in ((0, RECIPE_ID), (OWNER, OWNER), (OWNER, 0x100000000)):
+                with self.subTest(owner=owner, recipe_id=recipe_id), self.assertRaisesRegex(
+                        ValueError, "distinct nonzero owner/recipe IDs"):
+                    tables.prepare(a, owner, ORDINAL, recipe_id)
+
+        # Equal dispatch and byte sizes do not make a foreign assembly valid.
+        rpgs = tuple(recipe.payload(assembly, OWNER, ORDINAL) for assembly in (a, b))
+        pairs = tuple(tables.prepare(assembly, OWNER, ORDINAL, RECIPE_ID) for assembly in (a, b))
+        self.assertEqual(pairs[0][0][0].lanes, pairs[1][0][0].lanes)
+        self.assertEqual(len(pairs[0][1]), len(pairs[1][1]))
+        self.assertNotEqual(pairs[0][1], pairs[1][1])
+        new_owner, new_recipe = 77, 310
+        ids = {OWNER: new_owner, RECIPE_ID: new_recipe}
+        for i, (parts, blob) in enumerate(pairs):
+            relocated = tables.relocate(blob, rpgs[i], ids, owner=OWNER,
+                                        ordinal=ORDINAL, recipe_id=RECIPE_ID)
+            right = recipe.relocate(rpgs[i], ids)
+            wrong = recipe.relocate(rpgs[1 - i], ids)
+            self.assertEqual(tables.decode(relocated, right, owner=new_owner,
+                                           ordinal=ORDINAL, recipe_id=new_recipe), parts)
+            with self.assertRaisesRegex(ValueError, "owner, ordinal or recipe digest"):
+                tables.decode(relocated, wrong, owner=new_owner,
+                              ordinal=ORDINAL, recipe_id=new_recipe)
+
         for major, minor in ((3, 342), (64, 17), (65, 3)):
             with self.subTest(major=major, minor=minor), self.assertRaises(ValueError):
                 torus(major, minor)
