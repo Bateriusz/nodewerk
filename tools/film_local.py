@@ -124,126 +124,7 @@ def demo(directory, slug, graph_blob):
                                    "clips","title_count","score_end","presentation_end")}}
 
 
-CANDIDATE_CLOSURE = "film-local-rgt1-startup.v1"
-CANDIDATE_HELPER = "nw06_retained_procedural_tables.py"
-CANDIDATE_PTH = "python/python312._pth"
-CANDIDATE_PTH_BYTES = b"Lib\r\nDLLs\r\n"
-CANDIDATE_HELPER_MAX = 64 << 10
-CANDIDATE_FACTS_MAX = 1 << 20
-
-
-def _bounded_packet_member(root, name, cap, deadline):
-    remaining(deadline)
-    p = shared.member(root,name)
-    need(p.lstat().st_nlink == 1, "linked candidate packet member")
-    with p.open("rb") as stream:
-        opened = os.fstat(stream.fileno())
-        need(stat.S_ISREG(opened.st_mode) and opened.st_nlink == 1 and 0 < opened.st_size <= cap,
-             "candidate packet member outside byte bound")
-        data = stream.read(cap+1)
-    need(len(data) == opened.st_size, "changed candidate packet member")
-    remaining(deadline)
-    return data
-
-
-def candidate_startup_manifest(root, deadline, *, staged=False):
-    """Fixed Python startup declaration; no execution or package decode."""
-    p = root/"python"
-    items = files(p, INDEX, deadline)
-    by_path = {row["path"]:row for row in items}
-    need(len(by_path)==len(items) and len({name.casefold() for name in by_path})==len(items),
-         "aliased candidate Python runtime paths")
-    need(set(("python.exe","python312.dll","Lib/os.py","Lib/encodings/__init__.py","Lib/json/__init__.py"))
-         <= by_path.keys() and any(name.startswith("DLLs/") for name in by_path),
-         "missing approved CPython 3.12 startup roots")
-    actual=set()
-    for name in by_path:
-        parts=tuple(part.casefold() for part in name.split("/"))
-        leaf=parts[-1]
-        if leaf.endswith("._pth"):
-            actual.add("python/"+name)
-        else:
-            need(not ({"site-packages","sitecustomize","usercustomize"} & set(parts))
-                 and leaf != "pyvenv.cfg" and not leaf.startswith(("sitecustomize.","usercustomize."))
-                 and not leaf.endswith((".pth",".pyc",".pyo",".zip")),
-                 "unapproved candidate Python startup file")
-    need(not (root/"pyvenv.cfg").exists() and actual == (set() if staged else {CANDIDATE_PTH}),
-         "unexpected candidate Python path override")
-    overrides=None if staged else _bounded_packet_member(root,CANDIDATE_PTH,len(CANDIDATE_PTH_BYTES),deadline)
-    need(staged or overrides == CANDIDATE_PTH_BYTES, "unapproved candidate Python paths/site")
-    return {"role":CANDIDATE_CLOSURE,"paths":["Lib","DLLs"],
-            "startup":{name:by_path[name]["sha256"] for name in ("python.exe","python312.dll",
-                     "Lib/os.py","Lib/encodings/__init__.py","Lib/json/__init__.py")},
-            "runtime_sha256":shared.digest(json.dumps(items,sort_keys=True,separators=(",",":"),allow_nan=False).encode()),
-            "policy_sha256":None if staged else shared.digest(overrides)}
-
-
-def _candidate_search_path(root, entries):
-    error="candidate interpreter started outside its exact bundled roots"
-    paths=[str((root/p).resolve(strict=True)).casefold() for p in ("tools","tools/ci","python/Lib","python/DLLs")]
-    seen=[]
-    for entry in entries:
-        need(type(entry) is str and Path(entry).is_absolute(),error)
-        path=Path(entry)
-        # The existing NW-13 and NW-11 PE helpers both prepend bundled tools.
-        # A foreign path or alias never disappears in the stable normalization.
-        name=str(path).casefold()
-        need(name in paths and path.is_dir() and str(path.resolve(strict=True)).casefold()==name,error)
-        seen.append(name)
-    need(seen in (paths,[paths[0],*paths],[paths[0],paths[0],*paths]),error)
-    return tuple(dict.fromkeys(seen))
-
-
-def verify_candidate_environment(root):
-    flags=sys.flags
-    need(flags.isolated == flags.ignore_environment == flags.no_user_site == flags.no_site == 1
-         and flags.dont_write_bytecode == 1 and sys.version_info[:2]==(3,12)
-         and "site" not in sys.modules
-         and Path(sys.executable).resolve()==(root/"python/python.exe").resolve(),
-         "candidate interpreter started outside its exact bundled roots")
-    _candidate_search_path(root,sys.path)
-    import importlib.util
-    key=CANDIDATE_HELPER.removesuffix(".py")
-    spec=importlib.util.find_spec(key)
-    expected=(root/"tools"/CANDIDATE_HELPER).resolve()
-    need(spec is not None and type(spec.origin) is str and Path(spec.origin).resolve()==expected,
-         "candidate decoder resolves outside its packet")
-    return key,expected
-
-
-def candidate_packet_signal(doc):
-    # This can only require stricter closure. It never authenticates delivery
-    # or selects source epochs; the independent owner has its own live pins.
-    bound=doc.get("production")
-    return ((type(bound) is dict and bound.get("pr")=="299" and
-             bound.get("source_ref")=="refs/heads/dot/nw295-rdl12-typed-geometry-tables") or
-            any(row["path"].casefold() in {CANDIDATE_PTH.casefold(),("tools/"+CANDIDATE_HELPER).casefold()}
-                for row in doc["files"]))
-
-
-def candidate_packet_facts(root, doc, facts, deadline, *, expected=None):
-    """Packet closure, not authenticated Git or workflow authority."""
-    role=facts.get("candidate_startup")
-    paths={item["path"] for item in doc["files"]}
-    reserved={CANDIDATE_PTH, "tools/"+CANDIDATE_HELPER}
-    if "candidate_startup" not in facts and not candidate_packet_signal(doc) and expected is not True:
-        return False
-    need(expected is not False and type(role) is dict and set(role)=={"runtime","helpers","decoder"}
-         and reserved <= paths and type(role["helpers"]) is dict
-         and set(role["helpers"])=={"count","sha256"} and type(role["helpers"]["count"]) is int
-         and role["helpers"]["count"]==len(set(HELPERS))+2
-         and shared.HEX64.fullmatch(role["helpers"]["sha256"]), "missing candidate runtime/helper closure")
-    payload=_bounded_packet_member(root,"tools/"+CANDIDATE_HELPER,CANDIDATE_HELPER_MAX,deadline)
-    decoder=role["decoder"]
-    need(type(decoder) is dict and set(decoder)=={"path","bytes","sha256","blob"}
-         and decoder["path"]=="tools/"+CANDIDATE_HELPER and decoder["bytes"]==len(payload)
-         and decoder["sha256"]==shared.digest(payload) and shared.HEX40.fullmatch(decoder["blob"])
-         and exact(role["runtime"],candidate_startup_manifest(root,deadline)),
-         "wrong candidate runtime/helper identity")
-    return True
-
-
-def verify(root, index, deadline, *, expected_candidate=None, bundled=False):
+def verify(root, index, deadline):
     need(shared.HEX64.fullmatch(index) and sha(root / INDEX) == index, "wrong local index")
     doc = read(root / INDEX)
     need(set(doc) == {"schema","role","repository","source","tree","plan_id","workflow","run","attempt",
@@ -254,10 +135,7 @@ def verify(root, index, deadline, *, expected_candidate=None, bundled=False):
          and exact(doc["pair"], PAIR) and exact(doc["files"], files(root, INDEX, deadline)),
          "wrong identity or incomplete files")
     need(sha(root / "provenance/build.json") == doc["build"], "wrong build provenance")
-    facts = (read(root / "provenance/build.json") if expected_candidate is None and not candidate_packet_signal(doc) else
-             shared.json_object(_bounded_packet_member(root,"provenance/build.json",CANDIDATE_FACTS_MAX,deadline)))
-    candidate=candidate_packet_facts(root,doc,facts,deadline,expected=expected_candidate)
-    runtime=verify_candidate_environment(root) if candidate and bundled else None
+    facts = read(root / "provenance/build.json")
     need(exact(facts.get("calibration"), source.calibration_identity()), "wrong historical calibration identity")
     source.require_calibration_objects(facts.get("objects"))
     calibration = shared.member(root, "pair/end-gallery.nwgraph")
@@ -271,11 +149,6 @@ def verify(root, index, deadline, *, expected_candidate=None, bundled=False):
     for slug, row in zip(SLUGS, doc["demos"], strict=True):
         remaining(deadline)
         need(exact(row, demo(root / "production" / slug, slug, row["source_blob"])), "wrong film")
-    if runtime is not None:
-        name,expected=runtime
-        loaded=sys.modules.get(name)
-        need(loaded is not None and Path(loaded.__file__).resolve()==expected,
-             "bundled candidate never decoded its typed film")
     return doc
 
 
@@ -519,7 +392,7 @@ def main():
     need(0 < args.remaining_ms <= 120000 and shared.HEX64.fullmatch(args.archive), "invalid external pins")
     deadline = time.monotonic() + args.remaining_ms / 1000
     root = HERE.parent
-    doc = verify(root,args.index,deadline,bundled=True)
+    doc = verify(root,args.index,deadline)
     if args.verify_only:
         smoke(root,doc,deadline)
         return 0

@@ -42,6 +42,72 @@ def model(leaf):
  return with_capability(wire.NwpPackage(capability=wire.CapabilityRecord(compiler_fingerprint="sha256:v1:"+"8"*64),
          resources=leaf.resources,parameters=leaf.parameters,initialization=leaf.initialization,
          frame=[*leaf.frame_body,present],shaders=shaders,root_signatures=leaf.roots,flags=0))
+def linked_control(parent):
+    import os
+    import nw13_audio
+    import nw20_composition
+    import nw20_whole_film as whole
+
+    compiler._NW02_DIGEST_BINARY=False
+    os.environ["NODEWERK_NW03_TEST_DIGEST"]="1"
+    where=parent/"linked"
+    where.mkdir()
+    fixtures=ROOT/"fixtures/whole_film/projection-translation"
+    for name,child in (("a.nwgraph",document(unit_box=True)),("b.nwgraph",document())):
+        child.settings.update(nw06_output_width="1920",nw06_output_height="1080")
+        (where/name).write_text(compiler.emit_semantic_graph_text(child),encoding="utf-8",newline="\n")
+    master=compiler.load_graph(fixtures/"neutral-film.nwgraph")
+    template=master.nodes.pop("plate")
+    prior="clips"
+    for cue,name in (("open","a.nwgraph"),("peer","b.nwgraph"),("return","a.nwgraph")):
+        node=deepcopy(template)
+        node.node_id=cue
+        node.params=dict(production=[name],duration=["1000"],local_start=["0"],label=[cue])
+        node.inputs={"previous":(prior,"out")}
+        master.nodes[cue]=node
+        prior=cue
+    master.nodes["sequence"].inputs["clips"]=(prior,"out")
+    song=json.loads((fixtures/"neutral-clock.song.json").read_bytes())
+    song["duration_ticks"]=3000
+    score=nw13_audio.compile_to_nwas(song)
+    (where/"neutral-clock.song.json").write_text(json.dumps(song),encoding="utf-8",newline="\n")
+    master.nodes["score"].params["sha256"]=[hashlib.sha256(score).hexdigest()]
+    source=where/"master.nwgraph"
+    source.write_text(compiler.emit_semantic_graph_text(master),encoding="utf-8",newline="\n")
+    source_doc=compiler.load_graph(source)
+    film=nw20_composition.read(source_doc)
+    extent=(1920,1080)
+    atlas=whole.overlay_atlas(film,extent)
+    res,params,init,frames,roots,hlsl,_=whole._lower_raster_program(
+        source_doc,film,atlas,extent,whole.raster_inputs(film),_neutral_v12_tables=True)
+    roots=whole.program_roots(roots)
+    root_ids=whole.shader_root_ids(init)
+    stages={"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}
+    shaders=[wire.ShaderRecord(i,s.entry_point,s.target,make_dxil_container(shader_type=stages[s.target]),
+                               root_ids[i],s.family,*s.thread_group) for i,s in enumerate(hlsl,1)]
+    m=with_capability(wire.NwpPackage(capability=wire.CapabilityRecord(compiler_fingerprint="sha256:v1:"+"8"*64),
+        resources=res,parameters=params,initialization=init,frame=frames,root_signatures=roots,shaders=shaders,
+        audio_song=film.score,flags=wire.linked_film_flags(params)))
+    own=nwp_retained.parse_ownership(m)
+    assert len(own.banks)==2 and len(own.body_spans)==3
+    first,peer,last=(frames[a:b] for a,b in own.body_spans)
+    assert first==last and first!=peer
+    assert own.banks[0].resources.isdisjoint(own.banks[1].resources)
+    fp=nw06_retained_v12_program.fingerprint_entries(params)
+    entries=[r for bank in fp for r in bank["recipes"] if r["type"]=="retained_procedural_tables_v1"]
+    assert len(fp)==2 and len(entries)==4 and len({r["resource_id"] for r in entries})==4
+    assert all(r["shader_register"]==1 and r["root_parameter"]==5 for r in entries)
+    return m
+
+
+# Test harness only: materialize the pinned linked input without native tools.
+if len(sys.argv)==3 and sys.argv[1]=="--linked-only":
+    parent=Path(sys.argv[2]).resolve(strict=True)
+    data=wire.encode_package(linked_control(parent))
+    with (parent/"linked-typed.nwp").open("xb") as output:
+        output.write(data)
+    raise SystemExit(0)
+
 if len(sys.argv)!=8:
     raise SystemExit("usage: package_control.py SCRATCH FULL FROZEN_INDEXED FROZEN_DISABLED "
                      "FULL_INDEXED_NO_INIT FROZEN_INDEXED_NO_INIT DIAGNOSTIC_TYPED_DISABLED")
@@ -88,66 +154,25 @@ struct.pack_into("<f",changed,uv*4,.125)
 assert changed!=table.value
 cases["source-only-uv"]=replace_param(bytes(changed))
 
-def linked_control():
-    import os
-    import nw13_audio
-    import nw20_composition
-    import nw20_whole_film as whole
 
-    compiler._NW02_DIGEST_BINARY=False
-    os.environ["NODEWERK_NW03_TEST_DIGEST"]="1"
-    where=parent/"linked"
-    where.mkdir()
-    fixtures=ROOT/"fixtures/whole_film/projection-translation"
-    for name,child in (("a.nwgraph",document(unit_box=True)),("b.nwgraph",document())):
-        child.settings.update(nw06_output_width="1920",nw06_output_height="1080")
-        (where/name).write_text(compiler.emit_semantic_graph_text(child),encoding="utf-8")
-    master=compiler.load_graph(fixtures/"neutral-film.nwgraph")
-    template=master.nodes.pop("plate")
-    prior="clips"
-    for cue,name in (("open","a.nwgraph"),("peer","b.nwgraph"),("return","a.nwgraph")):
-        node=deepcopy(template)
-        node.node_id=cue
-        node.params=dict(production=[name],duration=["1000"],local_start=["0"],label=[cue])
-        node.inputs={"previous":(prior,"out")}
-        master.nodes[cue]=node
-        prior=cue
-    master.nodes["sequence"].inputs["clips"]=(prior,"out")
-    song=json.loads((fixtures/"neutral-clock.song.json").read_bytes())
-    song["duration_ticks"]=3000
-    score=nw13_audio.compile_to_nwas(song)
-    (where/"neutral-clock.song.json").write_text(json.dumps(song),encoding="utf-8")
-    master.nodes["score"].params["sha256"]=[hashlib.sha256(score).hexdigest()]
-    source=where/"master.nwgraph"
-    source.write_text(compiler.emit_semantic_graph_text(master),encoding="utf-8")
-    source_doc=compiler.load_graph(source)
-    film=nw20_composition.read(source_doc)
-    extent=(1920,1080)
-    atlas=whole.overlay_atlas(film,extent)
-    res,params,init,frames,roots,hlsl,_=whole._lower_raster_program(
-        source_doc,film,atlas,extent,whole.raster_inputs(film),_neutral_v12_tables=True)
-    roots=whole.program_roots(roots)
-    root_ids=whole.shader_root_ids(init)
-    stages={"cs_6_0":5,"vs_6_0":1,"ps_6_0":0}
-    shaders=[wire.ShaderRecord(i,s.entry_point,s.target,make_dxil_container(shader_type=stages[s.target]),
-                               root_ids[i],s.family,*s.thread_group) for i,s in enumerate(hlsl,1)]
-    m=with_capability(wire.NwpPackage(capability=wire.CapabilityRecord(compiler_fingerprint="sha256:v1:"+"8"*64),
-        resources=res,parameters=params,initialization=init,frame=frames,root_signatures=roots,shaders=shaders,
-        audio_song=film.score,flags=wire.linked_film_flags(params)))
-    own=nwp_retained.parse_ownership(m)
-    assert len(own.banks)==2 and len(own.body_spans)==3
-    first,peer,last=(frames[a:b] for a,b in own.body_spans)
-    assert first==last and first!=peer
-    assert own.banks[0].resources.isdisjoint(own.banks[1].resources)
-    fp=nw06_retained_v12_program.fingerprint_entries(params)
-    entries=[r for bank in fp for r in bank["recipes"] if r["type"]=="retained_procedural_tables_v1"]
-    assert len(fp)==2 and len(entries)==4 and len({r["resource_id"] for r in entries})==4
-    assert all(r["shader_register"]==1 and r["root_parameter"]==5 for r in entries)
-    return m
-
-
-cases["linked-typed"]=linked_control()
+cases["linked-typed"]=linked_control(parent)
 names+=("linked-typed",)
+
+# Equal lengths and dispatch footprints are not table-to-recipe authority.
+torus_labels=("torus-24x37", "torus-37x24")
+torus_models=[]
+for label,shape in zip(torus_labels,((24,37),(37,24)),strict=True):
+    graph=document(torus=shape)
+    item=model(nw06_retained_v12_program._lower_typed_for_neutral(graph,nw06_retained.read(graph)))
+    cases[label]=item
+    torus_models.append(item)
+first,second=(next(p for p in item.parameters if p.parameter_id==table.parameter_id) for item in torus_models)
+assert first.type==table.type==second.type and len(first.value)==len(second.value) and first.value!=second.value
+names+=torus_labels
+for item,recipient,donor,label in zip(torus_models,(first,second),(second,first),torus_labels,strict=True):
+    cases[label+"-foreign-table"]=replace(item,parameters=[
+        replace(p,value=donor.value) if p==recipient else p for p in item.parameters])
+
 for label,m in cases.items():
     expected=0 if label in names or label=="source-only-uv" else 42
     if label in names:

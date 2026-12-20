@@ -32,7 +32,6 @@
 #include <cstring>
 #include <iterator>
 #include <string>
-#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -63,8 +62,6 @@ struct Options {
     bool profile_gpu_stages = false;
     bool observe_native_failure = false;
     bool observe_retained_geometry = false;
-    std::string typed_retained_init_sha256;
-    bool typed_retained_byte_control = false;
     std::uint32_t offline_frame_wait_ms = 0u; // Omitted: original policy and statistics.
     std::string capture_dir;
     std::string stats_path;
@@ -78,8 +75,7 @@ void Usage() {
         "[--width N] [--height N] [--capture-dir DIR] "
         "[--memory-budget N] [--stats-json PATH] [--session] "
         "[--allow-software-adapter] [--validation] [--visible] [--profile-gpu-stages] [--observe-native-failure] "
-        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry] [--software-adapter-only] "
-        "[--observe-typed-retained-init SHA256] [--typed-retained-byte-control]\n");
+        "[--offline-frame-wait-ms 1..360000] [--observe-retained-geometry] [--software-adapter-only]\n");
 }
 
 bool ParseU64(const char* text, std::uint64_t* value) {
@@ -142,15 +138,6 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             options->profile_gpu_stages = true;
         } else if (arg == "--observe-native-failure") {
             options->observe_native_failure = true;
-        } else if (arg == "--typed-retained-byte-control") {
-            if (options->typed_retained_byte_control) return false;
-            options->typed_retained_byte_control = true;
-        } else if (arg == "--observe-typed-retained-init" && next(&value)) {
-            if (!options->typed_retained_init_sha256.empty()) return false;
-            options->typed_retained_init_sha256 = value;
-            if (options->typed_retained_init_sha256.size() != 64u ||
-                options->typed_retained_init_sha256.find_first_not_of("0123456789abcdef") !=
-                    std::string::npos) return false;
         } else if (arg == "--observe-retained-geometry") {
             options->observe_retained_geometry = true;
         } else if (arg == "--offline-frame-wait-ms" && next(&value)) {
@@ -162,16 +149,7 @@ bool ParseArgs(int argc, char** argv, Options* options) {
             return false;
         }
     }
-    if (!options->typed_retained_init_sha256.empty()) {
-        return !options->package_path.empty() && options->headless && !options->session &&
-            options->validation && options->allow_software_adapter && !options->software_adapter_only &&
-            options->width == 64u && options->height == 64u && options->tick == 0u &&
-            !options->capture_dir.empty() && options->stats_path.empty() &&
-            !options->observe_retained_geometry && !options->profile_gpu_stages &&
-            !options->observe_native_failure && options->offline_frame_wait_ms == 0u &&
-            options->memory_budget_bytes == 128u * 1024u * 1024u;
-    }
-    return !options->typed_retained_byte_control && !options->package_path.empty() &&
+    return !options->package_path.empty() &&
            (options->headless || (!options->profile_gpu_stages && !options->observe_native_failure)) &&
            (options->offline_frame_wait_ms == 0u ||
             (options->headless && options->session && !options->capture_dir.empty())) &&
@@ -481,243 +459,6 @@ bool CaptureRetainedInit(nw::player::PackagePlayer* player, const std::string& d
     }
     return true;
 }
-
-#if defined(_WIN32)
-// These files live under an exact selector-owned private directory. Do not
-// follow reparse objects, reopen the NWP, write through an existing output,
-// or admit bytes above the small witness bound.
-bool ReadTypedInitPackage(const std::string& path, const std::string& expected,
-                          std::vector<std::uint8_t>* bytes) {
-    HANDLE file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    BY_HANDLE_FILE_INFORMATION info{};
-    LARGE_INTEGER length{};
-    bool ok = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &info) &&
-        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
-        GetFileSizeEx(file, &length) && length.QuadPart > 0 && length.QuadPart <= 2 * 1024 * 1024;
-    if (ok) {
-        const auto size = static_cast<DWORD>(length.QuadPart);
-        bytes->resize(size);
-        DWORD read = 0u, trailing = 0u;
-        std::uint8_t extra = 0u;
-        ok = ReadFile(file, bytes->data(), size, &read, nullptr) && read == size &&
-            ReadFile(file, &extra, 1u, &trailing, nullptr) && trailing == 0u &&
-            nw::package::Sha256Hex(bytes->data(), bytes->size()) == expected;
-    }
-    return CloseHandle(file) && ok;
-}
-
-// Wire names are closed and covered by the source-bound Focused parser test.
-enum class TypedInitStage {
-    ByteAdmission, ByteControl, Initialize, Adapter, VertexRead, IndexRead,
-    FrameCount, Shutdown, VertexWrite, IndexWrite,
-};
-constexpr const char* kTypedInitStages[] = {
-    "byte-admission", "byte-control", "initialize", "adapter", "vertices-readback",
-    "indices-readback", "frame-count", "shutdown", "vertices-write", "indices-write",
-};
-constexpr const char* kTypedInitDiagnosticCodes[] = {
-    "typed_retained_init_contract", "package_load", "package_decode_limit", "package_header_magic",
-    "package_release_flag_required", "memory_budget_exceeded", "compute_pso_failed", "device_unavailable",
-    "d3d12_validation_error", "device_removed", "queue_signal_failed", "fence_wait_failed",
-    "upload_resource_missing", "invalid_immutable_payload", "init_dispatch_unavailable",
-    "readback_buffer_missing", "readback_before_initialize", "readback_platform_unavailable",
-    "readback_source_missing", "readback_allocation_query_failed", "memory_budget_allocation_query_failed",
-    "readback_allocation_failed", "readback_command_list_unavailable", "readback_reset_failed",
-    "readback_close_failed", "readback_signal_failed", "readback_map_failed",
-    "capture-file-create", "capture-file-write", "capture-file-close", "none",
-};
-
-struct TypedInitFailure {
-    TypedInitStage stage = TypedInitStage::ByteAdmission;
-    bool emitted = false;
-
-    void Emit(const char* diagnostic = nullptr) noexcept {
-        if (emitted) return;
-        emitted = true;
-        const char* safe = "none";
-        if (diagnostic != nullptr) {
-            for (const char* code : kTypedInitDiagnosticCodes) {
-                if (std::strcmp(diagnostic, code) == 0) {
-                    safe = code;
-                    break;
-                }
-            }
-        }
-        std::fprintf(stderr, "NW299_TYPED_INIT_FAILURE=%s:%s\n",
-                     kTypedInitStages[static_cast<std::size_t>(stage)], safe);
-        std::fflush(stderr);
-    }
-
-    static void PlayerFailure(void* context, const char* code) noexcept {
-        static_cast<TypedInitFailure*>(context)->Emit(code);
-    }
-};
-
-bool WriteTypedInitBuffer(const std::string& path, const std::vector<std::uint8_t>& bytes,
-                          TypedInitFailure* failure = nullptr) {
-    HANDLE file = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-                              FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        if (failure != nullptr) failure->Emit("capture-file-create");
-        return false;
-    }
-    DWORD written = 0u;
-    const auto count = static_cast<DWORD>(bytes.size());
-    const bool ok = WriteFile(file, bytes.data(), count, &written, nullptr) && written == count;
-    if (!ok && failure != nullptr) failure->Emit("capture-file-write");
-    const bool closed = CloseHandle(file) != 0;
-    if (!closed && failure != nullptr) failure->Emit("capture-file-close");
-    return ok && closed;
-}
-
-template <typename Initialize>
-bool WithTypedInitPackage(const std::string& path, const std::string& expected,
-                          Initialize&& initialize) {
-    std::vector<std::uint8_t> raw;
-    return ReadTypedInitPackage(path, expected, &raw) && initialize(std::as_const(raw));
-}
-
-int RunTypedRetainedByteControl(const Options& options) {
-    // Exercise the actual shared C++ handoff with an in-process callback.
-    // The callback stands in for initialize and has no device provider.
-    std::vector<std::uint8_t> original;
-    const auto& expected = options.typed_retained_init_sha256;
-    if (!ReadTypedInitPackage(options.package_path, expected, &original)) return 3;
-    auto wrong = original;
-    wrong[0] ^= 1u;
-    const auto path = options.capture_dir + "/handoff.nwp";
-    const auto pending = options.capture_dir + "/handoff-replacement.nwp";
-    const auto wrong_sha = nw::package::Sha256Hex(wrong.data(), wrong.size());
-    auto replace_path = [&]() {
-        return MoveFileExA(pending.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
-    };
-
-    unsigned wrong_before_calls = 0u, replaced_after_calls = 0u;
-    if (!WriteTypedInitBuffer(path, wrong) ||
-        WithTypedInitPackage(path, expected, [&](const auto&) { ++wrong_before_calls; return true; }) ||
-        wrong_before_calls != 0u ||
-        !WriteTypedInitBuffer(pending, original) || !replace_path() ||
-        !WriteTypedInitBuffer(pending, wrong)) return 3;
-
-    std::string consumed;
-    std::size_t consumed_bytes = 0u;
-    if (!WithTypedInitPackage(path, expected, [&](const auto& admitted) {
-            ++replaced_after_calls;
-            std::vector<std::uint8_t> replaced_file;
-            if (!replace_path() || !ReadTypedInitPackage(path, wrong_sha, &replaced_file) ||
-                replaced_file != wrong || admitted != original) return false;
-            consumed_bytes = admitted.size();
-            consumed = nw::package::Sha256Hex(admitted.data(), admitted.size());
-            return consumed == expected;
-        }) || replaced_after_calls != 1u) return 3;
-
-    std::printf(
-        "{\"event\":\"typed-retained-byte-control\",\"wrong_before_initialize_calls\":%u,"
-        "\"replaced_after_read_initialize_calls\":%u,\"device_opens\":0,"
-        "\"consumed_bytes\":%zu,\"consumed_sha256\":\"%s\"}\n",
-        wrong_before_calls, replaced_after_calls, consumed_bytes, consumed.c_str());
-    return 0;
-}
-
-using TypedCopyAllocation = nw::player::PackagePlayer::TypedInitCopyAllocation;
-
-void PrintTypedCopy(const char* name, const TypedCopyAllocation& allocation) {
-    std::printf(
-        ",\"%s\":{\"resources\":%llu,\"upload\":%llu,\"descriptor_bytes\":%llu,"
-        "\"swapchain\":%llu,\"readback\":%llu,\"projected\":%llu}",
-        name, static_cast<unsigned long long>(allocation.resources),
-        static_cast<unsigned long long>(allocation.upload),
-        static_cast<unsigned long long>(allocation.descriptor_bytes),
-        static_cast<unsigned long long>(allocation.swapchain),
-        static_cast<unsigned long long>(allocation.readback),
-        static_cast<unsigned long long>(allocation.projected));
-}
-
-int RunVerifiedTypedRetainedInit(const Options& options, const nw::player::PlayerConfig& config,
-                                const std::vector<std::uint8_t>& raw, TypedInitFailure& first) {
-    using Exit = nw::player::ExitCode;
-    auto observed = config;
-    observed.typed_init_failure = &TypedInitFailure::PlayerFailure;
-    observed.typed_init_failure_context = &first;
-    first.stage = TypedInitStage::Initialize;
-    nw::player::PackagePlayer player(observed);
-    const auto initialized = player.initialize(raw.data(), raw.size());
-    if (initialized != Exit::Success) {
-        // Some package admission failures record diagnostics without Fail().
-        const auto& diagnostics = player.diagnostics();
-        first.Emit(diagnostics.empty() ? nullptr : diagnostics.front().code.c_str());
-        return static_cast<int>(initialized);
-    }
-    auto stop = [&](Exit code) {
-        first.Emit();
-        (void)player.shutdown();
-        return static_cast<int>(code);
-    };
-    EmitReady(player);
-    first.stage = TypedInitStage::Adapter;
-    const auto identity = player.authoringAdapterIdentity();
-    if (!identity.available || !identity.software || identity.vendor_id != 0x1414u ||
-        identity.device_id != 0x008cu || player.package_sha256() != options.typed_retained_init_sha256)
-        return stop(Exit::InvalidArguments);
-
-    std::vector<std::uint8_t> vertices, indices;
-    TypedCopyAllocation vertices_copy{}, indices_copy{};
-    first.stage = TypedInitStage::VertexRead;
-    const auto vertex_status = player.readbackTypedRetainedInit(false, &vertices, &vertices_copy);
-    if (vertex_status != Exit::Success) return stop(vertex_status);
-    if (vertices.size() != 60u * 32u) return stop(Exit::InvalidArguments);
-    first.stage = TypedInitStage::IndexRead;
-    const auto index_status = player.readbackTypedRetainedInit(true, &indices, &indices_copy);
-    if (index_status != Exit::Success) return stop(index_status);
-    if (indices.size() != 60u * 4u) return stop(Exit::InvalidArguments);
-
-    first.stage = TypedInitStage::FrameCount;
-    const auto stats = player.allocation_stats();
-    if (stats.frames_rendered != 0u || stats.frames_presented != 0u) return stop(Exit::InvalidArguments);
-    first.stage = TypedInitStage::Shutdown;
-    const auto retired = player.shutdown();
-    if (retired != Exit::Success) {
-        first.Emit();
-        return static_cast<int>(retired);
-    }
-    first.stage = TypedInitStage::VertexWrite;
-    if (!WriteTypedInitBuffer(options.capture_dir + "/vertices.bin", vertices, &first)) return 1;
-    first.stage = TypedInitStage::IndexWrite;
-    if (!WriteTypedInitBuffer(options.capture_dir + "/indices.bin", indices, &first)) return 1;
-    std::printf(
-        "{\"event\":\"typed-retained-init\",\"vertices\":1920,\"indices\":240,"
-        "\"frames_rendered\":0,\"frames_presented\":0,\"fence_retired\":true");
-    PrintTypedCopy("vertices_copy", vertices_copy);
-    PrintTypedCopy("indices_copy", indices_copy);
-    std::puts("}");
-    return 0;
-}
-
-int RunTypedRetainedInit(const Options& options, const nw::player::PlayerConfig& config) {
-    TypedInitFailure first;
-    const DWORD directory = GetFileAttributesA(options.capture_dir.c_str());
-    if (directory == INVALID_FILE_ATTRIBUTES || !(directory & FILE_ATTRIBUTE_DIRECTORY) ||
-        (directory & FILE_ATTRIBUTE_REPARSE_POINT)) {
-        first.Emit();
-        return 3;
-    }
-    if (options.typed_retained_byte_control) {
-        first.stage = TypedInitStage::ByteControl;
-        const int result = RunTypedRetainedByteControl(options);
-        if (result != 0) first.Emit();
-        return result;
-    }
-    int result = 3;
-    if (!WithTypedInitPackage(options.package_path, options.typed_retained_init_sha256,
-                              [&](const auto& raw) {
-            result = RunVerifiedTypedRetainedInit(options, config, raw, first);
-            return true;
-        })) first.Emit();
-    return result;
-}
-#endif
 
 int RunSession(const Options& options, nw::player::PackagePlayer* player) {
     std::uint64_t session_renders = 0u;
@@ -1039,8 +780,7 @@ int main(int argc, char** argv) {
     const bool report_capture_fence_timeout =
         options.headless && !options.session && !options.capture_dir.empty();
     nw::player::PlayerConfig config;
-    const bool typed_init = !options.typed_retained_init_sha256.empty();
-    config.allow_audio_package = !typed_init; // ordinary authoring/capture consumer
+    config.allow_audio_package = true; // explicit authoring/capture consumer
     config.width = options.width;
     config.height = options.height;
     config.headless = options.headless;
@@ -1051,9 +791,7 @@ int main(int argc, char** argv) {
     config.profile_gpu_stages = options.profile_gpu_stages;
     config.observe_native_failure = options.observe_native_failure;
     config.observe_retained_geometry = options.observe_retained_geometry;
-    config.observe_typed_retained_init = typed_init;
-    config.diagnostic_software_adapter_only =
-        typed_init || options.observe_retained_geometry || options.software_adapter_only;
+    config.diagnostic_software_adapter_only = options.observe_retained_geometry || options.software_adapter_only;
     if (options.offline_frame_wait_ms != 0u)
         config.offline_frame_wait_ms = options.offline_frame_wait_ms;
     config.profile_history_reuse = options.profile_gpu_stages;
@@ -1063,13 +801,6 @@ int main(int argc, char** argv) {
     // result.  This is the fence boundary the Python session uses to retire
     // realizations and to guarantee that readback never races presentation.
     config.wait_for_gpu_each_frame = true;
-    if (typed_init) {
-#if defined(_WIN32)
-        return RunTypedRetainedInit(options, config);
-#else
-        return 2;
-#endif
-    }
     nw::player::PackagePlayer player(config);
     const nw::player::ExitCode initialized =
         player.initializeFromFile(options.package_path.c_str());

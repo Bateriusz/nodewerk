@@ -410,3 +410,17 @@ class ProceduralTablesTests(unittest.TestCase):
         self.assertIn("Part1Emit(", typed)
         self.assertNotIn("Part0Placement", typed)
         self.assertEqual(typed.count("StoreInstance("), 1)
+
+def test_neutral_linked_typed_replay(tmp_path):
+    """Pinned CPU source/actual join; no DXC, player, or device."""
+    import subprocess
+
+    root=Path(__file__).resolve().parents[1]
+    fixture=root/"fixtures"/"nwp-retained-v12-geometry-tables"
+    for script,args in (
+        ("package_control.py",("--linked-only",str(tmp_path))),
+        ("replay_control.py",(str(tmp_path),)),
+    ):
+        result=subprocess.run([sys.executable,"-I","-B",str(fixture/script),*args],
+                              capture_output=True,text=True,timeout=60)
+        assert not result.returncode, result.stdout+result.stderr
