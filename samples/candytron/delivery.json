@@ -16,7 +16,8 @@
     "start02.nwgraph",
     "walk_scene_fx1.nwgraph",
     "walk_scene_fx2.nwgraph",
-    "water.nwgraph"
+    "water.nwgraph",
+    "zusammenbruch.nwgraph"
   ],
   "titles": [],
   "docs": [
@@ -31,6 +32,6 @@
   "evidence": [],
   "score": {
     "source": "neutral-clock.song.json",
-    "sha256": "2f675a79baa545d9e59473e3019cb914203b0dc134a9223f0ff15758d6079b70"
+    "sha256": "bb6e3120d26569a911803b1510729506c3a66517aa0d6497c70bffeb125599b7"
   }
 }
