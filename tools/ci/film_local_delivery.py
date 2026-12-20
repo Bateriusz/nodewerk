@@ -873,10 +873,12 @@ def prepare_candidate_worker(request):
         with compiler._verified_nw02_executable(folder / "nw_graph_cli.exe", folder,
                                                expected_hash=row["helper_sha256"]):
             document = compiler.load_graph(production.film_source(target, out))
-            nw05_export.export_film_composition(document, folder / "prepared", settings=options["settings"],
-                dxc_executable=options["dxc_executable"], optimization=options["optimization"],
-                render_profile=options["composition_render_profile"], generic_assets=True,
-                cache_dir=folder / "shader-cache", observe_source=observe, validate_read=validate)
+            from nw20_whole_film import candidate_geometry
+            with candidate_geometry(target["id"]):
+                nw05_export.export_film_composition(document, folder / "prepared", settings=options["settings"],
+                    dxc_executable=options["dxc_executable"], optimization=options["optimization"],
+                    render_profile=options["composition_render_profile"], generic_assets=True,
+                    cache_dir=folder / "shader-cache", observe_source=observe, validate_read=validate)
     with candidate_metadata_stage("producer-seal"):
         record, _ = candidate_preparation(request, deadline=produce_end)
         worker_deadline(produce_end)
@@ -1189,8 +1191,10 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     production.verify_build_facts(record["build_facts"], ctx, ROOT)
     need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
     authority = _candidate_profile_authority(ctx,target["id"],sha(folder / production.RECEIPT),artifact)
-    proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
-        sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline, replay_authority=authority)
+    from nw20_whole_film import candidate_geometry
+    with candidate_geometry(target["id"]):
+        proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
+            sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline, replay_authority=authority)
     demo = demo_row(folder, target["slug"], target)
     stop("independent FHD " + target["slug"], started, deadline)
     return demo, proof
@@ -1580,8 +1584,10 @@ def verify_candidate_worker(request, *, prepare=False):
         need(sha(receipt) == row["input"], "changed candidate demand receipt")
         production.verify_sources(ROOT,target,out)
         authority = _candidate_profile_authority(ctx,target["id"],row["input"],artifact)
-        prepared = production._profile_stencil_demand(target,out,production.PROFILES[0],authority,
-            helper_scope=lambda:compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]))
+        from nw20_whole_film import candidate_geometry
+        with candidate_geometry(target["id"]):
+            prepared = production._profile_stencil_demand(target,out,production.PROFILES[0],authority,
+                helper_scope=lambda:compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]))
         need(sha(index) == row["index"] and sha(receipt) == row["input"], "sealed demand inputs changed")
         worker_deadline(deadline)
         production.seal_profile_stencil_demand(folder,request_raw,prepared)
@@ -1636,6 +1642,15 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
         need(prepared is not None and exact(prepared["authority"],expected), "foreign parent-authenticated FHD demand")
         production.join_profile_stencil_proof(prepared,proof)
         sampled = roles.get(production.RETAINED_SAMPLING_PROGRAMS)
+        if demo["target"] == "sample.theta":
+            need(sampled is not None, "missing Theta replay")
+            rows = production._validate_typed_peer(production.RETAINED_SAMPLING_PROGRAMS, sampled)
+            tripod = [(r["slot"], r["local_slot"]) for r in rows
+                      if r["entry"] == "RetainedV12ProceduralGeometryTableCS"]
+            need(tripod == [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
+                 and not any(r["entry"] == "RetainedV12ProceduralGeometryCS" for r in rows),
+                 "missing or unexpected Theta table replay")
+            print("Theta FHD verified Tripod RGT1 slots", tripod, flush=True)
         account = folder / "sampled-clock.json"
         need(account in accounts, "unknown candidate replay clock")
         if sampled is None:
