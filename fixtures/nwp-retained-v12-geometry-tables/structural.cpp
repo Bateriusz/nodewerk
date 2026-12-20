@@ -184,9 +184,32 @@ bool Tests(const Fixture& f, std::size_t k, const std::vector<std::uint8_t>& raw
     }
     return true;
 }
+
+bool TorusDomain() {
+    std::array<std::uint8_t, 65 * 342> faces{};
+    faces.fill(4);
+    unsigned count = 0;
+    for (unsigned a = 0; a <= 65; ++a) {
+        for (unsigned b = 0; b <= 342; ++b) {
+            const auto cells = a * b;
+            const auto rows = std::span(faces).first(cells);
+            detail::Shape shape{};
+            const bool ok = detail::ShapeFor({1, a, b, rows, rows}, shape);
+            if (ok != (a >= 3 && a <= 64 && b >= 3 && cells <= 1024)) return false;
+            if (!ok) continue;
+            if (shape.points != cells || shape.triangles != 2 * cells) return false;
+            ++count;
+        }
+    }
+    return count == 3169;
+}
 } // namespace
 
 int main() {
+    if (!TorusDomain()) {
+        std::cerr << "closed torus domain mismatch\n";
+        return 1;
+    }
     unsigned int negatives = 0;
     for (std::size_t i = 0; i < fixtures.size(); ++i) {
         const auto& f = fixtures[i];

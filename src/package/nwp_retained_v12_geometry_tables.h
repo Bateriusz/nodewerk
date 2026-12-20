@@ -74,7 +74,7 @@ inline bool ShapeFor(const PartAuthority& p, Shape& s) noexcept {
         s.primitive_counts[Ring] = a;
         return p.face_arities.size() == a + 2;
     case 1: // closed torus; scalar radius/phase controls are not table fields
-        if (a < 3 || a > 64 || b < 3 || b > 16) return false;
+        if (a < 3 || a > 64 || b < 3 || b > 1024u / a) return false;
         s.points = a * b;
         s.triangles = 2 * s.points;
         return p.face_arities.size() == s.points;

@@ -1,6 +1,7 @@
 {
   "version": 2,
   "children": [
+    "bday.nwgraph",
     "blau_raum_fx0.nwgraph",
     "blau_raum_fx8.nwgraph",
     "blau_raum_fx8_2.nwgraph",
@@ -14,7 +15,9 @@
     "start01.nwgraph",
     "start02.nwgraph",
     "walk_scene_fx1.nwgraph",
-    "walk_scene_fx2.nwgraph"
+    "walk_scene_fx2.nwgraph",
+    "water.nwgraph",
+    "zusammenbruch.nwgraph"
   ],
   "titles": [],
   "docs": [
@@ -29,6 +32,6 @@
   "evidence": [],
   "score": {
     "source": "neutral-clock.song.json",
-    "sha256": "63f1da31492c6f4bae415df090bfdd55fb3c0c82fc4f6eccdc3d4d1ee0c5e023"
+    "sha256": "bb6e3120d26569a911803b1510729506c3a66517aa0d6497c70bffeb125599b7"
   }
 }

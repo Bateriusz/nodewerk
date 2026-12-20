@@ -49,7 +49,9 @@ def domain_ledger():
         yield (occurrences("cylinder3", 8, 6, 3) if n == 3 else
                occurrences("cylinder", 4 * n, 2 * n, 4, 2, n))
     for major in range(3, 65):
-        for minor in range(3, 17):
+        for minor in range(3, 342):
+            if major * minor > 1024:
+                break
             yield occurrences("torus", 2 * major * minor, major * minor, 4)
     for _flag in range(16):
         yield occurrences("box", 12, 8, 3)
@@ -233,9 +235,34 @@ class ProceduralTablesTests(unittest.TestCase):
             tables.relocate(blob, rpg, {OWNER:77, RECIPE_ID:77},
                             owner=OWNER, ordinal=ORDINAL, recipe_id=RECIPE_ID)
 
+    def test_torus_table_boundaries_and_authority(self):
+        def torus(major, minor):
+            return source(("closed_torus", dict(major=major, minor=minor,
+                                                outer=.5, inner=.125, phase=.5), []))
+
+        for major, minor in ((3, 342), (64, 17), (65, 3)):
+            with self.subTest(major=major, minor=minor), self.assertRaises(ValueError):
+                torus(major, minor)
+        for major, minor in ((3, 341), (32, 32), (64, 16)):
+            with self.subTest(major=major, minor=minor):
+                assembly = torus(major, minor)
+                parts, blob = tables.prepare(assembly, OWNER, ORDINAL, RECIPE_ID)
+                rpg = recipe.payload(assembly, OWNER, ORDINAL)
+                self.assertEqual(parts[0].lanes, 6 * major * minor)
+                self.assertEqual(blob[32:64], sha256(replace_word(rpg, 2, 0)).digest())
+                def decode(data):
+                    return tables.decode(data, rpg, owner=OWNER, ordinal=ORDINAL,
+                                         recipe_id=RECIPE_ID)
+                self.assertEqual(decode(blob), parts)
+                for offset in (8, 12, 16, 32):
+                    changed = bytearray(blob)
+                    changed[offset] ^= 1
+                    with self.assertRaises(ValueError):
+                        decode(bytes(changed))
+
     def test_finite_primitive_domain_and_actual_maximum_assembly(self):
         ledger = tuple(domain_ledger())
-        self.assertEqual(len(ledger), 1439)
+        self.assertEqual(len(ledger), 3740)
         self.assertEqual(max(t for _, t, _, _ in ledger), 2048)
         self.assertEqual(tables.MAX_BYTES, 7_348_288)
         def sphere(m):
