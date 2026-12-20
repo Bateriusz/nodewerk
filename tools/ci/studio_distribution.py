@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import deque
 from contextlib import contextmanager
 import hashlib
 import importlib.util
@@ -106,9 +107,10 @@ def tracked_sources(root=ROOT):
     return result
 
 
-def source_selection(root, tracked):
+def source_selection(root, tracked, *, blobs=None):
     """Closed source module graph plus explicit shader/schema/data categories."""
-    pending = list(MODULE_ROOTS)
+    blobs = {} if blobs is None else blobs
+    pending = deque(MODULE_ROOTS)
     selected = set()
     for path in SOURCE_DATA:
         require(path in tracked, "missing required tracked Studio data: " + path)
@@ -132,18 +134,21 @@ def source_selection(root, tracked):
                         and not Path(path).name.startswith(("test_", "focused_"))):
                     pending.append(path)
 
+    def valid_module(path):
+        return (path in tracked and path.startswith("tools/") and path.endswith(".py")
+                and not any(part in {"tests", "__pycache__"} for part in Path(path).parts)
+                and not Path(path).name.startswith(("test_", "focused_")))
+
     while pending:
-        path = pending.pop()
+        path = pending.popleft()
         if path in selected:
             continue
-        require(path in tracked and path.startswith("tools/") and path.endswith(".py")
-                and not any(part in {"tests", "__pycache__"} for part in Path(path).parts)
-                and not Path(path).name.startswith(("test_", "focused_")),
-                "invalid Studio module closure: " + path)
-        source = root / path
-        require(source.is_file() and not runtime.linked(source), "missing Studio module: " + path)
+        require(valid_module(path), "invalid Studio module closure: " + path)
+        if path not in blobs:
+            paths = [path, *(p for p in pending if p not in blobs and valid_module(p))]
+            blobs.update(read_source_blobs(root, {p: tracked[p] for p in paths}))
         selected.add(path)
-        tree = ast.parse(source.read_bytes(), filename=path)
+        tree = ast.parse(blobs[path], filename=path)
         package = ".".join(Path(path).parent.parts)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -170,16 +175,16 @@ def source_selection(root, tracked):
     return {name: tracked[name] for name in sorted(selected | data)}
 
 
-def stage_sources(stage):
-    selected = source_selection(ROOT, tracked_sources())
-    # One Git batch, not hundreds of Windows subprocess launches; consume exact
-    # blob bytes rather than CRLF-converted checkout files.
-    requests = ("\n".join(selected.values()) + "\n").encode("ascii")
-    response = subprocess.run(["git", "cat-file", "--batch"], cwd=ROOT, input=requests,
+def read_source_blobs(root, sources):
+    """Read only admitted paths by indexed object ID, not checkout files."""
+    if not sources:
+        return {}
+    requests = ("\n".join(sources.values()) + "\n").encode("ascii")
+    response = subprocess.run(["git", "cat-file", "--batch"], cwd=root, input=requests,
                               capture_output=True, check=True, timeout=90).stdout
     offset = 0
-    origins = {}
-    for path, digest in selected.items():
+    blobs = {}
+    for path, digest in sources.items():
         end = response.index(b"\n", offset)
         header = response[offset:end].decode("ascii").split()
         require(len(header) == 3 and header[:2] == [digest, "blob"], "foreign staged Git blob")
@@ -190,10 +195,20 @@ def stage_sources(stage):
                 and hashlib.sha1(f"blob {size}\0".encode() + raw).hexdigest() == digest,
                 "Git blob bytes differ: " + path)
         offset = start + size + 1
-        runtime.safe_name(path)
-        write_new(stage / path, raw)
-        origins[path] = {"kind": "source", "blob": digest}
+        blobs[path] = raw
     require(offset == len(response), "unexpected extra Git batch response")
+    return blobs
+
+
+def stage_sources(stage):
+    blobs = {}
+    selected = source_selection(ROOT, tracked_sources(), blobs=blobs)
+    blobs.update(read_source_blobs(ROOT, {p: d for p, d in selected.items() if p not in blobs}))
+    origins = {}
+    for path, digest in selected.items():
+        runtime.safe_name(path)
+        write_new(stage / path, blobs[path])
+        origins[path] = {"kind": "source", "blob": digest}
     return origins
 
 

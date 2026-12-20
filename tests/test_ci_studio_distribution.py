@@ -9,6 +9,7 @@ import io
 import json
 from pathlib import Path
 import stat
+import subprocess
 import sys
 import tarfile
 import zipfile
@@ -141,16 +142,41 @@ def test_studio_source_closure_only_includes_tracked_runtime_dependencies(tmp_pa
         "fixtures/proof.nwgraph": "proof",
         "samples/large.mp4": "not included",
     }
-    tracked = {}
     for name, value in files.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(value, encoding="utf-8")
-        tracked[name] = "a" * 40
+        path.write_bytes(value.encode("utf-8"))
     monkeypatch.setattr(delivery, "MODULE_ROOTS", ("tools/start.py",))
     monkeypatch.setattr(delivery, "SOURCE_DATA", {"fixtures/proof.nwgraph"})
-    assert set(delivery.source_selection(tmp_path, tracked)) == set(files) - {
-        "tools/unrelated.py", "tools/test_unrelated.py", "samples/large.mp4"}
+    wanted = set(files) - {"tools/unrelated.py", "tools/test_unrelated.py", "samples/large.mp4"}
+
+    # The roster alone cannot qualify a carry: the staged member must follow
+    # its indexed Git blob even when imports do not change and the working
+    # copy already contains newer, unstaged bytes.
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args])
+
+    git("init", "--quiet", "--object-format=sha1")
+    git("config", "core.autocrlf", "false")
+    git("add", "--", *files)
+    indexed_sources = delivery.tracked_sources
+    monkeypatch.setattr(delivery, "ROOT", tmp_path)
+    monkeypatch.setattr(delivery, "tracked_sources", lambda: indexed_sources(tmp_path))
+    before = delivery.stage_sources(tmp_path / "before")
+    assert before.keys() == wanted
+    name = "tools/direct.py"
+    changed = b"from . import sibling\nrevision = 2\n"
+    (tmp_path / name).write_bytes(changed)
+    git("add", "--", name)
+    expected = git("rev-parse", ":" + name).decode("ascii").strip()
+    (tmp_path / name).write_bytes(b"import unrelated\n")
+    (tmp_path / "tools/sibling.py").unlink()
+    after = delivery.stage_sources(tmp_path / "after")
+    assert before.keys() == after.keys()
+    assert {path for path in after if after[path] != before[path]} == {name}
+    assert after[name] == {"kind": "source", "blob": expected}
+    assert (tmp_path / "after" / name).read_bytes() == changed
+    assert (tmp_path / "after/tools/sibling.py").read_bytes() == b""
 
 
 def test_python_asset_selection_requires_reviewed_immutable_runtime_pin(monkeypatch):
