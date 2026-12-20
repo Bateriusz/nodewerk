@@ -15,8 +15,9 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "fixtures" / "whole_film"
+SCORE_BLOCK = "sopho-b-control-00.json"
 SOURCES = ("signal.nwgraph", "signal.song.json", "lantern.production.json",
-           "lantern.geometry.json", "lantern.scene.json")
+           "lantern.geometry.json", "lantern.scene.json", SCORE_BLOCK)
 CUES = ((0, 4800, 0), (4800, 9600, 4800))
 SCORE_SHA256 = "d9ad0c033a09fb8bf5facd05f63f448eda0aea7928c2ebfeef42f5f172a2376b"
 SIGNAL_CANONICAL = "sha256:v1:0c6021d2cba27ac4d9489f3135fa4c9841c3d859b358870428a5d0eb9c52238a"
@@ -207,6 +208,7 @@ def test_signal_stage_a_actual_tk_export_package(tmp_path, request):
     import nw03_compiler as compiler
     import nw08_gui
     import nw08_studio
+    import nw20_composition
     import nwp_package as nwp
 
     assert platform.machine().casefold() == "amd64" and struct.calcsize("P") == 8
@@ -234,8 +236,14 @@ def test_signal_stage_a_actual_tk_export_package(tmp_path, request):
     source = tmp_path / "source"
     source.mkdir()
     for name in SOURCES:
-        shutil.copyfile(FIXTURE / name, source / name)
-    source_before = _snapshot(source)
+        if name != SCORE_BLOCK:
+            shutil.copyfile(FIXTURE / name, source / name)
+    assert json.loads((source / "signal.song.json").read_bytes())["blocks"] == [SCORE_BLOCK]
+    # The same authentic block is present outside the composition root. The
+    # export must reject it there before any output; no parent fallback.
+    outside_block = tmp_path / SCORE_BLOCK
+    shutil.copyfile(FIXTURE / SCORE_BLOCK, outside_block)
+    source_without_block = _snapshot(source)
     scratch = tmp_path / "output"
     scratch.mkdir()
     empty, occupied, target, cache = (scratch / n for n in ("cancelled", "occupied", "package", "cache"))
@@ -270,6 +278,20 @@ def test_signal_stage_a_actual_tk_export_package(tmp_path, request):
                             "folder for the current composition")
         rejected_snapshot = _snapshot(scratch)
         assert rejected_snapshot == before
+
+        _invoke_export(root, target, cancel=False)
+        assert window.status["text"] == f"Package export failed: missing or linked composition source: {SCORE_BLOCK}"
+        assert _snapshot(scratch) == before and _snapshot(source) == source_without_block
+
+        shutil.copyfile(FIXTURE / SCORE_BLOCK, source / SCORE_BLOCK)
+        source_before = _snapshot(source)
+        assert set(source_before) == {".", *SOURCES}
+        peers = []
+        composition = nw20_composition.read(app.session.document, observe_source=peers.append)
+        assert {dep.name: (dep.size, dep.sha256) for dep in peers} == {
+            name: (source_before[name][0], source_before[name][2]) for name in SOURCES if name != "signal.nwgraph"
+        }
+        assert len(composition.score) == 438 and _sha(composition.score) == SCORE_SHA256
 
         _invoke_export(root, target, cancel=False)
         assert window.status["text"] == f"Film package exported to {target}"
@@ -331,6 +353,7 @@ def test_signal_stage_a_actual_tk_export_package(tmp_path, request):
         "windowing_system": windowing, "profile": "1080p",
         "scope": "Studio File > Export > Package; no preview, playback or EXE",
         "cancel_no_output_changes": True, "occupied_no_output_changes": True,
+        "outside_score_block_rejected_no_output_changes": True,
         "sources_unchanged": {name: source_before[name][2] for name in SOURCES},
         "canonical": identity.digest, "nw02_helper_sha256": helper_sha,
         "dxc_version": dxc_version, "dxc_inputs": tool_hashes,
