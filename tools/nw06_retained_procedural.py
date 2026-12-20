@@ -108,8 +108,9 @@ def _primitive(row):
         controls, triangles = (n, int(raw["bottom_origin"])), 4*n if n != 3 else 8
     elif kind == "closed_torus":
         object_exact(raw, ("major", "minor", "outer", "inner", "phase"), kind)
-        major, minor = (integer(raw[key], 3, high, "torus "+key)
-                        for key, high in (("major",64),("minor",16)))
+        major = integer(raw["major"], 3, 64, "torus major")
+        # Preserve the largest legacy seed (64 x 16) before building topology.
+        minor = integer(raw["minor"], 3, 1024 // major, "torus minor")
         outer, inner, phase = bounded_vector([raw["outer"],raw["inner"],raw["phase"]],3,0,8,kind)
         if not (inner >= 2**-12 and outer-inner >= 2**-12 and phase <= 1):
             raise ValueError("closed torus has invalid radii or phase")

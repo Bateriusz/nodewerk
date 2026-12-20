@@ -20,7 +20,7 @@ ROOT=Path(__file__).resolve().parents[1]
 IDENTITY=[1,1,1,0,0,0,0,0,0]
 
 
-def document(*, unit_box=False):
+def document(*, unit_box=False, torus=None):
     base=(ROOT/"samples/theta/grid_cascade.nwgraph").read_text().split("node ",1)[0].splitlines()
     for i,line in enumerate(base):
         if line.startswith("setting nw06_output_"):
@@ -40,10 +40,15 @@ def document(*, unit_box=False):
     def assembly(material,*parts):
         return dict(version=6,material=material,source_pass=0,parts=list(parts))
 
-    cylinder_parts=[part("capped_cylinder",dict(segments=3,bottom_origin=True),[])]
+    if torus is None:
+        first_part=part("capped_cylinder",dict(segments=3,bottom_origin=True),[])
+    else:
+        major,minor=torus
+        first_part=part("closed_torus",dict(major=major,minor=minor,outer=.5,inner=.125,phase=.5),[])
+    seed_parts=[first_part]
     if unit_box:
-        cylinder_parts.append(part("unit_box",dict(flags=11),[]))
-    leaf("cylinder","nw.mesh.assembly@6.0.0",assembly(31,*cylinder_parts))
+        seed_parts.append(part("unit_box",dict(flags=11),[]))
+    leaf("cylinder","nw.mesh.assembly@6.0.0",assembly(31,*seed_parts))
     leaf("sky","nw.mesh.subdivided_shell@1.0.0",dict(version=1,levels=1,position_scale=[256,32],material=32,source_pass=0))
     shell_parts=[part("subdivided_box",dict(levels=1,orientation="outward"),
                      [dict(op="position_srt",srt=[1,1,1,0,0,0,0,0,2],mask=0)])]
@@ -151,6 +156,22 @@ def test_native_reader_and_wrong_frame_pose_owner(expected,retained_public_reade
                    "^RDL12 recipe must belong to exactly one live typed resource")
     _reject_image_shrink(expected,retained_public_reader,tmp_path,monkeypatch,2,1.)
 
+    # Independently validate the ordinary native reader with the real RPG1
+    # bytes. These are structural shader containers, not compiled shaders.
+    import nwp_retained_procedural as recipe
+    for major, minor, over_limit in ((24,42,43), (3,341,342), (64,16,17)):
+        model=standalone(document=document(torus=(major,minor)))
+        raw=wire.encode_package(model)
+        assert wire.encode_package(wire.decode_package(raw,allow_dev=True))==raw
+        assert_public_roundtrip(retained_public_reader,tmp_path/"torus.nwp",tmp_path/"torus-out.nwp",
+                                "ordinary-torus",raw)
+        param,=(p for p in model.parameters if p.type==recipe.TYPE and
+                struct.unpack_from("<I",p.value,12)[0]==0)
+        changed=bytearray(param.value)
+        struct.pack_into("<I",changed,recipe.HEADER.size+12,over_limit)
+        _reject_recipe(model,retained_public_reader,tmp_path,monkeypatch,
+                       f"torus-{major}-over-limit",param,changed,"torus minor")
+
     # One coherent safe package owns all twelve placements and a three-copy
     # negative Image scale. Reseal each single-field mutation independently.
     import nw06_retained_pose_bank as poses
@@ -238,6 +259,8 @@ def test_mixed_linked_reentry_owns_poses_and_source_roles(tmp_path,monkeypatch,r
     import retained_sampling_shader_verify as native_roles
     from test_nw06_retained_film import structural_program
     from test_nw06_retained_spatial_post import spatial_document
+    from nwp_retained_procedural import TYPE as geometry_recipe
+    from release_sample_delivery import check_raster_program
 
     # The fixture tests wire relocation with synthetic shader containers.
     # It does not need a native helper or a production graph fingerprint.
@@ -319,3 +342,43 @@ def test_mixed_linked_reentry_owns_poses_and_source_roles(tmp_path,monkeypatch,r
     mismatch=replace(model,parameters=params)
     assert nwp_retained.parse_ownership(mismatch)==ownership
     reject("canvas",mismatch,"package_film_cue_schedule","package_film_cue_schedule")
+
+    # A and B have the same topology counts, owner, root and dispatch
+    # allocation. Re-lower each actual authored source, then cross the
+    # peer's package and linked shader plan in both directions. Structural
+    # readers alone are deliberately not shader-bit authority.
+    cases=[]
+    for major,minor in ((24,37),(37,24)):
+        child=document(torus=(major,minor))
+        child.settings.update(nw06_output_width="1920",nw06_output_height="1080")
+        (tmp_path/"new.nwgraph").write_text(compiler.emit_semantic_graph_text(child),encoding="utf-8")
+        selected,proof,lowering,package=structural_program(compiler.load_graph(source))
+        check_raster_program(selected,proof,package,lowering)
+        demanded=native_roles.demands(selected,proof,package,lowering,(1920,1080))
+        encoded=wire.encode_package(package)
+        assert wire.encode_package(wire.decode_package(encoded,allow_dev=True))==encoded
+        if reader:
+            assert_public_roundtrip(reader,tmp_path/"linked-torus.nwp",tmp_path/"linked-torus-out.nwp",
+                                    "linked-torus",encoded)
+        recipe,=(p for p in package.parameters if p.type==geometry_recipe and
+                  struct.unpack_from("<I",p.value,12)[0]==0)
+        cases.append((selected,proof,lowering,package,demanded,recipe))
+
+    a,b=cases
+    assert a[3].resources==b[3].resources and a[3].root_signatures==b[3].root_signatures
+    assert a[3].initialization==b[3].initialization and a[3].frame==b[3].frame
+    assert a[5].parameter_id==b[5].parameter_id and len(a[5].value)==len(b[5].value)
+    assert a[5].value!=b[5].value
+    assert program.fingerprint_entries(a[3].parameters)!=program.fingerprint_entries(b[3].parameters)
+    changed=[(ra,rb) for ra,rb in zip(a[4],b[4],strict=True) if ra[3]!=rb[3]]
+    (ra,rb),=changed
+    assert ra[0]==rb[0] and ra[2]==rb[2] and ra[4]==rb[4]  # Synthetic bytes only.
+    assert [cue for cue,_ in ra[1]]==[cue for cue,_ in rb[1]]==[0,2]
+    assert [digest for _,digest in ra[1]]!=[digest for _,digest in rb[1]]
+    assert ra[3].entry_point==rb[3].entry_point=="RetainedV12ProceduralGeometryCS"
+    assert native_roles.expected_key(ra[3])!=native_roles.expected_key(rb[3])
+    for (selected,proof,lowering,_,_,_),(_,_,donor_lowering,donor,_,_) in ((a,b),(b,a)):
+        with pytest.raises(ValueError,match="schedule disagrees with source"):
+            check_raster_program(selected,proof,donor,lowering)
+        with pytest.raises(ValueError,match="wrong relocation or linked source program"):
+            native_roles.demands(selected,proof,donor,donor_lowering,(1920,1080))
