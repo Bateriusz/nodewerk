@@ -139,7 +139,8 @@ def role_contract(entry, target, group, family):
             "RetainedV10DotsScatter15CS":("cs_6_0",(1,1,1),init),
             "RetainedV12FramePoseCS":("cs_6_0",(1,1,1),output),
             **{name:("cs_6_0",(64,1,1),init) for name in (
-                "RetainedAttenuationCS","RetainedV12ProceduralGeometryCS","RetainedV12OutwardEmitCS",
+                "RetainedAttenuationCS","RetainedV12ProceduralGeometryCS","RetainedV12ProceduralGeometryTableCS",
+                "RetainedV12OutwardEmitCS",
                 "RetainedV10ShellSeedCS","RetainedV10ShellStep1CS","RetainedV10ShellStep2CS","RetainedV10ShellStep3CS",
                 "RetainedV10ShellEmitCS","RetainedV10DotsClear15CS","RetainedImageStore15CS","RetainedImageMip15CS",
                 *(f"RetainedImageProgram{stage}CS" for stage in ("Glow","Seed","Fade","Copy","Affine","Store","Mip")))},
