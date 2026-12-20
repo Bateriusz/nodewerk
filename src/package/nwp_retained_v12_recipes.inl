@@ -673,7 +673,8 @@ bool Geometry(const ParameterRecord& p,const RetainedV12Shape& shape,Word ordina
             if(a<3u||a>32u||b>1u||!Zero(word,at+4u,3u))return false;
             seed=Cylinder(a,b!=0u);triangles=a==3u?8u:4u*a;
         }else if(kind==1u) {
-            if(a<3u||a>64u||b<3u||b>16u||!Values(word,at+4u,2u,0,8)||!Values(word,at+6u,1u,0,1))return false;
+            // Bound cells before building topology, without multiplying untrusted words.
+            if(a<3u||a>64u||b<3u||b>1024u/a||!Values(word,at+4u,2u,0,8)||!Values(word,at+6u,1u,0,1))return false;
             const auto outer=Float(word(at+4u)),inner=Float(word(at+5u));
             if(inner<0x1p-12f||double(outer)-inner<0x1p-12)return false;
             seed=Torus(a,b,outer,inner,Float(word(at+6u)));triangles=2u*a*b;

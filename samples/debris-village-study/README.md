@@ -2,9 +2,9 @@
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. This **study montage** starts with the [opening clothes-line passes](intro-clothes-01.md)
-at source beats [0,32). It cuts directly to [784,1248) at presentation tick
-470065. Beats [32,784) are omitted. No silent filler or pause represents them.
-The first 32 beats cover one concurrent layer only. In particular, title,
+at source beats [0,48). It cuts directly to [784,1248) at presentation tick
+705098. Beats [48,784) are omitted. No silent filler or pause represents them.
+The first 48 beats cover one concurrent layer only. In particular, title,
 fade and script passes are missing. The linked scene documents
 `intro-clothes-01.nwgraph`,
 `facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
@@ -21,10 +21,10 @@ dependencies, runtime forks, optional vendor feature, or media files.
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add 470065 to those presentation times for this
+with beat 784 at zero. Add 705098 to those presentation times for this
 montage. Child-local times, including retained passes and the fade, stay
-unchanged. The final two cuts play at [6815940,7050972) and
-[7050972,7286005). Global glare now owns [6815940,8226134), clipped by
+unchanged. The final two cuts play at [7050973,7286005) and
+[7286005,7521038). Global glare now owns [7050973,8461167), clipped by
 the end of the study. No glare is active in the opening.
 
 ## Retained red and clothing facades
@@ -1189,8 +1189,8 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 
 | Remaining source span | Observed families to inventory and author |
 | --- | --- |
-| [0,32) | Two clothes-line passes linked. Remaining title, scripts, environment, fade and composition open. |
-| [32,160) | Additional clothes, credits and Rorschach camera layers. |
+| [0,48) | Three clothes-line passes linked. Remaining title, scripts, environment, fade and composition open. |
+| [48,160) | Further credits and Rorschach camera layers. |
 | [160,272) | Cube, bridge/crossing and train. |
 | [272,464) | Park, wool and pipe passages. |
 | [464,640) | Tower/bridge, noise and wool sequences. |
