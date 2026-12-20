@@ -16,6 +16,7 @@ import nw20_composition as composition
 import nw20_whole_film as whole
 import nw45_point_shadow_source as authority
 import point_shadow_shader_verify as programs
+import film_point_shadow_casters as casters
 
 
 def test_exact_gallery_adoption_reverses_one_member_and_keeps_all_content(monkeypatch):
@@ -108,7 +109,19 @@ def test_thirteen_cue_source_changes_only_three_scheduled_primary_programs(tmp_p
         assert selected[index] == old[index]
     changed = [i for i, (a, b) in enumerate(zip(old[5], selected[5], strict=True), 1) if a != b]
     demands, _ = programs.source_demands(selected_film, selected[3], selected[5])
-    primary = [row for row in demands if row.entry == "CSMain"]
+    # Other scenes also have legitimate CSMain roles. Select the historical
+    # gallery by its authored caster policy, independently of changed slots.
+    primary = [
+        row for row in demands if row.entry == "CSMain"
+        and selected_film.clips[row.cue].target == child.name
+        and selected_film.clips[row.cue].sources == {"graph": authority.CALIBRATION_SHA}
+        and any(
+            feature.name == casters.KEY and feature.version == 1
+            and feature.marker == casters.MARKER
+            and feature.marker_entries == ("CSMain",)
+            for feature in row.authored.features
+        )
+    ]
     assert [row.cue for row in primary] == [7, 8, 9]
     assert changed == [row.slot for row in primary] == [22, 25, 28]
     assert len({selected[5][row.slot - 1].hlsl_sha256 for row in primary}) == 1
