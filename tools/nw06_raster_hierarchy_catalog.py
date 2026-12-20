@@ -189,7 +189,7 @@ def make_plan(film, raster, extent):
 
     rows, owners, bank_ids = [], {}, {}
     compact = set()
-    saving = LEGACY_RASTER_QUOTA[0] - PLAIN_V1_LIMIT
+    fixed_bytes = 0
     for ordinal, clip in enumerate(film.clips):
         # Match the actual linker: raster A/B/A shares A once; each legacy SDF
         # occurrence keeps its own data/roles even when source bytes coincide.
@@ -219,7 +219,11 @@ def make_plan(film, raster, extent):
                                 size, count, (ordinal,)))
         require(sum(row.roles for row in rows) <= MASTER_ROLE_LIMIT,
                 "complete prospective role reservation exceeds 4096")
-        require(sum(row.source_bytes for row in rows) - len(compact) * saving <= MASTER_SOURCE_LIMIT,
+        # A partial catalog can only prove impossibility. Each distinct
+        # eligible owner must retain at least one byte, even after sharing.
+        if identity not in compact:
+            fixed_bytes += size
+        require(fixed_bytes + len(compact) <= MASTER_SOURCE_LIMIT,
                 "complete prospective source reservation exceeds 16 MiB")
     if getattr(film, "glare", None) is not None:
         from nw20_whole_film import glare_source_reservation
@@ -232,9 +236,15 @@ def make_plan(film, raster, extent):
     rows.append(Reservation(identity, "master_compositor", "", *COMPOSITOR_QUOTA, ()))
     # Preserve all previously admitted budgets. Only the complete catalog
     # (including glare and compositor) can opt into stricter per-bank caps.
-    if sum(row.source_bytes for row in rows) > MASTER_SOURCE_LIMIT:
+    total = sum(row.source_bytes for row in rows)
+    if total > MASTER_SOURCE_LIMIT and compact:
+        fixed = total - len(compact) * LEGACY_RASTER_QUOTA[0]
+        # Preserve the compact plan when it fits. Otherwise divide only the
+        # residual among eligible owners, leaving fractional bytes unused.
+        share = min(PLAIN_V1_LIMIT, (MASTER_SOURCE_LIMIT - fixed) // len(compact))
+        require(share > 0, "complete linked source reservation exceeds 16 MiB")
         for index in compact:
-            rows[index] = replace(rows[index], source_bytes=PLAIN_V1_LIMIT)
+            rows[index] = replace(rows[index], source_bytes=share)
     plan = CatalogPlan(tuple(extent), tuple(rows), owners)
     require(plan.reserved_roles <= MASTER_ROLE_LIMIT, "complete linked role reservation exceeds 4096")
     require(plan.reserved_bytes <= MASTER_SOURCE_LIMIT, "complete linked source reservation exceeds 16 MiB")
