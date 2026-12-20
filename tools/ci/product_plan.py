@@ -916,10 +916,7 @@ def main():
     if args.nw56_evidence is not None and (args.command != "verdict" or not nw56_local_qualification()):
         p.error("--nw56-evidence requires the explicit local verdict")
     if args.command=="plan":
-        from pr_focused import nw02_release_observation as shadow
-        shadow_token=shadow.take_token()
         plan=observed(facts())
-        shadow.plan_gate(plan, shadow_token)
         rev,tree=plan["revision"],plan["tree"]
         with open(os.environ["GITHUB_OUTPUT"],"a") as f:
             print("plan="+json.dumps(plan,separators=(",",":"),ensure_ascii=True),file=f)

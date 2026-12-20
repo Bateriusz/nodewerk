@@ -39,14 +39,6 @@ name: Continuous Integration
         type: choice
         options: ['default', 'pinned']
         default: default
-      nw02_release_helper_observation:
-        description: Temporary reviewed shadow observation; never enables helper reuse
-        type: boolean
-        default: false
-      nw02_release_helper_expected:
-        description: Independently approved JSON PR number, full branch_ref, head_sha and base_sha
-        type: string
-        default: ''
   workflow_call:
     inputs:
       source:
@@ -198,7 +190,6 @@ jobs:
       run: python tools/ci/product_plan.py plan
       id: select
       env:
-        NW02_OBSERVATION_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.nw02_release_helper_observation && github.token || '' }}
         EXPECTED_SHA: ${{ inputs.source || github.sha }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         EVENT: ${{ github.event_name }}
@@ -2695,11 +2686,8 @@ jobs:
         cmake --build build/section-control-host --target nodewerk-studio-preview
         exit $LASTEXITCODE
     - name: Execute bounded neutral closed-section precision cases on Common
-      id: nw02_shadow_bounded_proof
       if: fromJSON(needs.plan.outputs.plan).section_loft_contract
       shell: pwsh
-      env:
-        NW02_OBSERVATION_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.nw02_release_helper_observation && github.token || '' }}
       run: |
         $dxc = (Get-Command dxc.exe -ErrorAction Stop).Source
         $plan = $env:PLAN | ConvertFrom-Json
@@ -2720,14 +2708,6 @@ jobs:
         path: build/section-loft-bounded/
         if-no-files-found: error
         retention-days: 7
-    - name: ${{ format('NW02 shadow publication {0} {1} {2} {3}', steps.nw02_shadow_bounded_proof.outputs.nw02_shadow_receipt, steps.uploaded_bounded_loft.outputs.artifact-id, steps.uploaded_bounded_loft.outputs.artifact-digest, steps.bounded_loft.outputs.digest) }}
-      if: github.event_name == 'workflow_dispatch' && inputs.nw02_release_helper_observation
-      env:
-        NW02_PROOF_RECEIPT: ${{ steps.nw02_shadow_bounded_proof.outputs.nw02_shadow_receipt }}
-        NW02_PROOF_ARTIFACT_ID: ${{ steps.uploaded_bounded_loft.outputs.artifact-id }}
-        NW02_PROOF_ARCHIVE: ${{ steps.uploaded_bounded_loft.outputs.artifact-digest }}
-        NW02_PROOF_PAYLOAD: ${{ steps.bounded_loft.outputs.digest }}
-      run: python tools/ci/pr_focused/nw02_release_observation.py attest-upload build/section-loft-bounded/receipt.json
     - name: Export, edit, restore and capture the closed-section control on actual Common
       if: fromJSON(needs.plan.outputs.plan).section_loft_proof
       shell: pwsh
@@ -5559,12 +5539,9 @@ jobs:
       shell: bash
       env:
         EXPECTED: ${{ needs.windows-whole-film-proof.outputs.bounded_loft }}
-        NW02_OBSERVATION_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.nw02_release_helper_observation && github.token || '' }}
       run: |
-        nw02_observation_token="$NW02_OBSERVATION_TOKEN"
-        unset NW02_OBSERVATION_TOKEN
         python tools/ci/payload.py verify neutral-closed-sections-crop.v1 build/delivered-bounded-loft --expected "$EXPECTED"
-        NW02_OBSERVATION_TOKEN="$nw02_observation_token" python tools/section_loft_bounded.py verify build/delivered-bounded-loft
+        python tools/section_loft_bounded.py verify build/delivered-bounded-loft
     - name: Authenticate immutable retained sampling ZIP and independently replay its evidence
       if: fromJSON(needs.plan.outputs.plan || '{}').retained_sampling_pair
       shell: bash
