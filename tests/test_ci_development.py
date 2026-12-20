@@ -231,6 +231,54 @@ def test_build_commands_cover_native_tools_and_reuse_local_headers(tmp_path):
     assert not any(part in ("pytest", "--film-capture") for command in commands.values() for part in command)
 
 
+@pytest.mark.parametrize(("total", "budgets"), [(4, [2, 1, 1]), (6, [2, 2, 2]), (8, [3, 3, 2])])
+def test_owned_diagnostic_build_uses_measured_parallel_waves(tmp_path, monkeypatch, total, budgets):
+    from types import SimpleNamespace
+    import runner_budget
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setattr(runner_budget, "hosted_build_slots", lambda: total)
+    calls, batches = [], []
+
+    class Owner:
+        def call(self, name, family, argv, *, cwd, env, phase):
+            calls.append((name, argv, env["NW_CI_CPU_SLOTS"], phase))
+            return SimpleNamespace(returncode=0)
+
+        def family(self):
+            return object()
+
+    def schedule(tasks, *, owner, max_workers=None, total=None):
+        batches.append([(name, max_workers, total) for name, _, _ in tasks])
+        for _, _, action in tasks:
+            action(1, owner.family())
+
+        class Report:
+            def require_success(self):
+                return []
+
+        return Report()
+
+    monkeypatch.setattr(runner_budget, "OwnedBuilds", lambda *args: Owner())
+    monkeypatch.setattr(runner_budget, "run_independent_owned", schedule)
+    record = {"configuration": {}, "commands": []}
+    dev.run_hosted_build(tmp_path / "out", {"role": "diagnostic"}, tmp_path,
+                         record, diagnostic=True)
+
+    assert [name for name, _, _ in batches[0]] == ["release-headers", "python-checks"]
+    assert [name for name, _, _ in batches[1]] == ["release", "studio", "diagnostics"]
+    assert record["configuration"]["outer_workers"] == 3
+    assert record["configuration"]["child_budgets"] == budgets
+    assert record["configuration"]["release_link_threads"] == min(budgets)
+    configure = next(argv for name, argv, _, _ in calls if name == "release-headers/configure-release")
+    assert f"-DNW_CI_SINGLE_LINK_THREADS={min(budgets)}" in configure
+    assert [entry[0] for entry in calls[-2:]] == [
+        "diagnostics/configure-diagnostics", "diagnostics/build-diagnostics"]
+    assert calls[-1][1][-2:] == ["--parallel", "1"]
+    workflow = (ROOT / ".github/workflows/diagnostic-artifacts.yml").read_text()
+    assert "development.py build --diagnostic --owned-parallel" in workflow
+
+
 def test_output_manifest_is_bound_to_actual_bytes(tmp_path):
     for relative in dev.BUILD_OUTPUTS.values():
         path = tmp_path / relative
@@ -343,32 +391,66 @@ def _workflow(name):
     return (ROOT / ".github/workflows" / name).read_text()
 
 
-def _guard(workflow, pr=None, **changes):
+def _guard(workflow, pr=None, *, checkout=None, **changes):
     assert shutil.which("node"), "Node is required to exercise the actual workflow authorization script"
-    sha = "a" * 40
+    sha = changes.pop("source", "a" * 40)
     request = {
         "context": {"eventName": "workflow_dispatch", "sha": sha, "ref": "refs/heads/topic",
                     "repo": {"owner": "Bateriusz", "repo": "nodewerk"}, "runId": 123},
         "pr": pr or {"number": 234, "state": "open", "head": {"sha": sha, "ref": "topic",
-            "repo": {"full_name": "Bateriusz/nodewerk"}}, "base": {"ref": "main", "sha": "b" * 40}},
+            "repo": {"full_name": "Bateriusz/nodewerk"}}, "base": {
+            "ref": "main", "sha": changes.pop("advertised", "b" * 40),
+            "repo": {"full_name": "Bateriusz/nodewerk"}}},
+        "refs": {"heads/main": "b" * 40, "heads/topic": sha},
         "main": {"sha": sha},
     }
     request.update(changes.pop("payload", {}))
-    script = textwrap.dedent(re.search(r"        script: \|\n((?:          .*(?:\n|$))+)",
-                                      _workflow(workflow)).group(1))
+    scripts = [textwrap.dedent(body) for body in re.findall(
+        r"        script: \|\n((?:          .*(?:\n|$))+)", _workflow(workflow))]
+    resolve = scripts[1] if checkout else ""
     harness = """
+import {createRequire} from 'node:module';
+const require = createRequire(import.meta.url);
 const data = JSON.parse(process.env.PROBE_DATA);
 const context = data.context;
-const github = {rest: {pulls: {get: async () => ({data: data.pr})}, repos: {getCommit: async () => ({data: data.main})}}};
-const core = {setOutput: (key, value) => {
-  if (key === 'identity') process.stdout.write(value);
-  else if (key !== 'started' || !/^[0-9]{13}$/.test(value)) throw new Error('unexpected authorization output');
+const outputs = {};
+let second = false;
+const github = {rest: {
+  pulls: {get: async () => ({data: second && data.closed ? {...data.pr, state: 'closed'} : data.pr})},
+  repos: {getCommit: async () => ({data: data.main})},
+  git: {
+    getRef: async ({ref}) => {
+      if (!data.refs[ref]) throw new Error('missing ref');
+      const sha = second && data.move === ref ? 'f'.repeat(40) : data.refs[ref];
+      return {data: {ref: 'refs/' + ref, object: {type: data.kind || 'commit', sha}}};
+    },
+    getCommit: async ({commit_sha}) => ({data: {sha: commit_sha,
+      parents: data.parents.map(sha => ({sha}))}})
+  }
 }};
-try { await (async () => { SCRIPT })(); }
-catch (error) { process.stderr.write(error.message); process.exitCode = 1; }
-""".replace("SCRIPT", script)
+const core = {info: () => {}, setOutput: (key, value) => {
+  if (!['started', 'identity', 'snapshot'].includes(key)) throw new Error('unexpected output');
+  outputs[key] = value;
+}};
+try {
+  await (async () => { AUTHORIZE })();
+  if (data.context.eventName === 'workflow_dispatch' && process.env.EXPECT_TIMING &&
+      !/^[0-9]{13}$/.test(outputs.started)) throw new Error('missing start time');
+  if (process.env.RUN_RESOLVE) {
+    second = true;
+    process.env.ADVERTISED = outputs.identity;
+    process.env.SNAPSHOT = outputs.snapshot;
+    delete outputs.identity;
+    await (async () => { RESOLVE })();
+  }
+  process.stdout.write(outputs.identity);
+} catch (error) { process.stderr.write(error.message); process.exitCode = 1; }
+""".replace("{ AUTHORIZE }", "{ " + scripts[0] + " }").replace("{ RESOLVE }", "{ " + resolve + " }")
     return subprocess.run(["node", "--input-type=module", "-e", harness], capture_output=True, text=True,
-        env={**os.environ, "PROBE_DATA": json.dumps(request), "EXPECTED_SOURCE": sha,
+        cwd=checkout, timeout=15,
+        env={**os.environ, "RUN_RESOLVE": "1" if checkout else "",
+             "EXPECT_TIMING": "1" if workflow == "pr-focused-tests.yml" else "",
+             "PROBE_DATA": json.dumps(request), "EXPECTED_SOURCE": sha,
              "EXPECTED_PR": "234", "SELECTED_RUNNER": "ubuntu", "GITHUB_RUN_ATTEMPT": "2", **changes})
 
 
@@ -387,12 +469,50 @@ def test_actual_manual_guard_accepts_only_matching_open_source(workflow):
         assert _guard(workflow, pr).returncode != 0
 
 
-def test_focused_guard_rejects_main_and_foreign_branch_context():
+def test_focused_guard_rejects_main_and_foreign_branch_context(tmp_path):
     request = {"context": {"eventName": "workflow_dispatch", "sha": "a" * 40, "ref": "refs/heads/main",
         "repo": {"owner": "Bateriusz", "repo": "nodewerk"}, "runId": 123}}
     assert _guard("pr-focused-tests.yml", payload=request).returncode != 0
     assert _guard("pr-focused-tests.yml", SELECTED_RUNNER="self-hosted").returncode != 0
     assert _guard("diagnostic-artifacts.yml", EXPECTED_PR="0").returncode != 0
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c",
+            "user.email=fixture@example.invalid", *args], cwd=tmp_path, text=True, timeout=10).strip()
+
+    git("init", "-q")
+    revisions = []
+    for label in ("old", "main", "topic"):
+        git("commit", "-q", "--allow-empty", "-m", label)
+        revisions.append(git("rev-parse", "HEAD"))
+    old, main, head = revisions
+    git("update-ref", "refs/remotes/origin/main", main)
+    merge = "pull/234/merge"
+    refs = {"heads/main": main, "heads/topic": head}
+
+    def run(base, **payload):
+        return _guard("pr-focused-tests.yml", checkout=tmp_path, source=head, advertised=base,
+                      payload={"refs": refs, "parents": [main, head], **payload})
+
+    equal = run(main)
+    assert equal.returncode == 0, equal.stderr
+    assert run(old).returncode != 0  # No synthetic ref.
+    refs[merge] = "d" * 40
+    stale = run(old)
+    assert stale.returncode == 0, stale.stderr
+    assert json.loads(stale.stdout) == json.loads(equal.stdout) == {
+        "role": "focused-tests", "repository": "Bateriusz/nodewerk", "source_sha": head,
+        "source_ref": "refs/heads/topic", "pr_number": 234, "head_sha": head,
+        "base_sha": main, "run_id": "123", "run_attempt": "2"}
+    assert run(head).returncode != 0  # Ahead of main.
+    for parents in ([head, main], [main], [main, old], [main, head, old]):
+        assert run(old, parents=parents).returncode != 0
+    for ref in refs:
+        assert run(old, move=ref).returncode != 0
+    assert run(old, closed=True).returncode != 0
+    assert run(old, kind="tag").returncode != 0
+    git("update-ref", "refs/remotes/origin/main", old)
+    assert run(old).returncode != 0
 
 
 def test_workflow_roles_are_separate_and_authorization_precedes_checkout():
@@ -440,6 +560,9 @@ def test_windows_focused_restores_stock_selection_and_serial_entry(test_root, mo
 def test_windows_focused_workflow_preserves_auth_validation_and_stock_commands():
     workflow = _workflow("pr-focused-tests.yml")
     assert workflow.index("id: authorize") < workflow.index("uses: actions/checkout")
+    assert workflow.index("id: resolve") < workflow.index("development.py select")
+    assert workflow.count("NW_CI_CONTEXT: ${{ steps.resolve.outputs.identity }}") == 6
+    assert workflow.count("if: always() && steps.resolve.outcome == 'success'") == 3
     assert workflow.index("development.py select") < workflow.index("development.py classify")
     assert workflow.index("development.py classify") < workflow.index("uses: ./.github/actions/windows-build")
     assert "steps.workload.outputs.mode != 'isolated-cpu'" in workflow

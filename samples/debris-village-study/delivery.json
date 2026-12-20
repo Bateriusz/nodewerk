@@ -1,6 +1,7 @@
 {
   "version": 2,
   "children": [
+    "intro-clothes-01.nwgraph",
     "breakout-wall.nwgraph",
     "breakout.nwgraph",
     "facade.nwgraph",
@@ -24,7 +25,8 @@
   ],
   "titles": [],
   "docs": [
-    "README.md"
+    "README.md",
+    "intro-clothes-01.md"
   ],
   "tools": [
     "build.ps1"
@@ -34,6 +36,6 @@
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b"
+    "sha256": "8bac0df3d91575a3b615bf45d671fe75e2a36517c07ad3ae59e34684ba09e34c"
   }
 }

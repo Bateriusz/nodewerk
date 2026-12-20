@@ -1,7 +1,8 @@
-"""Finite Hermite and ordered local rotation for Common camera optics v2."""
+"""Finite Hermite and ordered local rotation for Common camera optics."""
 from dataclasses import dataclass, replace
-from math import hypot, sin
+from math import atan, degrees, hypot, sin
 
+from film_camera_envelope import Certificate, checked_sine
 from film_quad_source import PI, TAU, sincos
 from film_wire_numeric import fp32
 from nw06_retained_geometry_wire import GRADIENTS, permutation
@@ -199,6 +200,81 @@ class LayeredOptics:
         return replace(base,position=eye,target=target,up=up,forward=tuple(v/length for v in forward))
 
 
+@dataclass(frozen=True)
+class ZoomLayer(Layer):
+    def angles(self, phase):
+        ramp = {35: 1., 32: subtract(1., phase), 1: phase, 3: 1.}[self.mode]
+        local = subtract(1., phase) if self.mode == 1 else phase
+        coordinate = tuple(multiply(local, f) for f in self.frequency)
+        if self.mode & 32:
+            vector = vector_perlin(coordinate)
+        else:
+            # The first store follows the double sine AND its two double
+            # products. Only the second gain has two binary32 products.
+            def first_gain(x, amplitude):
+                angle = multiply(x, TAU)
+                return fp32(checked_sine(x, angle, sin(angle))*amplitude*ramp)
+
+            vector = tuple(first_gain(x, a) for x, a in zip(coordinate, self.amplitude, strict=True))
+        return tuple(multiply(multiply(x, a), ramp)
+                     for x, a in zip(vector, self.amplitude, strict=True))
+
+
+@dataclass(frozen=True)
+class ZoomOptics(LayeredOptics):
+    certificate: Certificate
+
+    @property
+    def enclosure(self):
+        return self.certificate.channels
+
+    @property
+    def prepare_work(self):
+        return super().prepare_work + 128
+
+    @property
+    def eye_bounds(self):
+        return self.enclosure[:3]
+
+    def presentation_tick(self, tick):
+        if type(tick) is not int and not (type(tick) is float and tick.is_integer()):
+            raise ValueError("camera_optics: expected finite integer presentation tick")
+        return min(self.duration, max(0, int(tick)))
+
+    def pose(self, tick):
+        i = self.presentation_tick(tick)
+        active = 0 < i < self.duration
+        if active:
+            phase = min(1 - 2**-24, max(2**-24, divide(i, self.duration)))
+            row = next(piece for piece in self.segments if phase < piece.last)
+            sample = row.at(phase)
+        else:
+            sample = self.segments[0].left if not i else self.segments[-1].right
+        turns = sample[3:6]
+        if max(map(abs, turns)) < fp32(1e-6):
+            orientation = ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+        else:
+            orientation = basis(tuple(multiply(t, TAU) for t in turns))
+        if active:
+            for layer in self.layers:
+                orientation = matrix_product(basis(layer.angles(phase)), orientation)
+        return sample[:3], orientation, sample[6]
+
+    def camera(self, base, tick):
+        from nw13_scene import ZoomCameraState, _normalize
+
+        eye, orientation, zoom = self.pose(tick)
+        up, forward = ((-x, y, z) for x, y, z in orientation[1:])
+        target = tuple(add(x, y) for x, y in zip(eye, forward, strict=True))
+        direction = tuple(subtract(x, y) for x, y in zip(target, eye, strict=True))
+        aspect = fp32(base.aspect)
+        tangent = divide(1., multiply(aspect, zoom))
+        state = replace(base, position=eye, target=target, up=up, forward=_normalize(direction),
+                        aspect=aspect, near=fp32(base.near), far=fp32(base.far),
+                        fov_degrees=degrees(2*atan(tangent)))
+        return ZoomCameraState(**vars(state), vertical_tangent=tangent)
+
+
 def shader_data(optics,literal):
     def array(kind,name,values):
         joined=",".join(literal(value) for value in values)
@@ -210,7 +286,9 @@ def shader_data(optics,literal):
     for attribute in ("left","right","outgoing","incoming"):
         values=[getattr(row,attribute) for row in rows]
         output+=array("float3","nwOpticsEye"+attribute.title(),[item[:3] for item in values])
-        output+=array("float3","nwOpticsAngles"+attribute.title(),[item[3:] for item in values])
+        output+=array("float3","nwOpticsAngles"+attribute.title(),[item[3:6] for item in values])
+        if isinstance(optics, ZoomOptics):
+            output+=array("float","nwOpticsZoom"+attribute.title(),[item[6] for item in values])
     output+=array("uint","nwOpticsModes",[row.mode for row in optics.layers])
     output+=array("float3","nwOpticsAmplitude",[row.amplitude for row in optics.layers])
     output+=array("float3","nwOpticsFrequency",[row.frequency for row in optics.layers])

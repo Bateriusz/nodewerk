@@ -420,6 +420,110 @@ Stage B captures within its unchanged shared deadline. Portable registry,
 source, export, wire and scalar controls do not establish native pixels;
 qualification and any later physical/fidelity acceptance retain their own evidence.
 
+### Editable packed-15 ramp for the static consumer
+
+The static renderer also accepts `nw.texture.ramp15@1.0.0` on its sole
+`texture` input. The ramp is an initialization/logical source, without inputs
+or history. Its exact owner is the closed four-node graph consisting of this
+ramp, `nw.mesh.assembly@2.0.0`, `nw.render.retained_passes@3.0.0` and
+`nw.render.present@1.0.0`. It cannot be shared with a second consumer or used
+by a legacy or sampled producer. The ordinary authoring evaluator exposes its
+logical recipe identity; the exported player generates the pixels during INIT.
+
+All fields are required integer parameters: `width` and `height` are powers
+of two from 2 through 1024; the four `low_r/g/b/a` and four `high_r/g/b/a`
+fields are channel codes from 0 through 255. `origin_q15`, `step_x_q15`
+and `step_y_q15` are signed coefficients bounded by ±2²⁰. At integer texel
+coordinates from the top-left, clamp `origin + step_x*x + step_y*y` to
+[0,32767]. Expand each input byte with `(value<<7)|(value>>1)`. If the
+clamped weight is t, the channel is twice the sum of the independently
+truncated high products of the low endpoint with min(32768−t,32767) and
+the high endpoint with t. Alpha uses the same operation. The [Farbrausch
+source gradient and Fade64](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genbitmap.cpp#L3035-L3084)
+motivate this arithmetic; this node neither decodes a legacy operator nor
+converts authoring angle, length, or alternate waveform modes.
+
+A single ordinary `RetainedImageWorkCS` fills the entire first work bank.
+The unchanged source15 Store and mip tail reduce 15-bit lanes before packing
+and stop at the first unit axis. There are no extra frame operations, resources,
+package commands or sampler changes. The neutral engine tests generate an
+ordinary editable graph from the existing nonshipping static receiver; the
+original Debris source comparison is separate from those tests. This does
+not claim native fidelity of the complete original sky material.
+
+### Editable packed-15 Work chain for the static consumer
+
+An opt-in initialization/logical texture chain uses the same ramp fields as
+above on `nw.texture.ramp15@2.0.0`, then one or more
+`nw.texture.glow_rect15@1.0.0` or `nw.texture.tone15@1.0.0` filters.
+Each filter's sole input is `source` and its result is logical TextureRecipe
+`out`. In the standalone chain only the last filter connects to the static
+`retained_passes@3.0.0` texture port. The same independent assembly and Present close the graph.
+V2 cannot connect directly; V1 cannot connect to filters. The chain is
+unshared, has no history or unused nodes, and admits at most sixteen glows
+and one tone in author-specified order.
+
+All controls are required scalars. Glow accepts centers `cx,cy` in [-4,4],
+radii `rx,ry` and half-sizes `sx,sy` in [0,4], byte channels `r,g,b,a`,
+`alpha` in [0,1] and `power` in [2^-16,16]. Coordinates are normalized,
+nonwrapping and evaluated on the texture's integer lattice. Tone accepts
+`saturation` in [0,1], `contrast` in [.125,4] and `brightness` in [0,4],
+with fixed zero hue. Floating controls are ASCII decimal and lower once to
+binary32. Native and compiler admission reject invalid numbers, unsupported
+ports/versions and foreign owners before lowering.
+
+The [M3-R1 math contract](https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7794505831)
+pins the binary32 coverage boundaries, including the rounding of the radius
+square before reciprocal and nearest-even coverage index. Derived integer
+tables are emitted from the controls, not image data. Their interpolation
+and packed-15 Fade64 use exact ordered integer arithmetic. Tone applies
+the unbounded contrast/brightness table followed by saturation, then RGB
+clamp, and preserves alpha. Keep the 15-bit result across all filters.
+
+Export fuses the chain into one full-image Work role, then reuses the ordinary
+RDL3 Store and mip tail, reducing the 15-bit values before packing.
+Resource signatures, command schedule and package wire are unchanged.
+The portable fixture exercises editing, ordinary source/export structure,
+closed-source scalar replay and negative cases; that does not observe
+actual DXIL execution, a GPU device, or original demo fidelity.
+
+### Joining fixed-row Perlin in packed-15 Work
+
+The joined RDL3 recipe has one `nw.texture.add15@1.0.0`; its `left` port
+takes the last filter of the above ramp-v2 Work chain, and its `right`
+port takes one input-free `nw.texture.perlin15@1.0.0`. Add has no parameters.
+Both inputs and the Add result are initialization/logical TextureRecipe.
+Both input extents must match. Only Add's `out` connects to the static
+renderer's texture input. Neither producer may be shared or left dead,
+and no filter is admitted after Add in this version. Standalone ramp and
+Work recipes remain separate, unchanged choices.
+
+Perlin's required integers are `width`, `height`, `frequency`, `octaves`,
+`seed` (0…255) and the eight low/high RGBA bytes. Both extents are powers
+of two in [2,1024]; the first octave is nonnegative, there are 1–4 octaves,
+and the last octave is no greater than the smaller axis exponent and 8.
+The required ASCII decimal controls lower once to binary32: `fadeoff`
+and `amplitude` in [0,1], `gamma` in [.5,4]. There is no editable mode
+or table input. These controls belong to the closed fixed-row owner,
+not the legacy cubic, sine or absolute-noise recipes.
+
+The [M4 numeric and ownership contract](https://github.com/Bateriusz/nodewerk/issues/111#issuecomment-7796551324)
+specifies exact seed-Y permutation addressing, Q14 quintic X weights,
+once-rounded signed Q16 row increments, explicit binary32 Y terms,
+signed-floor octave accumulation and the split 32-bit amplitude product.
+The mode-0 transfer uses the derived gamma curve and replicated endpoints
+with both independently truncated Fade64 products. Add saturates all four
+packed-15 channels before any packing or mip reduction. Only small
+procedural coefficient tables are generated offline, up to 1,409 additional
+uint words, never image pixels.
+
+The join occupies the same one Work dispatch and existing Store/full-level
+mip tail. Root, banks, runtime/FRAME commands and package wire do not change.
+Portable checks cover emitted operations, exact typed ownership, Studio
+save/reopen and ordinary export structure; they are not actual DXIL or GPU
+evidence. The source reconstruction cutoff is the packed-15 join only:
+later filters, receiver, scene and shipping are outside this capability.
+
 ## Finite affine motion for the source15 consumer (v5)
 
 [Support #193](https://github.com/Bateriusz/nodewerk/issues/193) binds the
@@ -430,6 +534,29 @@ binds design SHA256
 The implementation is in [`nw06_retained_motion.py`](../tools/nw06_retained_motion.py).
 Geometry and images keep their existing initialization work; vertex shaders
 evaluate the small motion recipe from the ordinary integer `Tick`.
+
+
+### Packed-15 Add with an editable filter suffix
+
+An explicit `nw.texture.add15@2.0.0` uses the same parameterless,
+ordered left and right ports as terminal Add v1, but its output must feed
+one `nw.texture.glow_rect15@1.0.0` and then one
+`nw.texture.tone15@1.0.0` before the sole static receiver. The
+left still starts at Ramp v2 with at least one prefix filter (at most
+15 Glows and one Tone); right is the sole, input-free Perlin v1 of equal
+extent. The whole v2 path allows no shared recipes, missing or surplus
+steps, history, unused nodes, or alternate owner. Native Studio and Python
+verify the same exact graph shape.
+
+Work still lowers to one existing initialization dispatch. Independent
+pre-/post-Tone table ranges prevent replacing the earlier correction with
+a later correction. At most sixteen padded 1,058-entry 16-bit Glow tables, two
+1,025-word Tone tables and 5,636 bytes of Perlin data give 47,692 raw table
+bytes. The actual emitted HLSL remains bounded by 256 KiB. Store and mip
+reduction still precede 8-bit packing at each level, without new wire,
+resource bindings or commands. Terminal Add v1 and legacy Work output are
+unchanged. This is a reusable texture path, not admission or qualification
+of a complete source scene.
 
 ### Closed source inputs
 

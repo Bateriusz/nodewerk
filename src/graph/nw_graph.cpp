@@ -1,6 +1,7 @@
 #include "nw_graph.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -144,6 +145,38 @@ bool ParseDouble(std::string_view text, double& value) {
     }
     value = parsed;
     return true;
+}
+
+bool IsWork15Filter(std::string_view id) {
+    return id == "nw.texture.glow_rect15" || id == "nw.texture.tone15";
+}
+
+bool IsJoinedWork15(std::string_view id) {
+    return id == "nw.texture.perlin15" || id == "nw.texture.add15";
+}
+
+bool UsesWork15Decimals(std::string_view id) {
+    return IsWork15Filter(id) || id == "nw.texture.perlin15";
+}
+
+bool ParseWork15Decimal(std::string_view token, double& value) {
+    if (token.empty() || token.find_first_not_of("0123456789eE+-.") != std::string_view::npos)
+        return false;
+    // floating-point from_chars omits an initial +, unlike the authored grammar.
+    if (token.front() == '+') {
+        token.remove_prefix(1u);
+        if (token.empty() || token.front() == '-' || token.front() == '+') return false;
+    }
+    const auto parsed = std::from_chars(token.data(), token.data() + token.size(), value,
+                                        std::chars_format::general);
+    if (parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size() ||
+        !std::isfinite(value)) return false;
+    if (value == 0.0) {
+        const auto mantissa = token.substr(0, token.find_first_of("eE"));
+        return mantissa.find_first_of("123456789") == std::string_view::npos;
+    }
+    if (std::fabs(value) > std::numeric_limits<float>::max()) return false;
+    return std::fabs(static_cast<float>(value)) >= std::numeric_limits<float>::min();
 }
 
 double NormalizeZero(double value) {
@@ -1342,10 +1375,116 @@ const std::vector<Frequency>& HistoryFrequency() {
     return frequencies;
 }
 
+constexpr std::string_view kFrameColorSource = "nw.render.frame_color_source";
+constexpr std::string_view kFrameColorResolve = "nw.render.frame_color_resolve";
+constexpr std::string_view kFrameColorMaterial = "nw.material.frame_color_view";
+constexpr std::string_view kFrameColorBank = "nw.render.frame_color_bank";
+constexpr std::string_view kFrameColorPresent = "nw.render.present";
+
+bool IsFrameColorSourceOperator(std::string_view id) {
+    return id == kFrameColorSource || id == kFrameColorResolve ||
+           id == kFrameColorMaterial || id == kFrameColorBank;
+}
+
+// The marked neutral pair is a closed CPU source witness, never a renderer.
+// Compare one fixed pixel across reachable active phases without sampling D ticks.
+bool FrameColorMaterialHasLiveSample(const NodeDefinition& material, std::uint64_t duration) {
+    const auto value = [&material](const char* key) { return static_cast<int>(material.params.at(key).integer); };
+    const int width = value("ordinal") == 0 ? 256 : 128;
+    const int sx = 512 / width, sy = 256 / width;
+    const int f = value("fog_sixteenths"), authored_mask = value("mask");
+    const int du = value("uv_u_quarters"), dv = value("uv_v_quarters");
+    const std::array<int, 3> tint = {value("tint_r"), value("tint_g"), value("tint_b")};
+    constexpr std::array<int, 3> fog = {16, 32, 64}, low = {0, 32, 48}, high = {128, 158, 79};
+    const auto rte = [](int v, int denominator) {
+        const int q = v / denominator, twice = 2 * (v % denominator);
+        return q + (twice > denominator || (twice == denominator && (q & 1) != 0));
+    };
+    const auto shade = [&](int code, int mask, int c) {
+        return rte((16 - f) * tint[c] * std::max(0, code - mask) + 255 * f * fog[c], 4080);
+    };
+    std::array<std::array<bool, 3>, 2> channels{};
+    bool possible = false;
+    for (int branch = 0; branch < 2; ++branch) for (int c = 0; c < 3; ++c) {
+        const int mask = branch ? authored_mask : 0;
+        channels[branch][c] = shade(low[c], mask, c) != shade(high[c], mask, c);
+        possible = possible || channels[branch][c];
+    }
+    if (!possible) return false;
+    std::array<int, 9> shifts{};
+    std::size_t count = 1;
+    for (std::uint64_t k = 1; k <= 8; ++k)
+        if ((k - 1) * duration / 8 + 1 <= std::min(duration - 1, k * duration / 8))
+            shifts[count++] = static_cast<int>(k);
+    const auto wrap = [](int n, int modulus) { return ((n % modulus) + modulus) % modulus; };
+    const auto producer = [](int c, int x, int y, int shift) {
+        if (c == 0) return x == shift ? 255 : 0;
+        if (c == 1) return 32 + (3 * x + 5 * y + 11 * shift) % 127;
+        return 48 + ((x / 8 + 2 * (y / 8) + 7 * shift) & 31);
+    };
+    for (int y = 0; y < 90; ++y) {
+        const int v = wrap(2 * y + 1 + 45 * dv, 180), py = (v * width / 180) * sy;
+        for (int x = 0; x < 80; ++x) {
+            const int u = wrap(2 * x + 1 + 40 * du, 160), px = (u * width / 160) * sx + sx / 2 - 1;
+            const int branch = u >= 40 && v >= 90 ? 1 : 0, mask = branch ? authored_mask : 0;
+            for (int c = 0; c < 3; ++c) {
+                if (!channels[branch][c]) continue;
+                int initial = 0;
+                for (std::size_t k = 0; k < count; ++k) {
+                    int total = 0;
+                    for (int dy = 0; dy < sy; ++dy) for (int dx = 0; dx < 2; ++dx)
+                        total += producer(c, px + dx, py + dy, shifts[k]);
+                    const int code = shade(rte(total, 2 * sy), mask, c);
+                    if (k == 0) initial = code;
+                    else if (code != initial) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace
+
+bool HasFrameColorAuthoringSource(const GraphSnapshot& snapshot) noexcept {
+    return std::any_of(snapshot.nodes().begin(), snapshot.nodes().end(),
+                       [](const auto& node) { return IsFrameColorSourceOperator(node.operator_id); });
+}
 
 OperatorRegistry OperatorRegistry::CreateDefault() {
     OperatorRegistry registry;
+    {
+        const auto image = [](const char* port) {
+            return ResourcePort(port, LogicalType::RenderImage, Residency::Gpu, RenderImageDescriptor());
+        };
+        const auto material = [](const char* port) {
+            return Port(port, LogicalType::Material, Residency::Gpu);
+        };
+        const auto integer = [](const char* name, int min, std::int64_t max) {
+            return RequiredParam(IntParam(name, min, true, min, static_cast<double>(max)));
+        };
+        const auto add = [&](std::string_view id, const char* summary, std::vector<PortSpec> inputs,
+                             PortSpec output, std::vector<ParamSpec> params) {
+            auto schema = BaseOperator(std::string(id), OperatorKind::GpuPass, summary,
+                                       FrameFrequency(), Frequency::Frame, "nw.lower.hlsl.render");
+            schema.inputs = std::move(inputs);
+            schema.params = std::move(params);
+            schema.produces_resource = output.type == LogicalType::RenderImage;
+            if (schema.produces_resource) schema.resource_descriptor = RenderImageDescriptor();
+            schema.outputs.push_back(std::move(output));
+            registry.Register(std::move(schema));
+        };
+        add(kFrameColorSource, "Procedural clocked frame color source", {}, image("image"),
+            {integer("duration_ticks", 3, 4294967295LL)});
+        add(kFrameColorResolve, "Owned same-frame color resolve", {image("image")}, image("out"),
+            {integer("ordinal", 0, 1)});
+        add(kFrameColorMaterial, "Owned frame-color material view", {image("view")}, material("out"),
+            {integer("ordinal", 0, 1), integer("uv_u_quarters", -8, 8), integer("uv_v_quarters", -8, 8),
+             integer("mask", 0, 255), integer("fog_sixteenths", 0, 15), integer("tint_r", 0, 255),
+             integer("tint_g", 0, 255), integer("tint_b", 0, 255)});
+        add(kFrameColorBank, "Two ordered frame-color material draws",
+            {material("material0"), material("material1")}, image("image"), {});
+    }
 
     // These are logical authoring values, not frame shaders or GPU handles.
     {
@@ -2012,6 +2151,78 @@ OperatorRegistry OperatorRegistry::CreateDefault() {
         register_recipe("nw.texture.channels15", "Ordered packed 15-bit glow and transform image program",
             ResourcePort("out", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()), {}, false,
             SemanticVersion{4, 0, 0});
+        {
+            OperatorSchema schema = BaseOperator("nw.texture.ramp15", OperatorKind::CpuControl,
+                "Packed-15 linear color ramp", InitializationFrequency(),
+                Frequency::Initialization, "nw.lower.cpu.recipe");
+            schema.outputs = {ResourcePort("out", LogicalType::TextureRecipe,
+                                           Residency::Logical, TextureDescriptor())};
+            for (const auto name : {"width", "height"})
+                schema.params.push_back(RequiredParam(IntParam(name, 0, true, 2, 1024, true)));
+            for (const auto name : {"low_r", "low_g", "low_b", "low_a",
+                                    "high_r", "high_g", "high_b", "high_a"})
+                schema.params.push_back(RequiredParam(IntParam(name, 0, true, 0, 255)));
+            for (const auto name : {"origin_q15", "step_x_q15", "step_y_q15"})
+                schema.params.push_back(RequiredParam(IntParam(name, 0, true, -(1 << 20), 1 << 20)));
+            registry.Register(schema);
+            schema.version = SemanticVersion{2, 0, 0};
+            registry.Register(std::move(schema));
+        }
+        {
+            const auto bitmap_filter = [](const char* id, const char* text) {
+                auto schema = BaseOperator(id, OperatorKind::CpuControl, text, InitializationFrequency(),
+                                           Frequency::Initialization, "nw.lower.cpu.recipe");
+                schema.inputs = {ResourcePort("source", LogicalType::TextureRecipe,
+                                              Residency::Logical, TextureDescriptor())};
+                schema.outputs = {ResourcePort("out", LogicalType::TextureRecipe,
+                                               Residency::Logical, TextureDescriptor())};
+                return schema;
+            };
+            auto glow = bitmap_filter("nw.texture.glow_rect15", "Packed-15 circular glow");
+            for (const auto name : {"cx", "cy"})
+                glow.params.push_back(RequiredParam(FloatParam(name, 0, true, -4, 4)));
+            for (const auto name : {"rx", "ry", "sx", "sy"})
+                glow.params.push_back(RequiredParam(FloatParam(name, 0, true, 0, 4)));
+            for (const auto name : {"r", "g", "b", "a"})
+                glow.params.push_back(RequiredParam(IntParam(name, 0, true, 0, 255)));
+            glow.params.push_back(RequiredParam(FloatParam("alpha", 0, true, 0, 1)));
+            glow.params.push_back(RequiredParam(FloatParam("power", 0, true, 1.0 / 65536.0, 16)));
+            registry.Register(std::move(glow));
+
+            auto tone = bitmap_filter("nw.texture.tone15", "Packed-15 contrast, brightness and saturation");
+            tone.params = {RequiredParam(FloatParam("saturation", 0, true, 0, 1)),
+                           RequiredParam(FloatParam("contrast", 0, true, 0.125, 4)),
+                           RequiredParam(FloatParam("brightness", 0, true, 0, 4))};
+            registry.Register(std::move(tone));
+        }
+        {
+            auto perlin = BaseOperator("nw.texture.perlin15", OperatorKind::CpuControl,
+                "Packed-15 fixed-row Perlin", InitializationFrequency(),
+                Frequency::Initialization, "nw.lower.cpu.recipe");
+            perlin.outputs = {ResourcePort("out", LogicalType::TextureRecipe,
+                                            Residency::Logical, TextureDescriptor())};
+            for (const auto name : {"width", "height"})
+                perlin.params.push_back(RequiredParam(IntParam(name, 0, true, 2, 1024, true)));
+            perlin.params.push_back(RequiredParam(IntParam("frequency", 0, true, 0, 8)));
+            perlin.params.push_back(RequiredParam(IntParam("octaves", 0, true, 1, 4)));
+            perlin.params.push_back(RequiredParam(IntParam("seed", 0, true, 0, 255)));
+            for (const auto name : {"low_r", "low_g", "low_b", "low_a",
+                                    "high_r", "high_g", "high_b", "high_a"})
+                perlin.params.push_back(RequiredParam(IntParam(name, 0, true, 0, 255)));
+            perlin.params.push_back(RequiredParam(FloatParam("fadeoff", 0, true, 0, 1)));
+            perlin.params.push_back(RequiredParam(FloatParam("amplitude", 0, true, 0, 1)));
+            perlin.params.push_back(RequiredParam(FloatParam("gamma", 0, true, 0.5, 4)));
+            registry.Register(std::move(perlin));
+            auto add = BaseOperator("nw.texture.add15", OperatorKind::CpuControl,
+                "Ordered saturated packed-15 join", InitializationFrequency(),
+                Frequency::Initialization, "nw.lower.cpu.recipe");
+            add.inputs = {ResourcePort("left", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor()),
+                          ResourcePort("right", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())};
+            add.outputs = {ResourcePort("out", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())};
+            registry.Register(add);
+            add.version = SemanticVersion{2, 0, 0};
+            registry.Register(std::move(add));
+        }
         register_recipe("nw.mesh.displaced_pair", "Displaced face grids, centered forward bend and flash grid",
             ResourcePort("out", LogicalType::MeshRecipe, Residency::Logical, MeshDescriptor()),
             {ResourcePort("height", LogicalType::TextureRecipe, Residency::Logical, TextureDescriptor())}, false);
@@ -3004,6 +3215,22 @@ std::string ParamCanonicalText(const ParamValue& value) {
     return {};
 }
 
+namespace {
+
+std::string NodeParamText(const NodeDefinition& node, const ParamValue& value) {
+    if (!UsesWork15Decimals(node.operator_id) || value.type != ParamType::Float)
+        return ParamCanonicalText(value);
+    // New Work fields use the same ASCII decimal contract on native save and
+    // parsing. Keep the legacy hexadecimal canonical forms byte-for-byte.
+    char buffer[64];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer),
+                                      NormalizeZero(value.number), std::chars_format::general,
+                                      std::numeric_limits<double>::max_digits10);
+    return result.ec == std::errc{} ? std::string(buffer, result.ptr) : "nonfinite";
+}
+
+} // namespace
+
 std::map<std::string, std::string> GoldenFieldDigests() {
     std::map<std::string, std::string> result;
 
@@ -3909,7 +4136,7 @@ std::optional<ParamValue> ParseParamTokens(
     const ParamSpec& spec,
     const std::vector<std::string>& shader_operations,
     const std::vector<std::string>& tokens, const DiagnosticSource& source,
-    std::vector<Diagnostic>& diagnostics) {
+    std::vector<Diagnostic>& diagnostics, bool work15_decimal) {
     ParamValue value;
     value.type = spec.type;
     value.authoring_text = Join(tokens, " ");
@@ -3926,10 +4153,11 @@ std::optional<ParamValue> ParseParamTokens(
                                "' expects exactly one floating-point value");
         }
         double parsed = 0.0;
-        if (!ParseDouble(tokens[0], parsed)) {
+        if (!(work15_decimal ? ParseWork15Decimal(tokens[0], parsed) : ParseDouble(tokens[0], parsed))) {
             return failure(DiagnosticCode::InvalidParameterType,
-                           "parameter '" + spec.id +
-                               "' is not a valid floating-point value");
+                           "parameter '" + spec.id + (work15_decimal
+                               ? "' requires one finite normal decimal or zero"
+                               : "' is not a valid floating-point value"));
         }
         value.number = NormalizeZero(parsed);
         ApplyClamp01Normalization(spec, value);
@@ -4458,6 +4686,16 @@ ParseResult ParseGraphText(std::string_view text,
                 continue;
             }
             std::vector<std::string> values(tokens.begin() + 2, tokens.end());
+            const bool frame_color = IsFrameColorSourceOperator(node.operator_id);
+            if ((node.operator_id == "nw.texture.ramp15" || UsesWork15Decimals(node.operator_id) || frame_color) &&
+                node.params.count(spec->id)) {
+                result.diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                    std::string(frame_color ? "frame-color" :
+                        node.operator_id == "nw.texture.ramp15" ? "ramp15" : "packed-15") +
+                        " parameter '" + spec->id + "' is declared more than once", source));
+                if (line_end == std::string_view::npos) break;
+                continue;
+            }
             if (node.operator_id == "nw.mesh.indexed_cage" &&
                 (values.size() != 1u || values.front().empty() || values.front().size() > 512u * 1024u)) {
                 result.diagnostics.push_back(MakeDiagnostic(
@@ -4498,7 +4736,7 @@ ParseResult ParseGraphText(std::string_view text,
             }
             auto parsed = ParseParamTokens(
                 *spec, schema->shader_operations, values, source,
-                result.diagnostics);
+                result.diagnostics, UsesWork15Decimals(node.operator_id));
             if (parsed) {
                 node.params[spec->id] = std::move(*parsed);
             }
@@ -4897,6 +5135,34 @@ CurveKeyParseResult ParseCurveKeys(std::string_view text) {
 
 void ValidateParams(const NodeDefinition& node, const OperatorSchema& schema,
                     std::vector<Diagnostic>& diagnostics) {
+    if (node.operator_id == kFrameColorMaterial && node.operator_version == SemanticVersion{1, 0, 0}) {
+        const auto int_in = [&node](const char* field, int high) -> std::optional<int> {
+            const auto param = node.params.find(field);
+            if (param == node.params.end() || param->second.type != ParamType::Int ||
+                param->second.integer < 0 || param->second.integer > high) return std::nullopt;
+            return static_cast<int>(param->second.integer);
+        };
+        const auto rte = [](int v) {
+            const int q = v / 16, r = v % 16;
+            return q + (r > 8 || (r == 8 && (q & 1) != 0));
+        };
+        const auto f = int_in("fog_sixteenths", 15);
+        const auto r = int_in("tint_r", 255), g = int_in("tint_g", 255), b = int_in("tint_b", 255);
+        if (f && r && g && b) {
+            const auto varies = [&](int t, int c) {
+                const int minimum = *f * c;
+                return rte(minimum + (16 - *f) * t) > rte(minimum);
+            };
+            if (!varies(*r, 16) && !varies(*g, 32) && !varies(*b, 64)) {
+                DiagnosticSource source;
+                source.node_id = node.id;
+                source.operator_id = node.operator_id;
+                source.port_id = "tint_r";
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                    "frame-color material cannot vary with an RGBA8 view code after output quantization", source));
+            }
+        }
+    }
     for (const auto& spec : schema.params) {
         const auto found = node.params.find(spec.id);
         if (found == node.params.end()) {
@@ -5410,7 +5676,7 @@ std::string BuildCanonicalText(
                 << " step-rate " << node->history->step_rate_hz << "\n";
         }
         for (const auto& [name, value] : node->params) {
-            out << "  param " << name << " " << ParamCanonicalText(value)
+            out << "  param " << name << " " << NodeParamText(*node, value)
                 << "\n";
         }
         std::vector<NodeInput> inputs = node->inputs;
@@ -5814,8 +6080,14 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
                 node.operator_version == SemanticVersion{3, 0, 0}) {
                 const std::string expected_operator = input.port == "mesh"
                     ? "nw.mesh.assembly" : "nw.texture.channels15";
-                if (source_node.operator_id != expected_operator ||
-                    source_node.operator_version != SemanticVersion{2, 0, 0}) {
+                const bool ramp = input.port == "texture" &&
+                    source_node.operator_id == "nw.texture.ramp15" &&
+                    source_node.operator_version == SemanticVersion{1, 0, 0} && input.source_port == "out";
+                const bool filter = input.port == "texture" && input.source_port == "out" &&
+                    (IsWork15Filter(source_node.operator_id) || source_node.operator_id == "nw.texture.add15") &&
+                    source_node.operator_version == SemanticVersion{1, 0, 0};
+                if (!ramp && !filter && (source_node.operator_id != expected_operator ||
+                                         source_node.operator_version != SemanticVersion{2, 0, 0})) {
                     diagnostics.push_back(MakeDiagnostic(
                         DiagnosticCode::PortTypeMismatch,
                         "input '" + node.id + "." + input.port +
@@ -6456,6 +6728,209 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
             "affine v2 requires the closed retained renderer v5, v6 or v7 source graph", source));
     }
 
+    // Tighten ownership only for the new source. A matching renderer elsewhere
+    // in the document is not evidence that it owns this recipe.
+    const auto ramp = std::find_if(document.nodes.begin(), document.nodes.end(),
+        [](const NodeDefinition& node) {
+            return node.operator_id == "nw.texture.ramp15" &&
+                   node.operator_version != SemanticVersion{2, 0, 0};
+        });
+    if (ramp != document.nodes.end()) {
+        const auto is = [](const NodeDefinition* node, std::string_view id, unsigned version,
+                           Frequency frequency, Residency residency) {
+            return node && node->operator_id == id &&
+                node->operator_version == SemanticVersion{version, 0, 0} &&
+                node->frequency == frequency && node->residency == residency && !node->history;
+        };
+        const auto input = [](const NodeDefinition& node, std::string_view name) -> const NodeInput* {
+            for (const auto& edge : node.inputs) if (edge.port == name) return &edge;
+            return nullptr;
+        };
+        std::size_t uses = 0u;
+        const NodeDefinition* render = nullptr;
+        const NodeDefinition* present = nullptr;
+        for (const auto& node : document.nodes) {
+            if (node.operator_id == "nw.render.present") present = &node;
+            for (const auto& edge : node.inputs) {
+                if (edge.source_node != ramp->id) continue;
+                ++uses;  // Count invalid port uses too.
+                if (edge.port == "texture" && edge.source_port == "out") render = &node;
+            }
+        }
+        const auto* mesh_edge = render ? input(*render, "mesh") : nullptr;
+        const auto mesh_index = mesh_edge ? node_index.find(mesh_edge->source_node) : node_index.end();
+        const auto* mesh = mesh_index != node_index.end() ? &document.nodes[mesh_index->second] : nullptr;
+        const auto* image_edge = present ? input(*present, "image") : nullptr;
+        if (document.nodes.size() != 4u || uses != 1u ||
+            !is(&*ramp, "nw.texture.ramp15", 1u, Frequency::Initialization, Residency::Logical) ||
+            !ramp->inputs.empty() ||
+            !is(render, "nw.render.retained_passes", 3u, Frequency::Frame, Residency::Gpu) ||
+            render->inputs.size() != 2u || !mesh_edge || mesh_edge->source_port != "out" ||
+            !is(mesh, "nw.mesh.assembly", 2u, Frequency::Initialization, Residency::Logical) || !mesh->inputs.empty() ||
+            !is(present, "nw.render.present", 1u, Frequency::Frame, Residency::Gpu) ||
+            present->inputs.size() != 1u || !present->params.empty() ||
+            !image_edge || image_edge->source_port != "image" || image_edge->source_node != render->id) {
+            DiagnosticSource source;
+            source.node_id = ramp->id;
+            source.operator_id = ramp->operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "ramp15 requires a sole closed retained_passes@3 texture owner, assembly@2 and Present@1", source));
+        }
+        for (const auto name : {"width", "height"}) {
+            const auto it = ramp->params.find(name);
+            if (it == ramp->params.end() || it->second.type != ParamType::Int) continue;
+            const auto size = it->second.integer;
+            if (size >= 2 && size <= 1024 && !(size & (size - 1))) continue;
+            DiagnosticSource source;
+            source.node_id = ramp->id;
+            source.operator_id = ramp->operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                std::string("ramp15 ") + name + " must be a power of two in [2,1024]", source));
+        }
+    }
+
+    // A Work recipe owns exactly one complete, unshared RDL3 texture chain.
+    const auto work_recipe = [](const NodeDefinition& node) {
+        return IsWork15Filter(node.operator_id) || IsJoinedWork15(node.operator_id) ||
+            (node.operator_id == "nw.texture.ramp15" && node.operator_version == SemanticVersion{2, 0, 0});
+    };
+    const auto work = std::find_if(document.nodes.begin(), document.nodes.end(), work_recipe);
+    if (work != document.nodes.end()) {
+        const auto find_node = [&](const std::string& id) -> const NodeDefinition* {
+            const auto it = node_index.find(id);
+            return it == node_index.end() ? nullptr : &document.nodes[it->second];
+        };
+        const auto edge = [](const NodeDefinition* node, std::string_view port) -> const NodeInput* {
+            if (node) for (const auto& link : node->inputs) if (link.port == port) return &link;
+            return nullptr;
+        };
+        const auto is = [](const NodeDefinition* node, std::string_view op, unsigned version,
+                           Frequency freq, Residency residency, std::size_t inputs) {
+            return node && node->operator_id == op && node->operator_version == SemanticVersion{version, 0, 0} &&
+                   node->frequency == freq && node->residency == residency &&
+                   !node->history && node->inputs.size() == inputs;
+        };
+        const auto uses = [&](const NodeDefinition& node) {
+            std::size_t count = 0u;
+            for (const auto& owner : document.nodes)
+                for (const auto& input : owner.inputs) if (input.source_node == node.id) ++count;
+            return count;
+        };
+        const auto integer_param = [](const NodeDefinition& node, const char* name) {
+            const auto param = node.params.find(name);
+            return param != node.params.end() && param->second.type == ParamType::Int
+                ? param->second.integer : std::int64_t{-1};
+        };
+        const auto extent = [&](const NodeDefinition& node) {
+            return std::array{integer_param(node, "width"), integer_param(node, "height")};
+        };
+        const auto admissible_extent = [](const auto& sizes) {
+            return std::all_of(sizes.begin(), sizes.end(), [](const auto n) {
+                return n >= 2 && n <= 1024 && !(n & (n - 1));
+            });
+        };
+        const auto normal_controls = [](const NodeDefinition& node) {
+            for (const auto& [name, value] : node.params) {
+                if (value.type != ParamType::Float || value.number == 0.0) continue;
+                if (!std::isfinite(value.number) ||
+                    std::fabs(value.number) > std::numeric_limits<float>::max() ||
+                    std::fabs(static_cast<float>(value.number)) < std::numeric_limits<float>::min()) return false;
+            }
+            return true;
+        };
+        const auto valid_chain = [&]() {
+            const bool joined = std::any_of(document.nodes.begin(), document.nodes.end(),
+                [](const auto& node) { return IsJoinedWork15(node.operator_id); });
+            const bool with_suffix = std::any_of(document.nodes.begin(), document.nodes.end(),
+                [](const auto& node) {
+                    return node.operator_id == "nw.texture.add15" &&
+                           node.operator_version == SemanticVersion{2, 0, 0};
+                });
+            const auto count = document.nodes.size();
+            if (with_suffix) {
+                if (count < 9u || count > 24u) return false;
+            } else if (joined ? (count < 7u || count > 23u) : (count < 5u || count > 21u)) {
+                return false;
+            }
+            const auto present = std::find_if(document.nodes.begin(), document.nodes.end(),
+                [](const auto& node) { return node.operator_id == "nw.render.present"; });
+            if (present == document.nodes.end() ||
+                !is(&*present, "nw.render.present", 1, Frequency::Frame, Residency::Gpu, 1) ||
+                !present->params.empty()) return false;
+            const auto* image = edge(&*present, "image");
+            const auto* render = image ? find_node(image->source_node) : nullptr;
+            if (!image || image->source_port != "image" ||
+                !is(render, "nw.render.retained_passes", 3, Frequency::Frame, Residency::Gpu, 2)) return false;
+            const auto* mesh = edge(render, "mesh");
+            if (!mesh || mesh->source_port != "out" ||
+                !is(find_node(mesh->source_node), "nw.mesh.assembly", 2, Frequency::Initialization,
+                    Residency::Logical, 0)) return false;
+            const NodeInput* link = edge(render, "texture");
+            std::set<std::string> seen;
+            const NodeDefinition* perlin = nullptr;
+            if (with_suffix) {
+                // Close the v2 suffix before following the unchanged ordered
+                // join inputs. Neither suffix node may have a second owner.
+                for (const auto op : {"nw.texture.tone15", "nw.texture.glow_rect15"}) {
+                    const auto* filter = link ? find_node(link->source_node) : nullptr;
+                    if (!link || link->source_port != "out" ||
+                        !is(filter, op, 1, Frequency::Initialization, Residency::Logical, 1) ||
+                        !normal_controls(*filter) || uses(*filter) != 1u ||
+                        !seen.insert(filter->id).second) return false;
+                    link = edge(filter, "source");
+                }
+            }
+            if (joined) {
+                const auto* add = link ? find_node(link->source_node) : nullptr;
+                if (!link || link->source_port != "out" ||
+                    !is(add, "nw.texture.add15", with_suffix ? 2 : 1,
+                        Frequency::Initialization, Residency::Logical, 2) ||
+                    !add->params.empty() || uses(*add) != 1u) return false;
+                const auto* right = edge(add, "right");
+                perlin = right ? find_node(right->source_node) : nullptr;
+                if (!right || right->source_port != "out" ||
+                    !is(perlin, "nw.texture.perlin15", 1, Frequency::Initialization, Residency::Logical, 0) ||
+                    !normal_controls(*perlin) || uses(*perlin) != 1u) return false;
+                const auto sizes = extent(*perlin);
+                if (!admissible_extent(sizes)) return false;
+                const auto freq = integer_param(*perlin, "frequency");
+                const auto octaves = integer_param(*perlin, "octaves");
+                if (freq < 0 || freq > 8 || octaves < 1 || octaves > 4) return false;
+                const auto high = freq + octaves - 1;
+                if (high > 8 || std::min(sizes[0],sizes[1]) < (1 << high)) return false;
+                seen.insert(add->id);
+                seen.insert(perlin->id);
+                link = edge(add, "left");
+            }
+            std::size_t glows = 0, tones = 0;
+            while (link && link->source_port == "out") {
+                const auto* node = find_node(link->source_node);
+                if (!node || !work_recipe(*node) || !seen.insert(node->id).second) return false;
+                if (uses(*node) != 1u) return false;
+                if (is(node, "nw.texture.ramp15", 2, Frequency::Initialization, Residency::Logical, 0)) {
+                    const auto sizes = extent(*node);
+                    if (!admissible_extent(sizes) || (perlin && extent(*perlin) != sizes)) return false;
+                    return seen.size() + 3u == document.nodes.size() && glows + tones > 0;
+                }
+                if (!IsWork15Filter(node->operator_id) ||
+                    !is(node, node->operator_id, 1, Frequency::Initialization, Residency::Logical, 1)) return false;
+                if (node->operator_id == "nw.texture.glow_rect15" && ++glows > (with_suffix ? 15u : 16u)) return false;
+                if (node->operator_id == "nw.texture.tone15" && ++tones > 1u) return false;
+                if (!normal_controls(*node)) return false;
+                link = edge(node, "source");
+            }
+            return false;
+        };
+        if (!valid_chain()) {
+            DiagnosticSource source;
+            source.node_id = work->id;
+            source.operator_id = work->operator_id;
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "packed-15 Work chain requires a sole closed retained_passes@3 texture owner, assembly@2 and Present@1",
+                source));
+        }
+    }
+
     const bool has_aperture_renderer = std::any_of(document.nodes.begin(), document.nodes.end(), [](const auto& node) {
         return node.operator_id == "nw.render.retained_passes" && (node.operator_version == SemanticVersion{13, 0, 0} || (node.operator_version == SemanticVersion{14, 0, 0} || node.operator_version == SemanticVersion{15, 0, 0}));
     });
@@ -6645,6 +7120,80 @@ ValidationResult ValidateGraphDocument(const GraphDocument& document,
         if (!valid || presents != 1u || owned.size() != document.nodes.size()) {
             diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
                 "affine retained renderer requires a closed graph with distinct source15, assembly and affine recipes and one frame Present", source));
+        }
+    }
+
+    if (std::any_of(document.nodes.begin(), document.nodes.end(),
+                    [](const auto& node) { return IsFrameColorSourceOperator(node.operator_id); })) {
+        const auto& cfg = document.settings;
+        bool valid = std::string_view(document.profile.id) == kCommonProfileId &&
+            std::string_view(document.profile.requirements_digest) == kCommonRequirementsDigest &&
+            document.nodes.size() == 7u && cfg.nw06_output_width == 160u && cfg.nw06_output_height == 90u &&
+            !cfg.output_width && !cfg.output_height && cfg.nw06_ticks_per_second.value_or(48000u) == 48000u &&
+            cfg.nw06_frames_in_flight.value_or(2u) == 2u && cfg.nw06_frame_step_numerator.value_or(1u) == 1u &&
+            cfg.nw06_frame_step_denominator.value_or(1u) == 1u;
+        std::set<std::string> owned;
+        const auto claim = [&](const NodeDefinition* n, std::string_view id, std::size_t ports) {
+            if (!n || n->operator_id != id || n->operator_version != SemanticVersion{1, 0, 0} ||
+                n->frequency != Frequency::Frame || n->residency != Residency::Gpu || n->history ||
+                n->inputs.size() != ports || !owned.insert(n->id).second) valid = false;
+        };
+        const auto follow = [&](const NodeDefinition* n, std::string_view port, std::string_view source_port) {
+            if (n != nullptr) {
+                for (const auto& edge : n->inputs) {
+                    if (edge.port != port || edge.source_port != source_port) continue;
+                    const auto it = node_index.find(edge.source_node);
+                    if (it != node_index.end()) return &document.nodes[it->second];
+                }
+            }
+            return static_cast<const NodeDefinition*>(nullptr);
+        };
+        const auto ordinal = [](const NodeDefinition* n, int expect) {
+            if (!n) return false;
+            const auto param = n->params.find("ordinal");
+            return param != n->params.end() && param->second.type == ParamType::Int &&
+                   param->second.integer == expect;
+        };
+        const NodeDefinition* present = nullptr;
+        for (const auto& node : document.nodes) {
+            if (node.operator_id != kFrameColorPresent) continue;
+            if (present) valid = false;
+            present = &node;
+        }
+        claim(present, kFrameColorPresent, 1u);
+        if (present && !present->params.empty()) valid = false;
+        const auto* bank = follow(present, "image", "image");
+        claim(bank, kFrameColorBank, 2u);
+        const NodeDefinition* producer = nullptr;
+        std::array<const NodeDefinition*, 2> materials{};
+        for (int i = 0; i != 2; ++i) {
+            const auto* m = follow(bank, i == 0 ? "material0" : "material1", "out");
+            materials[i] = m;
+            const auto* view = follow(m, "view", "out");
+            const auto* p = follow(view, "image", "image");
+            claim(m, kFrameColorMaterial, 1u);
+            claim(view, kFrameColorResolve, 1u);
+            if (i == 0) {
+                producer = p;
+                claim(p, kFrameColorSource, 0u);
+            } else if (p != producer) {
+                valid = false;
+            }
+            if (!ordinal(m, i) || !ordinal(view, i)) valid = false;
+        }
+        if (!valid || owned.size() != document.nodes.size()) {
+            diagnostics.push_back(MakeDiagnostic(DiagnosticCode::PortTypeMismatch,
+                "frame-color source requires the exact Common ordered sibling view/receiver closure"));
+        } else if (!HasErrors(diagnostics)) {
+            const auto duration = static_cast<std::uint64_t>(producer->params.at("duration_ticks").integer);
+            for (const auto* material : materials) {
+                if (FrameColorMaterialHasLiveSample(*material, duration)) continue;
+                DiagnosticSource source;
+                source.node_id = material->id;
+                source.operator_id = material->operator_id;
+                diagnostics.push_back(MakeDiagnostic(DiagnosticCode::InvalidParameterValue,
+                    "frame-color material has no receiver pixel responding to two reachable active phases", source));
+            }
         }
     }
 
@@ -6917,7 +7466,7 @@ std::string EmitDocumentText(const GraphDocument& document) {
                 << " step-rate " << node->history->step_rate_hz << "\n";
         }
         for (const auto& [name, value] : node->params) {
-            out << "  param " << name << " " << ParamCanonicalText(value)
+            out << "  param " << name << " " << NodeParamText(*node, value)
                 << "\n";
         }
         if (node->seed.behavior != SeedBehavior::None ||
@@ -7894,7 +8443,8 @@ bool EvaluateNode(const GraphSnapshot& snapshot, const NodeDefinition& node,
         outputs["out"] = std::move(mesh);
         return true;
     }
-    if (op == "nw.texture.channels15" || op == "nw.mesh.displaced_pair" || op == "nw.mesh.section_surface" ||
+    if (op == "nw.texture.channels15" || op == "nw.texture.ramp15" || IsWork15Filter(op) || IsJoinedWork15(op) ||
+        op == "nw.mesh.displaced_pair" || op == "nw.mesh.section_surface" ||
         op == "nw.mesh.indexed_cage" ||
         op == "nw.scene.repeated_affine" || op == "nw.camera.tracked") {
         const auto& port = snapshot.OutputContract(node.id)->front();
@@ -8603,6 +9153,11 @@ bool GraphEvaluator::HasValidCacheEntry(const std::string& node_id) const {
 
 EvaluationResult GraphEvaluator::Evaluate(const EvaluationContext& context) {
     EvaluationResult result;
+    if (HasFrameColorAuthoringSource(*snapshot_)) {
+        result.diagnostics.push_back(MakeDiagnostic(DiagnosticCode::MissingImplementation,
+                                                     kFrameColorAuthoringOnlyDiagnostic));
+        return result;
+    }
     const std::map<std::string, std::string> identities =
         ComputeEvaluationIdentities(*snapshot_);
     for (const std::string& node_id : snapshot_->topological_order()) {
@@ -8766,20 +9321,24 @@ ValidationResult AuthoringSession::ApplyEdit(std::string_view text,
         last_diagnostics_ = validation.diagnostics;
         return validation;
     }
-    // Publish only after the CPU reference evaluator accepts the complete
-    // candidate graph. A graph that validates structurally but cannot evaluate
-    // (for example a missing extension implementation or non-finite arithmetic)
-    // must not replace the last valid immutable snapshot.
-    GraphEvaluator evaluator(*validation.snapshot);
-    EvaluationResult evaluation = evaluator.Evaluate(EvaluationContext{});
-    if (!evaluation.ok) {
-        std::vector<Diagnostic> diagnostics = validation.diagnostics;
-        diagnostics.insert(diagnostics.end(), evaluation.diagnostics.begin(),
-                           evaluation.diagnostics.end());
-        validation.diagnostics = std::move(diagnostics);
-        validation.snapshot.reset();
-        last_diagnostics_ = validation.diagnostics;
-        return validation;
+    // Marked source is structurally complete but deliberately non-executable.
+    // The closed typed source validator owns this authoring snapshot.
+    if (!HasFrameColorAuthoringSource(*validation.snapshot)) {
+        // Publish only after the CPU reference evaluator accepts the complete
+        // candidate graph. A graph that validates structurally but cannot evaluate
+        // (for example a missing extension implementation or non-finite arithmetic)
+        // must not replace the last valid immutable snapshot.
+        GraphEvaluator evaluator(*validation.snapshot);
+        EvaluationResult evaluation = evaluator.Evaluate(EvaluationContext{});
+        if (!evaluation.ok) {
+            std::vector<Diagnostic> diagnostics = validation.diagnostics;
+            diagnostics.insert(diagnostics.end(), evaluation.diagnostics.begin(),
+                               evaluation.diagnostics.end());
+            validation.diagnostics = std::move(diagnostics);
+            validation.snapshot.reset();
+            last_diagnostics_ = validation.diagnostics;
+            return validation;
+        }
     }
     last_valid_ = std::make_shared<GraphSnapshot>(*validation.snapshot);
     last_layout_ = parsed.document->layout;

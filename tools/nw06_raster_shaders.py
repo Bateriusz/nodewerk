@@ -36,11 +36,17 @@ def seed(scene):
 """
 
 
+def subdivision_tables(stencils):
+    offsets, terms = [0], []
+    for row in stencils:
+        terms.extend(row)
+        offsets.append(len(terms))
+    return offsets, terms
+
+
 def subdivide(scene,level, *, slots=(0, 1, 2)):
     stencils=scene.levels[level].stencils
-    offsets=[0];terms=[]
-    for row in stencils:
-        terms.extend(row);offsets.append(len(terms))
+    offsets,terms=subdivision_tables(stencils)
     return _HEADER+f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
 RWBuffer<uint> Position : register(u{slots[level]});
 """+array("uint","Offsets",(f"{n}u" for n in offsets))+array("uint2","Terms",(f"uint2({i}u,0x{bits(weight):08x}u)" for i,weight in terms))+_THREAD+f"""void RasterSubdivideCS(uint3 id:SV_DispatchThreadID){{
@@ -50,6 +56,29 @@ RWBuffer<uint> Position : register(u{slots[level]});
         uint2 term=Terms[q];uint j=term.x*3u;
         precise float3 old=asfloat(uint3(Previous[j],Previous[j+1u],Previous[j+2u]));
         p+=old*asfloat(term.y);
+    }}
+    Position[i*3u]=asuint(p.x);Position[i*3u+1u]=asuint(p.y);Position[i*3u+2u]=asuint(p.z);
+}}
+"""
+
+
+def subdivide_stencils(scene, level, *, slots):
+    """Same ordered binary32 calculation, with an immutable byte-address table."""
+    count = len(scene.levels[level].stencils)
+    terms = 4 * (count + 1)
+    return _HEADER + f"""RWBuffer<uint> Previous : register(u{slots[level-1]});
+RWBuffer<uint> Position : register(u{slots[level]});
+ByteAddressBuffer Stencils : register(t0);
+""" + _THREAD + f"""void RasterSubdivideStencilsCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;if(i>={count}u)return;
+    uint begin=Stencils.Load(4u*i),end=Stencils.Load(4u*(i+1u));
+    precise float3 p=0;
+    for(uint q=begin;q<end;++q){{
+        uint at={terms}u+8u*q;
+        uint j=Stencils.Load(at)*3u;
+        uint weight=Stencils.Load(at+4u);
+        precise float3 old=asfloat(uint3(Previous[j],Previous[j+1u],Previous[j+2u]));
+        p+=old*asfloat(weight);
     }}
     Position[i*3u]=asuint(p.x);Position[i*3u+1u]=asuint(p.y);Position[i*3u+2u]=asuint(p.z);
 }}
@@ -99,6 +128,53 @@ float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1
     if(i>={vertex_count}u)return;
 {normal_source}    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
     Vertices.Store2(i*32u+24u,{uv});
+}}
+"""
+
+
+def generated_final_mesh_tables(scene):
+    """The same face order, normal-pair order and mapped UV bits as final_mesh."""
+    offsets, pairs = [0], []
+    for row in scene.levels[-1].normal_pairs():
+        pairs.extend(row)
+        offsets.append(len(pairs))
+    corner = tuple((index, bits(u), bits(v)) for index,u,v in scene.vertices)
+    return offsets, scene.indices, pairs, corner
+
+
+def final_mesh_topology(scene, *, position_slot, layout):
+    level=scene.levels[-1]
+    vertex_count, index_count = len(scene.vertices), len(scene.indices)
+    fan, pairs, corner, _ = layout
+    corner_source = f"uint3 corner=Topology.Load3({corner}u+12u*i);"
+    if scene.normals == "zero":
+        normal_source = "    precise float3 p=LoadPosition(corner.x);\n    float3 normal=0;\n"
+    else:
+        normal_source = f"""    precise float3 p=LoadPosition(corner.x),accum=0;
+    bool valid=all(isfinite(p));
+    for(uint q=Topology.Load(4u*corner.x);q<Topology.Load(4u*(corner.x+1u));++q){{
+        uint2 pair=Topology.Load2({pairs}u+8u*q);precise float3 a=LoadPosition(pair.x)-p,b=LoadPosition(pair.y)-p;
+        precise float aa=dot(a,a),bb=dot(b,b);
+        if(all(isfinite(a))&&all(isfinite(b))&&isfinite(aa)&&isfinite(bb)&&aa>={f(2**-28)}&&bb>={f(2**-28)}){{
+            precise float divisor=aa*bb;
+            accum+=cross(a,b)*rsqrt(divisor);
+        }}else valid=false;
+    }}
+    precise float nn=dot(accum,accum);float3 normal=0;
+    if(valid&&all(isfinite(accum))&&isfinite(nn)&&nn>={f(2**-16)})normal=accum*rsqrt(nn);
+"""
+    return _HEADER+f"""RWBuffer<uint> Position : register(u{position_slot});
+RWByteAddressBuffer Vertices : register(u3);
+RWBuffer<uint> Indices : register(u4);
+ByteAddressBuffer Topology : register(t0);
+float3 LoadPosition(uint i){{i*=3u;return asfloat(uint3(Position[i],Position[i+1u],Position[i+2u]));}}
+"""+_THREAD+f"""void RasterMeshTopologyCS(uint3 id:SV_DispatchThreadID){{
+    uint i=id.x;
+    if(i<{index_count}u)Indices[i]=Topology.Load({fan}u+4u*i);
+    if(i>={vertex_count}u)return;
+    {corner_source}
+{normal_source}    Vertices.Store3(i*32u,asuint(p));Vertices.Store3(i*32u+12u,asuint(normal));
+    Vertices.Store2(i*32u+24u,corner.yz);
 }}
 """
 

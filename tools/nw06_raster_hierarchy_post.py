@@ -1,4 +1,4 @@
-"""Version-4 finite post branch and presentation-domain logical RGB8 stores.
+"""Versioned finite post branch and presentation-domain logical RGB8 stores.
 
 Source equations retain the GenThree BSD attribution in nw06_raster_mesh.py.
 Wide values use two uint32 limbs; no shader uint64 capability is required.
@@ -13,13 +13,21 @@ from nwp_raster_hierarchy import output_domain
 
 
 @dataclass(frozen=True)
+class SeedBlend:
+    rgb8: tuple[int, int, int]
+    alpha8: int
+
+
+@dataclass(frozen=True)
 class Recipe:
     pool_extent: tuple
-    seed_gain_code: int
+    seed_gain_code: int | None
     passes: tuple
     subtract_rgb8: tuple
     tint_gain_code: int
     merge: str
+    seed_subtract_rgb8: tuple | None = None
+    seed_blend: SeedBlend | None = None
 
 
 @dataclass(frozen=True)
@@ -39,12 +47,31 @@ def rectangle(raw, label):
 
 def read_recipe(raw, label="rgb_filter"):
     from nw06_raster import object_exact, integer, vector, fail
-    object_exact(raw, ("version", "pool_extent", "seed_gain_code", "passes", "subtract_rgb8", "tint_gain_code", "merge"), label)
-    integer(raw["version"], 4, 4, label + ".version")
+    version = raw.get("version") if type(raw) is dict else None
+    v5 = type(version) is int and version == 5
+    v6 = type(version) is int and version == 6
+    fields = ("version", "pool_extent", "passes", "subtract_rgb8", "tint_gain_code", "merge")
+    if v6:
+        fields += ("seed_blend",)
+    else:
+        fields += ("seed_gain_code",)
+        if v5:
+            fields += ("seed_subtract_rgb8",)
+    object_exact(raw, fields, label)
+    integer(raw["version"], 4, 6 if v6 else 5 if v5 else 4, label + ".version")
+    seed_subtract = (vector(raw["seed_subtract_rgb8"], 3, 0, 255, label + ".seed_subtract_rgb8", True)
+                     if v5 else None)
     pool = vector(raw["pool_extent"], 2, 2, 512, label + ".pool_extent", True)
     if any(n & (n - 1) for n in pool):
         fail(label, "pool axes must be powers of two")
-    seed = integer(raw["seed_gain_code"], 0, 65535, label + ".seed_gain_code")
+    seed_blend = None
+    if v6:
+        blend = raw["seed_blend"]
+        at = label + ".seed_blend"
+        object_exact(blend, ("rgb8", "alpha8"), at)
+        seed_blend = SeedBlend(vector(blend["rgb8"], 3, 0, 255, at + ".rgb8", True),
+                               integer(blend["alpha8"], 0, 255, at + ".alpha8"))
+    seed = None if v6 else integer(raw["seed_gain_code"], 0, 65535, label + ".seed_gain_code")
     tint = integer(raw["tint_gain_code"], 0, 65535, label + ".tint_gain_code")
     subtract = vector(raw["subtract_rgb8"], 3, 0, 255, label + ".subtract_rgb8", True)
     if raw["merge"] not in ("add", "smooth"):
@@ -62,6 +89,13 @@ def read_recipe(raw, label="rgb_filter"):
                 fail(label, "quarter axis must be x or y")
             clean = dict(kind=kind, axis=row["axis"],
                          offsets_q2=vector(row["offsets_q2"], 4, -32768, 32767, label, True))
+        elif v5 and kind == "xy_eighth":
+            object_exact(row, ("kind", "offsets_q3", "weight_code"), label)
+            pairs = row["offsets_q3"]
+            if type(pairs) is not list or len(pairs) != 4:
+                fail(label, "expected four XY eighth offsets")
+            clean = dict(kind=kind, offsets_q3=tuple(vector(pair, 2, -32768, 32767, label, True)
+                                                     for pair in pairs))
         elif kind == "rects":
             object_exact(row, ("kind", "rects_q16", "weight_code"), label)
             if type(row["rects_q16"]) is not list or len(row["rects_q16"]) != 4:
@@ -70,7 +104,7 @@ def read_recipe(raw, label="rgb_filter"):
         else:
             fail(label, "unsupported tap kind")
         rows.append({**clean, "weight_code": integer(row["weight_code"], 0, 255, label + ".weight_code")})
-    return Recipe(pool, seed, tuple(rows), subtract, tint, raw["merge"])
+    return Recipe(pool, seed, tuple(rows), subtract, tint, raw["merge"], seed_subtract, seed_blend)
 
 
 def read_layers(raw, label="screen_layers"):
@@ -159,14 +193,55 @@ RWTexture2D<float4> SpatialOutput:register(u0);
 """
 
 
-def seed(recipe):
-    pw, ph = recipe.pool_extent
-    return POST_HEADER + WIDE_HLSL + f"""
+# GenThree single-input BLENDCOL uses the same diffuse alpha in both
+# BLENDDIFFUSEALPHA and MODULATE4X. With bilinear denominator D<=2**20
+# and input N<=255*D, their combined numerator is at most 65025*D*1020
+# (<2**46). The blended high limb is at most 15 before scaling by 4*A.
+# The shared Q8 quantizer performs the only color store, after both stages.
+BLEND_SEED_HLSL = """uint2 RptBlendSeedNumerator(uint2 sample,uint divisor,uint color,uint alpha){
+    uint2 blend=RptAdd(RptScale(sample,255u-alpha),RptMul(color*alpha,divisor));
+    return RptScale(blend,4u*alpha);
+}
+"""
+
+
+def _blend_seed(pool_extent, blend):
+    pw, ph = pool_extent
+    rgb = ",".join(f"{component}u" for component in blend.rgb8)
+    d = 4 * pw * ph
+    return POST_HEADER + WIDE_HLSL + BLEND_SEED_HLSL + f"""
 [numthreads(8,8,1)]
 void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
     uint2 pixel=id.xy;if(pixel.x>={pw}u||pixel.y>={ph}u)return;
     int2 n=int2((2u*pixel+1u)*1024u)-int2({pw},{ph});
     RptColor sample=RptBilinear(SpatialInput,n,uint2({2*pw}u,{2*ph}u),int2(1024,1024));
+    uint3 color=uint3({rgb}),code;
+    uint2 denominator=RptMul({d}u,65025u);
+    [unroll]for(uint c=0u;c<3u;++c){{
+        uint2 value=RptBlendSeedNumerator(uint2(sample.lo[c],sample.hi[c]),{d}u,color[c],{blend.alpha8}u);
+        code[c]=RptQ8(value,denominator);
+    }}
+    SpatialOutput[pixel]=float4(float3(code)/255.0,1.0);
+}}
+"""
+
+
+def seed(recipe):
+    if recipe.seed_blend is not None:
+        return _blend_seed(recipe.pool_extent, recipe.seed_blend)
+    pw, ph = recipe.pool_extent
+    # The bilinear numerator is at most 255 * 4 * 512**2, entirely in the
+    # low limb. Subtract after sampling and before gain, with no intermediate store.
+    adjust = ""
+    if recipe.seed_subtract_rgb8 is not None:
+        thresholds = ",".join(f"{v * 4 * pw * ph}u" for v in recipe.seed_subtract_rgb8)
+        adjust = f"\n    sample.lo-=min(sample.lo,uint3({thresholds}));"
+    return POST_HEADER + WIDE_HLSL + f"""
+[numthreads(8,8,1)]
+void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
+    uint2 pixel=id.xy;if(pixel.x>={pw}u||pixel.y>={ph}u)return;
+    int2 n=int2((2u*pixel+1u)*1024u)-int2({pw},{ph});
+    RptColor sample=RptBilinear(SpatialInput,n,uint2({2*pw}u,{2*ph}u),int2(1024,1024));{adjust}
     uint3 code=RptStore(RptColorScale(sample,{recipe.seed_gain_code}u),RptMul({4*pw*ph}u,255u));
     SpatialOutput[pixel]=float4(float3(code)/255.0,1.0);
 }}
@@ -181,6 +256,10 @@ def tap(recipe, index):
         for offset in row["offsets_q2"]:
             x, y = (offset, 0) if row["axis"] == "x" else (0, offset)
             expressions.append(f"int2(pixel)*131072+int2({x*32768},{y*32768})")
+    elif row["kind"] == "xy_eighth":
+        # Convert signed eighths to Q17. Even 511*2**17 + 32767*2**14 fits i32.
+        for x, y in row["offsets_q3"]:
+            expressions.append(f"int2(pixel)*131072+int2({x*16384},{y*16384})")
     else:
         for left, top, right, bottom in row["rects_q16"]:
             expressions.append(f"int2({2*pw*left},{2*ph*top})+(2*int2(pixel)+1)*int2({right-left},{bottom-top})-65536")

@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import nw03_compiler  # noqa: E402
+import nw06_frame_color_source as frame_color_source  # noqa: E402
 import nwp_package  # noqa: E402
 import nw05_export  # noqa: E402
 import nw05_optimizer  # noqa: E402
@@ -98,6 +99,15 @@ def command_validate(args: argparse.Namespace) -> int:
                                   "score_end": film.score_end, "presentation_end": film.end}
         _emit(payload)
         return 0
+    if frame_color_source.marked(document):
+        leaf = nw06_export.raster_backend(document).lower_program(document)
+        payload["lowering"] = {"source_only": True, "roles": [
+            {"id": item.shader_id, "entry_point": item.generated.entry_point,
+             "target": item.generated.target, "owner": item.generated.execution_root}
+            for item in leaf.shaders], "init_count": len(leaf.initialization),
+            "frame_count": len(frame_color_source.direct_frame(leaf))}
+        _emit(payload)
+        return 0
     if document is not None and not errors:
         optimized = nw05_optimizer.optimize_graph(document)
         if nw06_export.uses_nw06(optimized):
@@ -144,6 +154,7 @@ def command_compile_package(args: argparse.Namespace) -> int:
     try:
         graph = nw03_compiler.load_graph(args.graph)
         graph_profile = graph.profile_id
+        frame_color_source.refuse_consumer(graph, nw03_compiler.CompilerError)
         if args.target_profile and args.target_profile != graph.profile_id:
             raise nw03_compiler.CompilerError(
                 f"target profile '{args.target_profile}' does not match graph profile "
@@ -332,6 +343,8 @@ def _override_pairs(values: list[str] | None) -> tuple[tuple[str, str], ...]:
 
 def command_export(args: argparse.Namespace) -> int:
     try:
+        document = nw03_compiler.load_graph(args.graph)
+        frame_color_source.refuse_consumer(document, nw05_export.ExportError)
         settings = nw05_export.ExportSettings(
             byte_ceiling=args.byte_ceiling,
             memory_budget=args.memory_budget,
@@ -375,7 +388,7 @@ def command_export(args: argparse.Namespace) -> int:
         if ((requested_file and requested_file.suffix.lower() == ".exe") or args.link_manifest or
                 args.film_build_dir or args.film_dxr_comparison or owned_film_bounds is not None):
             import nw20_composition
-            is_film = nw20_composition.is_composition(nw03_compiler.load_graph(args.graph))
+            is_film = nw20_composition.is_composition(document)
             if is_film and args.link_manifest:
                 raise nw05_export.ExportError("whole films carry composition.json; single-scene link manifests are not applicable")
             film_exe = bool(is_film and requested_file and requested_file.suffix.lower() == ".exe")

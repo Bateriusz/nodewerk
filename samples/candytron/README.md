@@ -4,9 +4,9 @@ NW-44 ([issue #113](https://github.com/Bateriusz/nodewerk/issues/113)) takes the
 [original Farbrausch Candytron graph and source](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree)
 as the structural reference. The authored half-open beat intervals and packed
 render targets are documented in the [29-interval work map](https://github.com/Bateriusz/nodewerk/issues/113#issuecomment-7465418543).
-This editable draft is one stock Common composition with 14 scene sources,
-20 of those intervals, and one independently generated marker score. It ends
-at beat 216, tick 4,712,621 at 48 kHz (98.180 seconds). The complete demo is
+This editable draft is one stock Common composition with 17 scene sources,
+23 of those intervals, and one independently generated marker score. It ends
+at beat 248, tick 5,410,787 at 48 kHz (112.725 seconds). The complete demo is
 not implemented. There is no final audiovisual acceptance claim.
 
 ## Open or compile
@@ -44,10 +44,10 @@ source. The offline asset/transport checks do not prove physical playback.
 `delivery.json` opts into the shared
 [version 2 sample-local score contract](../../docs/ci/editable-release-samples.md)
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126).
-It declares the exact fourteen linked scene peers, this README, the source ledger, the build
+It declares the exact seventeen linked scene peers, this README, the source ledger, the build
 helper and the local marker score. The declared NWAS digest matches the
 master score node; the score and connected visual endpoint are both
-4,712,621 ticks. When editing the score, regenerate its compiled NWAS
+5,410,787 ticks. When editing the score, regenerate its compiled NWAS
 digest and keep both declarations and the connected endpoint in sync.
 The standard existing lane independently verifies source, score, package
 and ZIP; no sample helper is executed by CI. Enrollment is not qualified
@@ -56,7 +56,7 @@ The Bunt integration populated the first child. The start004 work adds a
 room and a source-derived editable actor. The start003 increment adds a second
 source-derived room and assigns the returning cue its own authored local
 origin. Its grouped raster v6 graph adds the editable key-3 actor and its
-two source lamps in both occurrences. The delivery inventory retains fourteen
+two source lamps in both occurrences. The delivery inventory retains seventeen
 scene graphs and the marker score. [start003 source mapping](SOURCE-MAP.md#start003-room-actor-and-returning-cue)
 
 Start02 replaces the earlier room approximation in clips 05 and 12 with the
@@ -105,6 +105,36 @@ marker score keep their existing timing. The glyph-outline approximation,
 original driver precision and authored native frame comparison remain
 explicit boundaries. [Rotate Josie source mapping](SOURCE-MAP.md#rotate-josie-source-schedule)
 
+## Water, beats 216–232
+
+Clip 21 links `water.nwgraph` at master tick 4,712,621 and local tick zero.
+The moving actor and room share Label 38. The actor holds key 7 while
+following the rotation and both additive position curves from Label 31.
+The ordered RGB8 filter and late multiply run on the original sample clock.
+See the [Water source mapping](SOURCE-MAP.md#water-source-schedule).
+
+The first 20 clips retain their original bounds. The marker score adds one
+710 Hz note at the cut. The first 21 clips include 16 raster intervals and five
+environment studies. The water
+surface, skeletal motion, moving light directions, original font, music,
+native playback and visual comparison remain open.
+
+## Bday, beats 232–245.375
+
+Clip 22 opens the inward room at tick 5,061,704. Open `bday.nwgraph` to
+edit the subdivided box, two texture passes, point light and fixed camera.
+The room holds its initial scale. This is one layer of the original shot.
+The 729 Hz marker identifies the cut.
+See the [source ledger](SOURCE-MAP.md#bday-room).
+
+## Zusammenbruch, beats 245.375–248
+
+Clip 23 starts at tick 5,353,516 with a 748 Hz marker. Open
+`zusammenbruch.nwgraph` to edit the inward room, its distinct parent
+transform, the fixed camera and two material passes. The room holds its
+entry pose. The actor and post effects are still missing. Six intervals
+remain unlinked. See the [source ledger](SOURCE-MAP.md#zusammenbruch-room).
+
 ## Paired blue room, beats 184–216
 
 Open `blau_raum_fx8.nwgraph` or `blau_raum_fx8_2.nwgraph` to edit the
@@ -122,12 +152,10 @@ radial Crashzoom passes. Presentation-domain Merge and every late color
 layer store logical RGB8 values separately; the second cue applies add
 before multiply. The RPT7 aspect words bind centered 4:3 presentation.
 
-These source-derived graphs bring the current draft to 15 raster intervals
-out of 20. Five environment-study intervals, nine later source intervals,
-the original song and final visual acceptance remain open. The fresh
+At the paired blue-room revision, 15 of 20 intervals used raster scenes. The fresh
 `farb`/`rausch` polygon outlines approximate the original Arial/GDI text.
-Current evidence covers source geometry, finite CPU preparation and both
-independent readers of the complete FHD structural catalog. The film retains
+Evidence for that revision covers source geometry, finite CPU preparation and both
+independent readers of the complete FHD structural catalog. That film retained
 all twenty intervals and 445 unchanged peer/compositor source roles. Production
 shader compilation and native observation qualification continue separately.
 [Paired blue-room source mapping](SOURCE-MAP.md#paired-blue-room-source-schedule)
@@ -170,7 +198,7 @@ The shared opening's separate A/SDF/B/A fixture compares direct and linked
 output and includes a changed mesh/image variant and a repeated first scene.
 Its success must be observed on the actual candidate. A compiled shader,
 valid package or successful artifact upload alone is not native image proof.
-The full twenty-cue film additionally needs its own Windows delivery and
+The full linked film additionally needs its own Windows delivery and
 physical playback assessment. No original-image parity or audiovisual
 acceptance is claimed for this draft.
 
@@ -422,6 +450,73 @@ instead of five; this is not a per-pixel cost. The ordinary local FHD
 development packages have identical 61 DXIL blobs, root signatures,
 init/frame programs and audio. No new shader, operator, image claim,
 physical timing or `#146` projection capability is implied.
+
+## Blue-room walk, beats 120–136: late color
+
+Clip 15 (`blau_raum_fxs.nwgraph`) keeps the editable environment study and
+restores the original late multiply. The
+[ordered source layers](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3275-L3285)
+use `blender` (multiply from white) followed by `blender_white` (add black).
+Only the first receives the
+[Spline 46 callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4287-L4294).
+The second adds zero and needs no stock pass. The RGB mask begins at
+(88,88,101)/255, reaches white, and closes to black before the next room.
+
+One existing Common screen layer stores 31 editable linear RGB keys over
+master ticks `[2618123,2967206)`, child ticks `[0,349083)`. The source
+[knots](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3709-L3714),
+[nonuniform cubic](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L515)
+and Q8 conversion define the portable reference. At local tick `t`,
+`sample = floor((2618123+t)*147/160)`,
+`beatQ = floor(sample*65536/20045)` and
+`phaseQ = floor((beatQ-120*65536)/16)`.
+After the spline and RGB8 clamp, the compact table differs by at most
+one code value per channel at any active tick. The layer uses the original
+normalized rectangle in the current study's output viewport; this is not
+a reproduction of the legacy viewport, blend-driver, or x87 behavior.
+The omitted blur fork, animated actor and original soundtrack remain
+outside this increment. Camera, geometry, light roles, other cuts and
+marker audio are unchanged. Edit the child in Studio and export the
+linked `candytron.nwgraph` master; standalone screen-layer child export
+is not an admitted route.
+
+## Blue-room rotation, beats 136–152: ordered tint and flash
+
+Clip 16 (`blau_raum_fx0.nwgraph`) retains the existing editable room
+study, camera, and light proxies. It restores the two late color layers
+from the [original constructor](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3187-L3197).
+Label 9 (`blender`) multiplies by its animated white-base color; Label 29
+(`blender_white`) then adds its animated black-base color. The
+[callback](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4302-L4312)
+adds both `Spline_51` and `Spline_52` to the **same** Label 9 color before
+conversion. It adds `Spline_53` to Label 29. The signed Q16 multiply
+factor is `65280 + S51 + S52` with a single final RGB8 clamp, not two
+multiply passes or a clamp on either summand. The additive factor is the
+clamped RGB8 conversion of `S53`. The source
+[keys](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L3732-L3755),
+[spline interpolation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmisc.cpp#L454-L515)
+and [RGB8 conversion](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genbitmap.cpp#L40-L46)
+are the reference for these factors.
+
+The linked master owns ticks `[2967206,3316289)` and the editable
+child owns `[0,349083)`. For child tick `t`, compute
+`sample = floor((2967206+t)*147/160)`,
+`beatQ = floor(sample*65536/20045)`, and
+`phaseQ = floor((beatQ-136*65536)/16)`.
+The two stock Common linear tracks use 50 and 31 keys. An all-tick
+comparison to the source spline model gives at most one RGB8 code of
+error per factor channel. Both layers use the original normalized inset
+`[18,18,65536,65536]` in the current study's output viewport. The child
+starts black; at tick 157470 its multiply factors are `(60,163,255)`;
+at tick 182217 its additive factors are `(209,209,145)`. The final
+active tick has multiply factors `(7,7,7)` and zero additive.
+
+This is a linked Common screen-layer study. It does not reproduce the
+earlier original blur and merge, actor motion, legacy framebuffer alpha
+or viewport behavior, or original soundtrack. The master timing and
+marker score are unchanged. Edit this child in Studio and use the
+linked master for ordinary export; standalone screen-layer child
+export is not admitted.
 
 ## Known gaps
 

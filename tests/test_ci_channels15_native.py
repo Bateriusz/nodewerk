@@ -26,7 +26,7 @@ STATIC_SPEC = json.loads((native.FIXTURES / "static-lit-spec.json").read_bytes()
 
 def native_workflow_steps():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    job = workflow.split("\n  windows-native-proofs:\n", 1)[1].split("\n  generated-runtime:\n", 1)[0]
+    job = workflow.split("\n  windows-native-proofs:\n", 1)[1].split("\n  native-artifacts:\n", 1)[0]
     def step(name):
         rows = [row for row in job.split("\n    - ") if f"\n      id: {name}\n" in row]
         assert len(rows) == 1

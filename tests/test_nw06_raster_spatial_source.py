@@ -545,7 +545,13 @@ def windows_actor_studio_export(tmp_path, monkeypatch, *, candidate=None):
         model = wire.decode_package(raw, allow_dev=False)
         row = {"role": shipping.FILM_ROLE, "extent": profile["extent"], "shared_build": "shared-film-build",
                "inbox_imports": shipping.pe_imports(player)}
-        shipping.verify_film(target, out, profile, row)
+        import nwp_raster_grouped as grouped
+        if grouped.stencil_fingerprints(model.parameters,model.root_signatures,model.initialization):
+            # Windows is the producer. The sealed Focused Linux receiver authenticates the
+            # original archive and independently replays the actual Windows DXIL.
+            shipping._reopen_film_structure(target, out, profile, row)
+        else:
+            shipping.verify_film(target, out, profile, row)
         current_candytron_program(document, film, model, tuple(profile["extent"]), report)
         verified = subprocess.run([str(out / label / "nodewerk-player.exe"), "--verify-assets"], cwd=work, check=True,
                                   capture_output=True, text=True, timeout=30)

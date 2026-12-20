@@ -1,7 +1,7 @@
 # NW-43: Theta editable source study
 
-This draft authors the first 288 source beats (125.217 s) on a single 48 kHz
-clock. Open `theta.nwgraph` in Nodewerk Studio, with the ten editable
+This draft authors the first 320 source beats (139.130 s) on a single 48 kHz
+clock. Open `theta.nwgraph` in Nodewerk Studio, with the eleven editable
 Common scene graphs and JSON peers beside it. The soundtrack is an original
 procedural timing-marker sequence, not a reconstruction of the music.
 
@@ -22,7 +22,7 @@ The height lookup uses periodic wide-truncated Q16 coordinates. The original
 signed overflow result at large coordinates remains unknown. The source
 mapping and other open reference-fidelity items are in `timeline.json`.
 
-## Opening fade and Generation 6–8 flashes
+## Opening fade and flashes in Generations 5–8
 
 The opening now rises from black. At beat 200, red reaches full intensity
 first, then green and blue. The light recedes in the next shot. At beat
@@ -47,6 +47,8 @@ event ranges, raw record hashes and operator paths are in
 | 223–224 | 51 | long_runway | Hold white |
 | 224–228 | 13 | highway_lattice | Release white |
 | 286–288 | 28 | highway_lattice | Rise to white |
+| 288–292, 296–300, 304–308, 312–316 | 27, 29–31 | generation5 | Release white |
+| 318–320 | 38 | generation5 | Rise to white |
 
 For film-production children, open `film` and edit `production.screen_layers`.
 Counterorbit and Grid Cascade expose the same authored layer directly as
@@ -114,9 +116,9 @@ clock is `q = 2 + floor((5888t + 1370)/1875)`. The original repeating pulse
 uses `p = fract(8q/1048576)`. Common echo, per-group motion, camera and the
 new surface models share this exact rational clock. The subtract curve is
 the existing authored version-2 layer: its local interval is
-`[292174,333913)`, with Q16 endpoint 65,280. The 11 master cues, two title
-layers, cross-cut flash, marker score and total picture/score endpoint remain
-unchanged. Content aspect is 4:3 inside the FHD output; the viewport is
+`[292174,333913)`, with Q16 endpoint 65,280. The two title layers and
+cross-cut flash remain unchanged. Content aspect is 4:3 inside the FHD
+output with viewport
 `(240,0,1440,1080)`.
 
 [`counterorbit.source.json`](counterorbit.source.json) binds the pinned
@@ -191,8 +193,7 @@ The existing master selects local samples `[0,333913)` at master samples
 `[1335653,1669566)`. At local tick `t`, the source clock is
 `q = 2 + floor((5888t + 1114)/1875)`. Camera and model scalar curves use that
 same clock. The incoming `[64,66)` and outgoing `[78,80)` subtractive fades
-are unchanged. The other children, all 11 master cue clocks, the two titles,
-marker score and 6,010,435-sample endpoint are unchanged.
+are unchanged. The first eleven cue clocks and both title intervals remain intact.
 
 The editable v15 `spatial_post` follows Select512's direct and filtered
 routes in the pinned original. Color513 uses RGB tint 96 and MUL4 gain 64.
@@ -268,7 +269,7 @@ python tools/nodewerkc.py export samples/theta/theta.nwgraph theta.exe --dxc (Ge
 ## Editable film CI delivery
 
 This draft opts into the existing [version 2 editable film delivery contract](../../docs/ci/editable-release-samples.md)
-with [`delivery.json`](delivery.json). It declares the exact master, ten
+with [`delivery.json`](delivery.json). It declares the exact master, eleven
 child graphs, one master title asset, local procedural marker score, manual tools
 and nonruntime timeline evidence. The score SHA-256 is the compiled NWAS
 digest, not the JSON file hash. Update the manifest and master score digest
@@ -329,6 +330,48 @@ decision, original title glyph fidelity, remaining scene-material differences,
 later retained surfaces and the unbuilt beats all stay open.
 
 
+## Interlock [112,128)
+
+The [Event 54 source inventory](https://github.com/Bateriusz/nodewerk/issues/112#issuecomment-7726025331)
+for the same licensed final project supplies the gate placement and camera
+anchors in `interlock.nwgraph`. In Studio, open the film scene and inspect
+`cp2b_0` through `cp2b_9` and `cp2c_0` through `cp2c_9`. Each has six
+tiled faces. Events 55–70 alternate the two branches every beat. The step
+keys sit on the final sample of each outgoing beat because a step holds
+its old value through that key. The inactive group stays behind the camera.
+
+The shared `gate_hinge` moves the core by (0, 0.5, −0.5) before X rotation
+as in 1560/1561. Its face children use the same local offset. The hinge
+positions combine 1572/1573 (Y −0.5 and Z word `beffffff`) with 1579/1580
+(Y −1 and Z −1 or −2). Multiply 1610 adds (0, 0.005, −2) per copy in the
+parent frame. This preserves the local pivot and placement pattern.
+
+The same 20 editable gate owners now use the reached X-rotation stores in
+mesh transforms 1565 and 1566 rather than the eased study angles. Events
+55–70 each supply a one-beat phase `p`. The connected animation adds 1 to
+`p`, applies the fractional RAMP, divides by −4 and adds 0.25 turns before
+storing X. The disconnected `cp2rot` spline node does not feed those stores.
+On each existing active beat the first and last playable ticks use the
+source integer-phase angles. The stock linear track interpolates between
+those two values and resets at the next beat. This preserves the swing and
+reset, not the original per-tick phase quantization; outside the half-open
+cue the terminal key holds the last sampled angle.
+
+The contrasting tiles, rails and lighting remain substitutes. Source
+`cp2jump`, common `echo2`, the other geometry, original materials, particles
+and post chain remain open.
+
+Viewport 1622 drives the camera. Local sample `t` uses the phase
+`min(1, (2 + floor((5888 × t + 346) / 1875)) / 1048576)`.
+At each quarter-beat boundary the editable position and target sample
+`cp2.trans` and the forward axis of `cp2.cam.rot`. X is reflected to map
+the source camera to the film renderer's right-vector convention. The
+last key at 333913 sets the interpolation endpoint. The shot uses near
+0.125 and a 90° vertical field of view. Linear tracks between anchors,
+fixed world up, the 16:9 frame and the study's finite far plane differ
+from continuous source rotation, roll and projection. The master placement,
+both subtract fades and the marker score are unchanged.
+
 ## Tripod Array [128,160)
 
 `tripod_array.nwgraph` owns the tetra, torus and central cylinder, jumping
@@ -349,3 +392,34 @@ The source uses Nodewerk's bounded binary32 geometry and sampling, fixed
 aperture, and cube-depth point shadows. The original renderer's stencil shadow,
 driver rounding and allocation order differ. The editable source makes no
 claim of pixel identity with the original demo.
+
+## Generation 5 lattice [288,320)
+
+The twelfth clip, `generation5.nwgraph`, follows Highway lattice at
+master tick 6,010,435 and ends at 6,678,261. Five procedural marker tones
+follow the flash onsets. The original music and Gen9RT passes remain open.
+
+Event 5 drives 727 through Select 725 and viewport 723. Cube 705, scale
+706, Multiply 711/712/714 and Center 715 give a centered 16 × 16 × 16
+lattice. One film unit represents 16 source units. The eight-unit edge
+becomes a half extent of 0.25. Translate the even repeat by 0.5 on each
+axis so centers lie between −7.5 and +7.5.
+
+The camera samples cubic `campos5` and the forward axis of `camrot5`
+at quarter beats, with adjacent samples at position wraps. Wrap each
+coordinate into [−8,8) in source units before reflecting X and scaling.
+Linear interpolation, fixed world up, normalized shot phase, finite far
+plane and the 16:9 canvas approximate the original projection and motion.
+
+The two Screen layers use the preceding highway's multiply/add convention.
+Subtract 6,010,435 from each absolute ceil(beat × 480000/23) boundary.
+Events 27, 29, 30 and 31 release white for four beats starting at
+288, 296, 304 and 312. Event 38 rises to white over the last two beats.
+
+A silver material and two authored lights expose the moving lattice.
+The inner material selection, animated scene offset, fog and live image
+content remain open. In particular this graph does not implement event 50
+(reverse half phase), the two Gen9RT targets feeding materials 731/732,
+or the original score. The current frame-color bank supports authoring
+only. The master includes the 32-beat consumer study without claiming
+live render-target sampling or visual parity.

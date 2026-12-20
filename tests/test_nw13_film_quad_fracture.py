@@ -742,3 +742,464 @@ def test_layered_source_camera_uses_pose_aperture_and_closed_order():
     edit(doc,lambda raw:raw["camera_optics"]["layers"].reverse())
     with pytest.raises(ValueError,match="closed ordered layer modes"):
         admit(doc)
+
+
+def radial_document():
+    """Ordinary editable scene. Two independent releases share one stock field."""
+    doc = compiler.load_graph(STOCK)
+    doc.nodes["panel"].operator_id = "nw.geom.sphere"
+    doc.nodes["panel"].params = {"radius": ["1"]}
+    node = doc.nodes["film"]
+    scene = json.loads(node.params["scene"][0])
+    scene.update(duration_ticks=8192, lights=[],
+                 objects=[dict(id="carrier", geometry="panel", material="receiver")],
+                 bounds=dict(minimum=[-512]*3, maximum=[512]*3))
+    scene["cameras"][0]["shots"][0]["end_tick"] = 8192
+    node.params["scene"] = [json.dumps(scene)]
+
+    def group(name, sx, sz, tx, bias):
+        return dict(id=name, motion=dict(seed=1, clock=[0, 1, 8192], clock_stages=[[2, bias]],
+                                         center=[4, 0, 1.5], rates=[2]*3, random_speed=8,
+                                         gravity=96, extrusion=.375, shrink=.125),
+                    release=dict(kind="radial", distance=.125, power=.3),
+                    placements=[dict(kind="grid", tessellation=[3, 1, 2], material="solid",
+                                     before=[[sx, 1, sz, .5, 0, 0, 0, 1.375, 0]],
+                                     uv=[[8, 8, 8, 0, 0, 0, 0, 0, 0]],
+                                     outer=[[1, 1, 1, 0, 0, 0, tx, 0, 0]])])
+
+    groups = [group("left", 6, 4, -8, .25), group("right", 5, 3, 8, -.875)]
+    edit(doc, lambda p: p.update(quad_fracture=dict(version=3, groups=groups)))
+    edit(doc, lambda p: p["rendering"].update(max_steps=64, shadows=False))
+    return doc
+
+
+def test_radial_grid_bind_clock_normals_and_primary():
+    import math
+    import film_quad_radial as radial
+    import film_quad_radial_math as numeric
+
+    f = runtime.f32
+    radius, tau = f(math.sqrt(.5)), f(math.tau)
+    for i, words in enumerate(radial.RING):
+        angle = f(tau/8 + f(tau*i)/4)
+        pair = struct.pack("<ff", math.sin(angle)*radius, -math.cos(angle)*radius)
+        assert struct.unpack("<II", pair) == words
+
+    doc = radial_document()
+    scene, wire, report = unpack(doc)
+    _, portable, _ = unpack(doc, portable=True)
+    recipe = scene.film_quad_fracture
+    assert recipe.version == 3 and recipe.size == len(recipe.wire()) == 3344
+    assert wire.endswith(recipe.wire()) and portable.endswith(recipe.wire())
+    assert film.scene_table.validate(wire) and film.scene_table.validate(portable)
+    assert (report["prepared_scene_bytes"], report["work_units"]) == (11408, 56468)
+    assert (recipe.work, recipe.visits, recipe.scratch) == (14*1024, 290, 73728)
+    assert len(recipe.binds) == 24 and len(recipe.ranks) == 12
+    assert recipe.frame_counts()["quad_fracture_rng_draws"] == 84
+    assert recipe.frame_counts()["quad_fracture_prepared_vertices"] == 288
+    assert list(recipe.boxes) == [f"{name}:{i}" for name in ("left", "right") for i in range(6)]
+    assert recipe.ranks[0][:4] == (0, 0, 0, 0)
+    assert recipe.ranks[1][:4] == (0, 1, 0, 2)
+    for row in recipe.ranks:
+        for i, vertex in enumerate(row[4:8]):
+            fan = tuple(j for j, r in enumerate(recipe.ranks) if vertex in r[4:8])
+            assert row[8+4*i:12+4*i] == fan+(quad.NONE,)*(4-len(fan))
+    assert [v[0] for v in recipe.binds[:12]] == sorted({v[0] for v in recipe.binds[:12]})
+    # Ring point 2 has independent crease UV and position aliases. Two
+    # rotations put it at the negative X/Z corner of the first grid.
+    corner = recipe.binds[recipe.ranks[0][5]]
+    assert corner[2:5] == pytest.approx((-3., 1.375, -2.), abs=2**-13)
+    assert corner[5:7] == (8., 3*2**-22)
+    front = [recipe.binds[i][2:5] for i in recipe.ranks[0][4:8]]
+    center = tuple(f(f(f(f(a+b)+c)+d)*.25) for a,b,c,d in zip(*front, strict=True))
+    assert center == numeric.pivot(front)
+    x,y,z = (f(f(a-b)**2) for a,b in zip(center, (4.,0.,1.5), strict=True))
+    assert recipe.releases[0] == (1, f(-.125 * math.pow(f(f(x+y)+z), f(.3))))
+
+    for group in recipe.groups:
+        rng = quad.Random(1)
+        assert group[2] == rng.seed
+        for ordinal in range(6):
+            expected = tuple(f(rng.uniform()) for _ in range(7))
+            assert tuple(runtime.draws(group[2], ordinal)) == expected
+    a, b = (g[4:23] for g in recipe.groups)
+    assert [runtime.radial_clock(t/8192, b, 0.)[0] for t in (3583, 3584, 3585)] == [-2**-12, 0., 2**-12]
+    assert runtime.radial_clock(1., a, 0.)[0] == 2.25
+    assert runtime.radial_clock(1., b, 0.)[0] == 1.125
+    assert runtime.radial_clock(2.25, b, 0.)[0] == 3.625
+    before = math.floor((.875-recipe.releases[6][1])*4096)
+    assert 0 < before < 8192
+    frames = {t: runtime.prepare(recipe, t) for t in (0,3583,3584,3585,5120,8192,before,before+1)}
+    assert frames[before][6].elapsed == 0 < frames[before+1][6].elapsed
+    assert frames[5120][0].elapsed > frames[5120][6].elapsed
+    assert runtime.prepare(recipe, 0) == frames[0]
+    for ranks in frames.values():
+        for (lo, hi), rank in zip(recipe.boxes.values(), ranks, strict=True):
+            for v in rank.vertices:
+                assert all(a <= p <= b for a,b,p in zip(lo,hi,v.position,strict=True))
+
+    # Reconstruct an active corner without using the runtime jump or its
+    # position composition. Each wrong stream/rotation/order is observable.
+    rng = quad.Random(1)
+    u = [f(rng.uniform()) for _ in range(7)]
+    elapsed = frames[5120][0].elapsed
+    assert elapsed == f(1.5+recipe.releases[0][1])
+    speed = [f(f(2*x-1)*8) for x in u[:3]]
+    travel = list(f(p+f(v*elapsed)) for p,v in zip(center,speed,strict=True))
+    travel[1] = f(travel[1]+f(96*f(elapsed*elapsed)))
+
+    def vertex(draws=(6,5,4), *, inverse=True, reverse=False):
+        angles = tuple(f(f(f(2*u[i]-1)*2*tau)*elapsed) for i in draws)
+        axes = numeric.euler(angles)
+        delta = numeric.vector(axes, tuple(-p for p in center)) if inverse else (0.,0.,0.)
+        local = (axes, numeric.plus(delta, travel))
+        chart = (numeric.IDENTITY, (-8.,0.,0.))
+        first, second = (chart,local) if reverse else (local,chart)
+        return numeric.transform(second, numeric.transform(first, front[0]))
+
+    posed = frames[5120][0].vertices[0].position
+    assert posed == vertex()
+    assert all(posed != wrong for wrong in (
+        vertex((5,4,3)), vertex((4,5,6)), vertex(inverse=False), vertex(reverse=True)))
+    rank = frames[0][6]
+    v = rank.vertices
+    assert len(v) == 24 and rank.elapsed == 0
+    assert v[0].normal[1] > .99 and v[4].normal[1] < -.99
+    assert v[0].position[1]-v[4].position[1] == pytest.approx(.375, abs=2**-13)
+    assert [p.uv for p in v[:4]] == [p.uv for p in v[4:8]] == [
+        recipe.binds[i][5:7] for i in recipe.ranks[6][4:8]]
+    assert [p.uv for p in v[8:12]] == [v[i].uv for i in (0,1,1,0)]
+    assert len({p.normal for p in v[8:12]}) == 1 and v[8].normal != v[12].normal
+    for tri in ((0,1,2), (6,5,4), (8,9,10)):
+        normal = runtime.face(*(v[k].position for k in tri))
+        assert runtime.dot(normal, v[tri[0]].normal) > .99
+    cross = (0., -.16405993700027466, -.6562464237213135)
+    assert numeric.unit(numeric.unit(cross))[1] == -.24253329634666443
+    # The legacy one-pass path rounds the length before component division.
+    xx, yy, zz = (f(c*c) for c in cross)
+    length = f(math.sqrt(f(f(xx+yy)+zz)))
+    assert f(cross[1]/length) == runtime.unit(cross, (1.,0.,0.))[1] == -.24253331124782562
+    target = tuple(sum(axis)/3 for axis in zip(*(p.position for p in v[:3]), strict=True))
+    origin, ray = (target[0], target[1]+.05, target[2]), (0.,-1.,0.)
+    hit = runtime.intersect(rank, origin, ray, 0., .1)
+    assert hit and hit.ordinal == 0
+    assert runtime.intersect(rank, origin, ray, 0., hit.distance) is None
+    renderer = film.FrameOracle(doc, doc.nodes["film"]).renderer
+    hit = renderer.trace(origin, ray, max_distance=.1)
+    assert hit and hit.object_id == "right:0" and hit.quad_ordinal == 0
+
+
+def radial_ribbon_bank(wire):
+    """Isolate the version check with a complete NRB1 bank and intact NQF3 subspan."""
+    import film_ribbon_wire as ribbon
+    header = film.scene_table.HEADER.unpack_from(wire)
+    at = header[28]+4*header[29]
+    tail = wire[at:]
+    assert header[1] == 5 and tail[:4] == b"NQF3"
+    marker = ribbon.MARKER.pack(1,0,0,0, 0,1,0,0, 0,0,1,0)
+    line = ribbon.LINE.pack(101,0,0,1, -1,0,0, 1,0,0, 1,.25, -2,-2,-2, 2,2,2)
+    bank = (word(wire[:at], 4, 6)+ribbon.HEADER.pack(ribbon.MAGIC,1,1,len(tail),1,2,1,0)
+            +tail+marker*2+line+b"\xff"*ribbon.TEXTURE_BYTES)
+    assert ribbon.valid_tail(bank, at, film.scene_table.HEADER.unpack_from(bank)[13::2])
+    first, end, *_ = ribbon.layout(bank, at)
+    assert bank[first:end] == tail
+    return bank
+
+
+def _radial_decimal_controls(tmp_path):
+    import nw13_production as production
+
+    doc = radial_document()
+    node = doc.nodes["film"]
+    raw = node.params["production"][0]
+    source, output = tmp_path/"rates.nwgraph", tmp_path/"resized.nwgraph"
+
+    def author(token):
+        # Keep the original decimal in the graph until the production parser.
+        text = raw.replace('"rates":[2,2,2]', f'"rates":[{token},2,2]', 1)
+        assert text != raw
+        node.params["production"] = [text]
+        source.write_text(editor.emit_graph_text(doc), encoding="utf-8")
+
+    def rewrite():
+        production.write_native_variant(tmp_path, {"graph": source.name}, (128,96), output)
+
+    author("1e-400")
+    for action in (lambda: admit(doc), rewrite):
+        with pytest.raises(ValueError, match=r"motion\.rates\[0\]: expected normal binary32"):
+            action()
+    assert not output.exists()
+
+    token = "1.00000005960464477539062500001"
+    assert struct.pack("<f", float(token)) == struct.pack("<I", 0x3f800000)
+    author(token)
+    rewrite()
+    for graph, extent in ((doc,(64,48)), (compiler.load_graph(output),(128,96))):
+        authored, dispatch, _ = admit(graph)
+        assert (dispatch.width, dispatch.height) == extent
+        rate = authored[3].film_quad_fracture.groups[0][15]
+        assert struct.pack("<f", rate) == struct.pack("<I", 0x3f800001)
+
+
+def test_radial_authority_limits_and_studio_rollback(tmp_path, monkeypatch):
+    import film_quad_radial as radial
+
+    _radial_decimal_controls(tmp_path)
+    doc = radial_document()
+    scene, wire, report = unpack(doc)
+    recipe = scene.film_quad_fracture
+    assert radial.size(8, 768, 1056) == 118880
+    assert radial.size(2, 768, 850) == 108400
+    assert not film.scene_table.validate(wire[:-4])
+    assert not film.scene_table.validate(wire+bytes(4))
+    bank = radial_ribbon_bank(wire)
+    assert not film.scene_table.validate(bank)
+    with pytest.raises(ValueError, match="requires NQF2"):
+        film.scene_table.prepared_layout_from_blob(bank, False)
+    with monkeypatch.context() as patch:
+        patch.setattr(radial, "_grid", lambda *args: pytest.fail("walked before checking vertex total"))
+        at = len(wire)-recipe.size
+        assert not film.scene_table.validate(word(wire+bytes(32), at+28, 25))
+    edit(doc, lambda p: p["rendering"].update(resource_budget={"max_pixel_iterations": 56468}))
+    assert admit(doc)[2]["work_units"] == report["work_units"]
+    edit(doc, lambda p: p["rendering"]["resource_budget"].update(max_pixel_iterations=56467))
+    with pytest.raises(ValueError, match="worst pixel traversal"):
+        admit(doc)
+    doc = radial_document()
+    node = doc.nodes["film"]
+    raw = json.loads(node.params["production"][0])
+    source = json.loads(node.params["scene"][0])
+    exact = recipe.size+recipe.scratch
+    for work, memory in ((recipe.work,exact), (recipe.work-1,exact), (recipe.work,exact-1)):
+        budget = SimpleNamespace(max_evaluation_steps=work, max_memory_bytes=memory)
+        args = (raw[quad.KEY], source, "panel", budget, exact)
+        if work == recipe.work and memory == exact:
+            assert quad.lower(*args)[1].wire() == recipe.wire()
+        else:
+            with pytest.raises(ValueError, match="existing scene/geometry budgets"):
+                quad.lower(*args)
+    source["bounds"] = dict(minimum=[-100]*3, maximum=[100]*3)
+    node.params["scene"] = [json.dumps(source)]
+    with pytest.raises(ValueError, match="bounds"):
+        admit(doc)
+
+    session = editor.GraphEditorSession(radial_document())
+    application = studio.StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    raw[quad.KEY]["groups"][1]["motion"]["seed"] = 17
+    change = application.set_parameter("film","production",[json.dumps(raw)])
+    assert change.valid and set(change.recomputed_nodes) == {"film","corridor_render","hotel_screen"}
+    reopened = compiler.load_graph(session.save(tmp_path/"edited-radial.nwgraph"))
+    edited = unpack(reopened)[1]
+    assert edited != wire and edited == unpack(session.document)[1]
+    digest = session.semantic_digest
+    raw[quad.KEY]["groups"][0]["motion"]["clock_stages"] = [[2, .5]]
+    with pytest.raises(editor.EditorError, match="radial clock or motion"):
+        application.set_parameter("film","production",[json.dumps(raw)])
+    assert session.semantic_digest == digest and unpack(session.document)[1] == edited
+
+
+def zoom_document(modes=(35, 1), *, far=128):
+    import math
+
+    doc = compiler.load_graph(STOCK)
+    root = doc.nodes["film"]
+    scene = json.loads(root.params["scene"][0])
+    scene["cameras"][0]["shots"][0]["projection"].update(
+        aspect=2, far=far, fov_degrees=math.degrees(2*math.atan(.5)))
+    root.params["scene"] = [json.dumps(scene)]
+    def configure(settings):
+        settings["rendering"]["max_distance"] = 256
+        settings["camera_optics"] = {
+            "version": 3, "mode": "layered_zoom", "content_aspect": [2, 1], "phase": [0, 1, 2400],
+            "keys": [[p, [0, 0, 4], [0, .5, .0625], z] for p, z in ((0, 1), (.25, 1), (.75, 1), (1, 4))],
+            "layers": [
+                {"mode": modes[0], "amplitude": [.25, -.1875, .125], "frequency": [12, 24, 36]},
+                {"mode": modes[1], "amplitude": [.1875, -.125, .25], "frequency": [323, 7.25, .25]},
+            ],
+        }
+    edit(doc, configure)
+    return doc
+
+
+def test_layered_zoom_camera_certifies_interior_reach_and_order(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import math
+    from film_wire_numeric import fp32
+    from nw06_retained_geometry_wire import permutation, GRADIENTS
+    from nw13_scene import camera_state
+
+    # Independent row rotation, evaluated with host trigonometry.
+    def rotate(row, angles):
+        x, y, z = row
+        a, b, c = angles
+        y, z = y*math.cos(a)-z*math.sin(a), y*math.sin(a)+z*math.cos(a)
+        z, x = z*math.cos(b)-x*math.sin(b), z*math.sin(b)+x*math.cos(b)
+        return x*math.cos(c)-y*math.sin(c), x*math.sin(c)+y*math.cos(c), z
+
+    def unit(v):
+        return tuple(x/math.hypot(*v) for x in v)
+
+    # At t=1/4 the vector interpolation picks the exact lattice (3,6,9).
+    perm = permutation()
+    grad = GRADIENTS[perm[perm[perm[3]+6]+9] & 15]
+    for modes in ((32, 3), (35, 1)):
+        doc = zoom_document(modes)
+        (_, _, _, scene, _, _), _, report = admit(doc)
+        optics = scene.film_camera_optics
+        assert report["camera_optics_prepare_work"] == 1152+16*3
+        assert report["aperture_pixel_work"] == 16
+        phase = .25
+        ramp = .75 if modes[0] == 32 else 1.
+        parent = tuple(x*a*ramp for x, a in zip(grad, (.25, -.1875, .125), strict=True))
+        local, ramp = (.75, .25) if modes[1] == 1 else (.25, 1.)
+        outer = tuple(fp32(fp32(fp32(math.sin(fp32(local*f*fp32(math.tau)))*a*ramp)*a)*ramp)
+                      for a, f in zip((.1875, -.125, .25), (323, 7.25, .25), strict=True))
+        assert optics.layers[0].angles(phase) == parent
+        assert optics.layers[1].angles(phase) == outer
+        certificate = optics.certificate
+        slower = zoom_document(modes)
+        def reduce_rate(settings):
+            for layer in settings["camera_optics"]["layers"]:
+                layer["frequency"] = [0, 0, 0]
+        edit(slower, reduce_rate)
+        slow = admit(slower)[0][3].film_camera_optics.certificate
+        assert len(certificate.channel_spread) == 7
+        assert 0 < slow.row_spread < certificate.row_spread < 1
+        for index, layer in enumerate(optics.layers):
+            assert 0 < slow.layer_spread[index][0] < certificate.layer_spread[index][0]
+            for t in (1/323, .25, 1-2**-24):
+                other = min(1-2**-24, t+2**-22)
+                for x, y, error in zip(layer.angles(t), layer.angles(other),
+                                       certificate.layer_spread[index], strict=True):
+                    assert abs(x-y) <= error
+        orientation = optics.pose(600)[1]
+        for j, row in enumerate(((1, 0, 0), (0, 1, 0), (0, 0, 1))):
+            expected = rotate(rotate(rotate(row, outer), parent), (0, math.pi, math.pi/8))
+            assert orientation[j] == pytest.approx(expected, abs=3e-5)
+        assert optics.pose(0)[1] == optics.pose(2400)[1]
+        assert optics.pose(0)[2] == 1 and optics.pose(2400)[2] == 4
+
+        # No long graph or tick enumeration. A legal reciprocal at the odd
+        # duration rounds its penultimate quotient to one on the shader path.
+        odd = 2**24-1
+        assert fp32((odd-1)*(2**-24+2**-47)) == 1
+        for duration in (1, odd, 2**24):
+            long = replace(optics, duration=duration)
+            assert long.pose(0) == optics.pose(0) and long.pose(duration) == optics.pose(2400)
+            if duration > 1:
+                if modes[0] == 35:
+                    assert math.dist(long.pose(1)[1][1], long.pose(0)[1][1]) > .05
+                else:
+                    assert long.layers[1].angles(1-2**-24)[2] == pytest.approx(.0625)
+                    assert math.dist(long.pose(duration-1)[1][1], long.pose(duration)[1][1]) > .04
+
+    # Exercise the live host guard rather than accepting a library result
+    # merely because it has the correct range.
+    import film_camera_layered
+    with monkeypatch.context() as patch:
+        patch.setattr(film_camera_layered, "sin", lambda x: 0.)
+        with pytest.raises(ValueError, match="unresolved host sine"):
+            optics.pose(600)
+
+    def planes(near, far, turn=0):
+        camera = zoom_document(far=far)
+        camera.settings.update(nw05_output_width="60", nw05_output_height="15")
+        root = camera.nodes["film"]
+        table = json.loads(root.params["scene"][0])
+        table["cameras"][0]["shots"][0]["projection"].update(
+            near=near, aspect=4, fov_degrees=math.degrees(2*math.atan(.25)))
+        root.params["scene"] = [json.dumps(table)]
+
+        def controls(p):
+            p["rendering"].update(width=60, height=15)
+            p["camera_optics"].update(content_aspect=[4, 1])
+            for key in p["camera_optics"]["keys"]:
+                key[2], key[3] = [0, 0, turn], 1
+        edit(camera, controls)
+        return admit(camera)[0][3].film_camera_optics
+
+    # Pixel (52,7) has slope (.75,0). A legal shared reciprocal collapses
+    # the two distinct packed distances even with a perfect identity basis.
+    x, y = 2*52.5/60-1, 1-2*7.5/15
+    projection = fp32(1/math.hypot(1, x, y))
+    reciprocal = fp32(1/projection)
+    near, far = 1.75+2**-23, 1.75+2*2**-23
+    assert (x, y, projection, reciprocal) == (.75, 0, fp32(.8), 1.25)
+    assert fp32(near) < fp32(far)
+    assert fp32(near*reciprocal) == fp32(far*reciprocal) == 2.1875+2**-22
+    with pytest.raises(ValueError, match="separated normal clip distances"):
+        planes(near, far)
+    with pytest.raises(ValueError, match="normal ordered clip planes"):
+        planes(2**-149, far)
+    with pytest.raises(ValueError, match="separated normal clip distances"):
+        planes(2**-126, far)
+    separated = planes(near, near + 2**-19)
+    low, high = separated.certificate.projection
+    assert 0 < low < projection < 1 < high
+    identity = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+    assert separated.pose(0)[1] == identity
+    before = planes(near, 2, fp32(1e-6)-2**-43)
+    after = planes(near, 2, fp32(1e-6))
+    assert before.pose(0)[1] == identity != after.pose(0)[1]
+    assert math.dist(before.pose(0)[1][0], after.pose(0)[1][0]) < after.certificate.row_spread
+
+    for tick in (-.5, -math.inf, math.inf, math.nan, True):
+        with pytest.raises(ValueError, match="finite integer presentation tick"):
+            camera_state(scene, tick)
+    authored = doc.nodes["film"].params["production"][0]
+    with pytest.raises(ValueError, match="full phase"):
+        film.parse_production(authored.replace('"phase":[0,1,2400]', '"phase":[1e-500,1,2400]'))
+    # Middle polynomial 1 + 2u²(u−1) has a minimum at u=2/3.
+    state = camera_state(scene, 1400)
+    assert optics.enclosure[6][0] <= 19/27
+    assert state.vertical_tangent == pytest.approx(27/38)
+    assert state.fov_degrees == pytest.approx(math.degrees(2*math.atan(27/38)))
+    assert 160*math.hypot(1, .5, 1) < 256 < 160*math.hypot(1, 27/38, 27/19)
+    with pytest.raises(ValueError, match="continuous zoom far corners"):
+        admit(zoom_document(far=160))
+
+    oracle = film.FrameOracle(doc, doc.nodes["film"])
+    with pytest.raises(ValueError, match="finite integer presentation tick"):
+        oracle.sample(-.5)
+    directions = []
+    def observe(start, direction, *, max_distance):
+        directions.append(direction)
+    monkeypatch.setattr(oracle.renderer, "trace", observe)
+    # At the unshaken first tick the reflected camera points down -Z.
+    # Rotate the content slopes by the known roll before normalizing.
+    for x, y in ((32, 24), (0, 8), (63, 8), (0, 39), (63, 39)):
+        oracle.sample(0, (x, y, x+1, y+1))
+        expected = rotate(((x+.5-32)/32, (24-y-.5)/32, -1), (0, 0, -math.pi/8))
+        assert directions[-1] == pytest.approx(unit(expected), abs=3e-5)
+    image, depth, _ = oracle.sample(1400, (0, 0, 1, 1))
+    assert len(directions) == 5 and image == [0, 0, 0, 1] and depth == [math.inf]
+    oracle.sample(1400, (0, 8, 1, 9))
+    projection = sum(x*y for x,y in zip(state.forward, directions[-1], strict=True))
+    assert projection == pytest.approx(1/math.hypot(1, (31.5/16)*(27/38), (15.5/16)*(27/38)))
+
+    editable = tmp_path/"zoom.nwgraph"
+    editable.write_text(compiler.emit_semantic_graph_text(doc), encoding="utf-8")
+    session = editor.GraphEditorSession.open(editable)
+    app = studio.StudioApplication(session=session, pipeline=SimpleNamespace(apply_edit=lambda value:value))
+    prior = session.semantic_digest
+    for mutate in (lambda o:o.update(phase=[2**-149, .5, 2400]),
+                   lambda o:o.update(phase=[0, 1-2**-26, 2400]),
+                   lambda o:o["keys"].append(o["keys"][-1]),
+                   lambda o:o["layers"].reverse(),
+                   lambda o:o["layers"][1].update(mode=3),
+                   lambda o:o["layers"][1].update(frequency=[324, 1, 1])):
+        raw = json.loads(session.parameter("film", "production")[0])
+        mutate(raw["camera_optics"])
+        with pytest.raises(editor.EditorError, match="camera_optics"):
+            app.set_parameter("film", "production", [json.dumps(raw)])
+        assert session.semantic_digest == prior and not session.undo_available
+    for key in ("ordered_ribbons", "ordered_planar_layers"):
+        candidate = zoom_document()
+        edit(candidate, lambda p:p.update({key: {}}))
+        with pytest.raises(ValueError, match="fixed-FOV"):
+            admit(candidate)
+    valid = json.loads(session.parameter("film", "production")[0])
+    valid["camera_optics"]["keys"][3][3] = 3
+    assert app.set_parameter("film", "production", [json.dumps(valid)]).valid
+    saved = editor.GraphEditorSession.open(session.save(tmp_path/"edited.nwgraph"))
+    assert saved.semantic_digest == session.semantic_digest != prior

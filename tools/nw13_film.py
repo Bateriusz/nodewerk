@@ -223,13 +223,34 @@ COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, 
 STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
 
 
+def is_radial_grid(settings):
+    recipe = settings.get(film_quad_fracture.KEY) if isinstance(settings, dict) else None
+    return (isinstance(recipe, dict) and type(recipe.get("version")) is int
+            and recipe["version"] == film_quad_fracture.RADIAL_VERSION)
+
+
+def common_keys(settings):
+    # Legacy fracture programs keep their original compiler and receiver routes.
+    if is_radial_grid(settings):
+        return (*COMMON_SOURCE_KEYS, film_quad_fracture.KEY)
+    return COMMON_SOURCE_KEYS
+
+
 def parse_production(raw):
     # Resolve declarations from the same raw source before any opt-in
     # can materialize it. Each feature still admits the actual ordinary clip.
     settings = film_projected_surface.strict_production(
         raw, extra_keys=(film_screen_layers.KEY, *STRICT_SOURCE_KEYS))
-    if film_quad_fracture.KEY in settings:
+    if isinstance(settings, dict):
+        film_camera_optics.check_authored_phase(raw, settings)
+    if is_radial_grid(settings):
+        settings = film_projected_surface.authored_production(raw, settings, key=film_quad_fracture.KEY)
+    elif film_quad_fracture.KEY in settings:
         film_quad_fracture.check_source_json(raw)
+        # Reject the neutral-only format before an exporter stages output or writes a report.
+        recipe = settings[film_quad_fracture.KEY]
+        if isinstance(recipe, dict) and recipe.get("version") == 4:
+            film_quad_fracture.fail("version 4 is unsupported in ordinary films")
     settings=film_projected_surface.authored_production(raw,settings,key=film_source_point_lights.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_ordered_ribbons.KEY)
     settings=film_projected_surface.authored_production(raw,settings,key=film_unlit_uv.KEY)
@@ -346,7 +367,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
         raise ValueError("expanded whole-film output requires a stateless composition clip")
     scene.film_point_shadow_casters = film_point_shadow_casters.admit(
         settings, scene, dispatch, feedback, emitter, document.settings)
-    for key in COMMON_SOURCE_KEYS:
+    for key in common_keys(settings):
         if key in settings:
             film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest, feature=key)
     scene.film_finite_receivers = film_finite_receivers.admit(
@@ -431,7 +452,7 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
                 scene.film_portable_transforms,
                 native_limit=film_solid_surface.fp32(float(_literal(ray_length))),
                 native_epsilon=film_solid_surface.fp32(float(_literal(epsilon))))
-        if layered:
+        if layered or (scene.film_finite_patches and settings.get("effects")):
             import film_solid_postlight_proof
             rounded_bounds=film_solid_postlight_proof.certify(scene,settings,dispatch,packed)
             if rounded_bounds:
@@ -1069,7 +1090,7 @@ def emit_reconstruction(document, root, *, entry_point, **dispatch):
     path. The caller admits an actual internal-resolution production graph.
     """
     product = parse_production(root.params["production"][0])
-    for feature in COMMON_SOURCE_KEYS:
+    for feature in common_keys(product):
         if feature in product:
             raise ValueError(f"{feature} requires Common, not DLSS/DLAA reconstruction")
     if film_screen_layers.KEY in product:
@@ -1157,10 +1178,16 @@ class FrameOracle:
             return {flash["light"]: float(any(onset <= tick < onset + flash["duration_ticks"] for onset in self.onsets))}
         return {}
 
+    def _presentation_tick(self, tick):
+        optics = self.scene.film_camera_optics
+        if isinstance(optics, film_camera_optics.ZoomOptics):
+            return optics.presentation_tick(tick)
+        return max(0, min(tick, self.scene.duration_ticks))
+
     def sample(self, tick, region=None, *, media_work=None):
         import nw13_production
 
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         action = self.timing.at(tick)["action_tick"]
         x0,y0,x1,y1 = region or (0, 0, self.width, self.height)
         if not (0 <= x0 < x1 <= self.width and 0 <= y0 < y1 <= self.height):
@@ -1211,7 +1238,7 @@ class FrameOracle:
 
     def render_crop(self, tick, region):
         """Final pixels at actual raster centers, with bloom halo and reprojected History."""
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         pixels, depth, camera = self.sample(tick, region)
         past = history.compatible_tick(tick, self.resets)
         if past is None or not self.feedback or not self.feedback.weight:
@@ -1246,7 +1273,7 @@ class FrameOracle:
         return pixels
 
     def render(self, tick):
-        tick = max(0, min(tick, self.scene.duration_ticks))
+        tick = self._presentation_tick(tick)
         current = self.sample(tick)
         if not self.feedback or not self.feedback.weight:
             return current[0]
@@ -1361,7 +1388,7 @@ def compile_inline_ray_payload(document, output, dxc, *, allow_unpinned_dxc=Fals
         raise ValueError("inline ray lowering requires one reachable film root")
     root = roots[0]
     (_, _, bounds, scene, settings, _), dispatch, workload = admit_film(document, root)
-    for feature in COMMON_SOURCE_KEYS:
+    for feature in common_keys(settings):
         if feature in settings:
             raise ValueError(f"{feature} requires Common, not inline DXR")
     if scene.film_projected_surfaces:

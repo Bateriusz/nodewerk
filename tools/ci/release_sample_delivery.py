@@ -425,7 +425,7 @@ def check_pattern_inventory(authored,candidates):
     return metadata
 
 
-def replay_patterns(root,ident,source,player,work,replay,slug,film):
+def replay_patterns(root,ident,source,player,work,replay,slug,film,*,accepted_stencils=None,accepted_topology=None):
     sdk=work/"shipping"
     # Checked commit IDs are hashes fixed by identity(), not an archive ref.
     rs.git(root,"-c","core.autocrlf=false","worktree","add","--detach",str(sdk),ident["source"])
@@ -445,7 +445,8 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
         rs.git(root,"worktree","remove","--force",str(sdk))
     if nw20_whole_film.raster_inputs(film):
         model=nwp_package.decode_package(embedded_package(player.read_bytes()),allow_dev=False)
-        replay_raster_candidates(film,model,candidates,replay,slug)
+        replay_raster_candidates(film,model,candidates,replay,slug,
+                                 accepted_stencils=accepted_stencils,accepted_topology=accepted_topology)
         return candidates
     if slug==rs.SOLID_SURFACE_FIXTURE:
         need(len(candidates)>=2,"the two patterned surface fixture consumers are required")
@@ -482,7 +483,7 @@ def replay_patterns(root,ident,source,player,work,replay,slug,film):
           "sealed package",rs.sha(embedded_package(player.read_bytes())),flush=True)
 
 
-def replay_raster_candidates(film,model,candidates,tooling,slug):
+def replay_raster_candidates(film,model,candidates,tooling,slug,*,accepted_stencils=None,accepted_topology=None):
     from raster_shader_verify import RasterShaderReplay
     origins=raster_role_sources(film,model)
     fields={"kind","slot","entry","target","family","group","root_id","source","occurrences","ordinal","hlsl"}
@@ -494,6 +495,25 @@ def replay_raster_candidates(film,model,candidates,tooling,slug):
     if not hasattr(tooling,"raster_replay"):
         tooling.raster_replay=RasterShaderReplay(tooling)
     replay=tooling.raster_replay
+    import nwp_raster_grouped as wire
+    stencil_slots = {row["shader"]:row for row in
+                     wire.stencil_fingerprints(model.parameters,model.root_signatures,model.initialization)}
+    import nwp_raster_mesh_topology as topology
+    from raster_mesh_topology_verify import shape as topology_shape, validate_receipt as validate_topology
+    mesh_slots = {row["shader"]:row for row in
+                  topology.fingerprints(model.parameters,model.root_signatures,model.initialization)}
+    resources = {resource.resource_id:resource for resource in model.resources}
+    accepted = {}
+    accepted_mesh = {}
+    if accepted_topology is not None:
+        validate_topology(accepted_topology,mode="linked")
+        accepted_mesh = {row["shader"]:row for row in accepted_topology["records"]}
+        need(accepted_mesh.keys() == mesh_slots.keys(), "incomplete reused mesh topology proof")
+    if accepted_stencils is not None:
+        from raster_subdivision_verify import validate_receipt
+        validate_receipt(accepted_stencils)
+        accepted = {row["shader"]:row for row in accepted_stencils["records"]}
+        need(accepted.keys() == stencil_slots.keys(), "incomplete reused stencil proof")
     for slot,(row,shader) in enumerate(zip(candidates,model.shaders,strict=True),1):
         need(isinstance(row,dict) and set(row)==fields and row["kind"]=="typed-raster-film-v1"
              and type(row["slot"]) is int and row["slot"]==slot==shader.shader_id
@@ -502,8 +522,31 @@ def replay_raster_candidates(film,model,candidates,tooling,slug):
              and same(row["group"],[shader.thread_group_x,shader.thread_group_y,shader.thread_group_z])
              and row["source"]==film.digest and same(row["occurrences"],origins[slot]),
              "source-selected raster role inventory, child occurrences or typed binding mismatch")
+        kwargs = {}
+        if shader.entry_point == wire.STENCIL_ENTRY:
+            stencil = stencil_slots[slot]
+            need(stencil["root"] == shader.root_signature_id, "stencil replay root differs")
+            if slot in accepted:
+                proof = accepted[slot]
+                need(all(proof.get(key) == value for key,value in stencil.items())
+                     and proof["hlsl_sha256"] == rs.sha(row["hlsl"].encode())
+                     and proof["windows_dxil_sha256"] == rs.sha(shader.blob),
+                     "reused stencil proof differs from independently lowered role or actual slot")
+                continue
+            kwargs["stencil_count"] = resources[stencil["position"]].size_bytes // 12
+        if shader.entry_point == topology.ENTRY:
+            topo = mesh_slots[slot]
+            need(topo["root"] == shader.root_signature_id, "mesh topology replay root differs")
+            if slot in accepted_mesh:
+                proof = accepted_mesh[slot]
+                need(all(proof.get(key) == value for key,value in topo.items())
+                     and proof["hlsl_sha256"] == rs.sha(row["hlsl"].encode())
+                     and proof["windows_dxil_sha256"] == rs.sha(shader.blob),
+                     "reused mesh topology proof differs from independently lowered role or actual slot")
+                continue
+            kwargs["mesh_shape"] = topology_shape(topo,resources)
         receipt=replay.verify(hlsl=row["hlsl"],slot=row["ordinal"],actual_dxil=shader.blob,
-            entry_point=row["entry"],target=row["target"],thread_group=row["group"],family=row["family"])
+            entry_point=row["entry"],target=row["target"],thread_group=row["group"],family=row["family"],**kwargs)
         print("Raster film role replay",slug,"slot",slot,row["entry"],json.dumps(receipt,sort_keys=True),flush=True)
     fixture_raster_shader_negatives(model,candidates,replay)
     print("Independently matched raster film roles",slug,len(candidates),flush=True)

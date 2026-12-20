@@ -355,9 +355,10 @@ def write_native_variant(repo_root, production, extent, destination, *, max_surf
         if (tuple(extent) != nwp_package.NATIVE_UHD_EXTENT or type(max_surface_bytes) is not int
                 or max_surface_bytes != nwp_package.NATIVE_UHD_SURFACE_BYTES):
             raise ProductionError("explicit native shipping surface budget requires exact UHD")
-    graph, _ = film_graph(repo_root, production)
+    graph, film = film_graph(repo_root, production)
     root, = nw03_compiler._reachable_shader_roots(graph)
-    settings = json.loads(root.params["production"][0])
+    # Keep the authored binary32 rounding through the raster-only rewrite.
+    settings = film[4] if nw13_film.is_radial_grid(film[4]) else json.loads(root.params["production"][0])
     settings["rendering"].update(width=extent[0], height=extent[1], work_profile="production-v1")
     if max_surface_bytes is not None:
         settings["rendering"].setdefault("resource_budget", {})["max_surface_bytes"] = max_surface_bytes

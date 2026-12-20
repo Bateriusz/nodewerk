@@ -1,7 +1,12 @@
 # NW-42 village study and retained facades
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
-`debris-village-study.nwgraph` in Nodewerk Studio. The linked scene documents
+`debris-village-study.nwgraph` in Nodewerk Studio. This **study montage** starts with the [opening clothes-line passes](intro-clothes-01.md)
+at source beats [0,48). It cuts directly to [784,1248) at presentation tick
+705098. Beats [48,784) are omitted. No silent filler or pause represents them.
+The first 48 beats cover one concurrent layer only. In particular, title,
+fade and script passes are missing. The linked scene documents
+`intro-clothes-01.nwgraph`,
 `facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
 `release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
 `greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
@@ -12,6 +17,15 @@ and `hund-source.nwgraph` are ordinary editable Common
 film graphs: editable solid/placement controls, materials, lights, sampled
 cameras and viewport. Keep the master, linked scenes and score together. There are no external asset
 dependencies, runtime forks, optional vendor feature, or media files.
+
+### Reading the timing evidence
+
+Earlier sections and the Tumble/Hund source map use village-local ticks,
+with beat 784 at zero. Add 705098 to those presentation times for this
+montage. Child-local times, including retained passes and the fade, stay
+unchanged. The final two cuts play at [7050973,7286005) and
+[7286005,7521038). Global glare now owns [7050973,8461167), clipped by
+the end of the study. No glare is active in the opening.
 
 ## Retained red and clothing facades
 
@@ -528,7 +542,7 @@ performance, capture timing and fidelity remain untested.
 
 ## Additional greeting cameras [944,1008) — authored base-camera increment
 
-The pinned CC BY 3.0 author project `debris_9241.k` (blob `c325456c7fd64acc471aae210107ad9aaa168f01`) schedules 9416 [944,968) and 9423 [968,1008), each with local [0,1]. Their separate viewport and camera routes are 9416 → 9406 → 9389 → 9361 (four active Euler pose keys, nonuniform timing, mode 0), and 9423 → 9413 → 9404 → 9350 (fourteen active keys, uniform-tangent mode 0). Camera 9361 is fixed-eye; 9350 translates and has materially varying zoom. Both mode-0x23 Shakers have zero translation amplitude; the first has two nonzero rotation components (0.016 rad), the second three (0.024 rad). The authored camera rows sample the source base splines with the seed-1 vector-noise model and reverse normalized open-event-time hypothesis. The event-to-Shaker clock binding, float rounding, exact compact camera identity and raster output are not independently replayed here. The original source is analysis-only; no legacy implementation or original geometry/media is packaged.
+The pinned CC BY 3.0 author project `debris_9241.k` (blob `c325456c7fd64acc471aae210107ad9aaa168f01`) schedules 9416 [944,968) and 9423 [968,1008), each with local [0,1]. Their separate viewport and camera routes are 9416 → 9406 → 9389 → 9361 (four active Euler pose keys, nonuniform timing, mode 0), and 9423 → 9413 → 9404 → 9350 (fourteen active keys, uniform-tangent mode 0). Camera 9361 is fixed-eye; 9350 translates and has materially varying zoom. Both mode-0x23 Shakers have zero translation amplitude; the first has two nonzero rotation components (0.016 rad), the second three (0.024 rad). The `greet-04` rows use the forward source event phase: active event 54 targets Store 9416, not Shaker 9389, so the Shaker inherits `KV_TIME` and applies seed-1 vector noise only in the open interval. This changes its camera target and held up vectors, keeping its fixed eye, lens, 277 row boundaries and linked cue clock. These orientation and landmark checks do not establish raster pixels or historic x87 behavior. For `greet-lines-04`, event row 63 targets Event operator 9423 (`cam.greet.lines.04`), not Shaker 9404. The Event operator forwards its clock to Viewport 9413; Shaker 9404 has no amplitude-spline input and inherits that forward phase. Its seed-1 vector noise uses frequency 11.125 and 0.024-radian amplitude on all three rotation axes, only in the open interval. The 1,195 rows update aim and held up only; the moving eye, variable lens and linked fade boundary stay unchanged. The original source is analysis-only; no legacy implementation or original geometry/media is packaged.
 
 Both roots reach the same `s.clothes.lines` store 15867 through 3136, also used in 9422. Reuse all 336 previously authored capsule segments, retaining their dimensions and rotation to numerical precision, with a pure coordinate-origin translation of the earlier reflected-X, 0.255-unit basis. No dynamic cloth or original raster ribbons are claimed. 9416 reaches store 9836, with Font3D 9690 (`smashdesigns.`) and the seven separate letter roots 9664–9669 and 9659 (Equinox). 9423 reaches 9873, with Font3D 9816, 9823 and 9824 (Traction, Neuro, MFX). The new solid-stroke labels are independent, centered geometric uppercase drawings, not the original font outlines. Their explicit position/rotation tracks approximate distance-staggered release, local time multiplication, velocity, gravity and tumbling; individual Equinox letter lifts and exact face/seed timings remain unqualified. Source transforms guide the new placements; light positions/range/colors are adapted from 9346 and 9321/9349. Stock bloom approximates 10514 and glare-only 10480; the legacy sunflare and pre-glare grade remain unimplemented.
 
@@ -613,11 +627,24 @@ with tension, continuity and roll zero. [Original spline evaluation](https://git
 and the [viewport spline binding](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1070-L1091)
 support that fixed-eye pan and tilt. This child translates to the camera eye,
 reflects X and scales source distances by 0.35. Its edit-ready camera rows
-linearly approximate the base direction with a held row-midpoint up vector;
-the FHD lens preserves the centered 1920×960 comparison canvas without
-letterboxing. **Not represented:** the 8415 mode-0x23 Perlin pitch/yaw
-(0.013/0.009 rad controls) and 10517's independently scheduled Glare 10509
-and Color Correction 10510.
+sample the pan and tilt **with** 8415's local optical shake. The FHD
+lens preserves the centered 1920×960 comparison canvas without letterboxing.
+
+In the [pinned author graph](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/debris_9241.k),
+event 34 targets store 8431, not Shaker 8415. No direct event targets 8415.
+The [unlinked-event path](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genblobspline.cpp#L454-L562)
+therefore samples [forward local time](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L697-L708),
+not time remaining. For this child use phase `t = local_tick / 235032`.
+Mode `0x23` applies [seed-1 vector Perlin](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.cpp#L1641-L1719)
+at (8.375t, 9.875t, 0) with unit ramp and pitch/yaw gains of approximately
+0.013/0.009 radians, no translation or roll input. Compose this local
+rotation with the Hermite base before reflecting X. Keep shake off at
+the two endpoints; extra target keys at 1 and 235031 distinguish the
+first and last active ticks from those endpoints. The 128 editable shots
+retain linear target interpolation and a held midpoint up vector per row.
+This is sampled authoring, not a replay of the original floating-point
+implementation, exact audio clock or raster. Independent Glare 10509
+and Color Correction 10510 under 10517 are still absent.
 
 Scene input 8416 applies a −9.375 Y parent translation and reaches
 `whund` 8535. This is a typographic cue, not a dog model: the frontal
@@ -1156,20 +1183,21 @@ does not establish complete visual fidelity or completion of the demo.
 
 ## Remaining source groups and a production route
 
-The connected study runs from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+Following the isolated opening pass, the village section runs from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
 | Remaining source span | Observed families to inventory and author |
 | --- | --- |
-| [0,160) | Intro/credits and additional clothes/Rorschach camera layers. |
+| [0,48) | Three clothes-line passes linked. Remaining title, scripts, environment, fade and composition open. |
+| [48,160) | Further credits and Rorschach camera layers. |
 | [160,272) | Cube, bridge/crossing and train. |
 | [272,464) | Park, wool and pipe passages. |
 | [464,640) | Tower/bridge, noise and wool sequences. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |
-| [1020,1036) | Hund base camera/street wordmark study added; camera shake, post, original city detail and corresponding reference proof pending. |
+| [1020,1036) | Hund street camera with sampled optical shake and wordmark study added; post, original city detail and corresponding reference proof pending. |
 | [1036,1056) | Second Hund base camera, moving city and fixed transit foreground added; original optical shake, luma-dependent grade, glare and capture proof remain open. |
 | [1056,1088) | Hund breakout with base lens, intact translating wordmark and 1,280 tapered pieces with seeded motion. Legacy texture, light, grade, glare and capture proof open. |
 | [1088,1136) | Source-remapped base camera, all four ordered radial wall/stair assemblies and 640 tapered ground fragments. Other branches, original materials, post effects and matched captures remain open. |
@@ -1187,10 +1215,10 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all twenty linked graphs and the silent 48 kHz score.
+declares all twenty-one linked graphs and the silent 48 kHz score.
 The declared NWAS SHA-256 is the same as the master's score node:
-`f4cf6523d151aead4518590841d9fe7fd66afaeb743934422252d450f86c9e9b`.
-The connected clip duration and source score endpoint are both **6,815,940 ticks** (141.998750 seconds). The Tumble/Hund addition preserves the preceding eighteen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
+`bce113779eded1f37df0f069bf29ec7a6bdc40ab1ac3eef318f8d1c8a226a861`.
+The connected clip duration and source score endpoint are both **7,050,973 ticks** (146.895271 seconds). The Tumble/Hund addition preserves the preceding eighteen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the

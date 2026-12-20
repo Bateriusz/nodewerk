@@ -7,7 +7,7 @@ from film_convex_runtime import f32
 from film_quad_wire import (
     COEFFICIENT_LIMIT, DOMAIN, FIXED_TABLE, GROUP, HEADER, HIT_PAD, KEY, LEAF_PAD, MAGIC, MAX_REACH,
     NONE, PLACEMENT, PREPARED_RANK_BYTES, PREPARED_TAIL_BYTES, PREPARED_VERSION, RANK, SCENE_VERSION,
-    RELEASE, SOURCE_MAGIC, SOURCE_VERSION, TABLE_BYTES, TOPOLOGY_WORK_LIMIT, VERSION,
+    BIND, RADIAL_MAGIC, RADIAL_VERSION, RELEASE, SOURCE_MAGIC, SOURCE_VERSION, TABLE_BYTES, TOPOLOGY_WORK_LIMIT, VERSION,
     VERTICES, VERTEX_BYTES, WIRE_SWEEP_PAD,
     _expected_count, _lattice_word, _source_release_advance, _swept_box, _topology, _valid_placement_controls,
     affine_interval, fail, span, valid_tail,
@@ -16,6 +16,7 @@ from nw06_raster import rotation
 from nw06_retained_geometry_wire import Random
 from film_quad_source import BitmapGradient, Towards, source_affine, source_grid_positions, transform_point
 
+RADIAL_MARKER = "// NQF3 radial grid."
 MARKER = "// Ordered quad-fracture NQF1 / prepared layout 1."
 
 # Integrated DXIL charges include scalar/control/address instructions and
@@ -199,13 +200,29 @@ class Recipe:
     visits: int
     scratch: int
     releases: tuple = ()
+    binds: tuple = ()
+
+    @property
+    def version(self):
+        if self.binds:
+            return RADIAL_VERSION
+        return SOURCE_VERSION if self.releases else VERSION
 
     @property
     def size(self):
+        if self.version == RADIAL_VERSION:
+            import film_quad_radial as radial
+            return radial.size(len(self.groups), len(self.ranks), len(self.binds))
         return (HEADER.size+GROUP.size*len(self.groups)+PLACEMENT.size*len(self.placements)
                 +RANK.size*len(self.ranks)+RELEASE.size*len(self.releases)+TABLE_BYTES)
 
     def frame_counts(self):
+        if self.version == RADIAL_VERSION:
+            n = len(self.ranks)
+            return dict(quad_fracture_input_points=4*n, quad_fracture_alias_reads=4*n,
+                        quad_fracture_gradient_corners=0, quad_fracture_rng_draws=7*n,
+                        quad_fracture_rng_jump_bits=sum((14*r[1]).bit_length() for r in self.ranks),
+                        quad_fracture_prepared_vertices=VERTICES*n)
         points = noisy_points = aliases = jumps = 0
         for rank,row in enumerate(self.ranks):
             neighbors = sum(a!=NONE and a!=rank for a in row[8:])
@@ -221,20 +238,129 @@ class Recipe:
                     quad_fracture_prepared_vertices=VERTICES*len(self.ranks))
 
     def wire(self):
-        magic, version = (SOURCE_MAGIC,SOURCE_VERSION) if self.releases else (MAGIC,VERSION)
+        version = self.version
+        magic = {VERSION: MAGIC, SOURCE_VERSION: SOURCE_MAGIC, RADIAL_VERSION: RADIAL_MAGIC}[version]
+        tail = (b"".join(BIND.pack(*row) for row in self.binds)
+                if version == RADIAL_VERSION else FIXED_TABLE)
         return b"".join((HEADER.pack(magic,version,PREPARED_VERSION,self.first_object,
-                                      len(self.groups),len(self.placements),len(self.ranks),0),
+                                      len(self.groups),len(self.placements),len(self.ranks),len(self.binds)),
                         *(GROUP.pack(*row) for row in self.groups),
                         *(PLACEMENT.pack(*row) for row in self.placements),
                         *(RANK.pack(*row) for row in self.ranks),
                         *(RELEASE.pack(enabled,offset or 0.) for enabled,offset in self.releases),
-                        FIXED_TABLE))
+                        tail))
+
+
+def _radial_controls(raw, index, duration, materials, first, bind):
+    import film_quad_radial as radial
+    import film_quad_radial_math as numeric
+
+    def one(rows):
+        if type(rows) is not list or len(rows) != 1:
+            fail("expected one radial placement or control stage")
+        return rows[0]
+
+    m = record(raw["motion"], ("seed", "clock", "clock_stages", "center", "rates",
+                               "random_speed", "gravity", "extrusion", "shrink"))
+    clock = m["clock"]
+    if (type(clock) is not list or len(clock) != 3 or vector(clock[:2], 2) != (0., 1.)
+            or uint(clock[2], 2**24, 1) != duration):
+        fail("radial clock requires [0,1,local duration]")
+    stage = vector(one(m["clock_stages"]), 2)
+    release = record(raw["release"], ("kind", "distance", "power"))
+    if release["kind"] != "radial":
+        fail("expected radial release")
+    group = (index, 1, Random(uint(m["seed"])).seed, duration, 0., 1.,
+             scalar(m["extrusion"]), scalar(m["shrink"]), *vector(m["center"]), *stage,
+             scalar(release["distance"]), scalar(release["power"]), *vector(m["rates"]),
+             *((scalar(m["random_speed"]),)*3), 0., scalar(m["gravity"]), RADIAL_VERSION)
+
+    row = record(one(raw["placements"]), ("kind", "tessellation", "material", "before", "uv", "outer"))
+    if row["kind"] != "grid" or type(row["material"]) is not str or row["material"] not in materials:
+        fail("expected radial grid and stock material")
+    ts = row["tessellation"]
+    if type(ts) is not list or len(ts) != 3 or uint(ts[1], 1, 1) != 1:
+        fail("radial grid expects [X,1,Z]")
+    x, z = uint(ts[0], 32, 2), uint(ts[2], 32, 2)
+    count, vertices = radial.counts(x, z)
+    before, texture = (vector(one(row[name]), 9) for name in ("before", "uv"))
+    if type(row["outer"]) is not list or not 1 <= len(row["outer"]) <= 4:
+        fail("radial chart requires one to four ordered occurrences")
+    world = numeric.IDENTITY, numeric.ZERO
+    for control in row["outer"]:
+        values = vector(control, 9)
+        if (values[:4] != (1., 1., 1., 0.) or values[5] != 0 or abs(values[4]) > .5
+                or max(map(abs, values[6:])) > 128):
+            fail("radial chart expects unit scale, Y turn and bounded translation")
+        world = numeric.compose(numeric.srt(values), world)
+    chart = tuple(v or 0. for axis in zip(*world[0], world[1], strict=True) for v in axis)
+    place = (index, first, count, 0, x, 1, z, 1, 0, materials[row["material"]], RADIAL_VERSION, bind,
+             *before, *texture, *((0.,)*90), *chart, 1., 0., 0., 0., 0., 0.)
+    radial.valid_controls(group, place, duration)
+    return group, place, vertices
+
+
+def _radial(rows, scene_doc, carrier, budget, scene_limit):
+    import film_quad_radial as radial
+    if type(rows) is not list or not 1 <= len(rows) <= 8:
+        fail("radial fracture requires 1–8 groups")
+    duration = uint(scene_doc["duration_ticks"], 2**24, 1)
+    objects = list(scene_doc["objects"])
+    first = len(objects)
+    if not first or objects[0].get("geometry") != carrier:
+        fail("radial fracture requires the first stock field")
+    names = {row["id"] for row in objects}
+    materials = {row["id"]: i for i, row in enumerate(scene_doc["materials"])}
+    seen, groups, placements = set(), [], []
+    total = vertices = 0
+    for i, row in enumerate(rows):
+        record(row, ("id", "motion", "release", "placements"))
+        name = row["id"]
+        if type(name) is not str or not name or ":" in name or name in seen:
+            fail("radial identifiers must be unique nonempty names without ':'")
+        seen.add(name)
+        group, place, binds = _radial_controls(row, i, duration, materials, total, vertices)
+        groups.append(group)
+        placements.append(place)
+        total += place[2]
+        vertices += binds
+    # Charge all groups and both sides of each grid before creating any half-edge.
+    size = radial.size(len(rows), total, vertices)
+    work = 1024*(len(rows) + total)
+    visits = len(rows) + 22*total + vertices
+    scratch = 8192*max(p[2] for p in placements) + 2048*total
+    if (work > min(TOPOLOGY_WORK_LIMIT, budget.max_evaluation_steps) or visits > scene_limit//20
+            or size + scratch > min(scene_limit, budget.max_memory_bytes)):
+        fail("radial topology exceeds existing scene/geometry budgets")
+    boxes, ranks, offsets, binds = {}, [], [], []
+    for row, group, place in zip(rows, groups, placements, strict=True):
+        records, releases, inputs, sweeps = radial.build(group, place, author=True)
+        for j, (low, high) in enumerate(sweeps):
+            name = f"{row['id']}:{j}"
+            if name in names:
+                fail("radial rank collides with authored stock object")
+            low = tuple(v-WIRE_SWEEP_PAD for v in low)
+            high = tuple(v+WIRE_SWEEP_PAD for v in high)
+            if max(map(abs, (*low, *high))) > DOMAIN:
+                fail("packed radial sweep exceeds world domain")
+            boxes[name] = low, high
+            objects.append(dict(id=name, geometry=carrier, material=row["placements"][0]["material"]))
+        ranks.extend(records)
+        offsets.extend(releases)
+        binds.extend(inputs)
+    recipe = Recipe(first, duration, tuple(groups), tuple(placements), tuple(ranks), boxes, work, visits,
+                    scratch, tuple(offsets), tuple(binds))
+    if recipe.size != size:
+        fail("radial topology differs from its precharge")
+    return {**scene_doc, "objects": objects}, recipe
 
 
 def lower(raw, scene_doc, carrier, budget, scene_limit):
     """Expand procedural logical roles. The graph retains only authored recipes."""
     record(raw, ("version","groups"))
-    version = uint(raw["version"], SOURCE_VERSION, VERSION)
+    version = uint(raw["version"], RADIAL_VERSION, VERSION)
+    if version == RADIAL_VERSION:
+        return _radial(raw["groups"], scene_doc, carrier, budget, scene_limit)
     source_order = version == SOURCE_VERSION
     if not isinstance(raw["groups"],list) or not raw["groups"]:
         fail("expected a nonempty ordered fracture group array")
@@ -375,6 +501,10 @@ def check_source_json(raw):
 
 def admit(scene, settings, feedback, emitter, compiler_settings):
     rendering = settings["rendering"]
+    if scene.film_quad_fracture.version == RADIAL_VERSION and (
+            rendering["samples"] != 1 or rendering["shadows"] or
+            set(settings) - {KEY, "rendering", "geometry_budget"}):
+        fail("radial fracture requires one stateless Common primary and stock materials only")
     unsupported = ("analytic_surfaces","media","solid_surface","projected_surface","screen_layers")
     casters = scene.film_point_shadow_casters
     if (feedback is not None or emitter is not None or rendering["reflection_bounces"]
@@ -433,7 +563,8 @@ def proof(recipe, prepared, rendering, convex):
     reserve=accepted_hit_slab_reserve()
     if reserve <= 0:
         fail("prepared and candidate biases do not cover the ordered slab arithmetic")
-    return dict(work=work,visits=visits,peak_bytes=memory,accepted_hit_slab_reserve=float(reserve))
+    warmups = ({"radial_rng_warmups": 4*len(recipe.groups)} if recipe.version == RADIAL_VERSION else {})
+    return dict(work=work,visits=visits,peak_bytes=memory,**warmups,accepted_hit_slab_reserve=float(reserve))
 
 
 def _source_initializer(initializer, shaders, change):
@@ -482,7 +613,19 @@ def specialize(source, recipe, shaders):
     initialize = (shaders/"film_quad_fracture.hlsl").read_text(encoding="utf-8")
     if initialize.splitlines()[0]!=MARKER:
         fail("initializer marker differs from its declared Common role")
-    if recipe.releases:
+    if recipe.version == RADIAL_VERSION:
+        # Keep the existing addressing, affine, RNG and prepared stores shared
+        # without sending the lattice/noise/pow path to a radial compiler.
+        common = "".join(initialize[initialize.index(begin):initialize.index(end)] for begin, end in (
+            ("uint fractureBase()", "float3 fractureSafeUnit("),
+            ("float3 fractureAffine(", "float3 fractureNoise("),
+            ("uint fractureJump(", "float3 fractureRotate("),
+            ("void fractureStore(", "void fracturePrepare(")))
+        radial = (shaders/"film_quad_radial.hlsl").read_text(encoding="utf-8")
+        initialize = change(radial, "// NQF_SHARED_BINDINGS", common)
+        if initialize.splitlines()[:2] != [MARKER, RADIAL_MARKER]:
+            fail("radial initializer markers differ from their declared Common roles")
+    elif recipe.releases:
         initialize = _source_initializer(initialize,shaders,change)
     intersect = (shaders/"film_quad_trace.hlsl").read_text(encoding="utf-8")
     marker = "[numthreads(GROUP_X,GROUP_Y,1)]\nvoid FilmPrepare"

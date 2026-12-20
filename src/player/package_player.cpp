@@ -4438,7 +4438,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
                             if (package::IsRetainedGeometryRecipeResource(placement->descriptor) ||
                                 package::IsRetainedPrototypeRecipeResource(placement->descriptor) ||
-                                package::IsRetainedRawFrameBank(placement->descriptor)) {
+                                package::IsRetainedRawFrameBank(placement->descriptor) ||
+                                package::IsRasterSubdivisionStencilResource(placement->descriptor) ||
+                                package::IsRasterMeshTopologyResource(placement->descriptor)) {
                                 view.Format = DXGI_FORMAT_R32_TYPELESS;
                                 view.Buffer.NumElements = static_cast<UINT>(placement->descriptor.size_bytes / 4u);
                                 view.Buffer.StructureByteStride = 0u;
@@ -5500,7 +5502,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
             const bool spatial_recipe = package::IsRetainedSpatialResource(upload_target);
             const auto v12_recipe = package::RetainedV12PayloadType(upload_target);
             const auto cage_type = package::RasterCagePayloadType(upload_target);
-            if (raster_table || !cage_type.empty() || retained_table
+            const bool raster_stencil = package::IsRasterSubdivisionStencilResource(upload_target);
+            const bool mesh_topology = package::IsRasterMeshTopologyResource(upload_target);
+            if (raster_stencil || mesh_topology || raster_table || !cage_type.empty() || retained_table
 #if !NW05_FROZEN_EMBEDDED_SPECIALIZATION
                 || (!state->cues.empty() && upload_target.usage == "srv")
 #endif
@@ -5522,6 +5526,9 @@ ExitCode PackagePlayer::RunInitializationInstructions() {
                             p.parameter_id == resource_id;
                         if (!cage_type.empty()) return p.type == cage_type && p.parameter_id == resource_id &&
                             p.phase == "initialization" && p.component_count == upload_bytes / 4u;
+                        if (raster_stencil || mesh_topology)
+                            return p.type == (mesh_topology ? package::kRasterMeshTopologyType : package::kRasterSubdivisionStencilType) &&
+                                p.parameter_id == resource_id && p.phase == "initialization" && p.component_count == upload_bytes / 4u;
                         if (raster_table) return package::IsRasterPartsType(p.type);
                         if (retained_table && upload_target.pass_family == package::kRetainedInitV10)
                             return p.type == package::kRetainedDrawsTypeV10 || p.type == package::kRetainedDrawsTypeV11;

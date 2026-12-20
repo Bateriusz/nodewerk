@@ -115,6 +115,10 @@ command smokes and the existing capability/negative contracts. Its two
 specialized execution outputs are `NOT_RUN/PHYSICAL_REQUIRED`; the
 source-bound `physical-required-v1` plan and final verdict require both.
 The old FHD Mesh/Ray WARP loop is historical-source compatibility only.
+For current GPU + canonical plans, the independent NW-07 diagnostic sibling
+runs on the already selected residual Windows proof host, not on the
+canonical upload host or an extra runner. The GPU handoff requires both real
+receipts; its source qualification still requires every selected owner.
 Both current `gpu` artifact bundles remain independently built and
 verified for physical RTX; no hardware acceptance is inferred from delivery.
 
@@ -276,7 +280,7 @@ No physical claim is inferred. Explicit legacy delivery profiles and the
 existing exact authenticated historical NW-23 comparison retain their
 original named contract. Reproduction investigations remain opt-in.
 
-Portable engine shards and the Windows Python harness use role-parameterized reusable workflows. Windows split owners share exact YAML command bodies where identical; role guards and evidence-producing step names remain separate. Do not copy command bodies into another owner.
+Portable engine shards and the Windows Python harness use role-parameterized reusable workflows. Windows split owners share exact YAML command bodies where identical; role guards and evidence-producing step names remain separate. Do not copy command bodies into another owner. Current-source manual diagnostics use the same measured owned-build scheduler as PR Build; release headers remain the only shared build barrier, while Release, Studio and diagnostic trees receive disjoint CPU/RAM budgets.
 
 For all new validation (including Standard tasks), apply the
 [controlling CI design rule](ci/design-contract.md#ci-design-and-change-admission)

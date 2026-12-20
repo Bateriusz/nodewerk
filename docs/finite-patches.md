@@ -115,6 +115,31 @@ materials, ordered planar layers, NQF2 and linked Glare can coexist when their
 geometry ownership is disjoint. Ordinary `convex_fields` can also coexist on
 different fields. Old consumers retain their own additional restrictions.
 
+Stationary `solid_surface` color and bump assignments, including a version3
+container with a rounded postlight material on an ordinary peer, can coexist.
+Patterned finite objects retain the existing isolated world-static canonical
+inverse requirement. Color and bump affect albedo and the shading normal;
+the finite geometric normal, depth and shadow support do not change. A selected
+finite object cannot receive postlight, including through a shared material.
+Keep postlight on disjoint ordinary fields.
+
+The ordinary bloom and Reinhard chain can also coexist. Admission reuses the
+complete conditional material/radiance/effects proof exactly once, including
+when no postlight assignment exists. Its static lit-receiver and valid
+normalization premises remain controlling; this is not an all-ray native
+finiteness or pixel-parity claim. An animated unpatterned finite object keeps
+its earlier support without effects, but must meet the existing static
+receiver scope when these effects select the shared proof.
+
+When shadows are enabled, a finite film that declares `solid_surface` or
+nonempty effects must also declare the existing explicit
+`point_shadow_casters` policy. That policy selects two-sided finite occlusion
+in the CPU shadow call as well as Common, retains whole-owner exclusion, and
+allows excluded casters to remain primary-visible. Shadow-disabled films do
+not need this policy. Legacy finite-only films without either new combination
+retain their previous no-policy behavior; an omitted or empty effects record
+does not opt them into the new contract.
+
 Constants occupy20 words per face and4 words per prototype, plus one field
 selector word and one parity bit per ordinary object. Only CSMain receives
 these constants and the finite hit body. Prepare/refit keep their ordinary
@@ -154,6 +179,13 @@ source-role ownership and transactional Studio edits. The existing whole-film
 wire test also carries one combined NQF2/ribbon/R3/finite/Glare structural
 package through both readers. Structural shader containers are not native
 qualification.
+
+Coexistence controls use the actual CPU shadow entry point for missing-policy
+rejection, back-side blockers, whole-owner exclusion and primary visibility.
+They also cover stationary color/bump, disjoint version3 postlight, nearest
+ordinary/finite winners, once-only Common/CPU effects proof, its overflow and
+animated-receiver refusals, shadow-disabled films and legacy empty-effects
+source identity.
 
 Actual production source joins, complete scene admission and rendered
 fidelity remain explicit production work. Native execution has a separately
