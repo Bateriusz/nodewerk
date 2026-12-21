@@ -47,7 +47,7 @@ def visible_scene():
     house_objects = [o for o in scene["objects"] if o["id"].startswith("ms02_south_")]
     donor_house = [o for o in donor_scene["objects"] if o["id"].startswith("ms02_south_")]
     assert len(house_objects) == 11 and house_objects == donor_house
-    assert len(scene["objects"]) == 15 and len(road_objects) == 4 and len(scene["lights"]) == 1
+    assert len(scene["objects"]) == 41 and len(road_objects) == 4 and len(scene["lights"]) == 1
     assert {o["transform"]["position"][1] for o in road_objects} == {-0.1015625}
     assert scene["lights"][0]["position"] == [-1.3125, 1.65625, -0.5625]
     for obj in house_objects:
@@ -56,8 +56,37 @@ def visible_scene():
         assert graph.nodes[section].params == donor_graph.nodes[section].params
     owners = {"owner_12256", "owner_31512"}
     assert {o["material"] for o in house_objects} == owners
-    assert [m for m in scene["materials"] if m["id"] in owners] == [
-        m for m in donor_scene["materials"] if m["id"] in owners]
+    # Do not transfer the credits scene's different ambient owner 994.
+    for m in scene["materials"]:
+        assert all(abs(e - c*v/255) < 1e-14 for e,c,v in
+                   zip(m["emission"], m["base_color"][:3], (40,56,64), strict=True))
+    for m in (m for m in scene["materials"] if m["id"] in owners):
+        d = next(m0 for m0 in donor_scene["materials"] if m0["id"] == m["id"])
+        assert m == {**d, "emission": m["emission"]} and m["emission"] != d["emission"]
+
+    # Compare against the independently placed Tumble occurrence, not the
+    # direction graph used when authoring this placement. Invert its original
+    # half-turn and outer translations before applying the Event 52 parents.
+    tumble = compiler.load_graph(REPO / "samples/debris-village-study/tumble-source.nwgraph")
+    donor = tumble.nodes["film"]
+    sources = {o["id"]:o for o in json.loads(donor.params["scene"][0])["objects"]}
+    rosen = [o for o in scene["objects"] if o["id"].startswith("rosen_1521_")]
+    assert len(rosen)==26 and sum(o["material"]=="m_11956" for o in rosen)==25
+    assert sum(o["material"]=="m_31501" for o in rosen)==1
+    for o in rosen:
+        ref = sources[o["id"].replace("rosen_1521_", "r15220_o61_")]
+        assert (o["geometry"],o["material"]) == (ref["geometry"],ref["material"])
+        assert o["transform"]["rotation"] == [0,0,0] and "parent" not in o
+        assert o["transform"]["scale"] == ref["transform"]["scale"] == [1,1,1]
+        x,y,z = ref["transform"]["position"]
+        expected = (-179/32-x,y-3/32,-139/32-z)
+        assert max(abs(a-b) for a,b in zip(o["transform"]["position"], expected, strict=True)) < 1e-12
+    fields = {o["geometry"] for o in rosen}
+    def prototypes(node):
+        return json.loads(node.params["production"][0])["finite_patches"]["prototypes"]
+    assert {q["geometry"]:q for q in prototypes(root)} == {
+        q["geometry"]:q for q in prototypes(donor) if q["geometry"] in fields}
+    assert len(fields)==8
     assert set(json.loads(root.params["production"][0])["point_shadow_casters"]["exclude"]) == {
         o["id"] for o in road_objects}
 
@@ -66,7 +95,28 @@ def visible_scene():
     reduced = deepcopy(scene)
     reduced["objects"] = [o for o in reduced["objects"] if o["id"].startswith("street_13497_")]
     removed_root.params["scene"] = [json.dumps(reduced)]
+    def remove_patches(node):
+        prod = json.loads(node.params["production"][0])
+        del prod["finite_patches"]
+        node.params["production"] = [json.dumps(prod)]
+
+    remove_patches(removed_root)
     old_road = FrameOracle(removed, removed_root)
+    absent = deepcopy(graph)
+    ar = absent.nodes["film"]
+    base_scene = deepcopy(scene)
+    base_scene["objects"] = [o for o in base_scene["objects"] if o not in rosen]
+    ar.params["scene"] = [json.dumps(base_scene)]
+    remove_patches(ar)
+    no_rosen = FrameOracle(absent, ar)
+    outside_parent = deepcopy(graph)
+    wr = outside_parent.nodes["film"]
+    misplaced = json.loads(wr.params["scene"][0])
+    for ob in misplaced["objects"]:
+        if ob["id"].startswith("rosen_1521_"):
+            ob["transform"]["position"][2] += 48/32  # omit source 1409
+    wr.params["scene"] = [json.dumps(misplaced)]
+    wrong_rosen = FrameOracle(outside_parent, wr)
     for obj in road_objects:
         obj["transform"]["position"][1] += .25/32  # the Event 55 parent, not Event 52
     wrong_root.params["scene"] = [json.dumps(scene)]
@@ -82,6 +132,16 @@ def visible_scene():
             rgb, depth, camera = film.sample(t, (x, y, x+1, y+1))
         assert len(names) == int(isfinite(depth[0]))
         return names[0] if names else None, tuple(rgb[:3]), depth[0], camera
+
+    for t,x,y in ((0,900,308), (235032,892,292), (470064,892,276)):
+        name, rgb, depth, _ = primary(oracle, t, x, y)
+        assert name == "rosen_1521_p19" and 8 < depth < 9
+        prior = primary(no_rosen,t,x,y)
+        missing_parent = primary(wrong_rosen,t,x,y)
+        assert depth < prior[2] and prior[1] != rgb
+        assert missing_parent[0] != name and missing_parent[1] != rgb
+        print(json.dumps({"rosen_tick":t,"pixel":[x,y],"primary":name,"depth":depth,
+                          "without":prior[0],"without_parent":missing_parent[0]}))
 
     roof_depths = []
     for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):

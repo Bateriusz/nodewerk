@@ -1,6 +1,6 @@
-# Debris • Event 52 camera, street and foreground facade
+# Debris • Event 52, from foreground MS02 to the Rosen skyline
 
-Open `visuals-02.nwgraph` in Studio for the street and near MS02 facade of the original
+Open `visuals-02.nwgraph` in Studio for the street, near MS02 facade and distant Rosen shell of the original
 `cam.visuals.02` shot. This is an editable scene fragment, not a reconstruction
 of the cards, entire city, animated cube or complete frame.
 
@@ -63,6 +63,31 @@ the unselected repeated occurrences, other houses, windows, coincident
 secondary materials, texture maps or complete scenery. Road shadow exclusions
 and the earlier symbolic material approximation are retained; the original
 source camera and point branch are untouched.
+
+### A distinct distant Rosen building, not another Monkeyspider copy
+
+Event 52 also reaches 1413 → **1409** (−48 Z) → 1401 → **1396**
+(+116 X, +.125 Y) → Load 1392 → Store 1535 `s.ROSEN.cleann` →
+1527 → **1521** (+46.5 X, −32 Z) → Load 1508 → Store 15230
+`o.house.brownhouse` and structural mesh **15220**. Both original author
+documents give the same records. The result is a static house anchor at
+**(162.5,.125,−80)**, without the half-turn from the separate direction shot.
+
+Reuse the 25 brick sections and one roof of that mesh, **eight actual face
+prototypes**, not their carrier boxes. The two stock materials approximate
+source owners 11956 and 31501. For every piece, the independent check
+inverts its earlier Tumble occurrence and checks its actual world placement.
+No inherited city vibration, windows/masonry, transparent glass, textures
+or secondary passes are included. The two MS02 material emissions now
+also reflect this shot's ambient 997 (0x283840) instead of the donor
+credits shot's 994 (0x203038); this is a Common lighting approximation.
+
+At the opening, midpoint and last active tick, brick section p19 is visible
+in front of otherwise empty sky: FHD (900,308), (892,292), (892,276),
+at depths 8.64936, 8.59340 and 8.42012. Omitting only Rosen, or retaining
+it while omitting its original parent 1409, loses all three hits.
+Neither these CPU controls nor the linked three-profile table gives
+original-frame equivalence or shipping-master time.
 
 ## Evidence and bounds
 
