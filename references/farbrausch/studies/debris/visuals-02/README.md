@@ -77,17 +77,52 @@ Reuse the 25 brick sections and one roof of that mesh, **eight actual face
 prototypes**, not their carrier boxes. The two stock materials approximate
 source owners 11956 and 31501. For every piece, the independent check
 inverts its earlier Tumble occurrence and checks its actual world placement.
-No inherited city vibration, windows/masonry, transparent glass, textures
+No inherited city vibration, transparent window/glass layers, textures
 or secondary passes are included. The two MS02 material emissions now
 also reflect this shot's ambient 997 (0x283840) instead of the donor
 credits shot's 994 (0x203038); this is a Common lighting approximation.
 
-At the opening, midpoint and last active tick, brick section p19 is visible
+With the nearer factory omitted, at the opening, midpoint and last active tick, brick section p19 is visible
 in front of otherwise empty sky: FHD (900,308), (892,292), (892,276),
 at depths 8.64936, 8.59340 and 8.42012. Omitting only Rosen, or retaining
 it while omitting its original parent 1409, loses all three hits.
 Neither these CPU controls nor the linked three-profile table gives
 original-frame equivalence or shipping-master time.
+
+### Opaque masonry around the Rosen windows
+
+The same 15220 branch carries three original window-geometry bindings
+39675, 40260 and 40279. This increment restores their 400 opaque stone
+placements (12 additional shared face prototypes), all assigned material
+35365 and all **noncasting**, following 40708, 40398 and 40411. They are
+not 400 complete glass windows. Each is editable, positioned against the
+same shell and checked against its independently placed Tumble counterpart.
+The donor's base color is combined with this shot's ambient 997.
+
+With the nearer factory omitted, the narrow masonry changes FHD samples. At opening (915,389) piece
+547 covers wall 11; at midpoint (900,311) piece 412 covers wall 19; at the
+last active tick (882,329) piece 466 covers wall 15. Removing the masonry
+alone changes both color and depth while leaving each underlying wall in
+place. The wall hit at (900,308) is unobstructed only in the same factory-omission control.
+
+### Factwhite sits in front of Rosen, not beside it on screen
+
+The same clean Rosen scene, 1535 → 1527, places another building through
+**1522** (−28 X, +18 Z) → Load 1507 → `o.house.factwhite` 15482 → 15474.
+With parents 1396 and 1409 this puts its anchor at **(88,.125,−30)**.
+Its 13 original opaque brick sections (owner 12269) and two roof sections
+(31501) use seven face prototypes from Tumble occurrence 110. Their actual
+material/pass roster has casting enabled. The separately authored overlaid
+materials, windows, secondary texture maps and trim are not represented by
+opaque replacements.
+
+This near block now genuinely hides the previously demonstrated Rosen
+masonry: removing just Factwhite reveals pieces 547, 412 and 466 behind its
+walls at the three FHD samples above. The Factwhite roof itself covers part
+of Rosen at (938,286), (922,270), and (906,254) at the sampled times.
+Rosen is still directly visible above the factory at (935,237), (931,229),
+and (883,225) respectively. These are CPU geometry/occlusion observations,
+not original screenshots.
 
 ## Evidence and bounds
 

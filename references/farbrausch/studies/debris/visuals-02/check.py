@@ -47,7 +47,7 @@ def visible_scene():
     house_objects = [o for o in scene["objects"] if o["id"].startswith("ms02_south_")]
     donor_house = [o for o in donor_scene["objects"] if o["id"].startswith("ms02_south_")]
     assert len(house_objects) == 11 and house_objects == donor_house
-    assert len(scene["objects"]) == 41 and len(road_objects) == 4 and len(scene["lights"]) == 1
+    assert len(scene["objects"]) == 456 and len(road_objects) == 4 and len(scene["lights"]) == 1
     assert {o["transform"]["position"][1] for o in road_objects} == {-0.1015625}
     assert scene["lights"][0]["position"] == [-1.3125, 1.65625, -0.5625]
     for obj in house_objects:
@@ -71,52 +71,61 @@ def visible_scene():
     donor = tumble.nodes["film"]
     sources = {o["id"]:o for o in json.loads(donor.params["scene"][0])["objects"]}
     rosen = [o for o in scene["objects"] if o["id"].startswith("rosen_1521_")]
-    assert len(rosen)==26 and sum(o["material"]=="m_11956" for o in rosen)==25
+    assert len(rosen)==426 and sum(o["material"]=="m_11956" for o in rosen)==25
     assert sum(o["material"]=="m_31501" for o in rosen)==1
-    for o in rosen:
-        ref = sources[o["id"].replace("rosen_1521_", "r15220_o61_")]
+    factory = [o for o in scene["objects"] if o["id"].startswith("factory_1522_")]
+    assert len(factory)==15 and sum(o["material"]=="m_12269" for o in factory)==13
+    assert sum(o["material"]=="m_31501" for o in factory)==2
+    for o in rosen+factory:
+        ref = sources[o["id"].replace("rosen_1521_", "r15220_o61_")
+                      .replace("factory_1522_", "r15474_o110_")]
         assert (o["geometry"],o["material"]) == (ref["geometry"],ref["material"])
         assert o["transform"]["rotation"] == [0,0,0] and "parent" not in o
         assert o["transform"]["scale"] == ref["transform"]["scale"] == [1,1,1]
         x,y,z = ref["transform"]["position"]
         expected = (-179/32-x,y-3/32,-139/32-z)
         assert max(abs(a-b) for a,b in zip(o["transform"]["position"], expected, strict=True)) < 1e-12
-    fields = {o["geometry"] for o in rosen}
+    fields = {o["geometry"] for o in rosen+factory}
     def prototypes(node):
         return json.loads(node.params["production"][0])["finite_patches"]["prototypes"]
     assert {q["geometry"]:q for q in prototypes(root)} == {
         q["geometry"]:q for q in prototypes(donor) if q["geometry"] in fields}
-    assert len(fields)==8
+    trim = [o for o in rosen if o["material"]=="m_35365"]
+    assert len(trim)==400 and len(fields)==27
     assert set(json.loads(root.params["production"][0])["point_shadow_casters"]["exclude"]) == {
-        o["id"] for o in road_objects}
+        o["id"] for o in road_objects+trim}
 
-    removed = deepcopy(graph)
-    removed_root = removed.nodes["film"]
-    reduced = deepcopy(scene)
-    reduced["objects"] = [o for o in reduced["objects"] if o["id"].startswith("street_13497_")]
-    removed_root.params["scene"] = [json.dumps(reduced)]
-    def remove_patches(node):
-        prod = json.loads(node.params["production"][0])
-        del prod["finite_patches"]
-        node.params["production"] = [json.dumps(prod)]
+    def subset(document, omit):
+        # Drop only the named objects and recipes exclusive to their geometry;
+        # never let a missing patch silently fall back to its carrier box.
+        candidate = deepcopy(document)
+        node = candidate.nodes["film"]
+        sc, pr = [json.loads(node.params[k][0]) for k in ("scene","production")]
+        sc["objects"] = [o for o in sc["objects"] if not omit(o)]
+        used, names = {o["geometry"] for o in sc["objects"]}, {o["id"] for o in sc["objects"]}
+        profiles = pr["finite_patches"]["prototypes"]
+        profiles[:] = [q for q in profiles if q["geometry"] in used]
+        if not profiles:
+            del pr["finite_patches"]
+        pr["point_shadow_casters"]["exclude"] = [s for s in pr["point_shadow_casters"]["exclude"] if s in names]
+        node.params["scene"],node.params["production"] = [json.dumps(sc)],[json.dumps(pr)]
+        return candidate
 
-    remove_patches(removed_root)
-    old_road = FrameOracle(removed, removed_root)
-    absent = deepcopy(graph)
-    ar = absent.nodes["film"]
-    base_scene = deepcopy(scene)
-    base_scene["objects"] = [o for o in base_scene["objects"] if o not in rosen]
-    ar.params["scene"] = [json.dumps(base_scene)]
-    remove_patches(ar)
-    no_rosen = FrameOracle(absent, ar)
-    outside_parent = deepcopy(graph)
+    def frame(document):
+        return FrameOracle(document,document.nodes["film"])
+
+    old_road = frame(subset(graph,lambda o: not o["id"].startswith("street_13497_")))
+    isolated = subset(graph,lambda o: o["id"].startswith("factory_1522_"))
+    behind_factory = frame(isolated)
+    no_rosen = frame(subset(isolated,lambda o: o["id"].startswith("rosen_1521_")))
+    outside_parent = deepcopy(isolated)
     wr = outside_parent.nodes["film"]
     misplaced = json.loads(wr.params["scene"][0])
     for ob in misplaced["objects"]:
         if ob["id"].startswith("rosen_1521_"):
             ob["transform"]["position"][2] += 48/32  # omit source 1409
     wr.params["scene"] = [json.dumps(misplaced)]
-    wrong_rosen = FrameOracle(outside_parent, wr)
+    wrong_rosen = frame(outside_parent)
     for obj in road_objects:
         obj["transform"]["position"][1] += .25/32  # the Event 55 parent, not Event 52
     wrong_root.params["scene"] = [json.dumps(scene)]
@@ -133,15 +142,43 @@ def visible_scene():
         assert len(names) == int(isfinite(depth[0]))
         return names[0] if names else None, tuple(rgb[:3]), depth[0], camera
 
+    # Remove just the independently noncasting masonry, retain the same 26
+    # shell sections, camera, receiver, light, tint and timing.
+    no_trim = frame(subset(isolated,lambda o: o["material"]=="m_35365"))
+    for t,x,y,piece,back in ((0,915,389,547,11), (235032,900,311,412,19), (470064,882,329,466,15)):
+        owner,rgb,depth,_=primary(behind_factory,t,x,y)
+        behind,old,far,_=primary(no_trim,t,x,y)
+        assert owner==f"rosen_1521_p{piece}" and behind==f"rosen_1521_p{back}"
+        assert .0004 < far-depth < .004 and rgb != old
+        print(json.dumps({"scope":"factory omitted","masonry_tick":t,"pixel":[x,y],"piece":piece,"without_trim":back,
+                          "depth_change":far-depth}))
+
     for t,x,y in ((0,900,308), (235032,892,292), (470064,892,276)):
-        name, rgb, depth, _ = primary(oracle, t, x, y)
+        name, rgb, depth, _ = primary(behind_factory, t, x, y)
         assert name == "rosen_1521_p19" and 8 < depth < 9
         prior = primary(no_rosen,t,x,y)
         missing_parent = primary(wrong_rosen,t,x,y)
         assert depth < prior[2] and prior[1] != rgb
         assert missing_parent[0] != name and missing_parent[1] != rgb
-        print(json.dumps({"rosen_tick":t,"pixel":[x,y],"primary":name,"depth":depth,
+        print(json.dumps({"scope":"factory omitted","rosen_tick":t,"pixel":[x,y],"primary":name,"depth":depth,
                           "without":prior[0],"without_parent":missing_parent[0]}))
+
+    # In the complete edited graph the factory replaces the formerly visible
+    # Rosen brick/masonry at these locations. Both buildings are real.
+    for t,x,y,front,back in ((0,915,389,13,547), (235032,900,311,14,412),
+                              (470064,882,329,8,466)):
+        f,color,z,_=primary(oracle,t,x,y)
+        b,prior,far,_=primary(behind_factory,t,x,y)
+        assert f==f"factory_1522_p{front}" and b==f"rosen_1521_p{back}"
+        assert z+3 < far and color!=prior
+        print(json.dumps({"scope":"full study","tick":t,"pixel":[x,y],"factory":f,"depth":z,
+                          "without_factory":b,"previous_depth":far}))
+    for t,x,y in ((0,938,286), (235032,922,270), (470064,906,254)):
+        f,color,z,_=primary(oracle,t,x,y)
+        b,prior,far,_=primary(behind_factory,t,x,y)
+        assert f=="factory_1522_p24" and b=="rosen_1521_p24" and z+2.5<far and color!=prior
+    for t,x,y,part in ((0,935,237,49),(235032,931,229,49),(470064,883,225,23)):
+        assert primary(oracle,t,x,y)[0]==f"rosen_1521_p{part}"
 
     roof_depths = []
     for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):
