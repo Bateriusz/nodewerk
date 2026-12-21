@@ -2498,10 +2498,11 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     slots = [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
     hashes = dict.fromkeys(("hlsl_sha256", "windows_dxil_sha256", "linux_dxil_sha256",
                             "canonical_ir_sha256"), "d"*64)
+    graph_sha = "7fd7aed1d552c94b23c866ec27e264731d7b8edbebabda9a25d539a2a440cdc0"
     def theta_proof():
         records = [dict(slot=slot, local_slot=local_slot, root=2, table=3,
                         entry="RetainedV12ProceduralGeometryTableCS", family="fixture",
-                        group=[64,1,1], target="cs_6_0", occurrences=[[7,"a"*64]],
+                        group=[64,1,1], target="cs_6_0", occurrences=[[7,graph_sha]],
                         expected_program=i, **hashes) for i,(slot,local_slot) in enumerate(slots)]
         return dict(extent=[1920,1080], source="sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6", records=records,
                     metrics=dict(distinct_compiles=len(records), matched_slots=len(records),
@@ -2554,7 +2555,8 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
             prepared=dict(authority=authority, demand=None))
     with pytest.raises(ValueError, match="missing Theta replay"):
         join(None)
-    for change in (dict(local_slot=602), dict(occurrences=[[8,"a"*64]]),
+    for change in (dict(local_slot=602), dict(occurrences=[[8,graph_sha]]),
+                   dict(occurrences=[[7,"a"*64]]),
                    dict(entry="RetainedV12ProceduralGeometryCS")):
         bad = theta_proof()
         bad["records"][0].update(change)
