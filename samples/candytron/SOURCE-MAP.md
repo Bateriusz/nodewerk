@@ -18,7 +18,7 @@ at `8c8f82c2ae01133370e649bbc05916e7aceecadd`.
 | `start.nwgraph`, clip 06 | Editable room and two independently translated copies of the shared 72-placement carrier bank, three ordered lights, look-at camera, RGB pre-add and the Spline 17 late layer | Grouped raster v9 uses the ordinary package and link path. Original-driver appearance remains open |
 | `water.nwgraph`, beats 216–232 | Room and actor travel with two independent translations and ordered RGB8 post | Partial, see [Water](#water-source-schedule) |
 | `bday.nwgraph`, beats 232–245.375 | Inward room, viewport and two ordered passes | Partial, see [Bday](#bday-room) |
-| `zusammenbruch.nwgraph`, beats 245.375–248 | Entry pose, room parent, fixed camera and two ordered passes | Partial, see [Zusammenbruch](#zusammenbruch-room) |
+| `zusammenbruch.nwgraph`, beats 245.375–248 | Spline 48 room turn, fixed camera, four source lights and ordered room post | Partial, see [Zusammenbruch](#zusammenbruch-room) |
 | Other five clips and five children | Existing authored environment, camera and color studies | Geometry, actors, textures and effects are still incomplete |
 | `neutral-clock.song.json` | Independently authored marker score, endpoint 5,410,787 | Transport aid, not the original soundtrack |
 
@@ -639,26 +639,23 @@ covers that duration. The original player uses `josie_.v2m` at 132 BPM
 ### Visible layer
 
 - Adapt [walk_scene_room](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1877-L1892)
-  from the same editable source as Bday. The inward 1×2×2 box uses two of
-  three subdivision levels, producing 258 points and 256 quads.
-- Keep label 3 at its entry transform. Apply the distinct parent at lines
-  2390–2393, then the common parent at 2394–2395. The fixed camera comes
-  from lines 2396–2397. Scene rotations use turns and camera angles use
-  radians. Halve the first stage scale, stage translations, eye, clip
-  distances, lamp position and range to fit the Common position budget.
-  Double the camera-position UV scale to compensate.
-- Use the first point lamp at lines 2369–2373 under the common parent.
-  Its ambient and diffuse channels follow the [source lamp order](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmaterial.cpp#L204-L232).
-  The two `rotate_mat` passes (1454–1489) reuse the Bunt glow rectangles
-  and substitute 030 outlines. Three lamps and specular response remain open.
+  through the existing editable 66-point/64-face proxy (1,190 refined vertices,
+  6,144 indices) and its two ordered room material passes. The `030` outlines
+  remain approximations.
+- Link the source Label 3 Spline 48 turn before the original room and common
+  parents. Use the fixed source camera and four lamps ordered point,
+  directional, directional, point. Camera, room and point lamps receive
+  the same origin translation; directions do not. Clip distances use the
+  existing hierarchy quarter-scale conversion.
+- The room-only output feeds the original direct 9/16-input-texel diamond
+  and two pool-texel diamonds (9/8 and 9/4), then subtract tint and additive
+  presentation. This is the [isolated source-derived room study](../../references/farbrausch/studies/candytron/zusammenbruch1/README.md)
+  linked at the existing source window, not a reconstruction of the complete
+  composed image.
 
 ### Missing layers
 
 The original animates the Babe mesh (keys 11–15, label 11) through
 Spline 47, with a subdivision and `blue_room_babe_mat` before the two
-actor parents. Spline 48 adds X/Y turns to label 3 before the room parent
-(lines 3715–3722, 4122–4123 and 4505–4506). The plain affine v1 path offers
-only an X-scale track. This study leaves the room static and omits the
-actor. The direct viewport also omits the parallel wide blur, color
-operation and merge at lines 2398–2408. No image or hardware acceptance
-is claimed.
+actor parents. The performer is still missing, so the linked post input
+is room-only. No image, physical playback or hardware acceptance is claimed.
