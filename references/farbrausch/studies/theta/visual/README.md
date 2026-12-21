@@ -242,6 +242,39 @@ pixel identity or six finished scenes. Run `matte_peers.py` against the
 pinned project and `verify.py` as shown above to check sources and staged
 graphs separately.
 
+## Generation 5: whole-lattice pulse
+
+In final 1.01, event 5 at byte 239032 opens the Gen5 gate 727 over
+**[288,320)**; direct viewport 723 draws scene transform 720. Its static
+scale, rotation and translation form the identity, but the 15 animation
+boxes in the serialized owner at bytes 91716–92331 store a Y offset.
+They take original master beat register 15 (not event-local progress),
+wrap two phases half a cycle apart, and sample the Y channel of the six-key
+linear `echo2` spline. In source units the offset is
+`−4 × (E(frac(B/2)) + .3 × E(frac(B/2 + .5)))`. The curve's weak second
+pulse and long gap are both intentional. Nodewerk uses `floor(5888*t/1875)`
+for the 16:16 beat counter at master sample `t`; the cue starts at
+sample 6010435. The existing lattice scale is 1/16, so only the Y
+component of object `field` takes the offset divided by 16, around Y = .5.
+
+The staged `generation5.nwgraph` contains an ordinary editable
+`transform.position` track. It keeps both integer samples around
+the source landmarks; `verify.py` compares the actual typed interpolation
+against an independent evaluation at all 667,827 samples including the
+terminal key (agreement within 1/8192 world unit, less than .05% of the
+existing cube half-edge). This check never reads the linked clock as audio.
+The no-motion controls keep the new lens and bands fixed. At FHD local
+tick 85435 pixel (495,558) red increases by about .048; at tick 106304
+pixel (1377,820) it changes by about .323; the between-pulse control at
+93913 is stationary. These are CPU checks on the existing editable scene,
+not the original rendering or a Windows run.
+
+Only the lattice transform is restored. The source Gen5 face materials
+731 (`mat.rtg5b`) and 732 (`mat.rtg5c`) are unlit temporal consumers. Their original images, blend
+behavior and the underlying Gen9RT view are not substituted by the
+stock inspection material or light. No source frames, new linked beats,
+audio, engine changes or shipping role changes are added.
+
 ## Remaining visual coverage
 
 The [ordinary timeline ledger](../../../../../samples/theta/timeline.json)

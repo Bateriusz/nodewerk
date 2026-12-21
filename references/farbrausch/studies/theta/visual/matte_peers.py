@@ -6,6 +6,8 @@ import math
 import shlex
 import struct
 
+import gen5_motion
+
 # Exact normalized stock source, not a general graph or arbitrary-file transformer.
 PINS = {
     "red_wells.nwgraph": "f6bb5d4ea7b5f55bf2075e768c6d6f347816c3bfa773d12d3a128f86cfc3568d",
@@ -95,6 +97,7 @@ def check_original(project):
         if struct.unpack_from("<3I", raw, offset) != (gate, start << 16, end << 16):
             raise ValueError(f"{name}: wrong source event")
         check_lens(raw, name)
+    gen5_motion.check_original(project)
     return len(EVENTS)
 
 
@@ -117,6 +120,8 @@ def apply(name, source):
             if shot["projection"]["aspect"] != 16/9:
                 raise ValueError(f"{name}: stock camera does not use a 16:9 full-frame projection")
             shot["projection"]["fov_degrees"] = vertical_fov(name)
+    if name == "generation5.nwgraph":
+        gen5_motion.apply(scene)
     lines[ix] = "  param scene " + json.dumps(json.dumps(scene, sort_keys=True, separators=(",", ":")))
     return "\n".join(lines)+"\n"
 
@@ -125,4 +130,4 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Check the original event roles and matte parameters.")
     parser.add_argument("project", type=Path)
-    print(f"{check_original(parser.parse_args().project)} pinned events, direct lenses and two source bands verified")
+    print(f"{check_original(parser.parse_args().project)} pinned events, direct lenses, source bands and Gen5 motion verified")

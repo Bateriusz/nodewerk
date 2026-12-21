@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import shlex
+import struct
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import prepare
+import gen5_motion
 import matte_peers
 
 ROOT = prepare.SAMPLES.parent
@@ -115,6 +117,66 @@ class VisualStudy(unittest.TestCase):
             self.assertEqual((clip.start, clip.end, clip.local_start), (sample(start), sample(end), 0))
             self.assertLess(last_title, clip.start)
 
+    def test_gen5_lattice_moves_on_source_clock_only(self):
+        from nw13_scene import object_world_position
+
+        stock = prepare.THETA / "generation5.nwgraph"
+        new = self.master.parent / stock.name
+        _, original = field(stock, "scene")
+        _, staged = field(new, "scene")
+        # Remove the independent lenses; the motion may only add a single track.
+        staged["cameras"] = original["cameras"]
+        track, = staged["objects"][0].pop("tracks")
+        self.assertEqual(staged, original)
+        self.assertEqual(track["channel"], "transform.position")
+        ticks = [row["tick"] for row in track["keys"]]
+        self.assertEqual((ticks[0], ticks[-1]), (0, 667826))
+        self.assertEqual(ticks, sorted(set(ticks)))
+        self.assertTrue(all(k["interpolation"] == "linear" and
+                            k["value"][0] == k["value"][2] == .5 for k in track["keys"]))
+
+        control = self.master.parent.parent / "gen5-without-motion.nwgraph"
+        lines = new.read_text(encoding="utf-8").splitlines()
+        index, = (i for i, line in enumerate(lines) if line.startswith("  param scene "))
+        isolated = json.loads(shlex.split(lines[index])[2])
+        del isolated["objects"][0]["tracks"]
+        lines[index] = "  param scene " + json.dumps(json.dumps(isolated, sort_keys=True, separators=(",", ":")))
+        control.write_text("\n".join(lines)+"\n", encoding="utf-8")
+        before, after = oracle(control), oracle(new)
+        actor = after.scene.objects["field"].tracks["transform.position"]
+
+        # A literal piecewise reference on the original 16:16 beat register;
+        # no calls back into the author's knot selection or spline evaluator.
+        reference = [(0.,0.),(.046875,.1909814029932022),(.05859375,-.0023578107357025146),
+                     (.10546875,.08278753608465195),(.1953125,0.),(.998046875,0.)]
+        flt = struct.Struct("<f")
+        def f32(x):
+            return flt.unpack(flt.pack(x))[0]
+        def y_at(x):
+            for (p,a), (q,b) in zip(reference, reference[1:]):
+                if p <= x < q:
+                    return f32(a + f32(f32((x-p)/(q-p)) * f32(b-a)))
+            return 0.
+
+        worst = 0.
+        for tick in range(667827):
+            beat = f32(((6010435 + tick)*5888//1875) / 65536)
+            a = y_at((beat/2) % 1)
+            b = y_at(f32(beat/2+.5) % 1)
+            expected = .5 - f32(a+f32(b*f32(.3)))/4
+            worst = max(worst, abs(expected-actor.value_at(tick)[1]))
+        self.assertLessEqual(worst, gen5_motion.Y_TOLERANCE)
+        active = ((85435, 495, 558, .04, .06), (106304, 1377, 820, .30, .34))
+        for tick, x, y, minimum, maximum in active:
+            self.assertLess(object_world_position(after.scene,"field",tick)[1], .5)
+            self.assertEqual(object_world_position(before.scene,"field",tick), (.5, .5, .5))
+            crop = (x,y,x+1,y+1)
+            delta = after.render_crop(tick,crop)[0] - before.render_crop(tick,crop)[0]
+            self.assertTrue(minimum < delta < maximum, (tick, delta))
+        self.assertEqual(object_world_position(after.scene,"field",93913), (.5,.5,.5))
+        self.assertEqual(after.render_crop(93913,(960,540,961,541)),
+                         before.render_crop(93913,(960,540,961,541)))
+
     def test_six_direct_lenses_preserve_shots_and_change_interior_projection(self):
         import nw13_scene
         # Independently recorded original ZoomX = ZoomY; stock shot counts and
@@ -144,14 +206,25 @@ class VisualStudy(unittest.TestCase):
                     self.assertAlmostEqual(focal/proj["aspect"], zoom, places=7)
                     self.assertAlmostEqual(focal, zoom*2*960/1080, places=7)
                     proj["fov_degrees"] = previous["projection"]["fov_degrees"]
-                self.assertEqual(updated, old)  # eye/aim/up, slices, depth, all meshes and lights
+                if stem == "generation5":
+                    # Test the lens without the later independent object motion.
+                    del updated["objects"][0]["tracks"]
+                self.assertEqual(updated, old)  # unchanged apart from the two isolated inputs
                 lines = staged.read_text(encoding="utf-8").splitlines()
                 si, = (i for i, line in enumerate(lines) if line.startswith("  param scene "))
+                if stem == "generation5":
+                    optics_only = self.master.parent.parent / "new-lens-without-object-motion.nwgraph"
+                    lens_scene = json.loads(shlex.split(lines[si])[2])
+                    del lens_scene["objects"][0]["tracks"]
+                    lines[si] = "  param scene " + json.dumps(json.dumps(lens_scene, sort_keys=True, separators=(",", ":")))
+                    optics_only.write_text("\n".join(lines)+"\n", encoding="utf-8")
+                else:
+                    optics_only = staged
                 lines[si], = (l for l in stock.read_text(encoding="utf-8").splitlines()
                               if l.startswith("  param scene "))
                 control = self.master.parent.parent / ("isolated-lens-" + name)
                 control.write_text("\n".join(lines)+"\n", encoding="utf-8")
-                before, after = oracle(control), oracle(staged)
+                before, after = oracle(control), oracle(optics_only)
                 camera = nw13_scene.camera_state(after.scene, tick, action_tick=after.timing.at(tick)["action_tick"])
                 # Full-frame angular scale, observed through the ordinary active shot.
                 self.assertAlmostEqual(math.tan(math.radians(camera.fov_degrees)/2)*camera.aspect, 1/zoom, places=6)
