@@ -37,17 +37,18 @@ def source_clock(beat):
 
 # Both pinned `.k` files encode these binary32 scalar keys on channel Y.
 DOWNER_Y = ((0.,0.),(.44999998807907104,0.),(.5,-.375),(1.,-16.))
+DOWNER2_Y = ((0.,0.),(.6499999761581421,0.),(.699999988079071,0.),(1.,16.))
 CLOTHES_ANCHOR = "clothes03_r16682_o121_p0"
+CLOTHES04_ANCHOR = "clothes04_16139_p5"
 
 
-def downer_reference(tick):
+def downer_reference(tick, keys=DOWNER_Y):
     start = source_clock(64)
     audio_sample = (start + tick) * 44100 // 48000
     beat = (audio_sample * 65536 // 1687) // 8
     phase = max(0.,min(1.,(beat - 64*65536)/(32*65536)))
     if phase == 1:
-        return -.5
-    keys = DOWNER_Y
+        return keys[-1][1] / 32
     i = next(i for i in range(len(keys)-1) if phase < keys[i+1][0])
     a,b = keys[i:i+2]
     h = b[0]-a[0]
@@ -73,7 +74,7 @@ def visible_scene():
     house_objects = [o for o in scene["objects"] if o["id"].startswith("ms02_south_")]
     donor_house = [o for o in donor_scene["objects"] if o["id"].startswith("ms02_south_")]
     assert len(house_objects) == 11 and house_objects == donor_house
-    assert len(scene["objects"]) == 590 and len(road_objects) == 4 and len(scene["lights"]) == 1
+    assert len(scene["objects"]) == 603 and len(road_objects) == 4 and len(scene["lights"]) == 1
     assert {o["transform"]["position"][1] for o in road_objects} == {-0.1015625}
     assert scene["lights"][0]["position"] == [-1.3125, 1.65625, -0.5625]
     for obj in house_objects:
@@ -116,7 +117,7 @@ def visible_scene():
         for mat in ("m_12269","m_31501","m_31212")} == {"m_12269":8,"m_31501":1,"m_31212":8}
     anchor, = (o for o in clothing if o["id"]==CLOTHES_ANCHOR)
     assert "parent" not in anchor and anchor["transform"]["scale"]==[1,1,1]
-    assert all("tracks" not in o for o in scene["objects"] if o is not anchor)
+    assert {o["id"] for o in scene["objects"] if "tracks" in o} == {CLOTHES_ANCHOR,CLOTHES04_ANCHOR}
     curve = oracle.scene.objects[CLOTHES_ANCHOR].tracks["transform.position"]
     assert len(curve.keys)==158 and (curve.keys[0].tick,curve.keys[-1].tick)==(0,470065)
     assert all(k.interpolation=="linear" for k in curve.keys)
@@ -169,13 +170,59 @@ def visible_scene():
         expected = (-(event52_origin[0]+qx+174)/32,(event52_origin[1]+qy-3)/32,(event52_origin[2]+qz-42)/32)
         assert max(abs(a-b) for a,b in zip(o["transform"]["position"],expected,strict=True)) < 1e-12
 
-    fields = {o["geometry"] for o in rosen+factory+clothing+brown}
+    clothes04 = [o for o in scene["objects"] if o["id"].startswith("clothes04_16139_")]
+    roster = {"m_12256":8,"m_31212":4,"m_31580":1}
+    selected = {name:o for name,o in sources.items() if name.startswith("r16139_o132_")
+                and o["material"] in roster}
+    assert len(clothes04)==len(selected)==13
+    assert {m:sum(o["material"]==m for o in clothes04) for m in roster} == roster
+    assert set(selected).isdisjoint(donor_exclusion)
+    assert {o["id"].replace("clothes04_16139_","r16139_o132_") for o in clothes04} == set(selected)
+    source04, = (r for r in source_map["cuts"]["tumble"]["mesh_occurrences"] if r["job"]==132)
+    assert source04["identity"]["source"]==16139 and source04["identity"]["request"]==15794
+    assert [row["id"] for row in source04["poses"]]==[3455,3442,3427,3414,15852,15805]
+    op = [row["source_srt"] for row in source04["poses"]]
+    assert [v[4] for v in op]==[0,0,0,1.5,0,0]   # the effective half-turn follows Tumble only
+    donor04 = tuple(sum(v[i] for v in op[:4])+sign*sum(v[i] for v in op[4:])
+                    for i,sign in zip((6,7,8),(-1,1,-1),strict=True))
+    assert donor04==(-213,.125,-66.5)
+    origin04 = (-24+op[-1][6],op[-2][7],-48+op[-1][8])
+    assert origin04==(-56,.125,-30.5)
+    fixed, = (o for o in clothes04 if o["id"]==CLOTHES04_ANCHOR)
+    assert "parent" not in fixed and fixed["transform"]["scale"]==[1,1,1]
+    curve04 = oracle.scene.objects[CLOTHES04_ANCHOR].tracks["transform.position"]
+    assert len(curve04.keys)==159 and (curve04.keys[0].tick,curve04.keys[-1].tick)==(0,470065)
+    px,py,pz = fixed["transform"]["position"]
+    assert all(k.interpolation=="linear" and (k.value[0],k.value[2])==(px,pz) for k in curve04.keys)
+    assert curve04.value_at(0)[1]==py and py-.011<curve04.value_at(321211)[1]<py-.010
+    assert py+.284<curve04.value_at(411307)[1]<py+.285
+    assert py+.49999<curve04.value_at(470064)[1]<curve04.value_at(470065)[1]==py+.5
+    error,where = max((abs(curve04.value_at(t)[1]-py-downer_reference(t,DOWNER2_Y)),t)
+                      for t in range(470065))
+    assert error<5e-5
+    print(json.dumps({"track":"downer2","keys":len(curve04.keys),"active_ticks":470065,
+                      "max_source_residual":error,"worst_tick":where}))
+    for o in clothes04:
+        ref = selected[o["id"].replace("clothes04_16139_","r16139_o132_")]
+        assert (o["geometry"],o["material"]) == (ref["geometry"],ref["material"])
+        assert o["transform"]["rotation"]==[0,0,0] and o["transform"]["scale"]==ref["transform"]["scale"]==[1,1,1]
+        assert o.get("parent") == (None if o is fixed else CLOTHES04_ANCHOR)
+        x,y,z = ref["transform"]["position"]
+        qx,qy,qz = (donor04[0]+32*x,32*y-donor04[1],donor04[2]-32*z)
+        expected = (-(origin04[0]+qx+174)/32,(origin04[1]+qy-3)/32,(origin04[2]+qz-42)/32)
+        for t in (0,321211,411307,470064):
+            wx,wy,wz = object_world_position(oracle.scene,o["id"],t)
+            assert abs(wx-expected[0])<1e-12 and abs(wz-expected[2])<1e-12
+            assert abs(wy-expected[1]-downer_reference(t,DOWNER2_Y))<5e-5
+
+    assert len({o["geometry"] for o in clothes04})==9
+    fields = {o["geometry"] for o in rosen+factory+clothing+brown+clothes04}
     def prototypes(node):
         return json.loads(node.params["production"][0])["finite_patches"]["prototypes"]
     assert {q["geometry"]:q for q in prototypes(root)} == {
         q["geometry"]:q for q in prototypes(donor) if q["geometry"] in fields}
     trim = [o for o in rosen if o["material"]=="m_35365"]
-    assert len(trim)==400 and len(fields)==52
+    assert len(trim)==400 and len(fields)==61
     assert set(json.loads(root.params["production"][0])["point_shadow_casters"]["exclude"]) == {
         o["id"] for o in road_objects+trim}
 
@@ -272,6 +319,9 @@ def visible_scene():
     del frozen_anchor["tracks"]  # keep every renderer, actor, parent and camera unchanged
     frozen_node.params["scene"] = [json.dumps(frozen_scene)]
     frozen = frame(frozen_graph)
+    no_clothes04 = lambda o: o["id"].startswith("clothes04_")
+    without04 = frame(subset(graph,no_clothes04))
+    frozen_without04 = frame(subset(frozen_graph,no_clothes04))
     for t,wall,upper,ledge in ((0,(1364,368),(1308,102),(1406,144)),
                                (235032,(1252,368),(1322,88),(1252,130)),
                                (470064,(1294,354),(1350,74),(1294,102))):
@@ -297,7 +347,16 @@ def visible_scene():
         current,color,z,_=primary(oracle,t,*xy)
         previous,old,depth,_=primary(frozen,t,*xy)
         assert current=="clothes03_"+piece and previous=="clothes03_"+prior
-        assert abs(z-depth)>.0005 and color!=old
+        assert abs(z-depth)>.0005
+        if t==470064:
+            # The new near-right source casters shade this pre-existing ledge
+            # pair. They do not change either first hit or its depth.
+            old_live = primary(without04,t,*xy)
+            old_fixed = primary(frozen_without04,t,*xy)
+            assert (old_live[0],old_live[2])==(current,z) and (old_fixed[0],old_fixed[2])==(previous,depth)
+            assert old_live[1]!=old_fixed[1] and color==old and old_live[1]!=color
+        else:
+            assert color!=old
         print(json.dumps({"tick":t,"pixel":xy,"moving":current,"without_downer":previous,"depth":z,"previous_depth":depth}))
     current,sky,z,_=primary(oracle,470064,1350,74)
     held,old,depth,_=primary(frozen,470064,1350,74)
@@ -329,6 +388,49 @@ def visible_scene():
                 assert before is None and isinf(far)
             print(json.dumps({"scope":"full study","tick":t,"pixel":xy,"monkeybrown":visible,
                               "depth":z,"without_house":before,"wrong_parent":misplaced[0]}))
+
+    def wrong04(mode):
+        document = deepcopy(graph)
+        node = document.nodes["film"]
+        altered = json.loads(node.params["scene"][0])
+        owner, = (o for o in altered["objects"] if o["id"]==CLOTHES04_ANCHOR)
+        if mode=="frozen":
+            del owner["tracks"]
+        else:
+            assert mode=="skip city parent"
+            owner["transform"]["position"][2] += 48/32
+            for key in owner["tracks"][0]["keys"]:
+                key["value"][2] += 48/32
+        node.params["scene"] = [json.dumps(altered)]
+        return frame(document)
+
+    frozen04, misplaced04 = wrong04("frozen"), wrong04("skip city parent")
+    for t,xy,piece,back in ((0,(1761,503),13,"street_13497_0_0"),
+                            (0,(1682,220),1,None),
+                            (411307,(1703,420),13,"street_13497_1_0"),
+                            (470064,(1694,497),5,"street_13497_0_0"),
+                            (470064,(1778,109),13,None)):
+        name,rgb,z,_ = primary(oracle,t,*xy)
+        absent,prior,far,_ = primary(without04,t,*xy)
+        bad,_,wrong_z,_ = primary(misplaced04,t,*xy)
+        assert name==f"clothes04_16139_p{piece}" and 2<z<2.5
+        assert absent==back and far>z+3 and rgb!=prior
+        assert bad!=name or abs(wrong_z-z)>.25
+        if t==0:
+            assert primary(frozen04,t,*xy)[:3]==(name,rgb,z)
+        print(json.dumps({"layer":"clothing04","tick":t,"pixel":xy,"piece":name,
+                          "depth":z,"without_house":absent,"wrong_parent_depth":wrong_z}))
+    t,x,y = 470064,1694,497
+    current,rgb,z,_ = primary(oracle,t,x,y)
+    prior,old,prior_z,_ = primary(frozen04,t,x,y)
+    # Two different opaque wall rows cross the same screen point. A
+    # separate silhouette control below proves that motion changes RGB.
+    assert (current,prior)==("clothes04_16139_p5","clothes04_16139_p13")
+    assert rgb==old and abs(z-prior_z)<.001
+    name,color,depth,_=primary(oracle,t,1778,109)
+    old_id,sky,old_depth,_=primary(frozen04,t,1778,109)
+    assert name=="clothes04_16139_p13" and isfinite(depth)
+    assert old_id is None and isinf(old_depth) and color!=sky
 
     roof_depths = []
     for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):
@@ -385,6 +487,10 @@ def link_check(folder):
     expected = ((0, join, 0), (join, credits_end, event55_start), (credits_end, end, 0))
     assert tuple((c.start,c.end,c.local_start) for c in film.clips) == expected
     assert film.clips[-1].sources == {"graph":sha256(PATH.read_bytes()).hexdigest()}
+    def active(t):
+        return [(ordinal, t-c.start+c.local_start) for ordinal,c in enumerate(film.clips) if c.start<=t<c.end]
+    assert active(940129)==[(1,470064)] and active(940130)==[(2,0)]
+    assert active(1410194)==[(2,470064)] and active(1410195)==[]
     for extent in PREFIX["PROFILES"]:
         atlas = whole.overlay_atlas(film, extent)
         _, params, _, frame, _, shaders, scratch = whole.lower_program(graph, film, atlas, extent)

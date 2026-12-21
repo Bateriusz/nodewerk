@@ -201,6 +201,40 @@ Removing the building restores the prior owners; omitting its original
 checked MS02, Factwhite and clothing-district sight lines remain independently
 observable.
 
+### Another near-right building: `o.h.clothing04` and `downer2`
+
+The sibling path in the clothing district is source anim **15819** →
+Transform **15805** (−32, 0, +17.5) → Load **15794** → Store **16151** →
+meshes **16139**. Scene parents (−24, +.125, −48) put its anchor at
+**(−56,.125,−30.5)**. Tumble job 132 contributes only the unchanged finite
+surfaces (retaining their centered geometry); its own world placement
+and half-turn are removed before using the Event 52 parent transforms.
+
+The study adds eight brick wall pieces (owner 12256), four metal ledges
+(31212) and one opaque roof piece (31580) from nine finite-face prototypes.
+All 13 retain the admitted caster membership. The Common material
+approximations are not the original texture or glass passes.
+
+Both original author documents load `KV_TIME`, evaluate `downer2` and
+write translation words 6–8. Its mode-0 cubic Y keys are
+`(0,0), (.6499999761581421,0), (.699999988079071,0), (1,16)`; X and Z
+do not move. This is separate from the sinking `downer` track on
+Clothing03. A 159-key stock position track on an existing Clothing04
+wall drives the other 12 rigid pieces with the same Event 52 [64,96)
+Buzz clock. The motion briefly dips below the initial pose then rises;
+the independently evaluated Hermite source trajectory bounds the error
+below 0.00005 chart units at all 470,065 active ticks.
+
+In FHD stock CPU samples, the near-right wall replaces street at
+(1761,503) at the opening and (1703,420) at tick 411307. At the final
+active tick 470064, p5 replaces the frozen-pose p13 at (1694,497), and p13
+fills the previously clear sky at (1778,109). Removing the 13 parts restores
+street/sky. Omitting the original −48 Z city parent produces different
+depths, not the same composition. One existing Clothing03 ledge receives
+the new shadow at the final tick, while both previously checked foreground
+owners and depths are unchanged. None of these sparse checks establishes
+full-renderer fidelity or a shipping-master integration.
+
 ## Evidence and bounds
 
 Run `python references/farbrausch/studies/debris/visuals-02/check.py` from the
