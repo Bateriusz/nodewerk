@@ -49,11 +49,28 @@ def main():
     for tick, x in [(offset, 743), (352549, 652), (end-first-1, 553)]:
         rgb, depth, camera = sample(oracle, tick, x, 60)
         assert isfinite(depth) and min(rgb) > 0
+        assert isinf(sample(oracle, tick-offset, x, 60)[1])  # wrong local_start=0; still advances
         assert isinf(sample(oracle, 0, x, 60)[1])
         assert isinf(sample(wrong, tick, x, 60)[1])
         assert sample(oracle, tick, x, 59)[:2] == ([0.0]*3, float("inf"))
         assert isfinite(sample(oracle, tick, 960, 1000)[1])
         assert .44 < camera.vertical_tangent < .48
+
+    # Deleting each real parent placement changes only that copy. The far
+    # nonuniform, half-turned instance is not a second copy of the near pose.
+    for prefix, (x, y) in [("city_south_", (1145, 510)), ("city_north_", (995, 735))]:
+        without = deepcopy(graph)
+        root = without.nodes["film"]
+        source_scene = json.loads(root.params["scene"][0])
+        removed = [item for item in source_scene["objects"] if item["id"].startswith(prefix)]
+        assert len(removed) == 10
+        source_scene["objects"] = [item for item in source_scene["objects"] if item not in removed]
+        root.params["scene"] = [json.dumps(source_scene)]
+        missing = FrameOracle(without, root)
+        for t in (offset, 352549, end-first-1):
+            rgb, depth, _ = sample(oracle, t, x, y)
+            wrong_rgb, wrong_depth, _ = sample(missing, t, x, y)
+            assert isfinite(depth) and depth + .1 < wrong_depth and rgb != wrong_rgb
 
     def read(name, suffix):
         assert name == path.name and suffix == path.suffix
