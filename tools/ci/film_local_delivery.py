@@ -858,18 +858,7 @@ def tripod_candidate(candidate, target_id):
 
 
 def require_tripod_replay(sampled):
-    need(sampled is not None, "missing Theta replay")
-    rows = production._validate_typed_peer(production.RETAINED_SAMPLING_PROGRAMS, sampled)
-    tables = [r for r in rows if r["entry"] == "RetainedV12ProceduralGeometryTableCS"]
-    pairs = [(r["slot"], r["local_slot"]) for r in tables]
-    occurrence = [[7, "7fd7aed1d552c94b23c866ec27e264731d7b8edbebabda9a25d539a2a440cdc0"]]
-    need(sampled["extent"] == [1920, 1080]
-         and sampled["source"] == "sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6"
-         and pairs == [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
-         and all(r["occurrences"] == occurrence for r in tables)
-         and not any(r["entry"] == "RetainedV12ProceduralGeometryCS" for r in rows),
-         "missing or unexpected Theta table replay")
-    return pairs
+    return production.require_tripod_replay(sampled, production.PROFILES[0])
 
 
 def prepare_candidate_worker(request):
