@@ -7,6 +7,7 @@ import json
 import pytest
 from test_nw02_graph_semantics import _find_cxx
 
+import nw06_raster_direct_seed as direct
 import nw06_raster_hierarchy_post as post
 
 
@@ -24,14 +25,18 @@ def hierarchy_arithmetic(tmp_path_factory):
     wrong = actual[actual.index("uint RptQ8("):].replace("RptQ8(", "WrongQ8(")
     wrong = wrong.replace("RptSub(RptScale(denominator,candidate),half)", "RptScale(denominator,candidate)")
     assert wrong != actual[actual.index("uint RptQ8("):]
-    source.write_text(r'''#include <cstdint>
+    source.write_text(r'''#include <algorithm>
+#include <cstdint>
 #include <iostream>
 using uint=std::uint32_t;
+using std::min;
 struct uint2{uint x,y;uint2(uint a,uint b):x(a),y(b){}};
-''' + actual + post.BLEND_SEED_HLSL + wrong + floor + r'''
+''' + actual + post.BLEND_SEED_HLSL + direct.ARITHMETIC_HLSL + wrong + floor + r'''
 static uint2 limbs(std::uint64_t x){return uint2(uint(x),uint(x>>32u));}
 static std::uint64_t joined(uint2 x){return (std::uint64_t(x.y)<<32u)|x.x;}
 int main(){char mode;while(std::cin>>mode){
+ if(mode=='x'){int p,stride;if(!(std::cin>>p>>stride))return 2;std::cout<<RptSeedAxisQ4(p,stride)<<'\n';continue;}
+ if(mode=='d'){uint a,b,c,d,w;if(!(std::cin>>a>>b>>c>>d>>w))return 2;std::cout<<RptSeedChannel(a,b,c,d,w)<<'\n';continue;}
  if(mode=='f'){int a,b;if(!(std::cin>>a>>b))return 2;std::cout<<RptFloor(a,b)<<'\n';continue;}
  std::uint64_t a,b;if(!(std::cin>>a>>b))return 2;
  if(mode=='q')std::cout<<RptQ8(limbs(a),limbs(b))<<'\n';
@@ -96,6 +101,7 @@ def test_generated_hierarchy_products_smooth_numerator_and_negative_floors(hiera
     assert results(hierarchy_arithmetic, "f", floors) == [a//b for a, b in floors]
     _check_eighth_recipe(hierarchy_arithmetic)
     _check_blend_seed(hierarchy_arithmetic)
+    _check_direct_seed(hierarchy_arithmetic)
 
 
 def _check_eighth_recipe(binary):
@@ -242,3 +248,98 @@ def _check_blend_seed(binary):
     table, = [wire.decode(p.value) for p in changed[1] if p.type == wire.TYPE]
     assert table.header[13:15] == extent
     assert sum(op.opcode == "frame.present" for op in changed[3]) == 1
+
+
+def _check_direct_seed(binary):
+    from dataclasses import replace
+    from fractions import Fraction
+    from test_nw06_raster_hierarchy import compiler, hierarchy_document
+    from nw20_composition import Clip, Composition
+    import nw20_whole_film as whole
+
+    def stored(x):
+        return min(255, int(x + Fraction(1, 2)))
+
+    def measure(pixel, pool, offsets, pattern, weight=64):
+        # Independent texel-center equation and clamped bilinear rational oracle.
+        base = [Fraction((2*i+1)*1024, 2*p)-Fraction(1, 2) for i, p in zip(pixel, pool)]
+        emitted = results(binary, "x", [(i, 1024//p) for i, p in zip(pixel, pool)])
+        assert list(map(int, (a*16 for a in base))) == emitted
+        values = []
+        for off in offsets:
+            u, v = (n+Fraction(q, 16) for n, q in zip(base, off))
+            x, y = u//1, v//1
+            def color(i, j):
+                return pattern(min(1023, max(0, i)), min(1023, max(0, j)))
+            values.append(sum(color(x+dx, y+dy)*wx*wy for dx, wx in enumerate((1-u+x, u-x))
+                              for dy, wy in enumerate((1-v+y, v-y))))
+        first = stored((values[0]+values[1])*weight/255)
+        expected = stored(first + (values[2]+values[3])*weight/255)
+        numerators = [v*256 for v in values]
+        assert all(v.denominator == 1 for v in numerators)
+        assert results(binary, "d", [[*map(int, numerators), weight]]) == [expected]
+        return expected
+
+    def diamond(r):
+        return [[-r, 0], [r, 0], [0, -r], [0, r]]
+    impulse = lambda x, y: 255 if (x, y) == (50, 71) else 0
+    assert [measure((6, 4), (128, 64), diamond(r), impulse) for r in (8, 9, 10)] == [0, 2, 4]
+    # The stock 128x64 seed reads integer-X pairs 8*i+3,8*i+4, never x=50.
+    assert 50 % 8 not in (3, 4)
+    for value, expected in ((1, 2), (63, 64), (255, 255)):
+        assert measure((6, 4), (128, 64), diamond(9), lambda x,y: value) == expected
+    assert measure((0, 0), (128, 64), [[-64, 0]]*4, lambda x,y: 255 if x == 0 else 0) == 255
+    assert measure((511, 1), (512, 2), [[256, 256]]*4, lambda x,y: 255 if x == 1023 else 0) == 255
+    assert measure((1, 511), (2, 512), [[-256, 256]]*4, lambda x,y: 255 if y == 1023 else 0, 0) == 0
+    # Reordering across the two stores is observable; within a pair it isn't.
+    taps = [[-8,-8], [24,-8], [-8,24], [40,8]]
+    two = lambda x,y: int((x,y) in ((51,73),(54,72)))
+    assert measure((6,4), (128,64), taps, two) == 1
+    assert measure((6,4), (128,64), [taps[i] for i in (0,2,1,3)], two) == 0
+    asymmetric = [[-9,0],[2,-5],[7,12],[-3,6]]
+    texture = lambda x,y: (13*x*x + 7*y + 19*x*y) % 181
+    right = measure((6,4), (128,64), asymmetric, texture)
+    assert right != measure((6,4), (128,64), [[y,x] for x,y in asymmetric], texture)
+    assert right != measure((6,4), (128,64), [[-x,-y] for x,y in asymmetric], texture)
+
+    doc = hierarchy_document()
+    render = doc.nodes["render"]
+    old = json.loads(render.params["rgb_filter"][0])
+    seed = dict(offsets_q4=asymmetric, weight_code=64)
+    v7 = dict(old, version=7, direct_seed=seed, pool_extent=[128,64])
+    del v7["seed_gain_code"]
+    xy = dict(kind="xy_eighth", offsets_q3=diamond(9), weight_code=64)
+    assert post.read_recipe(dict(v7, passes=[xy])).passes[0]["kind"] == "xy_eighth"
+    for bad in (dict(v7, seed_gain_code=0), dict(v7, seed_blend={}), dict(v7, seed_subtract_rgb8=[0]*3),
+                dict(v7, version=6), dict(old, version=7), dict(v7, version=7.0), dict(v7, version=8),
+                dict(v7, pool_extent=[3,32]), dict(v7, pool_extent=[1024,64]), dict(v7, passes=[]),
+                dict(v7, passes=[xy]*9), dict(v7, direct_seed=dict(seed, unknown=True)),
+                *(dict(v7, direct_seed=dict(seed, offsets_q4=o)) for o in (
+                    [], asymmetric[:3], asymmetric+[[1,2]], [[-257,0]]*4, [[0,257]]*4,
+                    [[False,0]]*4, [[1.0,0]]*4, [[1,2,3]]*4)),
+                *(dict(v7, direct_seed=dict(seed, weight_code=w)) for w in (-1,256,False,64.0))):
+        with pytest.raises(ValueError):
+            post.read_recipe(bad)
+
+    def linked(raw):
+        extent = (1920,1080)
+        render.params["rgb_filter"] = [json.dumps(raw)]
+        graph = compiler.emit_semantic_graph_text(doc)
+        clip = Clip("clip","Neutral","neutral.nwgraph",0,4800,0,graph,{})
+        film = Composition("neutral",48000,*extent,(clip,),(),b"",4800,4800,None)
+        return whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
+
+    stock = linked(dict(old, pool_extent=[128,64]))
+    changed = linked(v7)
+    assert stock[:5] == changed[:5] and stock[6] == changed[6]
+    (before,after), = [(a,b) for a,b in zip(stock[5],changed[5],strict=True) if a != b]
+    assert before.entry_point == after.entry_point == "RasterSpatialSeedCS"
+    assert replace(after,hlsl=before.hlsl) == before
+    hlsl = after.hlsl
+    assert len(hlsl.encode()) <= 65536
+    body = hlsl[hlsl.index("void RasterSpatialSeedCS("):]
+    assert body.count("RptBilinear(SpatialInput,") == 4 and body.count("SpatialOutput[pixel]") == 1
+    assert "RptSeedAxisQ4(int(pixel.x),8),RptSeedAxisQ4(int(pixel.y),16)" in body
+    for i,(x,y) in enumerate(asymmetric):
+        assert f"s{i}=RptBilinear(SpatialInput,center+int2({x},{y}),uint2(16u,16u),int2(1024,1024))" in body
+    assert "RptSeedChannel(s0.lo[c],s1.lo[c],s2.lo[c],s3.lo[c],64u)" in body

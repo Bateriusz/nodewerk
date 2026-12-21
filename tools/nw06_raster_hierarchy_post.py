@@ -7,6 +7,7 @@ Wide values use two uint32 limbs; no shader uint64 capability is required.
 from dataclasses import dataclass
 from math import gcd
 
+import nw06_raster_direct_seed as direct
 from nw06_exact_float import normal_word
 from nw06_source_tcb import read_curve, curve_hlsl
 from nwp_raster_hierarchy import output_domain
@@ -28,6 +29,7 @@ class Recipe:
     merge: str
     seed_subtract_rgb8: tuple | None = None
     seed_blend: SeedBlend | None = None
+    direct_seed: direct.DirectSeed | None = None
 
 
 @dataclass(frozen=True)
@@ -50,15 +52,18 @@ def read_recipe(raw, label="rgb_filter"):
     version = raw.get("version") if type(raw) is dict else None
     v5 = type(version) is int and version == 5
     v6 = type(version) is int and version == 6
+    v7 = type(version) is int and version == 7
     fields = ("version", "pool_extent", "passes", "subtract_rgb8", "tint_gain_code", "merge")
-    if v6:
+    if v7:
+        fields += ("direct_seed",)
+    elif v6:
         fields += ("seed_blend",)
     else:
         fields += ("seed_gain_code",)
         if v5:
             fields += ("seed_subtract_rgb8",)
     object_exact(raw, fields, label)
-    integer(raw["version"], 4, 6 if v6 else 5 if v5 else 4, label + ".version")
+    integer(raw["version"], 4, 7, label + ".version")
     seed_subtract = (vector(raw["seed_subtract_rgb8"], 3, 0, 255, label + ".seed_subtract_rgb8", True)
                      if v5 else None)
     pool = vector(raw["pool_extent"], 2, 2, 512, label + ".pool_extent", True)
@@ -71,7 +76,8 @@ def read_recipe(raw, label="rgb_filter"):
         object_exact(blend, ("rgb8", "alpha8"), at)
         seed_blend = SeedBlend(vector(blend["rgb8"], 3, 0, 255, at + ".rgb8", True),
                                integer(blend["alpha8"], 0, 255, at + ".alpha8"))
-    seed = None if v6 else integer(raw["seed_gain_code"], 0, 65535, label + ".seed_gain_code")
+    direct_seed = direct.read(raw["direct_seed"], label + ".direct_seed") if v7 else None
+    seed = None if v6 or v7 else integer(raw["seed_gain_code"], 0, 65535, label + ".seed_gain_code")
     tint = integer(raw["tint_gain_code"], 0, 65535, label + ".tint_gain_code")
     subtract = vector(raw["subtract_rgb8"], 3, 0, 255, label + ".subtract_rgb8", True)
     if raw["merge"] not in ("add", "smooth"):
@@ -89,7 +95,7 @@ def read_recipe(raw, label="rgb_filter"):
                 fail(label, "quarter axis must be x or y")
             clean = dict(kind=kind, axis=row["axis"],
                          offsets_q2=vector(row["offsets_q2"], 4, -32768, 32767, label, True))
-        elif v5 and kind == "xy_eighth":
+        elif (v5 or v7) and kind == "xy_eighth":
             object_exact(row, ("kind", "offsets_q3", "weight_code"), label)
             pairs = row["offsets_q3"]
             if type(pairs) is not list or len(pairs) != 4:
@@ -104,7 +110,7 @@ def read_recipe(raw, label="rgb_filter"):
         else:
             fail(label, "unsupported tap kind")
         rows.append({**clean, "weight_code": integer(row["weight_code"], 0, 255, label + ".weight_code")})
-    return Recipe(pool, seed, tuple(rows), subtract, tint, raw["merge"], seed_subtract, seed_blend)
+    return Recipe(pool, seed, tuple(rows), subtract, tint, raw["merge"], seed_subtract, seed_blend, direct_seed)
 
 
 def read_layers(raw, label="screen_layers"):
@@ -227,6 +233,8 @@ void RasterSpatialSeedCS(uint3 id:SV_DispatchThreadID){{
 
 
 def seed(recipe):
+    if recipe.direct_seed is not None:
+        return POST_HEADER + WIDE_HLSL + direct.emit(recipe.direct_seed, recipe.pool_extent)
     if recipe.seed_blend is not None:
         return _blend_seed(recipe.pool_extent, recipe.seed_blend)
     pw, ph = recipe.pool_extent
