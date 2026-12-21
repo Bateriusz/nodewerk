@@ -1,4 +1,4 @@
-# Gen12-ende: original colour change and point lights on the moving Arrow layer
+# Gen12-ende: original colour changes and point lights on the moving Arrow layer
 
 This adds the warm and cool arrays to the [first beat of moving arrows](gen12-emitter.md), with the original 1815 viewport and a linked, silent two-phase composition. The emitter remains one authoring source; do not check generated film files into Git.
 
@@ -14,3 +14,15 @@ Open `out/lights.nwgraph` in Studio for the 20,869-tick assembly, or `gen12-ligh
 * At the second phase entry, FHD pixel (161,581) receives both sources: red falls by >.28 when 1795 is muted with geometry unchanged. At (490,462), muting 1797 takes blue from >.49 to zero without changing hit depth. The actual stock composition has two clips terminating at tick 20869, semantic digest `cec88294c0c7f360d5a935cd4ce0512379bf49caca974e5cbb80121519fd8913`. CPU/source linkage only, no DXC/native pixels or physical test.
 
 Original source: [Exec_Scene_Multiply / Exec_Scene_Light](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L386-L467), [mat.Arrow pass construction](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmaterial.cpp#L245-L310), [attenuation table](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_start.cpp#L3448-L3481). [Attribution and CC BY-SA 3.0](../../../../../../samples/theta/README.md#attribution-and-license-for-this-sample-and-its-packaged-content).
+
+## Next editable beat [513,514)
+
+    python -B gen12_lights.py /path/to/theta_final.k out-next --beat 513 --check
+
+All four generated files for the first beat remain byte-identical with the default command. The new isolated variant starts at original sample **10,706,087**, continues the same 178 Arrow placements and viewport 1815, and ends before sample **10,726,957**. Its ordinary composition has three children, lengths **3943 + 16926 + 1**. The first packed RGB pair above returns in the **one final sample** at local tick **20869**, because the source ramp uses the binary32 beat, not the nominal integer partition used for the shot boundary. Dropping the short child changes the sampled timeline. The quantized colors alone do not distinguish a wrong time origin here; the camera and Arrow poses retain the absolute source clock. The zero-gain carrier supplies only 20,870 ticks of timing; no sound is reproduced.
+
+The source camera's local eye displacement bound is below .034 world unit and its raw direction deviation from -Z below .011. Reapplying the conservative full-frame sphere/frustum bound admits the same six light owners; the closest excluded light retains over .42 world unit of separation after the reserve. At FHD pixel (480,420), blue falls from approximately .514 to .490 on the last adjacent tick while hit depth changes by less than .0001; muting original light 1797 takes both samples to zero without changing hit depth. The actual stock composition passes validation with three clips and digest `2ce32850ca2800b746ed4463c0132121774c0e5f1d8c36db839c75ed110b2dc2`.
+
+Stock FHD source lowering also emits ten shader roles. A separate 3,026-sample pose check at the three child boundaries and interior ticks observes a maximum position error of .000246 world unit and yaw error .01054° against the absolute source pose evaluator. This is a sparse check, not an all-ticks bound.
+
+The separate 85 rotating grid cubes, static torus background, source filtered attenuation, shadow and post/composite remain outside this editable Arrow layer. No production/sample master change or additional contiguous master coverage, native GPU render, RTX test or historical-pixel parity is claimed.

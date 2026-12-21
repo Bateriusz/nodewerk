@@ -1,4 +1,4 @@
-"""Generate the first Gen12-ende beat with the original two colour programs and point arrays."""
+"""Generate one admitted Gen12-ende beat with the original colour programs and point arrays."""
 import argparse
 from bisect import bisect_left
 from copy import deepcopy
@@ -7,10 +7,19 @@ import json
 import math
 from pathlib import Path
 import struct
-from gen12_emitter import F,HERE,compiler,floats,graph,load,parameters,require,sample,spline
+from gen12_emitter import F,HERE,STUDY_BEATS,compiler,floats,graph,load,parameters,require,sample,spline
 import nw13_audio
 
 LAMPS=((211096,1795,0xff7d50),(212100,1797,0x5985ff))
+LOW_STROBE = (243,113,68,77,121,243)
+HIGH_STROBE = (255,129,84,93,137,255)
+STUDIES = {
+    512: ((0,3943,20869), .006, (LOW_STROBE,HIGH_STROBE),
+          "cec88294c0c7f360d5a935cd4ce0512379bf49caca974e5cbb80121519fd8913"),
+    513: ((0,3943,20869,20870), .011, (LOW_STROBE,HIGH_STROBE,LOW_STROBE),
+          "2ce32850ca2800b746ed4463c0132121774c0e5f1d8c36db839c75ed110b2dc2"),
+}
+
 def light_inputs(raw):
     # Both original animated operators are wired to the same scene Add and
     # Multiply. The ancestor viewport is 1815 (outside the pulsed transform).
@@ -81,23 +90,27 @@ def trim(track,a,b):
     out=[dict(tick=t-a,value=at(t)) for t in times];out.append(dict(out[-1],tick=b-a));return dict(track,keys=out)
 
 
-def produce(raw,directory):
+def produce(raw,directory,beat=512):
+    require(beat in STUDIES,"only one admitted beat of cut 1815")
+    cuts,direction_bound,_,_=STUDIES[beat]
     inputs=load(raw);rows,strobo,pulse=light_inputs(raw)
-    text=graph(inputs,sample(512),sample(513));duration=sample(513)-sample(512)
+    start,stop=sample(beat),sample(beat+1)
+    origin=start-sample(512)
+    text=graph(inputs,start,stop);duration=stop-start
     changes=[0];last=None
     for t in range(duration):
-        pair=tuple(color(r,strobo,pulse,t) for r in (rows[0],rows[6]))
+        pair=tuple(color(r,strobo,pulse,origin+t) for r in (rows[0],rows[6]))
         if last is not None and pair!=last:changes.append(t)
         last=pair
-    changes.append(duration);require(len(changes)==3,"unexpected number of light-color cuts")
+    changes.append(duration);require(tuple(changes)==cuts,"unexpected exact light-color cuts")
     doc,errors=compiler.parse_graph_text(text);require(doc is not None and not errors,"bad geometry graph")
     holder=doc.nodes["film"]
     src=json.loads(holder.params["scene"][0]);settings=json.loads(holder.params["production"][0])
     mat=parameters(raw,219616,0xd0)[2]
     require(mat[48:54]==(3,0,0,0x42000000,0xffffffff,0xff000000),"wrong material1839")
     for f in settings["finite_patches"]["prototypes"][0]["faces"]:f["sides"]="front"
-    # The original has 12 sphere lights. For this single beat the source
-    # camera looks almost exactly along -Z. Discard only six lamps proven off
+    # The original has 12 sphere lights. For each admitted beat the source
+    # camera looks near -Z. Discard only six lamps proven off
     # screen by a positive camera envelope; keep the two borderline lamps.
     late=src["cameras"][0]["shots"][0]
     interval_bounds={}
@@ -115,7 +128,7 @@ def produce(raw,directory):
     require([k["tick"] for k in pkeys]==[k["tick"] for k in tkeys],"unmatched camera partition")
     slopes=[[(t["value"][j]-p["value"][j]) for j in range(3)] for p,t in zip(pkeys,tkeys)]
     df=math.sqrt(sum(max(abs(q[j]-v) for q in slopes)**2 for j,v in enumerate((0,0,-1))))
-    require(ed<.04 and df<.006,"frustum/eye envelope changed")
+    require(ed<.04 and df<direction_bound,"frustum/eye envelope changed")
     tangent=math.tan(math.radians(late["projection"]["fov_degrees"]*.5))*late["projection"]["aspect"]
     retained=[]
     for r in rows:
@@ -130,9 +143,12 @@ def produce(raw,directory):
             "changed visible lamp roster")
     directory.mkdir()
     master=compiler.load_graph(HERE/"terminal/terminal.nwgraph")
-    clips=[master.nodes["plate"],deepcopy(master.nodes["plate"])];other=clips[1]
-    other.node_id="phase_b";master.nodes[other.node_id]=other
-    other.inputs["previous"]=("plate","out");master.nodes["sequence"].inputs["clips"]=(other.node_id,"out")
+    clips=[master.nodes["plate"]]
+    for suffix in ("b","c")[:len(changes)-2]:
+        other=deepcopy(master.nodes["plate"]);other.node_id="phase_"+suffix
+        other.inputs["previous"]=(clips[-1].node_id,"out")
+        master.nodes[other.node_id]=other;clips.append(other)
+    master.nodes["sequence"].inputs["clips"]=(clips[-1].node_id,"out")
     for index,(a,b,clip) in enumerate(zip(changes,changes[1:],clips)):
         s=deepcopy(src);s["duration_ticks"]=b-a
         m=s["materials"][0];m.update(id="mat_1839",base_color=[1,1,1,1],specular=0,emission=[0,0,0])
@@ -144,7 +160,7 @@ def produce(raw,directory):
         for key in ("position","target"):
             tr=shot[key+"_track"]=trim(shot[key+"_track"],a,b);shot[key]=tr["keys"][0]["value"]
         s["lights"]=[dict(id=r["id"],type="point",position=r["position"],intensity=r["intensity"],
-                          range=r["range"],color=[c/255 for c in color(r,strobo,pulse,a)]) for r in retained]
+                          range=r["range"],color=[c/255 for c in color(r,strobo,pulse,origin+a)]) for r in retained]
         settings["source_point_lights"]=dict(version=1,viewport=[0,1,b-a],scene_scale=1,
                         ambient=[0,0,0],receivers={m["id"]:[r["id"] for r in retained]},movement={})
         for k,v in (("scene",s),("production",settings)):holder.params[k]=[json.dumps(v,separators=(",",":"))]
@@ -156,34 +172,46 @@ def produce(raw,directory):
     master.nodes["score"].params["sha256"]=[hashlib.sha256(nw13_audio.compile_to_nwas(song)).hexdigest()]
     (directory/"lights.nwgraph").write_text(compiler.emit_semantic_graph_text(master),encoding="utf-8")
     print("cuts",changes,"lamps",[r["id"] for r in retained])
-def check(directory):
+def check(directory,beat=512):
     import nw13_film as film
     import subprocess
     import sys
-    for i,expected in enumerate(((243,113,68,77,121,243),(255,129,84,93,137,255))):
+    require(beat in STUDIES,"only one admitted beat of cut 1815")
+    cuts,_,colors,digest=STUDIES[beat]
+    boundary=[]
+    for i,expected in enumerate(colors):
         d=compiler.load_graph(directory/f"gen12-light-{i}.nwgraph");root,=compiler._reachable_shader_roots(d)
         o=film.FrameOracle(d,root)
         actual=tuple(round(255*c) for n in ("point_1795_2","point_1797_2") for c in o.scene.lights[n].color)
-        require(actual==expected and o.scene.duration_ticks==(3943,16926)[i],"wrong source colors or cut")
-        if i==1:
-            def ray(x,y,gains):
-                rgba,depth=o.renderer.render_region(0,(x,y,x+1,y+1),light_gain=gains)
-                return rgba[:3],depth[0]
-            muted=lambda n:{k:0 for k in o.scene.lights if f"_{n}_" in k}
+        require(actual==expected and o.scene.duration_ticks==cuts[i+1]-cuts[i],"wrong source colors or cut")
+        def ray(x,y,gains,t=0):
+            rgba,depth=o.renderer.render_region(t,(x,y,x+1,y+1),light_gain=gains)
+            return rgba[:3],depth[0]
+        muted=lambda n:{k:0 for k in o.scene.lights if f"_{n}_" in k}
+        if beat==512 and i==1:
             warm,d1=ray(161,581,{});off,d2=ray(161,581,muted(1795))
             require(d1==d2 and .87<d1<.89 and warm[0]-off[0]>.28 and warm[0]>warm[2],"warm collector")
             cool,d1=ray(490,462,{});off,d2=ray(490,462,muted(1797))
             require(d1==d2 and 2.4<d1<2.42 and cool[2]>.49 and off==[0,0,0],"cool collector")
+        if beat==513 and i>=1:
+            t=o.scene.duration_ticks-1
+            rgb,depth=ray(480,420,{},t);off,mute_depth=ray(480,420,muted(1797),t)
+            require(depth==mute_depth and 2.33<depth<2.34 and off==[0,0,0],"terminal cool collector")
+            boundary.append((rgb[2],depth))
+    if beat==513:
+        (b0,d0),(b1,d1)=boundary
+        require(.022<b0-b1<.026 and abs(d0-d1)<.0001,"missing final low-strobe tick before nominal beat 514")
     result=json.loads(subprocess.check_output([sys.executable,"-B",str(HERE.parents[5]/"tools/nodewerkc.py"),
                                               "validate",str(directory/"lights.nwgraph")],text=True))
-    require(result["valid"] and result["composition"]==dict(clips=2,presentation_end=20869,score_end=20869,titles=0)
-            and result["semantic_digest"]=="sha256:v1:cec88294c0c7f360d5a935cd4ce0512379bf49caca974e5cbb80121519fd8913",
-            "stock composition did not preserve the two increments")
-    print("Both source colour sets, both mute controls and stock composition pass.")
+    require(result["valid"] and result["composition"]==dict(clips=len(colors),presentation_end=cuts[-1],
+                                                            score_end=cuts[-1],titles=0)
+            and result["semantic_digest"]=="sha256:v1:"+digest,"stock composition did not preserve the source phases")
+    print("Exact source colours and cuts, mute controls and stock composition pass.")
 
 
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__);cli.add_argument("project",type=Path);cli.add_argument("new_directory",type=Path)
+    cli.add_argument("--beat",type=int,choices=STUDY_BEATS,default=512,help="select one original beat (default: 512)")
     cli.add_argument("--check",action="store_true",help="verify the two editable films and their stock composition")
-    a=cli.parse_args();produce(a.project.read_bytes(),a.new_directory)
-    if a.check:check(a.new_directory)
+    a=cli.parse_args();produce(a.project.read_bytes(),a.new_directory,a.beat)
+    if a.check:check(a.new_directory,a.beat)

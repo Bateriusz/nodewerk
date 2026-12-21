@@ -1,4 +1,4 @@
-"""Compile the editable Gen12 arrow coverage layer for the first beat of cut 1815."""
+"""Compile editable Gen12 arrow coverage in individually admitted beats of cut 1815."""
 import argparse
 from functools import lru_cache
 import hashlib
@@ -8,6 +8,8 @@ from pathlib import Path
 from gen12_camera import HERE,PIN,compiler,curves,F,require,sample,spline
 from floor_torus import floats,parameters,geometry
 import film_finite_patches as finite
+
+STUDY_BEATS = (512, 513)
 
 
 def offsets(scale):
@@ -145,7 +147,8 @@ def graph(inputs,tick,stop=None):
     settings.update(finite_patches=dict(version=1,prototypes=[dict(geometry=geom.node_id,faces=faces)]))
     settings["rendering"].update(max_distance=24)
     duration=1 if stop is None else stop-tick
-    require(stop is None or sample(512)==tick and stop==sample(513),"only the admitted first beat of cut 1815")
+    require(stop is None or any((tick, stop) == (sample(beat), sample(beat+1)) for beat in STUDY_BEATS),
+            "only one admitted beat of cut 1815")
     scene["duration_ticks"]=duration
     scene["materials"]=[dict(id="coverage",base_color=[0,0,0,1],emission=[1,1,1],roughness=1,metallic=0)]
     scene["objects"]=[dict(id=f"arrow_{i:03d}",geometry=geom.node_id,material="coverage",
