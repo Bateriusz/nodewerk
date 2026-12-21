@@ -1,6 +1,6 @@
-# Debris • two bridge decks and the Rosen facade in the direction camera
+# Debris • the passing train, two bridge decks and the Rosen facade
 
-Open `direction-bridges.nwgraph` in Nodewerk Studio. In this part of the released Debris camera, one bridge runs down the left foreground and a lower bridge crosses independently on the right, with the original nine-unit moving cube above it. A brick facade at the left edge now obscures part of the near deck; its masonry window surrounds receive the deck shadow. This editable study reconstructs those selected solids, road tops, cube motion, camera and two lights. It does not reconstruct the complete shot and does not add a cut to the shipping master.
+Open `direction-bridges.nwgraph` in Nodewerk Studio. In this part of the released Debris camera, one bridge runs down the left foreground and a lower bridge crosses independently on the right, with the original nine-unit moving cube above it. Eleven moving car bodies pass over the near deck. A brick facade at the left edge obscures parts of the deck and passing train; its masonry window surrounds receive the deck shadow. This editable study reconstructs those selected solids, road tops, cube motion, camera and two lights. It does not reconstruct the complete shot and does not add a cut to the shipping master.
 
 Adapted for Nodewerk from **fr-041: Debris** by Farbrausch, visuals and direction by theunitedstatesofamerica (fiver2), with [original release credits][credits] and the [pinned Debris author projects][upstream]. The source data is licensed [CC BY 3.0 Unported][cc-by-3] by its [upstream directory notice][license]. The graph adapts geometry, transforms, timing and selected material inputs; the renderer and surface finish are changed. This study includes no copy of an original project, bitmap, font, soundtrack, executable, frame or video.
 
@@ -14,7 +14,7 @@ Adapted for Nodewerk from **fr-041: Debris** by Farbrausch, visuals and directio
 
 The pinned `debris_9241.k` (Git blob `c325456c7fd64acc471aae210107ad9aaa168f01`) and `debris_9241_c.k` (`8d1b57b9aa7469464fd70a02102df126871fd39a`) agree on the selected source words and root-reachable events. Timeline row 86 runs camera **1159** for **[128,160)**. Viewport 1148 receives scene 1130 and Shaker 1135 acting on 1107. The graph preserves the two eye/Euler/zoom keys (zoom 1.5→1.875), 2:1 aperture, near/far .125/4096 source units and the positive-frequency mode-35 rotational layer. Using 1,687 music samples per eighth beat at 44,100 Hz and a 48 kHz presentation clock, beats 128, 144 and 160 are **1880260, 2115292 and 2350324**. Local active ticks are 0–470063. No audio is included in this child.
 
-The bridge/cube/road branch is 1130 → 1100 → 1058 → 992. With phase `u`, 1058 adds `j=.004999999888 sin(2π·48u)` to X/Y/Z and 1100 adds `k=.010000020266 sin(2π·31u)` to Y. All selected geometry shares these translations, represented by one sampled track on the southwest road tile; their summed Y interpolation error is under .000116 source units. This tile is only the transform parent in the editable graph, not the source owner of either bridge. The four finite upward tops are from 1440 → 13497; they receive light but original ShadowEnable 13496 disables casting. Ambient is 1056; point 1037 casts and point 1064 does not. The original train is a *different* moving subtree (1016), not silently attached to the city.
+The bridge/cube/road branch is 1130 → 1100 → 1058 → 992. With phase `u`, 1058 adds `j=.004999999888 sin(2π·48u)` to X/Y/Z and 1100 adds `k=.010000020266 sin(2π·31u)` to Y. All selected geometry shares these translations, represented by one sampled track on the southwest road tile; their summed Y interpolation error is under .000116 source units. This tile is only the transform parent in the editable graph, not the source owner of either bridge. The four finite upward tops are from 1440 → 13497; they receive light but original ShadowEnable 13496 disables casting. Ambient is 1056; point 1037 casts and point 1064 does not. The original train is a *different* moving subtree (1016), with independent linear motion and no city vibration.
 
 ## One mesh subtree, two distinct placed decks
 
@@ -32,13 +32,25 @@ The released city adds 992 → 984 → 1447 → 1446 → 1442 → 1436 → 1432 
 
 The graph shares the real editable exterior: 25 brick sections with material owner 11956, roof 31501, and 400 much smaller opaque masonry pieces from original window bindings 39675/40260/40279 with owner 35365. These are 140 finite faces across 20 prototypes, not a hollow outline painted onto a quad. Original disabled-caster branches 40708/40398/40411 leave the window masonry as a **receiver only**; the 26 shell parts cast. The graph reuses the donor's modern material ingredients, adjusted to the original direction light rig, not exact period brick patterns or glass. It does not import the other Tumble parts, dark or additive window images, grids, shadow sheets, alpha holes or transparent materials. That distinction prevents a correctly placed opaque wall from standing in for the missing whole original building.
 
+## The original passing train
+
+Scene 1130 reaches 1016 → 970 → 946 → 934 → 34152 → 34143 → 34140 separately from the trembling city. Source 1016 adds +500u in Z; 970 applies +.25 turn about source Y at (9.5,22.75,−320). Multiply 946 repeats the same source carriage **eleven** times every +10.375 along its local X *before* that turn. The resulting original-coordinate centers are (9.5,22.75,−320+500u−10.375j) for j from 0 to 10. The graph uses a single moving car part as the common editable parent for those placements; it does not hand-key individual paths or share city motion. Original 34143 disables casting. The selected surfaces still receive the two source lights.
+
+The selected exterior follows 34126 → 33809 → 33798 → 33784 → 33864 to **33656**, a centered 10×3×3 primitive subdivided **3×1×7**. The first three original boxed selections (33658/33661/33665) lift successive roof vertices by .25/.25/.125. The complement at 33675 changes the outer Z profile with a .875 factor, and 33692/33701 reshape the selected top along Y. The result has five source Y levels (−1.5, 1.39, 1.515, 1.64, 1.7025), not a flat replacement. [Mesh_SelectCube][select] interprets source extents as full widths. The subsequent original material assignments operate on faces: an all-vertices predicate assigns a face to a selection, and the two end selectors add faces separately rather than promoting faces whose vertices straddle the two selections.
+
+The stock graph renders **62 original shaped quad cells per car**, partitioned into five editable exterior prototypes by final original material owner: 33677 (4), 33716 (14), 33744 (2), 33659 (21), and 33933 (21). The stock bounding boxes are conservative envelopes, not visible replacements for the exterior. Two selected parts under **one end** of each carriage are original 34020 and 34021 (from 34128 → 34078 → 34071 → 34060 → 34050), offset by the recorded .05 downward shift of their group. Both use the actual source 33933 assignment. Other original trim parts, underside/side assemblies, glass, normals and lettering are missing. The first four diffuse paths use the editable flat 33980 ingredient (128,120,120), and 33933 uses 34086 (144,136,136); identical flat colors do not imply their final historical textures match. UV-only transforms, final texture operations and secondary shaders are not claimed.
+
+[select]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L3264-L3275
+
 ## What the checks prove
 
 All coordinates are FHD, from the stock CPU renderer with the original camera path, before the held original post:
 
 | Local tick / pixel | Study primary | Removing only that branch |
 | --- | --- | --- |
-| 235032 (350,412) | Near short plate, depth 2.5634 | Road, 7.9483 |
+| 235032 (293,412) | First car, depth 1.7451 | Near short plate, 2.5636 |
+| 376051 (1580,615) | Last car, depth .8315 | Near short plate, 1.2320 |
+| 235032 (5,348) | Rosen wall, depth 1.3760 | Third car, 2.3011 |
 | 235032 (24,441) | Rosen wall, depth 1.3963 | Near short plate, 2.2279 |
 | 0 (175,394) | Rosen wall, depth 1.4413 | Near short plate, 2.4182 |
 | 0 (345,386) | Near short plate on the newly centered strip, depth 2.5269 | Road, 7.7224 |
@@ -50,6 +62,8 @@ At tick 0, skipping **only** the two local-Z Center operations reveals road at (
 
 At tick 0 (311,670) and the last active tick (107,348) and (124,900), removing only the small masonry pieces reveals deeper brick geometry rather than a transparent window or road. At (311,670) and (124,900), retaining all visible geometry but suppressing only deck casting brightens the same masonry at exactly the same depth. At tick 0 (11,898), removing the entire building instead exposes the road, not the black/clear background.
 
+Freezing the train alone gives the same plate hits as removing it at the two first/last-car witnesses. At 235032 (349,374) the first car’s roof has depth 1.71377; undoing only the geometric reshaping, keeping the 62 material slots, moves the same roof hit to 1.77605. The last car shows the corresponding depth change .78557→.81760 at (1832,543). Removing only the two short end parts reveals the bridge below them at the midpoint (366,468), (368,479) and late (1912,799). These are independently matched against real scene depth, not merely projected centers of geometry.
+
 At tick 267936, (1406,363) hits the cube with and without its outer rotation, but at depths 2.2352 and 2.3414 with different RGB. Stopping both local cube tracks leaves the first sampled ray unchanged but loses the last. Removing just the camera Shaker changes the original midpoint cube ray to road. These are selected output comparisons against actual controlled ablations of this new graph, not video-reference or final-release equivalence.
 
 From the repository root:
@@ -59,8 +73,8 @@ python tools/nodewerkc.py validate references/farbrausch/studies/debris/directio
 python references/farbrausch/studies/debris/direction-bridges/check.py
 ```
 
-The check also validates source-space plate spacing, both bridge orientations, source-space transfer of all 426 facade placements against the donor, original clock bounds, the actual Studio edit/save/reopen/undo route, and ordinary FHD/QHD/UHD shader generation for this child. The initial/still and removed-branch controls are deliberately separate. No Windows player run, native render, physical-device test or original-image comparison is asserted.
+The check also validates source-space plate spacing, both bridge orientations, source-space transfer of all 426 facade placements against the donor, source-relative placement of the eleven cars and their attached end pieces, original clock bounds, the actual Studio edit/save/reopen/undo route, and ordinary FHD/QHD/UHD shader generation for this child. The initial/still and removed-branch controls are deliberately separate. No Windows player run, native render, physical-device test or original-image comparison is asserted.
 
-Still missing are the train 1016, additional beam/bridge surfaces and upper 966, the rest of the city through 1446 (parking 1441/Rorschach 1443/other Rosen occurrence 1433), the original glass and material behavior, sky 10692, both depth-read screen-blended world-space cards 920/906, and early post 10474/10464 (the only other exported event active over [128,160)). A clear-color hit is not a replacement for the sky. Independently staged geometry is not a substitute for the original depth/alpha and post ordering.
+Still missing are the rest of train 1016’s surface and appearance layers, additional beam/bridge surfaces and upper 966, the rest of the city through 1446 (parking 1441/Rorschach 1443/other Rosen occurrence 1433), the original glass and material behavior, sky 10692, both depth-read screen-blended world-space cards 920/906, and early post 10474/10464 (the only other exported event active over [128,160)). A clear-color hit is not a replacement for the sky. Independently staged geometry is not a substitute for the original depth/alpha and post ordering.
 
 The child already lowers in the ordinary linked renderer at the exact cut length, but the missing world-space cards use source material 1279's screen blend (not alpha-over) with depth test/no write, and the early source post 10474 begins at beat 32 rather than at this camera boundary. Those behaviors must be authored and measured under the original context before claiming correct linked coverage; dropping the post, restarting it at beat 128, or splicing this incomplete composition as-is would change the original. The standalone child is not in the master, production catalog or required CI. No claimed change to linked timing or whole-film visual fidelity.

@@ -1,4 +1,4 @@
-"""Portable verifier for the same-shot source 86 bridge and facade study; no GPU or playback."""
+"""Portable verifier for the same-shot source 86 train, bridge and facade study; no GPU or playback."""
 from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
@@ -35,13 +35,27 @@ def main():
     assert (a, m, b, duration, mid) == (1880260, 2115292, 2350324, 470064, 235032)
     assert doc["duration_ticks"] == duration
     assert Counter(n.split("_")[1] for n in objects if n.startswith("bridge_")) == {"967": 24, "965": 48}
-    assert sorted(n for n, o in objects.items() if o.get("tracks")) == ["cube_1196", "road_sw"]
+    assert sorted(n for n, o in objects.items() if o.get("tracks")) == ["car_00_33677", "cube_1196", "road_sw"]
     facade = {n:o for n,o in objects.items() if n.startswith("r15220_o61_")}
     assert Counter(o["material"] for o in facade.values()) == {"m_11956":25,"m_31501":1,"m_35365":400}
     road_ids = ["road_sw","road_se","road_nw","road_ne"]
     trim_ids = sorted(n for n,o in facade.items() if o["material"]=="m_35365")
-    assert options["point_shadow_casters"] == dict(version=2, lights=["light_1037"], exclude=road_ids+trim_ids)
+    train_ids=sorted(n for n in objects if n.startswith(("car_","step_")))
+    assert len(train_ids)==77 and objects["car_00_33677"].get("parent") is None
+    assert all(objects[n]["parent"]=="car_00_33677" for n in train_ids if n!="car_00_33677")
+    assert options["point_shadow_casters"] == dict(version=2, lights=["light_1037"], exclude=road_ids+trim_ids+train_ids)
     prototypes = {q["geometry"]:q for q in options["finite_patches"]["prototypes"]}
+    hull_owners={33677:4,33744:2,33716:14,33659:21,33933:21}
+    assert {int(n[5:]):len(q["faces"]) for n,q in prototypes.items() if n.startswith("hull_")}==hull_owners
+    assert Counter(objects[n]["material"] for n in train_ids if n.startswith("car_"))=={
+        f"train_mat_{id}":11 for id in hull_owners}
+    assert all(q["corners"]==4 and q["sides"]=="front" for n,p in prototypes.items() if n.startswith("hull_") for q in p["faces"])
+    def ys(face):
+        y,dy,ey=map(lambda k:face[k][1],("origin","u","v"))
+        a,b=face["corner2"]
+        return (y,y+dy,y+ey,y+a*dy+b*ey)
+    profile={round(32*y,5) for n,q in prototypes.items() if n.startswith("hull_") for f in q["faces"] for y in ys(f)}
+    assert sorted(profile)==[-1.5,1.39,1.515,1.64,1.7025]
     geometries = {o["geometry"] for o in facade.values()}
     assert len(geometries)==20 and sum(len(prototypes[n]["faces"]) for n in geometries)==140
     assert all(o["parent"]=="road_sw" for o in facade.values())
@@ -61,6 +75,8 @@ def main():
     for n, extents in (("plate_32532", [18.75,1,4.75]), ("plate_32344", [13,1,4.75]),
                        ("cube_hull_1196", [9,9,9])):
         assert [64*float(v) for v in graph.nodes[n].params["half_extents"]] == extents
+    for id in (34020,34021):
+        assert max(abs(64*float(w)-q) for w,q in zip(graph.nodes[f"endstep_shape_{id}"].params["half_extents"],(.25,.4,2)))<1e-7
     for t in (0, 32641, 117516, mid, 267936, 352548, duration-1):
         phase = t / duration
         j = .004999999888241291*sin(2*pi*48*phase)
@@ -71,6 +87,18 @@ def main():
         for key, x, z in (("sw",-128,-128),("se",128,-128),("nw",-128,128),("ne",128,128)):
             assert max(abs(p-q) for p,q in zip(original("road_"+key), (x,0,z))) < .000116
         assert max(abs(p-q) for p,q in zip(original("cube_1196"),(-50+24*phase,27+2*sin(2*pi*phase),-46))) < .000267
+        # 1016's train does not share city jitter. Every component tracks
+        # its separated parent, even at nonzero city-wave ticks.
+        for car in range(11):
+            z=-320-10.375*car+500*phase
+            def world(name):
+                m=scene.world_matrix(run.scene,name,t)
+                assert abs(m[2][0]-1)<1e-9 and abs(m[0][2]+1)<1e-9
+                return [-32*m[0][3],32*m[1][3],32*m[2][3]]
+            expected=(9.5,22.75,z)
+            assert all(max(abs(u-v) for u,v in zip(world(f"car_{car:02}_{id}"),expected))<1e-7 for id in hull_owners)
+            for id,loc in ((34020,(9.5,21.2,z+5)),(34021,(9.5,20.825,z+5.050000190734863))):
+                assert max(abs(u-v) for u,v in zip(world(f"step_{car:02}_{id}"),loc))<1e-7
         # Replacing the occurrence's outer transform, not its mesh: donor
         # 3455/3442/3427 add (-184,0,-43); the new 1442 pose adds (0,0,-88).
         # Invert the chart and common city motion to compare all 426 parts,
@@ -118,6 +146,28 @@ def main():
         elif mode in ("still", "no_turn"):
             cube=next(o for o in s["objects"] if o["id"]=="cube_1196")
             cube["tracks"]=[] if mode=="still" else [t for t in cube["tracks"] if t["channel"]!="transform.rotation"]
+        elif mode in ("no_train","no_steps","still_train","box_hull"):
+            if mode=="still_train":
+                next(o for o in s["objects"] if o["id"]=="car_00_33677").pop("tracks")
+            elif mode=="box_hull":
+                # Invert the reshaping, keep exact topology/material slots,
+                # and restore the original 3x1x7 undistorted planar grid.
+                original_z=[(j/7-.5)*3 for j in range(8)]
+                def raw(q):
+                    return [q[0],(1.5 if q[1]>0 else -1.5)/32,min(original_z,key=lambda x:abs(x-32*q[2]))/32]
+                for proto in p["finite_patches"]["prototypes"]:
+                    if not proto["geometry"].startswith("hull_"):
+                        continue
+                    for face in proto["faces"]:
+                        o,u,v=[face[k] for k in ("origin","u","v")]
+                        A,B,D=map(raw,(o,[x+y for x,y in zip(o,u)],[x+y for x,y in zip(o,v)]))
+                        face.update(origin=A,u=[y-x for x,y in zip(A,B)],v=[y-x for x,y in zip(A,D)],corner2=[1,1])
+            else:
+                removed={n for n in train_ids if mode=="no_train" or n.startswith("step_")}
+                s["objects"]=[o for o in s["objects"] if o["id"] not in removed]
+                used={o["geometry"] for o in s["objects"]}
+                p["finite_patches"]["prototypes"]=[q for q in p["finite_patches"]["prototypes"] if q["geometry"] in used]
+                p["point_shadow_casters"]["exclude"]=[n for n in p["point_shadow_casters"]["exclude"] if n not in removed]
         elif mode in ("no_house","no_trim","house_only_light"):
             if mode=="house_only_light":
                 # Keep the exact visible geometry; only the deck caster role
@@ -133,7 +183,7 @@ def main():
             if mode=="skip_center_without_house":
                 s["objects"]=[o for o in s["objects"] if o["id"] not in facade]
                 p["finite_patches"]["prototypes"]=[q for q in p["finite_patches"]["prototypes"] if q["geometry"] not in geometries]
-                p["point_shadow_casters"]["exclude"]=road_ids
+                p["point_shadow_casters"]["exclude"]=road_ids+train_ids
             # Reverse only the original local-Z -5.625 recenter. This is
             # source +X for 967 after its quarter-turn, but +Z for 965.
             for obj in s["objects"]:
@@ -162,7 +212,7 @@ def main():
 
     for mode,cases in (
         ("bridge_967", ((0,345,386,"bridge_967_32344_1_2_0","road_sw"),
-                        (mid,350,412,"bridge_967_32344_1_2_0","road_sw"))),
+                        (0,961,492,"bridge_967_32532_1_0_0","road_sw"))),
         ("bridge_965", ((0,1493,526,"bridge_965_32532_0_0_0","road_sw"),
                         (mid,1623,603,"bridge_965_32532_0_0_1","road_sw"))),
         ("cube_1196", ((0,1517,255,"cube_1196",None),
@@ -207,6 +257,29 @@ def main():
         if t==0 or x==124:
             seen,lit,same=pixel(no_deck_cast,t,x,y)
             assert seen==who and same==z and sum(lit)>sum(rgb)+.002
+    no_train, still_train, no_steps, box=map(alternative,("no_train","still_train","no_steps","box_hull"))
+    for t,x,y,body,behind in (
+            (mid,293,412,"car_00_33677","bridge_967_32344_1_2_0"),
+            (376051,1580,615,"car_10_33744","bridge_967_32344_0_2_0")):
+        who,rgb,z=pixel(run,t,x,y)
+        prev,base,dist=pixel(no_train,t,x,y)
+        assert who==body and prev==behind and rgb!=base and z+.2<dist
+        assert pixel(still_train,t,x,y)==(prev,base,dist)
+    for t,x,y in ((mid,349,374),(376051,1832,543)):
+        who,rgb,z=pixel(run,t,x,y)
+        prev,base,dist=pixel(box,t,x,y)
+        assert who==prev==("car_00_33659" if t==mid else "car_10_33659") and rgb!=base and z+.02<dist
+    for t,x,y,step,plate in (
+            (mid,366,468,"step_00_34020","bridge_967_32344_1_1_1"),
+            (mid,368,479,"step_00_34021","bridge_967_32344_1_1_1"),
+            (376051,1912,799,"step_10_34021","bridge_967_32344_0_1_1")):
+        who,rgb,z=pixel(run,t,x,y)
+        prev,base,dist=pixel(no_steps,t,x,y)
+        assert who==step and prev==plate and z+.10<dist and rgb!=base
+    who,rgb,z=pixel(run,mid,5,348)
+    prev,base,dist=pixel(no_house,mid,5,348)
+    assert who=="r15220_o61_p18" and prev=="car_02_33677" and rgb!=base and z+.8<dist
+
     assert pixel(run,0,1517,255)==pixel(alternative("still"),0,1517,255)
     assert pixel(alternative("still"),duration-1,1395,251)[0] is None
     assert pixel(alternative("no_turn"),mid,1425,414)[0]=="road_sw"
@@ -229,11 +302,16 @@ def main():
         session=GraphEditorSession.open(path)
         app=StudioApplication(session=session,pipeline=SimpleNamespace(apply_edit=lambda value:value))
         before=session.semantic_digest
-        assert app.set_parameter("plate_32344","half_extents",["0.20","0.015625","0.07421875"]).valid
+        for node,value in (
+            ("plate_32344",["0.20","0.015625","0.07421875"]),
+            ("endstep_shape_34021",["0.008","0.00625","0.03125"]),
+        ):
+            assert app.set_parameter(node,"half_extents",value).valid
         saved=session.save(Path(td)/path.name)
         assert GraphEditorSession.open(saved).semantic_digest==session.semantic_digest!=before
+        assert app.undo().valid and session.semantic_digest!=before
         assert app.undo().valid and session.semantic_digest==before
-    print("Source 86: two independently visible bridge placements, original time/optics, moving cube, Rosen facade contacts and Studio checks pass.")
+    print("Source 86: two bridge placements, train motion/hull/step ablations, facade occlusion, camera/clock and Studio checks pass.")
 
 
 if __name__=="__main__":
