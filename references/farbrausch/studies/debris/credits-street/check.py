@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[4] / "tools"))
@@ -44,33 +45,67 @@ def main():
         rgb, depth, camera = film.sample(tick, (x, y, x+1, y+1))
         return rgb[:3], depth[0], camera
 
+    def primary(film, tick, x, y):
+        # Record the stock primary on the actual renderer path. This scene's
+        # reflection count is zero. Shading still executes without alteration.
+        actual = film.renderer.shade
+        owners = []
+
+        def observed(hit, *args, **kwargs):
+            owners.append(hit.object_id)
+            return actual(hit, *args, **kwargs)
+
+        with patch.object(film.renderer, "shade", observed):
+            rgb, depth, camera = sample(film, tick, x, y)
+        assert len(owners) == int(isfinite(depth))
+        return (owners[0] if owners else None), rgb, depth, camera
+
     # These cube pixels cross the upper edge of the source aperture. Breaking
     # either its motion or the event phase changes geometry hits into misses.
-    for tick, x in [(offset, 743), (352549, 652), (end-first-1, 553)]:
-        rgb, depth, camera = sample(oracle, tick, x, 60)
-        assert isfinite(depth) and min(rgb) > 0
+    times = (offset, 352549, end-first-1)
+    for tick, x, street in zip(times, (743, 652, 632),
+                               ((1116, 988), (228, 996), (24, 1012)), strict=True):
+        owner, rgb, depth, camera = primary(oracle, tick, x, 60)
+        assert owner == "cube_1259" and isfinite(depth) and min(rgb) > 0
         assert isinf(sample(oracle, tick-offset, x, 60)[1])  # wrong local_start=0; still advances
         assert isinf(sample(oracle, 0, x, 60)[1])
         assert isinf(sample(wrong, tick, x, 60)[1])
         assert sample(oracle, tick, x, 59)[:2] == ([0.0]*3, float("inf"))
-        assert isfinite(sample(oracle, tick, 960, 1000)[1])
+        assert primary(oracle, tick, *street)[0] == "street_13497_0_1"
         assert .44 < camera.vertical_tangent < .48
 
-    # Deleting each real parent placement changes only that copy. The far
-    # nonuniform, half-turned instance is not a second copy of the near pose.
-    for prefix, (x, y) in [("city_south_", (1145, 510)), ("city_north_", (995, 735))]:
-        without = deepcopy(graph)
-        root = without.nodes["film"]
-        source_scene = json.loads(root.params["scene"][0])
-        removed = [item for item in source_scene["objects"] if item["id"].startswith(prefix)]
-        assert len(removed) == 10
-        source_scene["objects"] = [item for item in source_scene["objects"] if item not in removed]
-        root.params["scene"] = [json.dumps(source_scene)]
-        missing = FrameOracle(without, root)
-        for t in (offset, 352549, end-first-1):
-            rgb, depth, _ = sample(oracle, t, x, y)
-            wrong_rgb, wrong_depth, _ = sample(missing, t, x, y)
-            assert isfinite(depth) and depth + .1 < wrong_depth and rgb != wrong_rgb
+    # Source structural counts are independently fixed per copy, including the
+    # house whose walls may stand behind its neighbors in the sampled picture.
+    objects = oracle.scene.objects
+    for house, count in (("ms01", 5), ("ms02", 11), ("ms03", 9), ("city", 10), ("ms05", 10)):
+        for side in ("south", "north"):
+            assert sum(n.startswith(f"{house}_{side}_") for n in objects) == count
+
+    def without(prefix):
+        changed = deepcopy(graph)
+        root = changed.nodes["film"]
+        z = json.loads(root.params["scene"][0])
+        z["objects"] = [o for o in z["objects"] if not o["id"].startswith(prefix)]
+        root.params["scene"] = [json.dumps(z)]
+        return FrameOracle(changed, root)
+
+    # Real architecture at left, right and center. Removing only its placement
+    # exposes different, farther geometry or a miss, not the same painted pixel.
+    for prefix, (x, y), front in (
+            ("city_south_", (1145, 510), "city_south_18539"),
+            ("ms01_south_", (1015, 375), "ms01_south_18133_2"),
+            ("ms02_north_", (295, 460), "ms02_north_18822_3"),
+            ("ms05_south_", (925, 555), "ms05_south_18138_4")):
+        missing = without(prefix)
+        for t in times:
+            owner, rgb, depth, _ = primary(oracle, t, x, y)
+            other, wrong_rgb, wrong_depth, _ = primary(missing, t, x, y)
+            assert owner == front and owner != other and depth + .1 < wrong_depth and rgb != wrong_rgb
+        if prefix == "ms02_north_":
+            # The old sparse reconstruction showed the cube at this point.
+            # Keep the new foreground wall and verify what it actually hides.
+            assert primary(oracle, times[-1], 553, 60)[0] == "ms02_north_18820_5"
+            assert primary(missing, times[-1], 553, 60)[0] == "cube_1259"
 
     def read(name, suffix):
         assert name == path.name and suffix == path.suffix
