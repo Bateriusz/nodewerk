@@ -77,13 +77,22 @@ class VisualStudy(unittest.TestCase):
             name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.master.parent/name
             with self.subTest(peer=name):
                 lines,prior=field(source,"production"); newlines,changed=field(staged,"production")
-                self.assertEqual(lines,newlines)  # includes camera, scene data, geometry and output
+                # Every graph line except the two precisely checked JSON parameters is identical.
+                sans_scene = lambda rows: [line for line in rows if not line.startswith("  param scene ")]
+                self.assertEqual(sans_scene(lines), sans_scene(newlines))
                 self.assertEqual(changed["screen_layers"]["layers"][-4:],gen9)
                 self.assertEqual(changed["screen_layers"]["version"],2)
                 del changed["screen_layers"]["layers"][-4:]
                 changed["screen_layers"]["version"]=prior["screen_layers"]["version"]
                 self.assertEqual(changed,prior)  # earlier fades and independent settings remain editable
-                before,after=oracle(source),oracle(staged)
+                # Isolate the matte from the separately tested focal length: keep the
+                # exact old camera on both arms when asserting the center is unchanged.
+                keep_lens = self.master.parent.parent / ("framed-old-lens-" + name)
+                contents = staged.read_text(encoding="utf-8").splitlines()
+                si, = (i for i, line in enumerate(contents) if line.startswith("  param scene "))
+                contents[si], = (line for line in lines if line.startswith("  param scene "))
+                keep_lens.write_text("\n".join(contents)+"\n", encoding="utf-8")
+                before,after=oracle(source),oracle(keep_lens)
                 for y in (8,120,540,1000,1060):
                     crop=(960,y,961,y+1)
                     a=before.render_crop(tick,crop); b=after.render_crop(tick,crop)
@@ -105,6 +114,53 @@ class VisualStudy(unittest.TestCase):
             sample = lambda beat: (beat * 480000 + 22) // 23
             self.assertEqual((clip.start, clip.end, clip.local_start), (sample(start), sample(end), 0))
             self.assertLess(last_title, clip.start)
+
+    def test_six_direct_lenses_preserve_shots_and_change_interior_projection(self):
+        import nw13_scene
+        # Independently recorded original ZoomX = ZoomY; stock shot counts and
+        # fixed presentation coordinates where the lens-only control discriminates.
+        cases = {
+            "red_wells":       (.755, 1,   270000, 1190, 370, .30, .32),
+            "interlock":       (.5,   320, 166956,  910, 720, -.03, -.02),
+            "orbital_transit": (1.,   1,   500869,  910, 720, -.30, -.28),
+            "long_runway":     (.32,  8,   166956, 1190, 370, .97, .99),
+            "highway_lattice": (.44,  1,   667826,  910, 720, .04, .05),
+            "generation5":     (1.,   1,   110000, 1240, 780, -.27, -.25),
+        }
+        self.assertEqual({name+".nwgraph" for name in cases}, matte_peers.VIEWPORTS.keys())
+        for stem, (zoom, count, tick, x, y, lo, hi) in cases.items():
+            name = stem + ".nwgraph"
+            with self.subTest(peer=name):
+                stock = prepare.THETA / name
+                staged = self.master.parent / name
+                _, old = field(stock, "scene")
+                _, updated = field(staged, "scene")
+                oldshots = [s for c in old["cameras"] for s in c["shots"]]
+                shots = [s for c in updated["cameras"] for s in c["shots"]]
+                self.assertEqual(len(shots), count)
+                for previous, candidate in zip(oldshots, shots, strict=True):
+                    proj = candidate["projection"]
+                    focal = 1 / math.tan(math.radians(proj["fov_degrees"])/2)
+                    self.assertAlmostEqual(focal/proj["aspect"], zoom, places=7)
+                    self.assertAlmostEqual(focal, zoom*2*960/1080, places=7)
+                    proj["fov_degrees"] = previous["projection"]["fov_degrees"]
+                self.assertEqual(updated, old)  # eye/aim/up, slices, depth, all meshes and lights
+                lines = staged.read_text(encoding="utf-8").splitlines()
+                si, = (i for i, line in enumerate(lines) if line.startswith("  param scene "))
+                lines[si], = (l for l in stock.read_text(encoding="utf-8").splitlines()
+                              if l.startswith("  param scene "))
+                control = self.master.parent.parent / ("isolated-lens-" + name)
+                control.write_text("\n".join(lines)+"\n", encoding="utf-8")
+                before, after = oracle(control), oracle(staged)
+                camera = nw13_scene.camera_state(after.scene, tick, action_tick=after.timing.at(tick)["action_tick"])
+                # Full-frame angular scale, observed through the ordinary active shot.
+                self.assertAlmostEqual(math.tan(math.radians(camera.fov_degrees)/2)*camera.aspect, 1/zoom, places=6)
+                crop = (x, y, x+1, y+1)
+                delta = after.render_crop(tick, crop)[0] - before.render_crop(tick, crop)[0]
+                self.assertLess(lo, delta)
+                self.assertLess(delta, hi)
+                for arm in (before, after):
+                    self.assertEqual(tuple(arm.render_crop(tick, (1200,120,1201,121))), (0.,0.,0.,1.))
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:

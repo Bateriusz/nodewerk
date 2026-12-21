@@ -160,7 +160,8 @@ When `prepare.py` stages the study it appends the two source subtractive
 rectangles and the outer matte to the **six ordinary Common clip graphs**
 below. Open any staged peer in Studio: the new rectangles are the last four
 entries in `film → production → screen_layers`; its previous layers and
-every other field (including the scene, camera and clip clock) remain editable.
+the scene, camera and clip clock remain editable. Their only additional
+change is the original direct focal angle described below.
 
 | Original beats | Original event → gate | Staged peer |
 | --- | --- | --- |
@@ -189,10 +190,54 @@ the [pinned project](#source-and-observations), run:
 At the midpoint of each staged clip, actual FHD CPU samples at x=960,
 y=8, 120, 1000 and 1060 change from nonblack to black. The center sample
 is unchanged in all six, including the white Generation 5 control.
-These 208 beats are **already linked**. This changes their framing, not
-their content coverage, optics or fidelity percentage; it is not an
+These 208 beats are **already linked**. The matte changes their framing, not
+their content coverage or fidelity percentage; it is not an
 archived original or native playback comparison. No shipping peer is
 rewritten; a changed stock preimage stops preparation before output creation.
+
+### Six direct camera lenses, not six new scenes
+
+The six direct viewports use **different** fixed zooms. In the pinned
+demo-player configuration their size-3 requests use the screen target.
+Each takes its scene as its only input. There is no second camera spline,
+game-camera override, stereo flag or target-aspect override. The saved
+parameter blocks predate the optional subwindow fields. The [project
+loader](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkkzeug.cpp#L6159-L6212)
+constructs the new operator with defaults, then copies the 18 stored
+words. The [viewport defaults](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkops.cpp#L2607-L2638)
+leave the subwindow at (0,0)–(1,1). All animation stores write to rotation or translation, not
+to center or zoom. A pose spline elsewhere in a viewport does not
+therefore imply an animated lens.
+
+| Peer | Original viewport → scene | Original ZoomX = ZoomY | FHD stock → study vertical FOV |
+| --- | --- | ---: | ---: |
+| Red Wells | 697 → 696 | .755 | 45° → 73.374662° |
+| Interlock | 1622 → 1619 | .5 | 90° → 96.732921° |
+| Orbital Transit | 827 → 826 | 1 | 53.130102° → 58.715507° |
+| Long Runway | 857 → 856 | .32 | 47° → 120.729867° |
+| Highway Lattice | 924 → 922 | .44 | 57° → 103.933385° |
+| Generation 5 | 723 → 720 | 1 | 90° → 58.715507° |
+
+The [viewport's lens setup](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L990-L1094)
+multiplies the source vertical zoom by the sector aspect 2. At the pinned
+16:9 monitor choice only 960 of 1080 FHD rows are in that viewport.
+Thus the full-frame horizontal focal coefficient is `ZoomX` and vertical
+is `ZoomY × 2 × 960/1080`. The usual Common vertical camera angle matches
+these slopes before the separately ordered screen bands are applied.
+All 320 Interlock shots, eight Long Runway shots and the four singleton
+shots keep their old eye, target, up, timing, near/far and other fields.
+The prior authored scene geometry, role limitations and lighting are
+unchanged. This does **not** reproduce the original infinite-far q=1
+depth mapping, half-texel shift, retained images or source camera poses.
+
+On the ordinary FHD CPU renderer, holding the matte, pose, objects and
+lighting fixed, red at Long Runway local tick 166956, pixel (1190,370),
+changes from .016993 to 1; in Generation 5, tick 110000 at (1240,780),
+it changes from .358278 to .101660. All six retain black at (1200,120).
+These values distinguish the lens in the stock renderer, not historical
+pixel identity or six finished scenes. Run `matte_peers.py` against the
+pinned project and `verify.py` as shown above to check sources and staged
+graphs separately.
 
 ## Remaining visual coverage
 

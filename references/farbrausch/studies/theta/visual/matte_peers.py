@@ -1,7 +1,8 @@
-"""Re-author the original final root bands on the six eligible existing Common peers."""
+"""Stage the source presentation bands and per-viewport optics on six eligible Common peers."""
 from hashlib import sha256
 from pathlib import Path
 import json
+import math
 import shlex
 import struct
 
@@ -28,6 +29,53 @@ EVENTS = {
 }
 
 
+# Source viewport header, end of the animation sequence and identical stored
+# ZoomX/ZoomY (binary32). These are direct viewer roles, not an RTT camera.
+VIEWPORTS = {
+    "red_wells.nwgraph":       (88172,  88516, 0x3f4147ae),
+    "interlock.nwgraph":       (190236, 190660, 0x3f000000),
+    "orbital_transit.nwgraph": (105284, 105628, 0x3f800000),
+    "long_runway.nwgraph":     (109576, 110176, 0x3ea3d70a),
+    "highway_lattice.nwgraph": (116096, 116696, 0x3ee147ae),
+    "generation5.nwgraph":     (92480,   93664, 0x3f800000),
+}
+
+
+def vertical_fov(name):
+    zoom, = struct.unpack("<f", struct.pack("<I", VIEWPORTS[name][2]))
+    # Source zoom_y * sector aspect 2; 960 source viewport rows per 1080
+    # FHD rows with the pinned 16:9 choice. Width spans the whole frame.
+    return math.degrees(2 * math.atan(1 / (zoom * 2 * (8/9))))
+
+
+def check_lens(raw, name):
+    offset, end, zoom = VIEWPORTS[name]
+    header = struct.unpack_from("<13I", raw, offset)
+    # No store name, links, string parameters or blob in these six records.
+    if (header[0], header[6], header[9], header[12], raw[offset+52:offset+56]) != (
+            0xf0, 0x08000112, 0, 0, bytes(4)):
+        raise ValueError(f"{name}: wrong viewport layout")
+    p = offset + 56
+    size, flags = struct.unpack_from("<2I", raw, p)
+    if (size != 3 or flags != (0 if name == "red_wells.nwgraph" else 3) or
+            struct.unpack_from("<4I", raw, p+44) != (0, 0, zoom, zoom)):
+        raise ValueError(f"{name}: wrong viewport flags, center or lens")
+    p += 18 * 4
+    for _ in range(header[10]):
+        _, _, _, opcode, parameter, kind, _, _ = struct.unpack_from("<8I", raw, p)
+        p += 32
+        if opcode >= 0x80:
+            if opcode & 0xf0 != 0x90 or parameter not in (3, 6) or opcode & 8:
+                raise ValueError(f"{name}: non-pose parameter store")
+        if kind == 4:
+            length, = struct.unpack_from("<I", raw, p)
+            p += 4 + ((length + 3) // 4) * 4
+        else:
+            p += 4 * {0:0, 1:4, 2:1, 3:1, 5:0, 6:2, 7:2}[kind]
+    if p != end:
+        raise ValueError(f"{name}: unexpected viewport animation extent")
+
+
 def root_bands():
     # 16:9 player setting and 2:1 master viewport. Original draw order:
     # Ipp_Layer 528 bottom and 527 top, then the two outside PaintHole strips.
@@ -46,6 +94,7 @@ def check_original(project):
     for name, (offset, gate, start, end) in EVENTS.items():
         if struct.unpack_from("<3I", raw, offset) != (gate, start << 16, end << 16):
             raise ValueError(f"{name}: wrong source event")
+        check_lens(raw, name)
     return len(EVENTS)
 
 
@@ -61,6 +110,14 @@ def apply(name, source):
     production["screen_layers"]["version"] = 2
     production["screen_layers"]["layers"].extend(root_bands())
     lines[ix] = "  param production " + json.dumps(json.dumps(production, sort_keys=True, separators=(",", ":")))
+    ix, = (i for i, line in enumerate(lines) if line.startswith("  param scene "))
+    scene = json.loads(shlex.split(lines[ix])[2])
+    for camera in scene["cameras"]:
+        for shot in camera["shots"]:
+            if shot["projection"]["aspect"] != 16/9:
+                raise ValueError(f"{name}: stock camera does not use a 16:9 full-frame projection")
+            shot["projection"]["fov_degrees"] = vertical_fov(name)
+    lines[ix] = "  param scene " + json.dumps(json.dumps(scene, sort_keys=True, separators=(",", ":")))
     return "\n".join(lines)+"\n"
 
 
@@ -68,4 +125,4 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Check the original event roles and matte parameters.")
     parser.add_argument("project", type=Path)
-    print(f"{check_original(parser.parse_args().project)} pinned event roles and two source bands verified")
+    print(f"{check_original(parser.parse_args().project)} pinned events, direct lenses and two source bands verified")
