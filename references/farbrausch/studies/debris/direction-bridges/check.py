@@ -1,4 +1,4 @@
-"""Portable verifier for the source 86 bridge study; no GPU or playback."""
+"""Portable verifier for the same-shot source 86 bridge and facade study; no GPU or playback."""
 from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
@@ -36,8 +36,23 @@ def main():
     assert doc["duration_ticks"] == duration
     assert Counter(n.split("_")[1] for n in objects if n.startswith("bridge_")) == {"967": 24, "965": 48}
     assert sorted(n for n, o in objects.items() if o.get("tracks")) == ["cube_1196", "road_sw"]
-    assert options["point_shadow_casters"] == dict(version=2, lights=["light_1037"],
-        exclude=["road_sw", "road_se", "road_nw", "road_ne"])
+    facade = {n:o for n,o in objects.items() if n.startswith("r15220_o61_")}
+    assert Counter(o["material"] for o in facade.values()) == {"m_11956":25,"m_31501":1,"m_35365":400}
+    road_ids = ["road_sw","road_se","road_nw","road_ne"]
+    trim_ids = sorted(n for n,o in facade.items() if o["material"]=="m_35365")
+    assert options["point_shadow_casters"] == dict(version=2, lights=["light_1037"], exclude=road_ids+trim_ids)
+    prototypes = {q["geometry"]:q for q in options["finite_patches"]["prototypes"]}
+    geometries = {o["geometry"] for o in facade.values()}
+    assert len(geometries)==20 and sum(len(prototypes[n]["faces"]) for n in geometries)==140
+    assert all(o["parent"]=="road_sw" for o in facade.values())
+    donor = compiler.load_graph(HERE.parents[4]/"samples/debris-village-study/tumble-source.nwgraph")
+    donor_root = donor.nodes["film"]
+    donor_source, donor_prod = [json.loads(donor_root.params[k][0]) for k in ("scene","production")]
+    donor_objects = {o["id"]:o for o in donor_source["objects"] if o["id"] in facade}
+    assert donor_objects.keys()==facade.keys()
+    for q in donor_prod["finite_patches"]["prototypes"]:
+        if q["geometry"] in geometries:
+            assert prototypes[q["geometry"]]==q
     assert [l["id"] for l in doc["lights"]] == ["light_1037", "light_1064"]
     optics = options["camera_optics"]
     assert optics["content_aspect"] == [2, 1] and optics["phase"] == [0, 1, duration]
@@ -56,6 +71,17 @@ def main():
         for key, x, z in (("sw",-128,-128),("se",128,-128),("nw",-128,128),("ne",128,128)):
             assert max(abs(p-q) for p,q in zip(original("road_"+key), (x,0,z))) < .000116
         assert max(abs(p-q) for p,q in zip(original("cube_1196"),(-50+24*phase,27+2*sin(2*pi*phase),-46))) < .000267
+        # Replacing the occurrence's outer transform, not its mesh: donor
+        # 3455/3442/3427 add (-184,0,-43); the new 1442 pose adds (0,0,-88).
+        # Invert the chart and common city motion to compare all 426 parts,
+        # not just the building's nominal world origin.
+        for name,obj in facade.items():
+            kept=donor_objects[name]
+            assert obj["material"]==kept["material"] and obj["geometry"]==kept["geometry"]
+            assert obj["transform"]["rotation"]==kept["transform"]["rotation"]
+            assert obj["transform"]["scale"]==kept["transform"]["scale"]
+            q=kept["transform"]["position"]
+            assert max(abs(p-c) for p,c in zip(original(name),(-32*q[0]+184,32*q[1],32*q[2]-45)))<.000116
         # The two original occurrences share the underlying mesh but have
         # different outer transforms. Undo those transforms before testing
         # the same continuous three-lane span and two widths, independently.
@@ -92,7 +118,22 @@ def main():
         elif mode in ("still", "no_turn"):
             cube=next(o for o in s["objects"] if o["id"]=="cube_1196")
             cube["tracks"]=[] if mode=="still" else [t for t in cube["tracks"] if t["channel"]!="transform.rotation"]
-        elif mode=="skip_center":
+        elif mode in ("no_house","no_trim","house_only_light"):
+            if mode=="house_only_light":
+                # Keep the exact visible geometry; only the deck caster role
+                # is changed, not the light, surface material, or depth.
+                p["point_shadow_casters"]["exclude"]+=sorted(n for n in objects if n.startswith("bridge_"))
+            else:
+                removed=set(facade) if mode=="no_house" else set(trim_ids)
+                s["objects"]=[o for o in s["objects"] if o["id"] not in removed]
+                used={o["geometry"] for o in s["objects"]}
+                p["finite_patches"]["prototypes"]=[q for q in p["finite_patches"]["prototypes"] if q["geometry"] in used]
+                p["point_shadow_casters"]["exclude"]=[n for n in p["point_shadow_casters"]["exclude"] if n not in removed]
+        elif mode in ("skip_center","skip_center_without_house"):
+            if mode=="skip_center_without_house":
+                s["objects"]=[o for o in s["objects"] if o["id"] not in facade]
+                p["finite_patches"]["prototypes"]=[q for q in p["finite_patches"]["prototypes"] if q["geometry"] not in geometries]
+                p["point_shadow_casters"]["exclude"]=road_ids
             # Reverse only the original local-Z -5.625 recenter. This is
             # source +X for 967 after its quarter-turn, but +Z for 965.
             for obj in s["objects"]:
@@ -121,7 +162,7 @@ def main():
 
     for mode,cases in (
         ("bridge_967", ((0,345,386,"bridge_967_32344_1_2_0","road_sw"),
-                        (mid,24,441,"bridge_967_32344_1_2_2","road_sw"))),
+                        (mid,350,412,"bridge_967_32344_1_2_0","road_sw"))),
         ("bridge_965", ((0,1493,526,"bridge_965_32532_0_0_0","road_sw"),
                         (mid,1623,603,"bridge_965_32532_0_0_1","road_sw"))),
         ("cube_1196", ((0,1517,255,"cube_1196",None),
@@ -136,13 +177,36 @@ def main():
     for x,y,correct,incorrect,margin in (
         (345,386,"bridge_967_32344_1_2_0","road_sw",5),
         (1493,526,"bridge_965_32532_0_0_0","road_sw",.8),
-        (17,414,None,"bridge_967_32344_1_2_2",-1),
         (1739,554,"road_sw","bridge_965_32532_0_0_2",-1),
     ):
         before,rgb,z=pixel(run,0,x,y)
         after,wrong,zz=pixel(off_center,0,x,y)
         assert before==correct and after==incorrect and rgb!=wrong
-        assert z+margin<zz if margin>0 else zz+.75<z
+        assert (z+margin<zz if margin>0 else zz+.75<z)
+
+    no_house, no_trim, no_deck_cast=map(alternative,("no_house","no_trim","house_only_light"))
+    # The earlier spurious-edge contrast remains testable in an isolated
+    # bridge counterfactual, but the new closer house hides it in the scene.
+    assert pixel(run,0,17,414)[0]=="r15220_o61_p18"
+    assert pixel(off_center,0,17,414)[0]=="r15220_o61_p18"
+    assert pixel(no_house,0,17,414)[0] is None
+    assert pixel(alternative("skip_center_without_house"),0,17,414)[0]=="bridge_967_32344_1_2_2"
+    for t,x,y,part,previous in ((0,175,394,18,"bridge_967_32344_1_2_2"),
+                              (mid,24,441,18,"bridge_967_32344_1_2_2"),
+                              (0,11,898,10,"road_se")):
+        who,rgb,z=pixel(run,t,x,y)
+        behind,other,zz=pixel(no_house,t,x,y)
+        assert who==f"r15220_o61_p{part}" and behind==previous and z+.45<zz and rgb!=other
+    for t,x,y,part,wall,back in ((0,311,670,232,14,"road_sw"),(duration-1,107,348,169,18,None),
+                                (duration-1,124,900,1048,10,"road_se")):
+        who,rgb,z=pixel(run,t,x,y)
+        wall_id,base,dz=pixel(no_trim,t,x,y)
+        previous,_,far=pixel(no_house,t,x,y)
+        assert who==f"r15220_o61_p{part}" and who in trim_ids and previous==back
+        assert wall_id==f"r15220_o61_p{wall}" and rgb!=base and .00025<dz-z<.002 and dz+.5<far
+        if t==0 or x==124:
+            seen,lit,same=pixel(no_deck_cast,t,x,y)
+            assert seen==who and same==z and sum(lit)>sum(rgb)+.002
     assert pixel(run,0,1517,255)==pixel(alternative("still"),0,1517,255)
     assert pixel(alternative("still"),duration-1,1395,251)[0] is None
     assert pixel(alternative("no_turn"),mid,1425,414)[0]=="road_sw"
@@ -169,7 +233,7 @@ def main():
         saved=session.save(Path(td)/path.name)
         assert GraphEditorSession.open(saved).semantic_digest==session.semantic_digest!=before
         assert app.undo().valid and session.semantic_digest==before
-    print("Source 86: two independently visible bridge placements, original time/optics, moving cube and Studio checks pass.")
+    print("Source 86: two independently visible bridge placements, original time/optics, moving cube, Rosen facade contacts and Studio checks pass.")
 
 
 if __name__=="__main__":
