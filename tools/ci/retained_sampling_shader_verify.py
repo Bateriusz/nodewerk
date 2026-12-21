@@ -83,7 +83,14 @@ def compare_role(replay, code, row):
 
 
 def demands(document, film, model, lowered, extent):
-    """Stock replay: leave the pre-transport selection unchanged."""
+    import nw20_whole_film as whole
+    if whole._theta_candidate.get():
+        selected, records = _typed_rdl12_neutral_demands(document, film, model, lowered, extent)
+        require([(r.ordinal, r.shader.shader_id) for r in records] ==
+                [(0, 641), (1, 642), (2, 643), (5, 654), (6, 655)]
+                and all([cue for cue, _ in r.occurrences] == [7] for r in records),
+                "unexpected Theta Tripod ordinal, occurrence or linked shader")
+        return selected
     return _demands(document, film, model, lowered, extent)
 
 
