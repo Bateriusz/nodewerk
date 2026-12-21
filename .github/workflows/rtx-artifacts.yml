@@ -3,28 +3,28 @@ name: RTX Artifacts
   workflow_dispatch:
     inputs:
       source:
-        description: Full selected branch SHA, or original tested synthetic merge for redelivery
+        description: Full HEAD of the reviewed continuation Draft
         type: string
         required: true
       pr:
-        description: Open PR number, 0 for main/redelivery, or theta-qualification:NUMBER for film-local three-profile rehearsal
+        description: Continuation token neutral-r6-continue:NUMBER for the new disposable Draft
         type: string
-        default: '0'
+        required: true
       profile:
-        description: Offline hardware bundle; never starts an RTX runner
+        description: Continuation requires film-local and carries out neutral WARP INIT only
         type: choice
         options: [gpu, compact, work-graphs, film-native, film-local]
         required: true
       qualified_run:
-        description: Optional exact original PR qualification run; select main for redelivery
+        description: Leave blank; the allowed original run is fixed in the reviewed continuation
         type: string
         default: ''
       production_run:
-        description: Optional main-only film-local Production run (leave blank for a PR candidate)
+        description: Leave blank (no Production run)
         type: string
         default: ''
       production_attempt:
-        description: Current attempt of the optional main-only Production run (blank for a PR candidate)
+        description: Leave blank (no Production attempt)
         type: string
         default: ''
 permissions:
@@ -32,142 +32,270 @@ permissions:
   actions: read
   pull-requests: read
 jobs:
-  candidate:
-    if: (!startsWith(inputs.pr, 'theta-qualification:')) && (inputs.qualified_run == '' || inputs.profile == 'film-local' || inputs.production_run != '' || inputs.production_attempt != '')
-    uses: ./.github/workflows/ci.yml
-    with:
-      source: ${{ inputs.source }}
-      delivery: ${{ inputs.profile }}
-      candidate_delivery: true
-      candidate_pr: ${{ inputs.pr }}
-      native_cpu_reference: ${{ inputs.profile == 'film-native' }}
-      production_run: ${{ inputs.production_run }}
-      production_attempt: ${{ inputs.production_attempt }}
-  historical-redelivery:
-    if: (!startsWith(inputs.pr, 'theta-qualification:')) && inputs.qualified_run != '' && inputs.profile != 'film-local' && inputs.production_run == '' && inputs.production_attempt == ''
-    uses: ./.github/workflows/artifact-delivery.yml
-    with:
-      source: ${{ inputs.source }}
-      profile: ${{ inputs.profile }}
-      qualified_run: ${{ inputs.qualified_run }}
-
-  theta-build:
-    if: startsWith(inputs.pr, 'theta-qualification:')
-    runs-on: windows-2025
-    timeout-minutes: 45
+  # Continue only the exact stopped attempt, never rebuild or resume arbitrary runs.
+  permit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     outputs:
       binding: ${{ steps.identity.outputs.binding }}
-      artifact: ${{ steps.zip.outputs.artifact-id }}
+      id: ${{ steps.zip.outputs.artifact-id }}
       digest: ${{ steps.zip.outputs.artifact-digest }}
-      receipt: ${{ steps.build.outputs.receipt }}
+    env:
+      PHASE: permit
     steps:
-    - &theta-identity
-      name: Authenticate exact same-repository head and current synthetic merge
-      id: identity
+    - &identity
       uses: actions/github-script@v7
+      id: identity
       with:
         script: |
           const inputs = context.payload.inputs;
-          const match = /^theta-qualification:([1-9][0-9]{0,8})$/.exec(inputs.pr);
+          const match = /^neutral-r6-continue:([1-9][0-9]{0,8})$/.exec(inputs.pr);
           if (!match || inputs.profile !== 'film-local' || inputs.qualified_run ||
               inputs.production_run || inputs.production_attempt ||
               context.eventName !== 'workflow_dispatch' || context.sha !== inputs.source ||
               process.env.GITHUB_RUN_ATTEMPT !== '1' || process.env.GITHUB_REPOSITORY !== 'Bateriusz/nodewerk' ||
-              !context.ref.startsWith('refs/heads/') || context.ref === 'refs/heads/main') {
-            throw Error('Wrong Theta qualification request');
+              context.payload.repository.id !== 1451966100 || context.payload.sender.id !== 47472459 ||
+              context.actor !== context.repo.owner || process.env.GITHUB_TRIGGERING_ACTOR !== context.actor ||
+              context.ref !== 'refs/heads/work/401-r6-denyall') throw Error('Unauthorized request');
+          const {data:runs} = await github.rest.actions.listWorkflowRuns({...context.repo,
+             workflow_id:'rtx-artifacts.yml', event:'workflow_dispatch',head_sha:context.sha,per_page:2});
+          if (runs.total_count !== 1 || runs.workflow_runs[0].id !== context.runId)
+            throw Error('Duplicate or unrelated dispatch');
+          const {data:main} = await github.rest.git.getRef({...context.repo,ref:'heads/main'});
+          async function check(pr, head) {
+            const {data:p} = await github.rest.pulls.get({...context.repo,pull_number:pr});
+            const {data:merge} = await github.rest.git.getRef({...context.repo,ref:'pull/'+pr+'/merge'});
+            const {data:s} = await github.rest.git.getCommit({...context.repo,commit_sha:merge.object.sha});
+            const {data:h} = await github.rest.git.getCommit({...context.repo,commit_sha:head});
+            if ((pr === 405 ? p.draft : !p.draft) || p.state !== 'open' || p.head.repo?.id !== 1451966100 || p.base.repo.id !== 1451966100 ||
+                p.base.ref !== 'main' || p.base.sha !== main.object.sha || p.head.sha !== head ||
+                p.merge_commit_sha !== s.sha || s.parents.length !== 2 ||
+                s.parents[0].sha !== p.base.sha || s.parents[1].sha !== head || s.tree.sha !== h.tree.sha)
+              throw Error('Stale PR');
+            return {pr,head,base:p.base.sha,source:s.sha,tree:s.tree.sha,ref:'refs/heads/'+p.head.ref};
           }
-          const pr = match[1], repository = process.env.GITHUB_REPOSITORY;
-          const {data: p} = await github.rest.pulls.get({...context.repo, pull_number:Number(pr)});
-          const {data: main} = await github.rest.git.getRef({...context.repo, ref:'heads/main'});
-          const {data: merge} = await github.rest.git.getRef({...context.repo, ref:'pull/'+pr+'/merge'});
-          const {data: s} = await github.rest.git.getCommit({...context.repo, commit_sha:merge.object.sha});
-          const {data: h} = await github.rest.git.getCommit({...context.repo, commit_sha:context.sha});
-          if (p.state !== 'open' || p.head.repo?.full_name !== repository || p.base.repo.full_name !== repository ||
-              p.base.ref !== 'main' || p.base.sha !== main.object.sha || p.head.sha !== h.sha ||
-              context.ref !== 'refs/heads/'+p.head.ref || p.merge_commit_sha !== s.sha ||
-              s.parents.length !== 2 || s.parents[0].sha !== p.base.sha || s.parents[1].sha !== h.sha ||
-              s.tree.sha !== h.tree.sha) throw Error('Stale PR or different merge tree');
-          const binding = JSON.stringify({repository,pr,ref:context.ref,head:h.sha,base:p.base.sha,
-              source:s.sha,tree:s.tree.sha,run:String(context.runId),attempt:'1'});
-          if (process.env.WINDOWS_BINDING && process.env.WINDOWS_BINDING !== binding)
-            throw Error('Candidate moved after Windows build');
-          core.info(binding);
-          core.setOutput('binding', binding);
-          core.setOutput('merge', s.sha);
-    - &theta-checkout
+          const product = await check(405,'36a93478ffb58a09fb25b7a58e11fae23e1ad407');
+          if ([405,406,407].includes(Number(match[1]))) throw Error('Qualification must use a separate Draft');
+          const trial = await check(Number(match[1]),context.sha);
+          const {data:h} = await github.rest.git.getCommit({...context.repo,commit_sha:context.sha});
+          if (trial.ref !== context.ref || h.parents.length !== 1 || h.parents[0].sha !== product.head)
+            throw Error('Wrong trial parent');
+          const producer = {
+            run:50757809849, attempt:1, job:156629556247, upload:7,
+            permit:156630806552, capture:156631025365, result:156631027483,
+            ref:'work/401-r6-once', pr:406,
+            head:'fafcff3e535c78a3f6997feab1fb07eb7e7650c4',
+            base:'df76b0102b6c662492af8fb9cdb7b787f3740e15',
+            source:'26716267710cc55a9fb6853cce5bfb2d8e0df2f9',
+            tree:'016fbb104931fc66fbd11afe2d18161a5ec8424f',
+          };
+          const stopped = {
+            run:50759959795, attempt:1, permit:156636624061, capture:156636836386, result:156636837003,
+            ref:'work/401-r6-continue', pr:407,
+            head:'fa2a714dc21f6920f3648a58e5a8a258a300a488',
+            base:'df76b0102b6c662492af8fb9cdb7b787f3740e15',
+            source:'2f06ae28da81480c0779a73d43037a8c007d09cc',
+            tree:'e57fd4f08db1f3e64f95e0de839009c6e2aaef5b',
+          };
+          const original = {
+            id:'17419910373', size:1942789, created:'2026-12-21T08:14:41Z',
+            digest:'cff295902f9b195e3d72322dfc7074bd8cf16b7a754c64cb5c5e4882432b4fc0',
+          };
+          if (product.base !== producer.base ||
+              product.source !== 'a50bc47ff63ddc88c9c044668dcdb870bec94f14' ||
+              product.tree !== 'd37a8658d39ff08a3bcb53fd2819281768ab7353')
+            throw Error('Product no longer matches authenticated original');
+          const b = {...trial,product,run:String(context.runId),attempt:1,owner:context.payload.sender.id,
+                     producer,original,stopped};
+          if (process.env.PHASE === 'permit') {
+            const pins = {...context.repo,run_id:producer.run,attempt_number:producer.attempt};
+            const {data:run} = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}',
+                                                     {...context.repo,run_id:producer.run});
+            const {data:jobs} = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                                                     {...pins,per_page:20});
+            const j = jobs.jobs.filter(job => job.name === 'original');
+            const upload = j[0]?.steps?.find(step => step.number === producer.upload);
+            function preInitFailure(plan, jobs, count) {
+              if (jobs.total_count !== count || jobs.jobs.length !== count)
+                throw Error('Past attempt job roster mismatch');
+              function oldJob(name, conclusion) {
+                const rows = jobs.jobs.filter(job => job.name === name);
+                if (rows.length !== 1 || rows[0].id !== plan[name] || rows[0].run_id !== plan.run ||
+                    rows[0].status !== 'completed' || rows[0].conclusion !== conclusion)
+                  throw Error('Past attempt did not stop before INIT');
+                return rows[0];
+              }
+              const priorPermit = oldJob('permit','failure');
+              oldJob('capture','skipped');
+              oldJob('result','skipped');
+              const replayStep = priorPermit.steps?.find(step => step.number === 7);
+              const permitUpload = priorPermit.steps?.find(step => step.number === 8);
+              if (replayStep?.name !== 'Run python3 -I -B tools/ci/pr_focused/r6_linux.py replay' ||
+                  replayStep.conclusion !== 'failure' || permitUpload?.name !== 'Run actions/upload-artifact@v4' ||
+                  permitUpload.conclusion !== 'skipped') throw Error('Past permit was not refused');
+            }
+            preInitFailure(producer,jobs,4);
+            const pin40 = {...context.repo,run_id:stopped.run};
+            const {data:run40} = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}', pin40);
+            const {data:jobs40} = await github.request('GET /repos/{owner}/{repo}/actions/runs/{run_id}/attempts/{attempt_number}/jobs',
+                                                       {...pin40,attempt_number:stopped.attempt,per_page:20});
+            if (run40.id !== stopped.run || run40.run_attempt !== stopped.attempt ||
+                run40.event !== 'workflow_dispatch' || run40.status !== 'completed' || run40.conclusion !== 'failure' ||
+                run40.path.split('@')[0] !== '.github/workflows/rtx-artifacts.yml' || run40.actor.id !== b.owner ||
+                run40.head_branch !== stopped.ref || run40.head_sha !== stopped.head)
+              throw Error('Prior continuation is not the exact stopped attempt');
+            preInitFailure(stopped,jobs40,3);
+            if (run.id !== producer.run || run.run_attempt !== producer.attempt ||
+                run.event !== 'workflow_dispatch' || run.status !== 'completed' || run.conclusion !== 'failure' ||
+                run.path.split('@')[0] !== '.github/workflows/rtx-artifacts.yml' || run.actor.id !== b.owner ||
+                run.head_branch !== producer.ref || run.head_sha !== producer.head ||
+                jobs.total_count !== 4 || jobs.jobs.length !== 4 || j.length !== 1 || j[0].id !== producer.job ||
+                j[0].run_id !== producer.run || j[0].status !== 'completed' || j[0].conclusion !== 'success' ||
+                upload?.name !== 'Run actions/upload-artifact@v4' ||
+                upload.status !== 'completed' || upload.conclusion !== 'success' ||
+                !(Date.parse(upload.started_at) <= Date.parse(original.created) &&
+                  Date.parse(original.created) <= Date.parse(upload.completed_at)))
+              throw Error('Original producer custody mismatch');
+            for (const prior of [producer,stopped]) {
+              const {data:oldH} = await github.rest.git.getCommit({...context.repo,commit_sha:prior.head});
+              const {data:oldS} = await github.rest.git.getCommit({...context.repo,commit_sha:prior.source});
+              if (oldH.tree.sha !== prior.tree || oldH.parents.length !== 1 || oldH.parents[0].sha !== product.head ||
+                  oldS.tree.sha !== prior.tree || oldS.parents.length !== 2 ||
+                  oldS.parents[0].sha !== prior.base || oldS.parents[1].sha !== prior.head)
+                throw Error('Past exact trees or ordered parents changed');
+            }
+            async function leaves(sha) {
+              const {data:t} = await github.rest.git.getTree({...context.repo,tree_sha:sha,recursive:'1'});
+              const rows = t.tree.filter(row => row.type !== 'tree');
+              const files = new Map(rows.map(row => [row.path, [row.type,row.mode,row.sha].join(':')]));
+              if (t.truncated || t.sha !== sha || files.size !== rows.length) throw Error('Incomplete file closure');
+              return files;
+            }
+            const [before,after] = await Promise.all([leaves(producer.tree),leaves(trial.tree)]);
+            const allowed = ['.github/workflows/rtx-artifacts.yml','tests/pr_focused/nw401_r6_portable.py',
+                             'tools/ci/pr_focused/r6_linux.py'];
+            const changed = [...new Set([...before.keys(),...after.keys()])].filter(p => before.get(p) !== after.get(p)).sort();
+            if (JSON.stringify(changed) !== JSON.stringify(allowed) ||
+                allowed.some(p => !before.get(p)?.startsWith('blob:100644:') || !after.get(p)?.startsWith('blob:100644:')))
+              throw Error('Continuation changed producer or non-allowlisted source');
+          } else if (JSON.stringify(b) !== process.env.FIRST) {
+            throw Error('Binding changed');
+          }
+          core.info(JSON.stringify(b));
+          core.setOutput('binding', JSON.stringify(b));
+          core.setOutput('merge',trial.source);
+    - &checkout
       uses: actions/checkout@v4
       with:
         ref: ${{ steps.identity.outputs.merge }}
         fetch-depth: 0
         persist-credentials: false
-    - &theta-python
+    - &python
       uses: actions/setup-python@v5
       with:
         python-version: '3.12'
-    - uses: ./.github/actions/windows-build
-    - name: Build only Theta through the owned profile pipeline
-      id: build
-      env:
+    - run: python3 -I -B tools/ci/pr_focused/r6_linux.py prepare
+    - &receive
+      uses: actions/github-script@v7
+      env: &binding
         NW_THETA_BINDING: ${{ steps.identity.outputs.binding }}
-      shell: pwsh
-      run: python tools/ci/theta_qualification.py (Get-Command dxc).Source
+      with:
+        script: |
+          const b = JSON.parse(process.env.NW_THETA_BINDING);
+          const phase = process.env.PHASE;
+          const start = performance.now();
+          const deadline = AbortSignal.timeout(30000);
+          for (const kind of {permit:['original'],capture:['original','permit'],result:['permit','capture']}[phase]) {
+            const artifact = kind === 'original' ? b.original : JSON.parse(process.env[kind.toUpperCase()]);
+            const {id,digest} = artifact;
+            const source = kind === 'original' ? b.producer : {run:context.runId,head:context.sha};
+            const artifact_id = Number(id);
+            const {data:a} = await github.rest.actions.getArtifact({...context.repo,artifact_id,request:{signal:deadline}});
+            if (a.id !== artifact_id || a.name !== 'r6-'+kind+'-'+source.run+'-1' || a.expired ||
+                a.workflow_run?.head_sha !== source.head || a.workflow_run?.id !== source.run ||
+                a.workflow_run?.repository_id !== 1451966100 || a.workflow_run?.head_repository_id !== 1451966100 ||
+                (kind === 'original' && (a.size_in_bytes !== b.original.size || a.created_at !== b.original.created ||
+                                         a.workflow_run?.head_branch !== b.producer.ref)) ||
+                !/^[0-9a-f]{64}$/.test(digest) || a.digest !== 'sha256:'+digest || a.size_in_bytes > 134217728)
+              throw Error('Wrong artifact');
+            const {data} = await github.rest.actions.downloadArtifact({...context.repo,artifact_id,archive_format:'zip',request:{signal:deadline}});
+            const raw = Buffer.from(data);
+            if (raw.length !== a.size_in_bytes || require('crypto').createHash('sha256').update(raw).digest('hex') !== digest)
+              throw Error('Wrong archive');
+            require('fs').writeFileSync(kind+'.zip',raw,{flag:'wx'});
+          }
+          const remaining = Math.floor(30000-(performance.now()-start));
+          if (remaining <= 0) throw Error('Late archive metadata or transfer');
+          require('child_process').execFileSync('python',
+            ['-I','-B','tools/ci/pr_focused/r6_receive.py'], {
+              env:{...process.env,ORIGINAL:JSON.stringify(b.original)},timeout:remaining,stdio:'inherit',
+            });
+          if (performance.now()-start >= 30000) throw Error('Late archive intake');
+    - run: python3 -I -B tools/ci/pr_focused/r6_linux.py replay
+      env: *binding
     - uses: actions/upload-artifact@v4
       id: zip
       with:
-        name: theta-offline-${{ github.run_id }}-${{ github.run_attempt }}
-        path: build/theta-offline/
-        include-hidden-files: true
+        name: r6-permit-${{ github.run_id }}-1
         if-no-files-found: error
         retention-days: 7
+        path: |
+          build/permit.json
+          build/r6-replay.json
 
-  theta-verify:
-    needs: theta-build
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+  capture:
+    needs: [permit]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    outputs:
+      id: ${{ steps.zip.outputs.artifact-id }}
+      digest: ${{ steps.zip.outputs.artifact-digest }}
     env:
-      WINDOWS_BINDING: ${{ needs.theta-build.outputs.binding }}
-      PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.theta-build.outputs.artifact }}
-      PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.theta-build.outputs.digest }}
-      EXPECTED_RECEIPT: ${{ needs.theta-build.outputs.receipt }}
+      PHASE: capture
+      FIRST: ${{ needs.permit.outputs.binding }}
+      PERMIT: '{"id":"${{ needs.permit.outputs.id }}","digest":"${{ needs.permit.outputs.digest }}"}'
     steps:
-    - *theta-identity
-    - *theta-checkout
-    - *theta-python
-    - name: Authenticate original uploaded ZIP and Windows receipt
-      uses: actions/github-script@v7
-      with:
-        script: |
-          const id = Number(process.env.PRODUCTION_INPUT_ARTIFACT_ID);
-          const digest = process.env.PRODUCTION_INPUT_ARCHIVE_SHA256;
-          const {data:a} = await github.rest.actions.getArtifact({...context.repo, artifact_id:id});
-          if (!process.env.WINDOWS_BINDING || !/^[0-9a-f]{64}$/.test(digest) ||
-              !/^[0-9a-f]{64}$/.test(process.env.EXPECTED_RECEIPT) ||
-              a.id !== id || a.name !== 'theta-offline-'+context.runId+'-1' || a.expired ||
-              a.workflow_run?.head_sha !== context.sha || a.workflow_run?.id !== context.runId ||
-              a.digest !== 'sha256:'+digest || a.size_in_bytes > 268435456) throw Error('Foreign artifact');
-          const {data} = await github.rest.actions.downloadArtifact({...context.repo, artifact_id:id,archive_format:'zip'});
-          const raw = Buffer.from(data);
-          if (raw.length !== a.size_in_bytes || require('crypto').createHash('sha256').update(raw).digest('hex') !== digest)
-            throw Error('Original archive differs');
-          require('fs').writeFileSync('theta-original.zip',raw,{flag:'wx'});
-    - name: Verify all profiles independently and compare both FHD hashes
-      env:
-        NW_THETA_BINDING: ${{ steps.identity.outputs.binding }}
-      run: python tools/ci/theta_qualification.py
-    - name: Reject stale verification
-      uses: actions/github-script@v7
-      with:
-        script: |
-          const b = JSON.parse(process.env.WINDOWS_BINDING);
-          const {data:p} = await github.rest.pulls.get({...context.repo, pull_number:Number(b.pr)});
-          const {data:main} = await github.rest.git.getRef({...context.repo, ref:'heads/main'});
-          const {data:merge} = await github.rest.git.getRef({...context.repo, ref:'pull/'+b.pr+'/merge'});
-          if (main.object.sha !== b.base || merge.object.sha !== b.source ||
-              p.head.repo?.full_name !== b.repository || p.state !== 'open' || p.head.sha !== b.head || p.base.sha !== b.base ||
-              p.merge_commit_sha !== b.source || p.base.ref !== 'main' || 'refs/heads/'+p.head.ref !== b.ref)
-            throw Error('Stale verification');
+    - *identity
+    - *checkout
+    - *python
+    - name: Require DirectX Graphics Tools
+      run: |
+        $c = Get-WindowsCapability -Online | Where-Object { $_.Name -like 'Tools.Graphics.DirectX*' } | Select-Object -First 1
+        if (!$c) { throw 'Windows Graphics Tools unavailable' }
+        if ($c.State -ne 'Installed') { Add-WindowsCapability -Online -Name $c.Name }
+    - *receive
+    - run: python tools/ci/pr_focused/r6_windows.py init
+      env: *binding
     - uses: actions/upload-artifact@v4
+      id: zip
       with:
-        name: theta-receipt-${{ github.run_id }}-${{ github.run_attempt }}
-        path: theta-verification.json
+        name: r6-capture-${{ github.run_id }}-1
         if-no-files-found: error
+        retention-days: 7
+        path: |
+          build/r6-capture/
+
+  result:
+    needs: [permit, capture]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PHASE: result
+      FIRST: ${{ needs.permit.outputs.binding }}
+      PERMIT: '{"id":"${{ needs.permit.outputs.id }}","digest":"${{ needs.permit.outputs.digest }}"}'
+      CAPTURE: '{"id":"${{ needs.capture.outputs.id }}","digest":"${{ needs.capture.outputs.digest }}"}'
+    steps:
+    - *identity
+    - *checkout
+    - *python
+    - *receive
+    - run: python3 -I -B tools/ci/pr_focused/r6_linux.py join
+      env: *binding
+    - uses: actions/upload-artifact@v4
+      id: zip
+      with:
+        name: r6-result-${{ github.run_id }}-1
+        if-no-files-found: error
+        retention-days: 7
+        path: |
+          build/r6-result.json
