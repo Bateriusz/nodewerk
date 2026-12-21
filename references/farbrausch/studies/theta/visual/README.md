@@ -269,11 +269,16 @@ pixel (1377,820) it changes by about .323; the between-pulse control at
 93913 is stationary. These are CPU checks on the existing editable scene,
 not the original rendering or a Windows run.
 
-Only the lattice transform is restored. The source Gen5 face materials
-731 (`mat.rtg5b`) and 732 (`mat.rtg5c`) are unlit temporal consumers. Their original images, blend
-behavior and the underlying Gen9RT view are not substituted by the
-stock inspection material or light. No source frames, new linked beats,
-audio, engine changes or shipping role changes are added.
+Only the lattice transform is linked. The original declares two unlit
+material inputs, 731 and 732, but its final MatLink 717 selects all
+drawable faces and binds 732, not a material split. The independent
+[Gen5 static border and source routing](gen5/README.md) restores only
+the original BWRect operand. It distinguishes the live 256² producer
+viewport from the still-unverified 128² texture actually sampled by
+the source consumer. The stock inspection material and light are not
+a substitute for the original target content or material behavior.
+No source frames, new linked beats, audio, engine changes or shipping
+role changes are added.
 
 ## Remaining visual coverage
 
