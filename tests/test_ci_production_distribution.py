@@ -2025,3 +2025,39 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
         with pytest.raises(ValueError,match=reason):
             receive_ordinary_zip(rejected,authority,expires=end)
     assert seen == [(slot.shader_id,slot.blob)]
+
+
+def test_scoped_geometry_requires_complete_profile_join(plan):
+    target = shipping.selected(plan, "sample.theta")
+    assert not whole._theta_candidate.get()
+    with shipping._film_geometry(target):
+        assert whole._theta_candidate.get()
+    assert not whole._theta_candidate.get()
+    with shipping._film_geometry(shipping.selected(plan, "sample.candytron")):
+        assert not whole._theta_candidate.get()
+    with pytest.raises(ValueError, match="catalog identity"):
+        shipping._theta(dict(target, slug="unrelated"))
+
+    def proof(profile):
+        pairs = [(641,601), (642,602), (643,603), (654,606), (655,607)]
+        hashes = dict.fromkeys(("hlsl_sha256", "windows_dxil_sha256", "linux_dxil_sha256",
+                                "canonical_ir_sha256"), "d"*64)
+        rows = [dict(slot=a, local_slot=b, entry="RetainedV12ProceduralGeometryTableCS",
+                     table=3, group=[64,1,1], root=2, family="fixture", target="cs_6_0",
+                     occurrences=[[7,"7fd7aed1d552c94b23c866ec27e264731d7b8edbebabda9a25d539a2a440cdc0"]],
+                     expected_program=i, **hashes) for i,(a,b) in enumerate(pairs)]
+        return dict(extent=list(profile["extent"]), records=rows, seconds=1,
+                    source="sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6",
+                    metrics=dict(distinct_compiles=5, matched_slots=5, peak_single_tool_rss_kib=1,
+                                 wall_seconds_since_first_replay=1))
+    role = shipping.RETAINED_SAMPLING_PROGRAMS
+    proofs = {p["name"]:proof(p) for p in shipping.PROFILES}
+    shipping._require_tripod_profiles({role:proofs})
+    for invalid in ({}, {role:{"FHD":proofs["FHD"]}}, {role:dict(proofs, UHD=proofs["QHD"])}):
+        with pytest.raises(ValueError):
+            shipping._require_tripod_profiles(invalid)
+    for name in proofs:
+        changed = deepcopy(proofs)
+        changed[name]["records"][-1]["local_slot"] = 608
+        with pytest.raises(ValueError, match="Theta table replay"):
+            shipping._require_tripod_profiles({role:changed})

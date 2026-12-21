@@ -708,6 +708,53 @@ def read_film(target, root):
     return document, composition.read(document)
 
 
+def require_tripod_replay(sampled, profile):
+    need(sampled is not None, "missing Theta replay")
+    rows = _validate_typed_peer(RETAINED_SAMPLING_PROGRAMS, sampled)
+    tables = [r for r in rows if r["entry"] == "RetainedV12ProceduralGeometryTableCS"]
+    pairs = [(r["slot"], r["local_slot"]) for r in tables]
+    occurrence = [[7, "7fd7aed1d552c94b23c866ec27e264731d7b8edbebabda9a25d539a2a440cdc0"]]
+    need(profile in PROFILES and sampled["extent"] == profile["extent"]
+         and sampled["source"] == "sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6"
+         and pairs == [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
+         and all(r["occurrences"] == occurrence for r in tables)
+         and not any(r["entry"] == "RetainedV12ProceduralGeometryCS" for r in rows),
+         "missing or unexpected Theta table replay")
+    return pairs
+
+
+def _theta(target):
+    # The caller selects from a freshly validated catalog, never from a package.
+    if target["id"] != "sample.theta":
+        return False
+    need(target.get("kind") == "sample" and target.get("slug") == "theta"
+         and target.get("shipping_role") == FILM_ROLE, "invalid Theta catalog identity")
+    return True
+
+
+def _film_geometry(target):
+    if not _theta(target):
+        return nullcontext()
+    from nw20_whole_film import candidate_geometry
+    return candidate_geometry(target["id"])
+
+
+def _require_tripod_package(path):
+    import nwp_package as nwp
+    shaders = nwp.decode_package(path.read_bytes(), allow_dev=False).shaders
+    need([s.shader_id for s in shaders if s.entry_point == "RetainedV12ProceduralGeometryTableCS"]
+         == [641, 642, 643, 654, 655]
+         and not any(s.entry_point == "RetainedV12ProceduralGeometryCS" for s in shaders),
+         "prepared Theta package lacks exact Tripod tables")
+
+
+def _require_tripod_profiles(replays):
+    sampled = replays.get(RETAINED_SAMPLING_PROGRAMS, {})
+    need(set(sampled) == {p["name"] for p in PROFILES}, "incomplete Theta profile proof")
+    for profile in PROFILES:
+        require_tripod_replay(sampled[profile["name"]], profile)
+
+
 def _film_stage_identity(row, repo):
     need(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
          "owned film stage requires hosted Windows")
@@ -750,11 +797,14 @@ def _film_stage(request, stage, repo=ROOT):
     if stage == "prepare":
         # The three preparations are ordered cache writers; the parallel
         # linker reads only its previously sealed asset directory.
-        result = nw05_export.export_graph(graph, prepared, composition_generic_assets=True,
+        with _film_geometry(target):
+            result = nw05_export.export_graph(graph, prepared, composition_generic_assets=True,
                                           cache_dir=local.parent / "film-shader-cache", **options)
         need(result.report.get("delivery_state") == "whole-film-package" and
              result.report.get("render_profile") == profile["render_profile"],
              "film preparer did not emit the requested shipping profile")
+        if _theta(target):
+            _require_tripod_package(members.member(prepared, "film.nwp"))
         receipt = {**identity, "files": inventory(prepared)}
         write_new(local, "prepared-receipt.json", encode(receipt))
     elif stage == "link":
@@ -770,6 +820,9 @@ def _film_stage(request, stage, repo=ROOT):
                              report_path=None, _prepared_assets=prepared)
         need(same(receipt, {**identity, "files": inventory(prepared)}),
              "linker modified the sealed film preparation")
+        if _theta(target):
+            need(members.sha(player.with_suffix(".export") / "film.nwp") == receipt["files"]["film.nwp"],
+                 "linked Theta package differs from sealed preparation")
         write_new(local, "link-facts.json", encode(release_inputs.configuration(build)))
         cmake=Path(release_inputs.cache_entries(build)["CMAKE_COMMAND"][1])
         write_new(local,"link-cmake.sha256",members.sha(cmake).encode("ascii"))
@@ -859,6 +912,7 @@ def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_bu
              "the owned shipping pipeline requires its complete profile and build scope")
         return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner,
                                     shared_helper=shared_helper, expected_tools=expected_tools)
+    need(not _theta(target), "Theta requires the owned three-profile builder")
     need(shared_helper is None, "shared helper requires the owned production pipeline")
     from ci import release_inputs
     run_export = subprocess.run if run_export is None else run_export
@@ -1688,7 +1742,11 @@ def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=9
         verify_native(repo, plan, target, root, profile, row, work)
         return None
     auth = _profile_authority(plan,target,profile,members.sha(root / RECEIPT))
-    return verify_film(target, root, profile, row, sampled_remaining=remaining, expires=expires, replay_authority=auth)
+    with _film_geometry(target):
+        proof = verify_film(target, root, profile, row, sampled_remaining=remaining, expires=expires, replay_authority=auth)
+    if _theta(target):
+        require_tripod_replay(program_replay_roles(proof).get(RETAINED_SAMPLING_PROGRAMS), profile)
+    return proof
 
 
 def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
@@ -1729,8 +1787,9 @@ def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
          "expired or unowned Linux verification child")
     if prepare:
         need(target["kind"] != "native", "native target has no film source demand")
-        prepared = _profile_stencil_demand(target,root,profile,_profile_authority(plan,target,profile,row["receipt"]),
-            helper_scope=lambda:_verified_nw02_executable(helper,local,expected_hash=row["helper_sha256"]))
+        with _film_geometry(target):
+            prepared = _profile_stencil_demand(target,root,profile,_profile_authority(plan,target,profile,row["receipt"]),
+                helper_scope=lambda:_verified_nw02_executable(helper,local,expected_hash=row["helper_sha256"]))
         need(time.monotonic() < deadline and members.sha(receipt_path) == row["receipt"],
              "expired or changed source demand evidence")
         seal_profile_stencil_demand(local,request_raw,prepared)
@@ -1825,7 +1884,11 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
             proof = result["proof"]
             roles = program_replay_roles(proof)
             if target["kind"] != "native":
-                join_profile_stencil_proof(demands[profile["name"]],proof)
+                prepared = demands[profile["name"]]
+                if _theta(target):
+                    need(prepared["demand"] is not None, "missing independent Theta demand")
+                    require_tripod_replay(roles.get(RETAINED_SAMPLING_PROGRAMS), profile)
+                join_profile_stencil_proof(prepared,proof)
             sampled = roles.get(RETAINED_SAMPLING_PROGRAMS)
             clock = local / "sampled-clock.json"
             if sampled is None:
@@ -1879,7 +1942,7 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
     result = {"authority":authority,"extent":profile["extent"],"demand":None}
     # This proves only absence in the independently inspected package. The
     # actual verifier must still compare the package to authenticated source.
-    if not expected and not expected_topology:
+    if not expected and not expected_topology and not whole._theta_candidate.get():
         return result
 
     artifact_identity(authority.get("artifact"))
@@ -1998,6 +2061,8 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     validate_plan(plan, repo)
     target = selected(plan, identifier)
     root = ordinary_root(root)
+    if _theta(target):
+        need(parallel and producer_archive() is not None, "Theta requires independent owned archive verification")
     receipt = verify_delivery_inventory(plan, target, root, repo)
     program_replays = {}
     remaining = 900
@@ -2044,6 +2109,8 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
         if role in program_replays:
             need(set(program_replays[role]) == {p["name"] for p in PROFILES},
                  "incomplete " + role + " profile inventory")
+    if _theta(target):
+        _require_tripod_profiles(program_replays)
     result.update(program_replays)
     return result
 
