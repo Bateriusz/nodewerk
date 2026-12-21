@@ -1,0 +1,189 @@
+"""Generate the first Gen12-ende beat with the original two colour programs and point arrays."""
+import argparse
+from bisect import bisect_left
+from copy import deepcopy
+import hashlib
+import json
+import math
+from pathlib import Path
+import struct
+from gen12_emitter import F,HERE,compiler,floats,graph,load,parameters,require,sample,spline
+import nw13_audio
+
+LAMPS=((211096,1795,0xff7d50),(212100,1797,0x5985ff))
+def light_inputs(raw):
+    # Both original animated operators are wired to the same scene Add and
+    # Multiply. The ancestor viewport is 1815 (outside the pulsed transform).
+    def rect(o):return struct.unpack_from("<4I",raw,o+8)
+    def edge(c,p):
+        x,y,w,page=rect(c);a,b,n,q=rect(p)
+        return page==q and y+1==b and max(x,a)<min(x+w,a+n)
+    require(all(edge(c,p) for c,p in ((211096,213108),(212100,213108),(213108,213568),
+                (213568,214364),(214364,215036))),"wrong source light owner")
+    mult=parameters(raw,213568,0xc2)[2]
+    require(mult[:3]==(0x3f800000,)*3 and mult[3]==0 and mult[5:]==(0,0,0,0,6),"wrong multiplier")
+    require(struct.unpack_from("<3I",raw,249732)==(1792,480<<16,512<<16),"warnlight gap changed")
+    result=[]
+    for off,ident,base in LAMPS:
+        _,_,w=parameters(raw,off,0xc4)
+        require(w[:3]==(0,0,0) and w[8]==0xff000000,"wrong light program defaults")
+        h=struct.unpack_from("<13I",raw,off);p=off+56+4*len(w)
+        rows=[]
+        for i in range(h[10]):
+            x,y,width,op,arg,kind,auto,zero=struct.unpack_from("<8I",raw,p);p+=32;val=None
+            if kind==2:val,=struct.unpack_from("<I",raw,p);p+=4
+            if kind==3:val,=struct.unpack_from("<f",raw,p);p+=4
+            if kind==4:
+                from floor_torus import string
+                val,p=string(raw,p)
+            rows.append((x,y,width,op,arg,auto,val))
+        sh=0 if ident==1795 else 4
+        require(sorted((x-sh,y,width,op,arg,auto,val) for x,y,width,op,arg,auto,val in rows)==sorted([
+            (17,1,3,2,15,0,None),(17,2,3,21,0,0,None),(17,3,3,25,0,0,"stropulse"),
+            (17,4,3,7,0,0,None),(14,5,3,2,0,0,None),(17,5,3,24,0,1,-.5),
+            (17,6,3,24,0,0,2.),(14,6,3,25,0,0,"strobo"),(11,7,3,23,0,0,0xffffff),
+            (14,7,6,13,0,0,None),(11,8,6,13,0,0,None),(8,8,3,23,0,0,base),
+            (8,9,6,11,0,0,None),(8,10,3,191,8,0,None)]),"unexpected light VM")
+        xyz=floats(w[3:6]);intensity,radius=floats(w[9:11])
+        for i in range(6):
+            a=i*floats(mult[4:5])[0]*math.tau;c,s=math.cos(a),math.sin(a);x,y,z=xyz
+            result.append(dict(id=f"point_{ident}_{i}",type="point",position=[-(c*x+s*z)/16,y/16,(c*z-s*x)/16],
+                        range=radius/16,intensity=intensity,base=base,shadow=bool(w[6]&2)))
+    return result,spline(raw,259948,"strobo",2,3),spline(raw,260048,"stropulse",2,1)[0]
+
+
+def phase(t):
+    b=F(((sample(512)+t)*5888//1875)/65536)
+    return F(F((b-512)/80)*F(.202)),b%1
+
+
+def color(row,strobo,pulse,t):
+    e,g=phase(t)
+    def step(keys,at):
+        return next(v for k,v in reversed(keys) if at>=k)
+    gain=F(F(step(pulse,g)-.5)*2)
+    result=[]
+    for k,i in zip(strobo,(0,8,16)):
+        val=(row["base"]>>i)&255
+        word=max(0,min(255,int(F(F(F(val/255)+F(step(k,e)*gain))*255))))
+        result.append(word)
+    return tuple(reversed(result))
+
+
+def trim(track,a,b):
+    keys=track["keys"];ticks=[k["tick"] for k in keys]
+    def at(t):
+        j=bisect_left(ticks,t)
+        if j==0 or ticks[j]==t:return keys[j]["value"]
+        v,w=keys[j-1]["value"],keys[j]["value"];f=(t-ticks[j-1])/(ticks[j]-ticks[j-1])
+        return [s+(e-s)*f for s,e in zip(v,w)]
+    times=[a]+[t for t in ticks if a<t<b-1]+([b-1] if b-1>a else [])
+    out=[dict(tick=t-a,value=at(t)) for t in times];out.append(dict(out[-1],tick=b-a));return dict(track,keys=out)
+
+
+def produce(raw,directory):
+    inputs=load(raw);rows,strobo,pulse=light_inputs(raw)
+    text=graph(inputs,sample(512),sample(513));duration=sample(513)-sample(512)
+    changes=[0];last=None
+    for t in range(duration):
+        pair=tuple(color(r,strobo,pulse,t) for r in (rows[0],rows[6]))
+        if last is not None and pair!=last:changes.append(t)
+        last=pair
+    changes.append(duration);require(len(changes)==3,"unexpected number of light-color cuts")
+    doc,errors=compiler.parse_graph_text(text);require(doc is not None and not errors,"bad geometry graph")
+    holder=doc.nodes["film"]
+    src=json.loads(holder.params["scene"][0]);settings=json.loads(holder.params["production"][0])
+    mat=parameters(raw,219616,0xd0)[2]
+    require(mat[48:54]==(3,0,0,0x42000000,0xffffffff,0xff000000),"wrong material1839")
+    for f in settings["finite_patches"]["prototypes"][0]["faces"]:f["sides"]="front"
+    # The original has 12 sphere lights. For this single beat the source
+    # camera looks almost exactly along -Z. Discard only six lamps proven off
+    # screen by a positive camera envelope; keep the two borderline lamps.
+    late=src["cameras"][0]["shots"][0]
+    interval_bounds={}
+    for field in ("position","target"):
+        points=[k["value"] for k in late[field+"_track"]["keys"]]
+        interval_bounds[field]=[(min(p[a] for p in points),max(p[a] for p in points)) for a in range(3)]
+    def bound_dist(box,anchor):return math.sqrt(sum(max(abs(l-c),abs(h-c))**2 for (l,h),c in zip(box,anchor)))
+    eye=late["position"];target=late["target"]
+    # Component hulls of linear keys hold at all interior samples; point/eye
+    # vary little, as does the normalized forward (crossing up is impossible).
+    ed=bound_dist(interval_bounds["position"],eye)
+    # A sharper bound for target-eye is available by joining breakpoints, as
+    # interpolation is linear between *either* lane's boundaries.
+    pkeys=late["position_track"]["keys"];tkeys=late["target_track"]["keys"]
+    require([k["tick"] for k in pkeys]==[k["tick"] for k in tkeys],"unmatched camera partition")
+    slopes=[[(t["value"][j]-p["value"][j]) for j in range(3)] for p,t in zip(pkeys,tkeys)]
+    df=math.sqrt(sum(max(abs(q[j]-v) for q in slopes)**2 for j,v in enumerate((0,0,-1))))
+    require(ed<.04 and df<.006,"frustum/eye envelope changed")
+    tangent=math.tan(math.radians(late["projection"]["fov_degrees"]*.5))*late["projection"]["aspect"]
+    retained=[]
+    for r in rows:
+        x,y,z=[v-o for v,o in zip(r["position"],eye)]
+        hplane=( -z*tangent-abs(x))/math.sqrt(1+tangent*tangent)
+        # Rotation of either right-plane normal is <=4*df by norm/cross
+        # stability around horizontal -Z; reserve for eye translation.
+        reserve=ed+4*df*(math.hypot(x,y,z)+ed)
+        if min(hplane,-z)+r["range"] < -reserve:continue
+        retained.append(r)
+    require([r["id"] for r in retained]==[f"point_{n}_{i}" for n in (1795,1797) for i in (1,2,3)],
+            "changed visible lamp roster")
+    directory.mkdir()
+    master=compiler.load_graph(HERE/"terminal/terminal.nwgraph")
+    clips=[master.nodes["plate"],deepcopy(master.nodes["plate"])];other=clips[1]
+    other.node_id="phase_b";master.nodes[other.node_id]=other
+    other.inputs["previous"]=("plate","out");master.nodes["sequence"].inputs["clips"]=(other.node_id,"out")
+    for index,(a,b,clip) in enumerate(zip(changes,changes[1:],clips)):
+        s=deepcopy(src);s["duration_ticks"]=b-a
+        m=s["materials"][0];m.update(id="mat_1839",base_color=[1,1,1,1],specular=0,emission=[0,0,0])
+        for obj in s["objects"]:
+            obj["material"]=m["id"]
+            obj["tracks"]=[trim(tr,a,b) for tr in obj["tracks"]]
+            for tr in obj["tracks"]:obj["transform"][tr["channel"].split(".")[1]]=tr["keys"][0]["value"]
+        shot=s["cameras"][0]["shots"][0];shot["end_tick"]=b-a
+        for key in ("position","target"):
+            tr=shot[key+"_track"]=trim(shot[key+"_track"],a,b);shot[key]=tr["keys"][0]["value"]
+        s["lights"]=[dict(id=r["id"],type="point",position=r["position"],intensity=r["intensity"],
+                          range=r["range"],color=[c/255 for c in color(r,strobo,pulse,a)]) for r in retained]
+        settings["source_point_lights"]=dict(version=1,viewport=[0,1,b-a],scene_scale=1,
+                        ambient=[0,0,0],receivers={m["id"]:[r["id"] for r in retained]},movement={})
+        for k,v in (("scene",s),("production",settings)):holder.params[k]=[json.dumps(v,separators=(",",":"))]
+        name=f"gen12-light-{index}.nwgraph"
+        (directory/name).write_text(compiler.emit_semantic_graph_text(doc),encoding="utf-8")
+        clip.params.update(production=[name],label=[f"source lamp phase {index}"],duration=[str(b-a)])
+    clock="terminal-clock.song.json";song=json.loads((HERE/"terminal"/clock).read_bytes());song["duration_ticks"]=duration
+    (directory/clock).write_text(json.dumps(song),encoding="utf-8")
+    master.nodes["score"].params["sha256"]=[hashlib.sha256(nw13_audio.compile_to_nwas(song)).hexdigest()]
+    (directory/"lights.nwgraph").write_text(compiler.emit_semantic_graph_text(master),encoding="utf-8")
+    print("cuts",changes,"lamps",[r["id"] for r in retained])
+def check(directory):
+    import nw13_film as film
+    import subprocess
+    import sys
+    for i,expected in enumerate(((243,113,68,77,121,243),(255,129,84,93,137,255))):
+        d=compiler.load_graph(directory/f"gen12-light-{i}.nwgraph");root,=compiler._reachable_shader_roots(d)
+        o=film.FrameOracle(d,root)
+        actual=tuple(round(255*c) for n in ("point_1795_2","point_1797_2") for c in o.scene.lights[n].color)
+        require(actual==expected and o.scene.duration_ticks==(3943,16926)[i],"wrong source colors or cut")
+        if i==1:
+            def ray(x,y,gains):
+                rgba,depth=o.renderer.render_region(0,(x,y,x+1,y+1),light_gain=gains)
+                return rgba[:3],depth[0]
+            muted=lambda n:{k:0 for k in o.scene.lights if f"_{n}_" in k}
+            warm,d1=ray(161,581,{});off,d2=ray(161,581,muted(1795))
+            require(d1==d2 and .87<d1<.89 and warm[0]-off[0]>.28 and warm[0]>warm[2],"warm collector")
+            cool,d1=ray(490,462,{});off,d2=ray(490,462,muted(1797))
+            require(d1==d2 and 2.4<d1<2.42 and cool[2]>.49 and off==[0,0,0],"cool collector")
+    result=json.loads(subprocess.check_output([sys.executable,"-B",str(HERE.parents[5]/"tools/nodewerkc.py"),
+                                              "validate",str(directory/"lights.nwgraph")],text=True))
+    require(result["valid"] and result["composition"]==dict(clips=2,presentation_end=20869,score_end=20869,titles=0)
+            and result["semantic_digest"]=="sha256:v1:cec88294c0c7f360d5a935cd4ce0512379bf49caca974e5cbb80121519fd8913",
+            "stock composition did not preserve the two increments")
+    print("Both source colour sets, both mute controls and stock composition pass.")
+
+
+if __name__=="__main__":
+    cli=argparse.ArgumentParser(description=__doc__);cli.add_argument("project",type=Path);cli.add_argument("new_directory",type=Path)
+    cli.add_argument("--check",action="store_true",help="verify the two editable films and their stock composition")
+    a=cli.parse_args();produce(a.project.read_bytes(),a.new_directory)
+    if a.check:check(a.new_directory)
