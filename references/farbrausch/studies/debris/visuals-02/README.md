@@ -1,8 +1,8 @@
-# Debris • Event 52 source camera and street
+# Debris • Event 52 camera, street and foreground facade
 
-Open `visuals-02.nwgraph` in Studio for the street layer of the original
-`cam.visuals.02` shot. This is a new editable scene fragment, not a reconstruction
-of the cards, city, animated cube or complete frame.
+Open `visuals-02.nwgraph` in Studio for the street and near MS02 facade of the original
+`cam.visuals.02` shot. This is an editable scene fragment, not a reconstruction
+of the cards, entire city, animated cube or complete frame.
 
 ## Source and 48 kHz clock
 
@@ -42,6 +42,28 @@ spline blob.
   material approximates the original concrete; the original marks,
   secondary maps, distance fog, cloud and shadow rendering are not reproduced.
 
+### First visible MS02 wall-and-roof occurrence
+
+Both pinned documents route Event 52 through Store 1414 → 1413 → Transform
+1410 (+72 source Z) → 1403 → Transform 1398 (−112 source X, +.125 Y) →
+Load 1390 → Store 18082 `s.monkeyspider2`. These two transform records match
+Event 55's *separate* source parents 249 and 317, as do the common target and
+inner source route. This is why the previously authored structural geometry
+can be reused **without** importing Event 55's camera, lights, or street
+placements.
+
+The selected near/lower occurrence reaches 18076 → 18057 → 18035 →
+18532 → 18528 → 18524 → 18521 → 18518 → 18505 → 18491 → 18465 →
+18440 → 18413 → 18912 → 18909 → 18901 → 18885 → 18881 → 18879.
+It reuses the 11 already edited wall/roof pieces ordered in the
+[separate credits source component](../credits-street/README.md)
+(foreground `ms02_south_`, walls 12256, roofs 31512) with the verified same
+chart transforms, indexed by source shape IDs. This addition does not claim
+the unselected repeated occurrences, other houses, windows, coincident
+secondary materials, texture maps or complete scenery. Road shadow exclusions
+and the earlier symbolic material approximation are retained; the original
+source camera and point branch are untouched.
+
 ## Evidence and bounds
 
 Run `python references/farbrausch/studies/debris/visuals-02/check.py` from the
@@ -56,12 +78,16 @@ preparation, refit, rendering and shared composition commands. This is
 source and command lowering, not compiled DXIL, rendered frames, player
 playback or a shipping-master change.
 
-At FHD (960,900), the finite street owner is selected at local ticks
-0/235032/470064, with depths 2.30103/2.37036/2.43522 (local units). Skipping
-the authored parent translation gives distinctly nearer depths; the
-same shot's last interior row (1019) hits, and row 1020 is black outside
-the original aperture. Vertical half-angle tangent changes from .5 to
-.4444445. These are CPU/source witnesses, not original-frame image matching.
+At FHD (960,900), roof `ms02_south_18823_8` is the foreground owner
+at local ticks 0/235032/470064, with depths 0.62332/0.63771/0.65064 (local units).
+Remove only the 11 facade pieces and the previously checked road depths
+2.30103/2.37036/2.43522 reappear with distinct RGB. The matching controls
+also distinguish wall `18821_1` at (1320,800) and roof `18857_10` at
+(1680,1010), while the unoccluded street at (960,540) is unchanged by
+facade omission. Skipping the source street parent gives distinctly nearer
+depths there. Last interior row 1019 still hits, while row 1020 is black
+outside the aperture. Vertical half-angle tangent changes from .5 to .4444445.
+These are CPU/source witnesses, not original-frame image matching.
 
 Do not insert a proxy for the missing moving cube: Event 52 loads store
 1382, whose own rotation/translation path reaches **Explode 1295**

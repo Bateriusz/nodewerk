@@ -18,10 +18,45 @@ node render nw.render.film@1.0.0 frequency=frame residency=gpu
   input shader film.out
 node film nw.shader.film@1.0.0 frequency=frame residency=logical
   param production "{\"camera_optics\":{\"content_aspect\":[2,1],\"keys\":[[0,[-2.591397523880005,1.4257919788360596,0.6605020761489868],[0.04954499006271362,0.3357865512371063,0.0],1.0],[1,[-2.6118216514587402,1.4181345701217651,0.6482865810394287],[0.04954499006271362,0.33778655529022217,0.0],1.125]],\"layers\":[{\"amplitude\":[0,0,0],\"frequency\":[0,0,0],\"mode\":35},{\"amplitude\":[0,0,0],\"frequency\":[0,0,0],\"mode\":1}],\"mode\":\"layered_zoom\",\"phase\":[0,1,470065],\"version\":3},\"finite_receivers\":{\"objects\":[{\"axis\":\"y\",\"front\":1,\"object\":\"street_13497_0_0\",\"uv_max\":[3,96],\"uv_min\":[99,0]},{\"axis\":\"y\",\"front\":1,\"object\":\"street_13497_1_0\",\"uv_max\":[3,96],\"uv_min\":[99,0]},{\"axis\":\"y\",\"front\":1,\"object\":\"street_13497_0_1\",\"uv_max\":[3,96],\"uv_min\":[99,0]},{\"axis\":\"y\",\"front\":1,\"object\":\"street_13497_1_1\",\"uv_max\":[3,96],\"uv_min\":[99,0]}],\"version\":1},\"geometry_budget\":{},\"point_shadow_casters\":{\"exclude\":[\"street_13497_0_0\",\"street_13497_1_0\",\"street_13497_0_1\",\"street_13497_1_1\"],\"lights\":[\"source_998\"],\"version\":2},\"rendering\":{\"epsilon\":0.0005,\"height\":1080,\"max_distance\":224,\"max_steps\":96,\"miss_radiance\":[0.18823529411764706,0.2196078431372549,0.25098039215686274],\"reflection_bounces\":0,\"samples\":1,\"shadows\":true,\"width\":1920,\"work_profile\":\"production-v1\"}}"
-  param scene "{\"bounds\":{\"maximum\":[4,5,10],\"minimum\":[-20,-2,-12]},\"cameras\":[{\"id\":\"source_camera_1153\",\"shots\":[{\"end_tick\":470065,\"id\":\"event52\",\"position\":[-2.591397523880005,1.4257919788360596,0.6605020761489868],\"projection\":{\"aspect\":2,\"far\":128.0,\"fov_degrees\":53.13010235415598,\"near\":0.00390625},\"start_tick\":0,\"target\":[-3.591397523880005,1.4257919788360596,0.6605020761489868],\"up\":[0,1,0]}]}],\"cuts\":[0],\"duration_ticks\":470065,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1.0,0.8784313725490196,0.6274509803921569],\"id\":\"source_998\",\"intensity\":1.875,\"position\":[-1.3125,1.65625,-0.5625],\"range\":6.0,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.32,0.32,0.32,1],\"emission\":[0.050196078431372554,0.07027450980392158,0.08031372549019608],\"id\":\"road_24162\",\"metallic\":0,\"roughness\":1,\"specular\":0}],\"objects\":[{\"geometry\":\"road_carrier\",\"id\":\"street_13497_0_0\",\"material\":\"road_24162\",\"transform\":{\"position\":[-1.4375,-0.1015625,-5.3125]}},{\"geometry\":\"road_carrier\",\"id\":\"street_13497_1_0\",\"material\":\"road_24162\",\"transform\":{\"position\":[-9.4375,-0.1015625,-5.3125]}},{\"geometry\":\"road_carrier\",\"id\":\"street_13497_0_1\",\"material\":\"road_24162\",\"transform\":{\"position\":[-1.4375,-0.1015625,2.6875]}},{\"geometry\":\"road_carrier\",\"id\":\"street_13497_1_1\",\"material\":\"road_24162\",\"transform\":{\"position\":[-9.4375,-0.1015625,2.6875]}}],\"tick_rate_hz\":48000,\"version\":1}"
-  input geometry road_carrier.out
+  param scene "{\"bounds\":{\"maximum\":[4,5,10],\"minimum\":[-20,-2,-12]},\"cameras\":[{\"id\":\"source_camera_1153\",\"shots\":[{\"end_tick\":470065,\"id\":\"event52\",\"position\":[-2.591397523880005,1.4257919788360596,0.6605020761489868],\"projection\":{\"aspect\":2,\"far\":128.0,\"fov_degrees\":53.13010235415598,\"near\":0.00390625},\"start_tick\":0,\"target\":[-3.591397523880005,1.4257919788360596,0.6605020761489868],\"up\":[0,1,0]}]}],\"cuts\":[0],\"duration_ticks\":470065,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1.0,0.8784313725490196,0.6274509803921569],\"id\":\"source_998\",\"intensity\":1.875,\"position\":[-1.3125,1.65625,-0.5625],\"range\":6.0,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.32,0.32,0.32,1],\"emission\":[0.050196078431372554,0.07027450980392158,0.08031372549019608],\"id\":\"road_24162\",\"metallic\":0,\"roughness\":1,\"specular\":0},{\"base_color\":[1,1,1,1],\"emission\":[0.12549019607843137,0.18823529411764706,0.2196078431372549],\"id\":\"owner_12256\",\"metallic\":0,\"roughness\":1,\"specular\":0},{\"base_color\":[1,1,1,1],\"emission\":[0.12549019607843137,0.18823529411764706,0.2196078431372549],\"id\":\"owner_31512\",\"metallic\":0,\"roughness\":1,\"specular\":0}],\"objects\":[{\"geometry\":\"road_carrier\",\"id\":\"street_13497_0_0\",\"material\":\"road_24162\",\"transform\":{\"position\":[-1.4375,-0.1015625,-5.3125]}},{\"geometry\":\"road_carrier\",\"id\":\"street_13497_1_0\",\"material\":\"road_24162\",\"transform\":{\"position\":[-9.4375,-0.1015625,-5.3125]}},{\"geometry\":\"road_carrier\",\"id\":\"street_13497_0_1\",\"material\":\"road_24162\",\"transform\":{\"position\":[-1.4375,-0.1015625,2.6875]}},{\"geometry\":\"road_carrier\",\"id\":\"street_13497_1_1\",\"material\":\"road_24162\",\"transform\":{\"position\":[-9.4375,-0.1015625,2.6875]}},{\"geometry\":\"housepart_18821\",\"id\":\"ms02_south_18821_0\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-3.08203125,0.47265625,0.25],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18821\",\"id\":\"ms02_south_18821_1\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-3.08203125,0.47265625,-0.125],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18852\",\"id\":\"ms02_south_18852_2\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-2.8984375,0.47265625,0.0625],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18822\",\"id\":\"ms02_south_18822_3\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-3.265625,0.47265625,0.62890625],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18822\",\"id\":\"ms02_south_18822_4\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-3.265625,0.47265625,-0.50390625],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18820\",\"id\":\"ms02_south_18820_5\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-2.875,0.47265625,1.0078125],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18820\",\"id\":\"ms02_south_18820_6\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-2.875,0.47265625,-0.8828125],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18855\",\"id\":\"ms02_south_18855_7\",\"material\":\"owner_12256\",\"transform\":{\"position\":[-2.4765625,0.47265625,0.0625],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18823\",\"id\":\"ms02_south_18823_8\",\"material\":\"owner_31512\",\"transform\":{\"position\":[-3.078125,1.0078125,0.62890625],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18823\",\"id\":\"ms02_south_18823_9\",\"material\":\"owner_31512\",\"transform\":{\"position\":[-3.078125,1.0078125,-0.50390625],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}},{\"geometry\":\"housepart_18857\",\"id\":\"ms02_south_18857_10\",\"material\":\"owner_31512\",\"transform\":{\"position\":[-2.6875,1.0078125,0.0625],\"rotation\":[0,-90.0,0],\"scale\":[1.0,1.0,1.0]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry event52_city_bank_06.out
 node road_carrier nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 4 0.001953125 4
+node housepart_18820 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.5625 0.39453125
+node housepart_18821 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.5625 0.1875
+node housepart_18822 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.375 0.5625 0.00390625
+node housepart_18823 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.375 0.00390625 0.18359375
+node housepart_18852 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.18359375 0.5625 0.00390625
+node housepart_18855 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.94921875 0.5625 0.00390625
+node housepart_18857 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.94140625 0.00390625 0.20703125
+node event52_city_bank_00 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a road_carrier.out
+  input b housepart_18820.out
+node event52_city_bank_01 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a housepart_18821.out
+  input b housepart_18822.out
+node event52_city_bank_02 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a housepart_18823.out
+  input b housepart_18852.out
+node event52_city_bank_03 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a housepart_18855.out
+  input b housepart_18857.out
+node event52_city_bank_04 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a event52_city_bank_00.out
+  input b event52_city_bank_01.out
+node event52_city_bank_05 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a event52_city_bank_02.out
+  input b event52_city_bank_03.out
+node event52_city_bank_06 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a event52_city_bank_04.out
+  input b event52_city_bank_05.out
 layout present 1660 300
 layout render 1440 300
 layout film 1220 300

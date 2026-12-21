@@ -41,35 +41,72 @@ def visible_scene():
     wrong = deepcopy(graph)
     wrong_root = wrong.nodes["film"]
     scene = json.loads(wrong_root.params["scene"][0])
-    assert len(scene["objects"]) == 4 and len(scene["lights"]) == 1
-    assert {o["transform"]["position"][1] for o in scene["objects"]} == {-0.1015625}
+    donor_graph = compiler.load_graph(HERE.parent / "credits-street" / "credits-street.nwgraph")
+    donor_scene = json.loads(donor_graph.nodes["film"].params["scene"][0])
+    road_objects = [o for o in scene["objects"] if o["id"].startswith("street_13497_")]
+    house_objects = [o for o in scene["objects"] if o["id"].startswith("ms02_south_")]
+    donor_house = [o for o in donor_scene["objects"] if o["id"].startswith("ms02_south_")]
+    assert len(house_objects) == 11 and house_objects == donor_house
+    assert len(scene["objects"]) == 15 and len(road_objects) == 4 and len(scene["lights"]) == 1
+    assert {o["transform"]["position"][1] for o in road_objects} == {-0.1015625}
     assert scene["lights"][0]["position"] == [-1.3125, 1.65625, -0.5625]
-    for obj in scene["objects"]:
+    for obj in house_objects:
+        section = obj["geometry"]
+        assert graph.nodes[section].operator_key == donor_graph.nodes[section].operator_key
+        assert graph.nodes[section].params == donor_graph.nodes[section].params
+    owners = {"owner_12256", "owner_31512"}
+    assert {o["material"] for o in house_objects} == owners
+    assert [m for m in scene["materials"] if m["id"] in owners] == [
+        m for m in donor_scene["materials"] if m["id"] in owners]
+    assert set(json.loads(root.params["production"][0])["point_shadow_casters"]["exclude"]) == {
+        o["id"] for o in road_objects}
+
+    removed = deepcopy(graph)
+    removed_root = removed.nodes["film"]
+    reduced = deepcopy(scene)
+    reduced["objects"] = [o for o in reduced["objects"] if o["id"].startswith("street_13497_")]
+    removed_root.params["scene"] = [json.dumps(reduced)]
+    old_road = FrameOracle(removed, removed_root)
+    for obj in road_objects:
         obj["transform"]["position"][1] += .25/32  # the Event 55 parent, not Event 52
     wrong_root.params["scene"] = [json.dumps(scene)]
     omission = FrameOracle(wrong, wrong_root)
 
-    depths = []
-    for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):
-        owners = []
-        actual = oracle.renderer.shade
-
+    def primary(film, t, x, y):
+        names = []
+        actual = film.renderer.shade
         def observe(hit, *args, **kwargs):
-            owners.append(hit.object_id)
+            names.append(hit.object_id)
             return actual(hit, *args, **kwargs)
+        with patch.object(film.renderer, "shade", observe):
+            rgb, depth, camera = film.sample(t, (x, y, x+1, y+1))
+        assert len(names) == int(isfinite(depth[0]))
+        return names[0] if names else None, tuple(rgb[:3]), depth[0], camera
 
-        with patch.object(oracle.renderer, "shade", observe):
-            rgb, depth, camera = oracle.sample(t, (960, 900, 961, 901))
-        other = omission.sample(t, (960, 900, 961, 901))[1][0]
-        assert len(owners) == 1 and owners[0].startswith("street_13497_")
-        assert isfinite(depth[0]) and isfinite(other) and depth[0] - other > .01
-        assert min(rgb[:3]) > 0 and abs(camera.vertical_tangent - tangent) < 2**-20
-        depths.append(depth[0])
-        assert isfinite(oracle.sample(t, (960, 1019, 961, 1020))[1][0])
-        rgb, depth, _ = oracle.sample(t, (960, 1020, 961, 1021))
-        assert tuple(rgb[:3]) == (0.,0.,0.) and isinf(depth[0])
-    assert depths[0] < depths[1] < depths[2], depths
-    print(json.dumps({"road_depths": depths, "shot_ticks": [0,235032,470064]}))
+    roof_depths = []
+    for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):
+        owner, rgb, depth, camera = primary(oracle, t, 960, 540)
+        prior = primary(old_road, t, 960, 540)
+        wrong_depth = primary(omission, t, 960, 540)[2]
+        assert owner == "street_13497_1_0" and (owner, rgb, depth) == prior[:3]
+        assert isfinite(wrong_depth) and depth - wrong_depth > .01
+        assert min(rgb) > 0 and abs(camera.vertical_tangent - tangent) < 2**-20
+        for (x,y), expected in (
+                ((960,900), "ms02_south_18823_8"),
+                ((1320,800), "ms02_south_18821_1"),
+                ((1680,1010), "ms02_south_18857_10")):
+            hit = primary(oracle, t, x, y)
+            without = primary(old_road, t, x, y)
+            assert hit[0] == expected and without[0].startswith("street_13497_")
+            assert isfinite(hit[2]) and isfinite(without[2]) and without[2] - hit[2] > 1
+            assert hit[1] != without[1]
+            if x == 960:
+                roof_depths.append(hit[2])
+        assert isfinite(primary(oracle, t, 960, 1019)[2])
+        outside = primary(oracle, t, 960, 1020)
+        assert outside[:3] == (None, (0.,0.,0.), float("inf"))
+    assert roof_depths[0] < roof_depths[1] < roof_depths[2], roof_depths
+    print(json.dumps({"roof_depths": roof_depths, "shot_ticks": [0,235032,470064]}))
 
 
 def link_check(folder):
@@ -138,7 +175,7 @@ def main():
         folder = Path(tmp)
         link_check(folder)
         studio_round_trip(folder)
-    print("PASS: stock CLI and three-link source lowering at FHD/QHD/UHD; Event 52 road, camera and Studio controls.")
+    print("PASS: stock CLI and three-link source lowering at FHD/QHD/UHD; Event 52 facade occlusion, road, camera and Studio controls.")
 
 
 if __name__ == "__main__":
