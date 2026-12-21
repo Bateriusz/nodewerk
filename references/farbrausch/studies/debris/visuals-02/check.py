@@ -47,7 +47,7 @@ def visible_scene():
     house_objects = [o for o in scene["objects"] if o["id"].startswith("ms02_south_")]
     donor_house = [o for o in donor_scene["objects"] if o["id"].startswith("ms02_south_")]
     assert len(house_objects) == 11 and house_objects == donor_house
-    assert len(scene["objects"]) == 473 and len(road_objects) == 4 and len(scene["lights"]) == 1
+    assert len(scene["objects"]) == 590 and len(road_objects) == 4 and len(scene["lights"]) == 1
     assert {o["transform"]["position"][1] for o in road_objects} == {-0.1015625}
     assert scene["lights"][0]["position"] == [-1.3125, 1.65625, -0.5625]
     for obj in house_objects:
@@ -96,13 +96,43 @@ def visible_scene():
         x,y,z = same["transform"]["position"]
         expected = (95/32-x,y-3/32,-139/32-z)
         assert max(abs(a-b) for a,b in zip(o["transform"]["position"], expected, strict=True)) < 1e-12
-    fields = {o["geometry"] for o in rosen+factory+clothing}
+    brown = [o for o in scene["objects"] if o["id"].startswith("monkeybrown_1523_")]
+    brown_materials = {"m_11956", "m_31212"}
+    selected = {name:o for name,o in sources.items() if name.startswith("r25160_o93_")
+                and o["material"] in brown_materials}
+    assert len(brown)==len(selected)==117 and sum(o["material"]=="m_11956" for o in brown)==113
+    assert {o["id"].replace("monkeybrown_1523_","r25160_o93_") for o in brown} == set(selected)
+    donor_exclusion = set(json.loads(donor.params["production"][0])["point_shadow_casters"]["exclude"])
+    assert set(selected).isdisjoint(donor_exclusion)
+    # Undo the separately authored Tumble occurrence from its source route;
+    # then apply the two Event52 city transforms and this original house pose.
+    source_map = json.loads((REPO / "samples/debris-village-study/tumble-hund-source-map.json").read_text())
+    occurrence, = (r for r in source_map["cuts"]["tumble"]["mesh_occurrences"] if r["job"]==93)
+    assert occurrence["identity"]["source"]==25160
+    poses=[row["source_srt"] for row in occurrence["poses"]]
+    assert [row["id"] for row in occurrence["poses"]]==[3455,3442,3427,3415,14387]
+    assert [p[4] for p in poses]==[0,0,0,.5,0]
+    donor_origin=tuple(sum(p[i] for p in poses[:-1])+sign*poses[-1][i]
+                       for i,sign in zip((6,7,8),(-1,1,-1),strict=True))
+    assert donor_origin==(-62.5,.125,-30.25)
+    event52_origin=(116-48.5,.125,-48-18.75)
+    for o in brown:
+        ref = selected[o["id"].replace("monkeybrown_1523_","r25160_o93_")]
+        assert (o["geometry"],o["material"]) == (ref["geometry"],ref["material"])
+        assert o["transform"]["rotation"]==[0,0,0] and "parent" not in o
+        assert o["transform"]["scale"]==ref["transform"]["scale"]==[1,1,1]
+        x,y,z = ref["transform"]["position"]
+        qx,qy,qz = (donor_origin[0]+32*x,32*y-donor_origin[1],donor_origin[2]-32*z)
+        expected = (-(event52_origin[0]+qx+174)/32,(event52_origin[1]+qy-3)/32,(event52_origin[2]+qz-42)/32)
+        assert max(abs(a-b) for a,b in zip(o["transform"]["position"],expected,strict=True)) < 1e-12
+
+    fields = {o["geometry"] for o in rosen+factory+clothing+brown}
     def prototypes(node):
         return json.loads(node.params["production"][0])["finite_patches"]["prototypes"]
     assert {q["geometry"]:q for q in prototypes(root)} == {
         q["geometry"]:q for q in prototypes(donor) if q["geometry"] in fields}
     trim = [o for o in rosen if o["material"]=="m_35365"]
-    assert len(trim)==400 and len(fields)==40
+    assert len(trim)==400 and len(fields)==52
     assert set(json.loads(root.params["production"][0])["point_shadow_casters"]["exclude"]) == {
         o["id"] for o in road_objects+trim}
 
@@ -203,6 +233,32 @@ def visible_scene():
                 assert old=="street_13497_1_0" and z+6<far
             else:
                 assert old is None and isinf(far)
+
+    # These are actual visible structural sections, not unused scenario data.
+    without_brown = frame(subset(graph,lambda o: o["id"].startswith("monkeybrown_1523_")))
+    incorrect = deepcopy(graph)
+    br = incorrect.nodes["film"]
+    scene_bad = json.loads(br.params["scene"][0])
+    for o in scene_bad["objects"]:
+        if o["id"].startswith("monkeybrown_1523_"):
+            o["transform"]["position"][2] += 48/32  # inverse of original 1409 parent
+    br.params["scene"] = [json.dumps(scene_bad)]
+    wrong_brown_parent = frame(incorrect)
+    for t,wall,roof in ((0,(1068,385),(1145,272)),
+                        (235032,(1069,375),(1149,255)),
+                        (470064,(1069,365),(1153,237))):
+        for xy,obj in ((wall,"p344"),(roof,"p2055")):
+            visible,color,z,_ = primary(oracle,t,*xy)
+            before,prior,far,_ = primary(without_brown,t,*xy)
+            misplaced = primary(wrong_brown_parent,t,*xy)
+            assert visible=="monkeybrown_1523_"+obj and 5.7<z<6.7 and z<far and color!=prior
+            assert misplaced[:3] != (visible,color,z) and (misplaced[0]!=visible or abs(misplaced[2]-z)>.25)
+            if xy==wall:
+                assert before=="street_13497_1_0" and far-z>4
+            else:
+                assert before is None and isinf(far)
+            print(json.dumps({"scope":"full study","tick":t,"pixel":xy,"monkeybrown":visible,
+                              "depth":z,"without_house":before,"wrong_parent":misplaced[0]}))
 
     roof_depths = []
     for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):

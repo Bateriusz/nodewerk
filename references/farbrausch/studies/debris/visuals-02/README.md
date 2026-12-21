@@ -151,6 +151,34 @@ across the shot. Actual depths are about 2.96, 3.39, 3.27 compared with
 the sloped ledge replace empty sky at all three times. Factwhite and
 Rosen remain on their own left-side sight lines.
 
+### Another original facade and rooftop: `o.house.monkey.brown01`
+
+Event 52 follows the same clean Rosen branch (1413 → 1409 → 1401 → 1396 →
+1392 → 1535 → 1527). Its **separate** 1523 transform (−48.5, 0, −18.75) and
+Load 1504 choose `o.house.monkey.brown01` 25161 / mesh **25160** at source
+**(67.5,.125,−66.75)**. The two original author documents agree on the route.
+Mesh 25160 is `Center` with axis mask 5: it subtracts one mesh-wide X/Z
+bounding-box midpoint, not a center per wall or roof. The retained face data
+already includes that operation. Tumble job 93 uses different ancestors and a
+half-turn: undo only those placements before using the Event 52 route.
+
+The editable geometry adds **113 opaque brick sections and four metal rooftop
+sections**, using 12 finite-face prototypes from that same source mesh.
+They preserve shape, placement and the donor's admitted caster membership.
+Owners 11956 and 31212 use the existing Common material approximations:
+original brick/metal detail and other passes such as windows, decals and
+secondary lighting are not reconstructed here. No new shader, light or
+proxy city block was added.
+
+At FHD, section p344 replaces distant road at (1068,385), (1069,375) and
+(1069,365) at the opening, midpoint and last active sample: approximately
+5.795/5.788/5.780 local units instead of 9.977/9.972/9.966. Roof section
+p2055 fills previous sky at (1145,272), (1149,255) and (1153,237).
+Removing the building restores the prior owners; omitting its original
+−48 Z city parent does not preserve the checked foreground results. Previously
+checked MS02, Factwhite and clothing-district sight lines remain independently
+observable.
+
 ## Evidence and bounds
 
 Run `python references/farbrausch/studies/debris/visuals-02/check.py` from the
@@ -178,8 +206,21 @@ These are CPU/source witnesses, not original-frame image matching.
 
 Do not insert a proxy for the missing moving cube: Event 52 loads store
 1382, whose own rotation/translation path reaches **Explode 1295**
-(operator `0x134`), not the simpler Event 55 box. Credits cards, enabled
-concurrent script 80 and 109/108, post 10474 and other visible branches
-remain open. This addition does not touch the existing Event 55 integration
+(operator `0x134`), not the simpler Event 55 box. Credits cards,
+the separate source post 10474 and other visible branches remain open.
+
+The overlapping author-timeline records for script operators 80, 109 and
+108 are enabled but only reachable from the alternate `root_` (82) in
+both source documents, **not** from canonical `root` (666 → 665 → 664).
+The source [root resolver](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkkzeug.cpp#L6664-L6684)
+selects `root`/`root_0` or `root_<number>`, and its
+[export-set event filter](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkkzeug.cpp#L8045-L8069)
+requires reachability as well as an enabled row. Do not count this alternate
+script as a missing canonical layer from the timeline alone. The released
+EXE was not used to verify this result. The alternate text uses its own
+viewport depth clear and material 52 (`m.font.01`, flags `0x2202`: additive
+RGB, read-only depth and two-sided draw), not the stock title alpha-over.
+
+This addition does not touch the existing Event 55 integration
 writer, the shipping master/score/catalog, cloud, Sunset, workflows or
 engine. Count no new shipping coverage until the actual master is adopted.
