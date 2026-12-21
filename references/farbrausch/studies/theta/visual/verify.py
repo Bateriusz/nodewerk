@@ -4,12 +4,15 @@ import hashlib
 import json
 import math
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import prepare
+import matte_peers
 
 ROOT = prepare.SAMPLES.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -56,12 +59,68 @@ class VisualStudy(unittest.TestCase):
         self.assertEqual({p.name for p in self.master.parent.iterdir()},
                          set(expected["children"] + expected["titles"] +
                              ["theta.nwgraph", "visual_clock.song.json"]))
-        for name in set(expected["children"] + expected["titles"]) - {"generation9.nwgraph"}:
+        for name in set(expected["children"] + expected["titles"]) - {"generation9.nwgraph"} - matte_peers.PINS.keys():
             self.assertEqual((self.master.parent / name).read_bytes(), (prepare.THETA / name).read_bytes())
         self.assertEqual(self.master.read_text(encoding="utf-8")
                          .replace("visual_clock.song.json", "theta_marker_clock.song.json")
                          .replace(prepare.SILENCE_SHA, prepare.MARKER_SHA),
                          (prepare.THETA / "theta.nwgraph").read_text(encoding="utf-8"))
+
+    def test_six_connected_peer_bands_and_unchanged_sources(self):
+        # Actual staged graphs, not an expectation that all original scenes use Common.
+        t_for={"red_wells":333913,"interlock":166956,"orbital_transit":500869,
+               "long_runway":166956,"highway_lattice":667826,"generation5":333913}
+        self.assertEqual({name+".nwgraph" for name in t_for},matte_peers.PINS.keys())
+        gen9=field(self.study,"production")[1]["screen_layers"]["layers"][-4:]
+        self.assertEqual(matte_peers.root_bands(),gen9)
+        for stem,tick in t_for.items():
+            name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.master.parent/name
+            with self.subTest(peer=name):
+                lines,prior=field(source,"production"); newlines,changed=field(staged,"production")
+                self.assertEqual(lines,newlines)  # includes camera, scene data, geometry and output
+                self.assertEqual(changed["screen_layers"]["layers"][-4:],gen9)
+                self.assertEqual(changed["screen_layers"]["version"],2)
+                del changed["screen_layers"]["layers"][-4:]
+                changed["screen_layers"]["version"]=prior["screen_layers"]["version"]
+                self.assertEqual(changed,prior)  # earlier fades and independent settings remain editable
+                before,after=oracle(source),oracle(staged)
+                for y in (8,120,540,1000,1060):
+                    crop=(960,y,961,y+1)
+                    a=before.render_crop(tick,crop); b=after.render_crop(tick,crop)
+                    if y==540:
+                        self.assertEqual(a,b)
+                    else:
+                        self.assertGreater(max(a[:3]),.001)
+                        self.assertEqual(tuple(b),(0.,0.,0.,1.))
+                with self.assertRaisesRegex(ValueError,"source changed"):
+                    matte_peers.apply(name,staged.read_text(encoding="utf-8"))
+        # The two stock whole-film title layers end before all six affected cuts.
+        import nw20_composition
+        composition = nw20_composition.read(compiler.load_graph(self.master))
+        last_title = max(title.end for title in composition.titles)
+        self.assertEqual(sorted(title.end for title in composition.titles), [417392, 1085218])
+        self.assertEqual(matte_peers.PINS.keys(), matte_peers.EVENTS.keys())
+        for name, (_, _, start, end) in matte_peers.EVENTS.items():
+            clip, = (c for c in composition.clips if c.node == name.removesuffix(".nwgraph"))
+            sample = lambda beat: (beat * 480000 + 22) // 23
+            self.assertEqual((clip.start, clip.end, clip.local_start), (sample(start), sample(end), 0))
+            self.assertLess(last_title, clip.start)
+
+    def test_changed_stock_peer_refuses_staging_before_output_creation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            stock = Path(temp) / "source"
+            stock.mkdir()
+            # Copy only the master's file closure, never modify a stock source.
+            names = {path.name for path in self.master.parent.iterdir()} - {"visual_clock.song.json"}
+            for name in sorted(names | {"theta_marker_clock.song.json"}):
+                shutil.copyfile(prepare.THETA / name, stock / name)
+            with (stock / "generation5.nwgraph").open("a", encoding="utf-8") as file:
+                file.write("\n")
+            output = Path(temp) / "editable"
+            with patch.object(prepare, "THETA", stock):
+                with self.assertRaisesRegex(ValueError, "generation5.nwgraph: source changed"):
+                    prepare.prepare(output)
+            self.assertFalse(output.exists())
 
     def test_clock_has_no_audible_event(self):
         song = json.loads((self.master.parent / "visual_clock.song.json").read_text(encoding="utf-8"))

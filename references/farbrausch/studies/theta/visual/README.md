@@ -147,18 +147,58 @@ At local tick 0 the CPU renderer therefore gives white at rows 156 and 923
 and black at 155 and 924. With only FOV changed, a foreground sample at
 local tick 500870, (960,850), changes in red from .26428 to .16498;
 (900,800) increases from .12488 to .14304. These are isolated Nodewerk
-results. Other clips and original-player configurations are unaffected.
+results for Generation 9. They do not measure other player configurations.
 
 The master keeps the original sample boundaries and two title tracks.
 The stock composition format requires an NWAS clock. Its only 24-tick event
 has both zero instrument gain and zero velocity; no notes from the original
 score or the production marker track are used. This is timing, not music.
 
+### The same final bands in six earlier editable shots
+
+When `prepare.py` stages the study it appends the two source subtractive
+rectangles and the outer matte to the **six ordinary Common clip graphs**
+below. Open any staged peer in Studio: the new rectangles are the last four
+entries in `film → production → screen_layers`; its previous layers and
+every other field (including the scene, camera and clip clock) remain editable.
+
+| Original beats | Original event → gate | Staged peer |
+| --- | --- | --- |
+| [80,112) | 4 → 698, generation4 | `red_wells.nwgraph` |
+| [112,128) | 54 → 1623, cp2a | `interlock.nwgraph` |
+| [160,208) | 3 → 828, generation6 | `orbital_transit.nwgraph` |
+| [208,224) | 9 → 858, generation7 | `long_runway.nwgraph` |
+| [224,288) | 10 → 926, generation8 | `highway_lattice.nwgraph` |
+| [288,320) | 5 → 727, generation5 | `generation5.nwgraph` |
+
+Root 534 → 533 → 532 executes the children of 532 in order
+523, 522, 531, 526, 525, 524, 529, 530, **528, 527**. Its final two
+unanimated layers (project bytes 67772 and 67656) follow the selected
+scene **and** the event-gated fades; they are not tied to any one camera.
+The pinned 16:9 player's outer matte follows the root. Both stock whole-film
+white overlays end before beat 80. The study therefore appends the matte
+*after* all existing child layers here; it does not place an ordinary
+child matte underneath a later white title, change the master composition,
+or apply it to a retained drawing path. No other child is newly framed.
+
+To check the six original event records, blend and rectangles against
+the [pinned project](#source-and-observations), run:
+
+    python references/farbrausch/studies/theta/visual/matte_peers.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k
+
+At the midpoint of each staged clip, actual FHD CPU samples at x=960,
+y=8, 120, 1000 and 1060 change from nonblack to black. The center sample
+is unchanged in all six, including the white Generation 5 control.
+These 208 beats are **already linked**. This changes their framing, not
+their content coverage, optics or fidelity percentage; it is not an
+archived original or native playback comparison. No shipping peer is
+rewritten; a changed stock preimage stops preparation before output creation.
+
 ## Remaining visual coverage
 
 The [ordinary timeline ledger](../../../../../samples/theta/timeline.json)
 lists all 19 intervals to the original 609-beat SoundEnd. The study changes
-a material **inside** the existing 352-beat linked prefix. It does not extend
+materials, camera motion and framing **inside** the existing 352-beat linked prefix. It does not extend
 the timeline or claim that 352/609 beats are visually faithful.
 
 * Beats 0–160: opening particles/geometry, Wormhole transitions, camera,
@@ -175,7 +215,7 @@ the timeline or claim that 352/609 beats are visually faithful.
   reference-backed current/previous target and initialization semantics. The
   [Gen10 input study](gen10/README.md) restores two distinct feedback
   panels, the separate static canal wall/checker, and the original fixed
-  writer camera/light; none is a substitute for the missing feedback frame.
+  writer camera/light and separate direct-viewer camera input; none is a substitute for the missing feedback frame.
 * 448–592: the [late floor study](late/README.md) restores the source torus
   geometry, UV and static square-wave input for [448,512); its animated
   material, the retained receiver, lights and closing credits are not linked.

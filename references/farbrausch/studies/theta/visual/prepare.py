@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import shutil
 
+import matte_peers
+
 HERE = Path(__file__).resolve().parent
 SAMPLES = HERE.parents[4] / "samples"
 THETA = SAMPLES / "theta"
@@ -31,9 +33,17 @@ def prepare(output: Path) -> Path:
     inputs["visual_clock.song.json"] = HERE / "visual_clock.song.json"
     if not all(p.is_file() for p in inputs.values()):
         raise FileNotFoundError("missing study composition peer")
+    # Validate all six source preimages before exposing any new output directory.
+    if not matte_peers.PINS.keys() <= inputs.keys():
+        raise ValueError("the six eligible band peers no longer belong to this master")
+    framed = {name: matte_peers.apply(name, inputs[name].read_text(encoding="utf-8"))
+              for name in matte_peers.PINS}
     output.mkdir(parents=True, exist_ok=False)
     for name, path in sorted(inputs.items()):
-        shutil.copyfile(path, output / name)
+        if name in framed:
+            (output / name).write_text(framed[name], encoding="utf-8", newline="\n")
+        else:
+            shutil.copyfile(path, output / name)
     graph = output / "theta.nwgraph"
     graph.write_text(master, encoding="utf-8", newline="\n")
     return graph
