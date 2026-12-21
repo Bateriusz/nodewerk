@@ -850,6 +850,28 @@ def admit_candidate_prepared(request, *, graph, prepared, output, assets, build,
     return record
 
 
+def tripod_candidate(candidate, target_id):
+    """Reserve the -theta-rgt1 branch suffix on API-authenticated film-local PRs only."""
+    return (target_id == "sample.theta" and candidate["role"] == service.LOCAL_PR_ROLE
+            and candidate["source_ref"].startswith("refs/heads/")
+            and candidate["source_ref"].endswith("-theta-rgt1"))
+
+
+def require_tripod_replay(sampled):
+    need(sampled is not None, "missing Theta replay")
+    rows = production._validate_typed_peer(production.RETAINED_SAMPLING_PROGRAMS, sampled)
+    tables = [r for r in rows if r["entry"] == "RetainedV12ProceduralGeometryTableCS"]
+    pairs = [(r["slot"], r["local_slot"]) for r in tables]
+    occurrence = [[7, "7fd7aed1d552c94b23c866ec27e264731d7b8edbebabda9a25d539a2a440cdc0"]]
+    need(sampled["extent"] == [1920, 1080]
+         and sampled["source"] == "sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6"
+         and pairs == [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
+         and all(r["occurrences"] == occurrence for r in tables)
+         and not any(r["entry"] == "RetainedV12ProceduralGeometryCS" for r in rows),
+         "missing or unexpected Theta table replay")
+    return pairs
+
+
 def prepare_candidate_worker(request):
     from release_sample_delivery import composition_source_contract
     import nw03_compiler as compiler
@@ -873,10 +895,12 @@ def prepare_candidate_worker(request):
         with compiler._verified_nw02_executable(folder / "nw_graph_cli.exe", folder,
                                                expected_hash=row["helper_sha256"]):
             document = compiler.load_graph(production.film_source(target, out))
-            nw05_export.export_film_composition(document, folder / "prepared", settings=options["settings"],
-                dxc_executable=options["dxc_executable"], optimization=options["optimization"],
-                render_profile=options["composition_render_profile"], generic_assets=True,
-                cache_dir=folder / "shader-cache", observe_source=observe, validate_read=validate)
+            from nw20_whole_film import candidate_geometry
+            with candidate_geometry(target["id"] if tripod_candidate(row["candidate"], target["id"]) else None):
+                nw05_export.export_film_composition(document, folder / "prepared", settings=options["settings"],
+                    dxc_executable=options["dxc_executable"], optimization=options["optimization"],
+                    render_profile=options["composition_render_profile"], generic_assets=True,
+                    cache_dir=folder / "shader-cache", observe_source=observe, validate_read=validate)
     with candidate_metadata_stage("producer-seal"):
         record, _ = candidate_preparation(request, deadline=produce_end)
         worker_deadline(produce_end)
@@ -1189,8 +1213,13 @@ def verify_candidate_film(ctx, candidate, folder, target, deadline, *, sampled_a
     production.verify_build_facts(record["build_facts"], ctx, ROOT)
     need(set(record["profiles"]) == {"FHD"}, "candidate must contain only FHD")
     authority = _candidate_profile_authority(ctx,target["id"],sha(folder / production.RECEIPT),artifact)
-    proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
-        sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline, replay_authority=authority)
+    from nw20_whole_film import candidate_geometry
+    with candidate_geometry(target["id"] if tripod_candidate(candidate, target["id"]) else None):
+        proof = production.verify_film(target, folder, production.PROFILES[0], record["profiles"]["FHD"],
+            sampled_remaining=min(sampled_allowance, remaining(deadline)), expires=deadline, replay_authority=authority)
+        if tripod_candidate(candidate, target["id"]):
+            sampled = production.program_replay_roles(proof).get(production.RETAINED_SAMPLING_PROGRAMS)
+            require_tripod_replay(sampled)
     demo = demo_row(folder, target["slug"], target)
     stop("independent FHD " + target["slug"], started, deadline)
     return demo, proof
@@ -1580,8 +1609,10 @@ def verify_candidate_worker(request, *, prepare=False):
         need(sha(receipt) == row["input"], "changed candidate demand receipt")
         production.verify_sources(ROOT,target,out)
         authority = _candidate_profile_authority(ctx,target["id"],row["input"],artifact)
-        prepared = production._profile_stencil_demand(target,out,production.PROFILES[0],authority,
-            helper_scope=lambda:compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]))
+        from nw20_whole_film import candidate_geometry
+        with candidate_geometry(target["id"] if tripod_candidate(candidate, target["id"]) else None):
+            prepared = production._profile_stencil_demand(target,out,production.PROFILES[0],authority,
+                helper_scope=lambda:compiler._verified_nw02_executable(helper,folder,expected_hash=row["helper_sha256"]))
         need(sha(index) == row["index"] and sha(receipt) == row["input"], "sealed demand inputs changed")
         worker_deadline(deadline)
         production.seal_profile_stencil_demand(folder,request_raw,prepared)
@@ -1636,6 +1667,10 @@ def check_worker_result(folder, row, accounts, *, prepared=None):
         need(prepared is not None and exact(prepared["authority"],expected), "foreign parent-authenticated FHD demand")
         production.join_profile_stencil_proof(prepared,proof)
         sampled = roles.get(production.RETAINED_SAMPLING_PROGRAMS)
+        if tripod_candidate(row["candidate"], "sample." + row["target"]):
+            pairs = require_tripod_replay(sampled)
+            typed[production.RETAINED_SAMPLING_PROGRAMS] = dict(
+                slots=pairs, authority=expected, proof_sha256=production.digest(sampled))
         account = folder / "sampled-clock.json"
         need(account in accounts, "unknown candidate replay clock")
         if sampled is None:
