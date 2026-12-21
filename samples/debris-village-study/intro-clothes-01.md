@@ -78,3 +78,28 @@ ceil(13496 × 48000 / 44100) = 14690. Tick 14689 is still black; at
 14690 the underlying camera is already at its own tick 14690, not
 restarted. This adds no clip, timing offset, shader contract or audio;
 it does not recreate the missing background, typography or the later cuts.
+
+## The two-to-one picture on a 16:9 output
+
+The original [player](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/mainplayer.cpp#L203-L222)
+centers a 2:1 master viewport, assigns it to the overlay and render-target
+managers and clears the *whole display* black before executing the demo
+([setup and clear](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/mainplayer.cpp#L489-L543)).
+The [overlay display target](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L636-L651)
+uses that master rectangle. The existing camera lens preserves the interior
+rays, but did not stop the ropes being painted outside the picture.
+
+Two editable, constant black display-multiply bands now restrict only this
+child’s **color** to the source aperture. They do not crop or rescale the
+image, change camera motion, clip depth or extend the opening. The graph's
+first-beat hold is unchanged. The production has no title on this interval;
+the bands are in this child, not applied as a global overlay on later cues.
+At all three supplied profiles the first picture row and first bottom-bar
+row are respectively **60 / 1020**, **80 / 1360**, **120 / 2040**. The bounds
+are half-open: row 60 is picture at FHD; row 1020 is black.
+
+[Run the portable check](../../references/farbrausch/studies/debris/check-opening-aperture.py)
+to compare both sides of those boundaries, using the same real rope hits with
+and without the bands at the cuts for each camera. This tests the editable
+master’s first child and the three production shader profiles, not an original
+frame capture or a Windows player run.
