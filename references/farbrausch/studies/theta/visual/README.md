@@ -119,9 +119,12 @@ the timeline or claim that 352/609 beats are visually faithful.
   and most materials.
 * 352–448: Gen10's image writer and its switched successor require
   reference-backed current/previous target and initialization semantics.
-* 448–609: the late receiver, floor, lights, credits and original ending
-  are not linked. No frozen texture, invented final frame or black
-  padding stands in for these intervals.
+* 448–592: the [late floor study](late/README.md) restores the source torus
+  geometry, UV and static square-wave input for [448,512); its animated
+  material, the retained receiver, lights and closing credits are not linked.
+* 592–609: the [original terminal control flow](late/README.md#what-the-pinned-demo-player-does-after-beat-592)
+  establishes black RGB in the pinned demo-player source, not a measured
+  archival run. No frozen texture, held shot, or black padding was added.
 
 There is no full-film visual match, Windows artifact, physical GPU result,
 audio reconstruction, or production/qualification-route change in this study.
