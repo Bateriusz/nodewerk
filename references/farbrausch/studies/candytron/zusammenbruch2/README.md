@@ -1,4 +1,4 @@
-# Candytron final 1.01: Zusammenbruch 2, pillow and animated viewport
+# Candytron final 1.01: Zusammenbruch 2 viewport and post-processing
 
 Open [viewport.nwgraph](viewport.nwgraph) as an independent Studio graph. This
 is the pillow branch of the original shot, not a reconstruction of the entire
@@ -25,7 +25,7 @@ The isolated viewport intentionally outputs the unfiltered raster; the
 renderer’s required secondary RGB branch has zero gain. It is not the final
 blur, merge or late multiply.
 
-## Limits of this increment
+## Limits of the initial pillow-only viewport
 
 - The source also draws the animated `z1` performer and the moving
   `walk_scene_room`. Neither is represented by a substitute. Keep the existing
@@ -92,8 +92,7 @@ The editable surface, transforms and curves are adaptations. Source:
 [room-and-pillow.nwgraph](room-and-pillow.nwgraph) adds the inward,
 three-subdivision `walk_scene_room` with its two procedural material passes
 and Label 3/Spline 78 rotation. The original pillow-only study remains
-available at its original origin. No branch fakes the `z1` performer or the
-final screen effect.
+available at its original origin. The combined graph now applies the source-selected post chain described below; neither graph supplies a substitute for the missing `z1` performer.
 
 The combined graph measures every point relative to **O = (−12, 19, 23)**.
 Only the translation of the outermost common affine, the camera-position
@@ -120,10 +119,10 @@ in 72,696 eye-relative coordinates: maximum absolute component difference
 was 1.91e−6; no vertex range decision changed in that sample. This is **not**
 a bit-equality proof, a GPU frame comparison or full-shot qualification.
 
-### Why this is not clip 24
+### Why this is not clip 24 (unfiltered baseline)
 
 In a detached ordinary copy of the existing 23-cut input, append the combined
-graph as clip 24 with local start 0 and length 130,906. Supply a silent stock
+unfiltered graph (commit `fb3cdc3d`) as clip 24 with local start 0 and length 130,906. Supply a silent stock
 transport with end 5,541,693 and the SHA-256 of its compiled NWAS. The stock
 composition reader accepts the 24 complete cut windows and matching clock.
 The actual stock whole-film lowerer then fails **before** accepting the first
@@ -163,5 +162,62 @@ study is not a workaround for the failed whole-film admission.
   eighth gives **128** or **96**, respectively. The two nearest eighths are
   not a substitute. Extra passes introduce intermediate rounded stores;
   merely doubling the pool changes its sampling grid and does not establish
-  equivalence. A source-selected finer tap lattice would be a distinct
-  reusable post capability, not grounds to claim that it already exists.
+  equivalence. This same-grid example did not establish the direct source-to-pool result. The v7 implementation below now supplies that distinct capability.
+
+## The editable effect on the room and pillow
+
+Only the combined graph’s `rgb_filter` and `screen_layers` differ from its
+unfiltered [parent version](https://github.com/Bateriusz/nodewerk/blob/fb3cdc3d60215d78908f687eb1a00e196b397068/references/farbrausch/studies/candytron/zusammenbruch2/room-and-pillow.nwgraph).
+The geometry, materials, lights, camera and beat window remain unchanged.
+The source’s two no-ops feed the unchanged viewport into the main branch.
+The second branch performs these operations in order:
+
+1. Sample the 1024×1024 logical viewport directly into the 128×64 small
+   pool. In the **input** grid use four offsets, left/right by 9/16, then
+   up/down by 9/16 texel. Store RGB8 after each pair, weight 64.
+2. On the **pool** grid use that axis/order at 9/8 texel, weight 64, then
+   9/4 texel, weight 128. These are two separate writes, not another 1024²
+   resample or a larger final radius at the same tap origin.
+3. Subtract RGB (255,213,26), clamp at zero, then use gain 256/255. Add
+   the branch to the unblurred scene at presentation. The source merge’s
+   alpha register 0xae is not an RGB interpolation factor in ADD mode.
+4. Multiply the screen rectangle [18,18,65536,65536] (Q16) by Label 9 /
+   Spline 81. Its zero middle knot is at phase 0xbf80. RGB is independently
+   animated and clamped; this is not a last-second opacity fade.
+
+The pinned PAC places the wide call at instruction 16400 with immediates
+[294912,65536,196608,65536,262144,0], the color call at 16418,
+merge at 16432, Layer2D at 16458, and stores global 38 at 16462.
+The paired-store operator is independently source-tested; for example a
+single white input texel at (50,71) gives code **2** at pool pixel (6,4)
+after the actual first stage, rather than 0 or 4 from adjacent eighths.
+For a constant RGB input (32,128,64), the three stages give (32,128,64),
+(32,128,64), (64,255,128); the tinted branch is (0,42,102) and the main
+plus branch is (32,170,166). Inside the multiply rectangle the selected
+color becomes (11,63,59) at phase 60000. These are CPU equation controls,
+not frame captures. The source comparison rejects changed initial radius,
+later radius, tint channel order, merge mode or Spline 81 knot.
+
+The ordinary `nodewerkc validate` entry accepts all 28 graph nodes. The
+local offline DXC developer build produces FHD (283,434 bytes) and QHD
+(283,462 bytes): one seed, two taps, tint and output. The other 48 roles
+match the unfiltered FHD build in both shader source and compiled bytes.
+Direct UHD is rejected by the stock profile: the 132,710,400-byte output
+exceeds the 67,108,864-byte plain-buffer limit. Nothing was downscaled.
+
+The detached 24-cut **filtered** candidate reserves 1,487,360 bytes and
+53 roles for the new bank; the original Bunt still needs 239,247 source
+bytes but is now granted only 166,912, in all three profiles. An isolated
+trial with the existing packed step table in place of Bunt’s 1,930-key
+balanced code tree preserves RGB for all 174,543 legal ticks yet still
+requires **179,980** bytes: **13,068 over budget**. The two other
+eligible banks already fit (147,568 and 147,564 bytes). Lowering the
+2,049-key threshold alone does not solve this case. No master input or
+threshold was changed. Neither this result nor the standalone exports run
+Studio, the Windows player, or the original. The missing performer and
+the linked allocation refusal remain independent limits; no production
+cut, music, original-frame matching or physical-GPU qualification is claimed.
+
+See the original [blur helper](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L950-L986),
+[stage and blend state](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genfx.cpp#L229-L345)
+and [ordered tap implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genfx.cpp#L408-L503).

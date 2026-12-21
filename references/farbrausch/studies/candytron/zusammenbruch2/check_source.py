@@ -42,6 +42,53 @@ def mul(v, m):
     return [sum(v[j] * m[j][i] for j in range(3)) for i in range(3)]
 
 
+def check_post(source, shot, viewport):
+    """Derive the consumer recipe, rather than accepting a similar looking blur."""
+    calls = re.findall(r"(?:^|\n)  (FX\w+|Layer2D|LabelChain)\(([^;]*?)\);", shot)
+    calls = [(name, args) for name, args in calls if name not in ("FXNop", "LabelChain")]
+    require([name for name, _ in calls] == ["FXWideBlur", "FXColor", "FXMerge", "Layer2D"], "post order")
+    wide, tint, merge, layer = [args for _, args in calls]
+    require(wide.split(",")[2:4] == ["3", "1"] and wide.endswith(",0"), "expected small diamond branch")
+    radius, minimum, amplify = words(wide)
+    offset = radius
+    while offset >= minimum:
+        offset //= 2
+    taps = []
+    while offset < radius:
+        first = not taps
+        divisor = 4096 if first else 8192  # Q4 input texel, then Q3 pool texel
+        require(offset % divisor == 0, "source offset is not representable")
+        r = offset // divisor
+        row = dict(weight_code=(amplify // 2 if offset * 2 >= radius else 65536) >> 10)
+        row["offsets_q4" if first else "offsets_q3"] = [[-r, 0], [r, 0], [0, -r], [0, r]]
+        if not first:
+            row["kind"] = "xy_eighth"
+        taps.append(row)
+        offset *= 2
+    require(tint.startswith("3,#") and merge.startswith("0,"), "expected subtract color then additive merge")
+    rgba = re.search(r"#([0-9a-f]{8})", tint)[1]
+    require(words(tint)[:-1] == [65536, 65536, 0, 32768, 32768], "nonidentity tint sampling")
+    require(words(merge)[1:] == [65536, 65536, 0, 32768, 32768] and merge.endswith(",0,-1"),
+            "nonidentity presentation merge")
+    branch = dict(version=7, pool_extent=[128, 64], direct_seed=taps[0], passes=taps[1:],
+                  subtract_rgb8=[int(rgba[i:i+2], 16) for i in (2, 4, 6)],
+                  tint_gain_code=4 * min(255, max(0, (words(tint)[-1]+65536) >> 10)), merge="add")
+    require(recipe(viewport, "rgb_filter") == branch, "source diamond, tint, or merge mismatch")
+    require("load blender;" in shot and layer.startswith("#ffffffff,") and
+            "MatBase(0,12290,2,0,#ffff8080);\n  Flat(#00ffffff);" in source, "white multiply material")
+    layer_words = words(layer)
+    require(layer_words[4:] == [0,0,65536,65536,65536,65536,65536,0,32768,32768], "layer coordinates")
+    curve = re.search(r"Spline\(4,([^;]*);\s*((?:SplineKey4\([^;]+;\s*)+)store Spline_81;", source)
+    keys = [words(row) for row in re.findall(r"SplineKey4\(([^;]+);", curve[2])]
+    require(all(row[4] == 0 for row in keys), "unexpected layer alpha animation")
+    base = words(re.search(r"^  zusammenbruch2_blend\.color = (.*);$", source, re.M)[1])
+    require(base[3] == 65280, "opaque initial layer")
+    color = dict(version=1, base_q16=base[:3], tension_q16=words(curve[1])[0],
+                 continuity_q16=words(curve[1])[1], keys=[[row[0], row[1:4]] for row in keys])
+    require(recipe(viewport, "screen_layers") == dict(version=3, layers=[
+        dict(blend="multiply", rect_q16=layer_words[:4], color=color)]), "source layer or spline mismatch")
+
+
 def check(upstream, graph):
     data = upstream.read_bytes()
     require(hashlib.sha256(data).hexdigest() == "11ef6a83302afd02cd702725558eb5886932f96b79d0deee246ed5b6512b5aeb",
@@ -82,6 +129,7 @@ def check(upstream, graph):
         actual = [v for field in ("scale", "rotation_turns", "translation") for v in transform[field]]
         require(actual == [n / 65536 for n in raw], "source placement: " + part)
     if room_present:
+        check_post(src, shot, node(text, "viewport"))
         init = re.search(r"TransScene\(([^;]+);\s*LabelScene\(3\);\s*store walk_scene_room;", src)
         for label, opname in ((init, "room_motion"), (re.search(r"load walk_scene_room;\s*TransScene\(([^;]+);", shot), "room_outer")):
             transform = recipe(node(text, opname), "transforms")["stages"][0]
@@ -115,7 +163,8 @@ def check(upstream, graph):
             require(list(map(float, re.search(r"^  param "+field+r" (.*)$", light, re.M)[1].split())) == rgb,
                     "source light channel order")
     require("nw.audio." not in text and "nw.film.score" not in text, "unexpected audio source")
-    return f"{len(rows)} contiguous source cuts; {rows[23][2]} [{tick(a)}, {tick(b)}); camera, placement and lights match"
+    return (f"{len(rows)} contiguous source cuts; {rows[23][2]} [{tick(a)}, {tick(b)}); camera, placement and lights match"
+            + ("; three diamond stages, tint, merge and spline 81 match" if room_present else ""))
 
 
 if __name__ == "__main__":

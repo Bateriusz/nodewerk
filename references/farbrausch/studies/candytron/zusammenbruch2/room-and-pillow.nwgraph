@@ -186,8 +186,8 @@ node viewport nw.render.raster_passes@11.0.0 frequency=frame residency=gpu
   param content_aspect 4 3
   param draw_groups "{\"version\":1,\"prototype_ids\":[0,1]}"
   param duration_ticks 130906
-  param rgb_filter "{\"version\":4,\"pool_extent\":[128,64],\"seed_gain_code\":256,\"passes\":[{\"kind\":\"quarter\",\"axis\":\"x\",\"weight_code\":64,\"offsets_q2\":[0,0,0,0]}],\"subtract_rgb8\":[0,0,0],\"tint_gain_code\":0,\"merge\":\"add\"}"
-  param screen_layers "{\"version\":3,\"layers\":[]}"
+  param rgb_filter "{\"version\":7,\"pool_extent\":[128,64],\"direct_seed\":{\"offsets_q4\":[[-9,0],[9,0],[0,-9],[0,9]],\"weight_code\":64},\"passes\":[{\"kind\":\"xy_eighth\",\"offsets_q3\":[[-9,0],[9,0],[0,-9],[0,9]],\"weight_code\":64},{\"kind\":\"xy_eighth\",\"offsets_q3\":[[-18,0],[18,0],[0,-18],[0,18]],\"weight_code\":128}],\"subtract_rgb8\":[255,213,26],\"tint_gain_code\":256,\"merge\":\"add\"}"
+  param screen_layers "{\"version\":3,\"layers\":[{\"blend\":\"multiply\",\"rect_q16\":[18,18,65536,65536],\"color\":{\"version\":1,\"base_q16\":[65280,65280,65280],\"keys\":[[0,[0,0,0]],[49024,[0,0,0]],[65536,[-69889,-67329,-68609]]],\"tension_q16\":0,\"continuity_q16\":0}}]}"
   input camera camera.out
   input mesh_0 pillow_mesh.out
   input material_0 pillow_pass1.out
