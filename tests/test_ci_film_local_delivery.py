@@ -2482,7 +2482,7 @@ emit(event='shutdown',ok=True,fence_retired=True,session_renders=1)"""
 def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp_path,monkeypatch):
     import release_sample_delivery
     ctx = dict(CTX,plan_id="a"*64)
-    candidate = dict(role=delivery.service.LOCAL_PR_ROLE,pr="228",source_ref="refs/heads/topic",base="b"*40)
+    candidate = dict(role=delivery.service.LOCAL_PR_ROLE,pr="228",source_ref="refs/heads/topic-theta-rgt1",base="b"*40)
     targets = [dict(id="sample."+slug,slug=slug,kind="sample",shipping_role=delivery.production.FILM_ROLE,
                     variant_roles=["common"],inputs={"graph":dict(name="graph.nwgraph",blob="3"*40,role="graph")})
                for slug in local.SLUGS]
@@ -2503,7 +2503,7 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
                         entry="RetainedV12ProceduralGeometryTableCS", family="fixture",
                         group=[64,1,1], target="cs_6_0", occurrences=[[7,"a"*64]],
                         expected_program=i, **hashes) for i,(slot,local_slot) in enumerate(slots)]
-        return dict(extent=[1920,1080], source="sha256:v1:"+"c"*64, records=records,
+        return dict(extent=[1920,1080], source="sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6", records=records,
                     metrics=dict(distinct_compiles=len(records), matched_slots=len(records),
                                  peak_single_tool_rss_kib=1, wall_seconds_since_first_replay=1),
                     seconds=1)
@@ -2537,6 +2537,41 @@ def test_candidate_fhd_receiver_binds_exact_sources_roles_and_all_four_films(tmp
     assert reopen()=={"production":candidate,"demos":[{"target":t["id"]} for t in targets]}
     assert seen==[t["id"] for t in targets]
     assert bound == [None]*4
+    assert delivery.tripod_candidate(candidate, "sample.theta")
+    assert not delivery.tripod_candidate(candidate, "sample.candytron")
+    for ref in ("refs/heads/topic", "refs/heads/topic-theta-rgt1-extra", "refs/tags/topic-theta-rgt1"):
+        assert not delivery.tripod_candidate(dict(candidate, source_ref=ref), "sample.theta")
+    row = dict(candidate=candidate, context=ctx, target="theta", role="FHD", input="1"*64,
+               artifact="1234", archive="a"*64, index="b"*64)
+    authority = delivery._candidate_profile_authority(ctx, "sample.theta", row["input"],
+        dict(id=row["artifact"], sha256=row["archive"], index_sha256=row["index"]))
+    joined = tmp_path / "joined"
+    joined.mkdir()
+    def join(proof):
+        delivery.save(joined / "result.json", dict(row, proof=proof,
+                      demo=dict(target="sample.theta", receipt=row["input"])))
+        return delivery.check_worker_result(joined, row, [joined / "sampled-clock.json"],
+            prepared=dict(authority=authority, demand=None))
+    with pytest.raises(ValueError, match="missing Theta replay"):
+        join(None)
+    for change in (dict(local_slot=602), dict(occurrences=[[8,"a"*64]]),
+                   dict(entry="RetainedV12ProceduralGeometryCS")):
+        bad = theta_proof()
+        bad["records"][0].update(change)
+        with pytest.raises(ValueError, match="missing or unexpected Theta table replay"):
+            join(bad)
+    for change in (dict(source="sha256:v1:"+"c"*64), dict(extent=[1280,720])):
+        with pytest.raises(ValueError, match="missing or unexpected Theta table replay"):
+            join(dict(theta_proof(), **change))
+    with monkeypatch.context() as replay:
+        import retained_sampling_shader_verify
+        replay.setattr(retained_sampling_shader_verify, "sampled_usage", lambda accounts: (1, False))
+        (joined / "sampled-clock.json").touch()
+        _, roles = join(theta_proof())
+        assert roles[delivery.production.RETAINED_SAMPLING_PROGRAMS] == dict(
+            slots=slots, authority=authority, proof_sha256=delivery.production.digest(theta_proof()))
+    import shutil
+    shutil.rmtree(joined)
     last = slots.pop()
     with pytest.raises(ValueError, match="missing or unexpected Theta table replay"):
         reopen()
