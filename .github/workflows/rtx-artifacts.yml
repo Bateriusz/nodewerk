@@ -7,7 +7,7 @@ name: RTX Artifacts
         type: string
         required: true
       pr:
-        description: Open same-repository PR; use 0 for current main or historical redelivery
+        description: Open PR number, 0 for main/redelivery, or theta-qualification:NUMBER for film-local three-profile rehearsal
         type: string
         default: '0'
       profile:
@@ -33,7 +33,7 @@ permissions:
   pull-requests: read
 jobs:
   candidate:
-    if: inputs.qualified_run == '' || inputs.profile == 'film-local' || inputs.production_run != '' || inputs.production_attempt != ''
+    if: (!startsWith(inputs.pr, 'theta-qualification:')) && (inputs.qualified_run == '' || inputs.profile == 'film-local' || inputs.production_run != '' || inputs.production_attempt != '')
     uses: ./.github/workflows/ci.yml
     with:
       source: ${{ inputs.source }}
@@ -44,9 +44,130 @@ jobs:
       production_run: ${{ inputs.production_run }}
       production_attempt: ${{ inputs.production_attempt }}
   historical-redelivery:
-    if: inputs.qualified_run != '' && inputs.profile != 'film-local' && inputs.production_run == '' && inputs.production_attempt == ''
+    if: (!startsWith(inputs.pr, 'theta-qualification:')) && inputs.qualified_run != '' && inputs.profile != 'film-local' && inputs.production_run == '' && inputs.production_attempt == ''
     uses: ./.github/workflows/artifact-delivery.yml
     with:
       source: ${{ inputs.source }}
       profile: ${{ inputs.profile }}
       qualified_run: ${{ inputs.qualified_run }}
+
+  theta-build:
+    if: startsWith(inputs.pr, 'theta-qualification:')
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      binding: ${{ steps.identity.outputs.binding }}
+      artifact: ${{ steps.zip.outputs.artifact-id }}
+      digest: ${{ steps.zip.outputs.artifact-digest }}
+      receipt: ${{ steps.build.outputs.receipt }}
+    steps:
+    - &theta-identity
+      name: Authenticate exact same-repository head and current synthetic merge
+      id: identity
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const inputs = context.payload.inputs;
+          const match = /^theta-qualification:([1-9][0-9]{0,8})$/.exec(inputs.pr);
+          if (!match || inputs.profile !== 'film-local' || inputs.qualified_run ||
+              inputs.production_run || inputs.production_attempt ||
+              context.eventName !== 'workflow_dispatch' || context.sha !== inputs.source ||
+              process.env.GITHUB_RUN_ATTEMPT !== '1' || process.env.GITHUB_REPOSITORY !== 'Bateriusz/nodewerk' ||
+              !context.ref.startsWith('refs/heads/') || context.ref === 'refs/heads/main') {
+            throw Error('Wrong Theta qualification request');
+          }
+          const pr = match[1], repository = process.env.GITHUB_REPOSITORY;
+          const {data: p} = await github.rest.pulls.get({...context.repo, pull_number:Number(pr)});
+          const {data: main} = await github.rest.git.getRef({...context.repo, ref:'heads/main'});
+          const {data: merge} = await github.rest.git.getRef({...context.repo, ref:'pull/'+pr+'/merge'});
+          const {data: s} = await github.rest.git.getCommit({...context.repo, commit_sha:merge.object.sha});
+          const {data: h} = await github.rest.git.getCommit({...context.repo, commit_sha:context.sha});
+          if (p.state !== 'open' || p.head.repo?.full_name !== repository || p.base.repo.full_name !== repository ||
+              p.base.ref !== 'main' || p.base.sha !== main.object.sha || p.head.sha !== h.sha ||
+              context.ref !== 'refs/heads/'+p.head.ref || p.merge_commit_sha !== s.sha ||
+              s.parents.length !== 2 || s.parents[0].sha !== p.base.sha || s.parents[1].sha !== h.sha ||
+              s.tree.sha !== h.tree.sha) throw Error('Stale PR or different merge tree');
+          const binding = JSON.stringify({repository,pr,ref:context.ref,head:h.sha,base:p.base.sha,
+              source:s.sha,tree:s.tree.sha,run:String(context.runId),attempt:'1'});
+          if (process.env.WINDOWS_BINDING && process.env.WINDOWS_BINDING !== binding)
+            throw Error('Candidate moved after Windows build');
+          core.info(binding);
+          core.setOutput('binding', binding);
+          core.setOutput('merge', s.sha);
+    - &theta-checkout
+      uses: actions/checkout@v4
+      with:
+        ref: ${{ steps.identity.outputs.merge }}
+        fetch-depth: 0
+        persist-credentials: false
+    - &theta-python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: ./.github/actions/windows-build
+    - name: Build only Theta through the owned profile pipeline
+      id: build
+      env:
+        NW_THETA_BINDING: ${{ steps.identity.outputs.binding }}
+      shell: pwsh
+      run: python tools/ci/theta_qualification.py (Get-Command dxc).Source
+    - uses: actions/upload-artifact@v4
+      id: zip
+      with:
+        name: theta-offline-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/theta-offline/
+        include-hidden-files: true
+        if-no-files-found: error
+        retention-days: 7
+
+  theta-verify:
+    needs: theta-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WINDOWS_BINDING: ${{ needs.theta-build.outputs.binding }}
+      PRODUCTION_INPUT_ARTIFACT_ID: ${{ needs.theta-build.outputs.artifact }}
+      PRODUCTION_INPUT_ARCHIVE_SHA256: ${{ needs.theta-build.outputs.digest }}
+      EXPECTED_RECEIPT: ${{ needs.theta-build.outputs.receipt }}
+    steps:
+    - *theta-identity
+    - *theta-checkout
+    - *theta-python
+    - name: Authenticate original uploaded ZIP and Windows receipt
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const id = Number(process.env.PRODUCTION_INPUT_ARTIFACT_ID);
+          const digest = process.env.PRODUCTION_INPUT_ARCHIVE_SHA256;
+          const {data:a} = await github.rest.actions.getArtifact({...context.repo, artifact_id:id});
+          if (!process.env.WINDOWS_BINDING || !/^[0-9a-f]{64}$/.test(digest) ||
+              !/^[0-9a-f]{64}$/.test(process.env.EXPECTED_RECEIPT) ||
+              a.id !== id || a.name !== 'theta-offline-'+context.runId+'-1' || a.expired ||
+              a.workflow_run?.head_sha !== context.sha || a.workflow_run?.id !== context.runId ||
+              a.digest !== 'sha256:'+digest || a.size_in_bytes > 268435456) throw Error('Foreign artifact');
+          const {data} = await github.rest.actions.downloadArtifact({...context.repo, artifact_id:id,archive_format:'zip'});
+          const raw = Buffer.from(data);
+          if (raw.length !== a.size_in_bytes || require('crypto').createHash('sha256').update(raw).digest('hex') !== digest)
+            throw Error('Original archive differs');
+          require('fs').writeFileSync('theta-original.zip',raw,{flag:'wx'});
+    - name: Verify all profiles independently and compare both FHD hashes
+      env:
+        NW_THETA_BINDING: ${{ steps.identity.outputs.binding }}
+      run: python tools/ci/theta_qualification.py
+    - name: Reject stale verification
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const b = JSON.parse(process.env.WINDOWS_BINDING);
+          const {data:p} = await github.rest.pulls.get({...context.repo, pull_number:Number(b.pr)});
+          const {data:main} = await github.rest.git.getRef({...context.repo, ref:'heads/main'});
+          const {data:merge} = await github.rest.git.getRef({...context.repo, ref:'pull/'+b.pr+'/merge'});
+          if (main.object.sha !== b.base || merge.object.sha !== b.source ||
+              p.head.repo?.full_name !== b.repository || p.state !== 'open' || p.head.sha !== b.head || p.base.sha !== b.base ||
+              p.merge_commit_sha !== b.source || p.base.ref !== 'main' || 'refs/heads/'+p.head.ref !== b.ref)
+            throw Error('Stale verification');
+    - uses: actions/upload-artifact@v4
+      with:
+        name: theta-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+        path: theta-verification.json
+        if-no-files-found: error
