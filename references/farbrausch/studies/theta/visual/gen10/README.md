@@ -217,6 +217,74 @@ linked master interval or shipping role are added.
 
     python references/farbrausch/studies/theta/visual/gen10/travel_geometry.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k --engine references/farbrausch/fr_public/werkkzeug3
 
+### Gen10b: the moving writer and the link boundary
+
+[travel-writer.json](travel-writer.json) adds the actual writer operands
+missing from the direct study. In event 40, Select 1196 runs Load 1189
+before Crashzoom 1192. The load resolves Store 1215, which owns target
+writer 1209 → viewport 1204. Writer and direct reader 1186 are different
+views of the same original canal Store 1367. The earlier event 0 writer
+1158 uses the same named 512² target via a **different**, fixed viewport
+1155. The separate event 49, **[448,449)**, runs 1200 → 1195/1187 for
+the 1024² `rt.g10finale` and also calls the 512² writer through Load
+1197. It is not a second output of event 40.
+
+1204 has three animation boxes. The writer camera loads the event-local
+phase, evaluates `campos10r`, then stores Y/Z (mask 6 at position word
+6) while X stays −98 and angles stay (0,.75,0). It does not wrap its X
+or inherit the direct camera's rotation. Grid 1178 → MatLink 1182 →
+mesh transform 1188 → animated SceneTransform 1190 is also a separate
+writer operand, in material 1164/pass 0. Its local X remains 2.5
+because the three-channel lookup leaves W zero; its unwrapped Z comes
+from the same source lane as the writer eye. This is the same equation
+as 1167 but does not alias that direct panel or material. The quarter
+turn at 1199 preserves Z, so the writer's panel center follows the
+writer eye horizontally. At local sample 180000 the writer's Y/Z are
+about (−1.27086,−5.78365), not the fixed Gen10a (2.5,0).
+
+The editable camera, four-triangle grid and cubic Z affine retain the
+same rigid origin (−160,0,0) as the prior geometry inputs, in original
+units. The fixed X in this rebased camera is 62. The JSON retains both
+original viewport fields `.125/4096`; the stock pose bank encodes the
+eye, near input and nominal `.95200002/1.90400004` slopes, not a far
+input or verified depth/half-texel behavior. The same editable Z lane
+feeds both the writer camera and its separate stock affine ingredient.
+The exact integer phase uses ratio 5888/1875, remainder 1370, offset 2, span
+2,097,152, at original sample 8,681,740. All 667,827 samples including
+the terminal guard use the same phase as the direct study. The one
+canal lamp is the rebased original explicit 1365, not a light selected
+by a new visibility proof. The static canal checker remains the
+independently authored source input in [inputs.json](inputs.json).
+
+**No linked Gen10b leaf yet.** The writer grid samples
+`rt.g10roehre` itself using 1164; the direct panel samples the same
+named target with 1165's distinct `0xffc8c8c8` tint. Both panels use
+UV0, depth test/write and no framebuffer blend. Neither role can use
+the canal checker instead. In the [checked-in player path][rt], the
+target wrapper switches the master viewport and runs the inner draw
+before returning to the direct branch. This does not tell us the
+sampled texture's initialization, whether the writer reads distinct
+prior storage, the exact resolve visibility, or the archived build's
+behavior. In particular the 416 transition is not evidence of
+allocation or a fresh black image: the preceding source event names
+the same target. This upstream dependency is distinct from the ability
+to consume a finished same-frame image.
+
+The stock `nodewerkc validate` admits a real Generation9 peer through
+an isolated master and admits the separate stock FrameColor fixture as
+an authoring-only graph. Linking that same fixture (matching the
+isolated master duration) refuses explicitly at the composition's
+[FrameColor boundary][writer-link]. The fixture has no editable producer
+geometry or writer self-read input and is not a Theta layer. The retained
+composition [image ports][writer-retain] admit initialization-only
+recipes, not this frame edge; the static map routes and dual material
+ownership cannot turn the cycle into a stock link. This is one checked
+entry-point boundary, not evidence for a new general History API. No image is
+fabricated, no live target is executed, and the study master,
+shipping files and linked interval are unchanged.
+
+    python references/farbrausch/studies/theta/visual/gen10/travel_writer.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k
+
 ### What changes the image
 
 The checker does not use a generic chessboard. Its first stamp is centered
@@ -278,3 +346,6 @@ is included.
 
 [cpu-ray]: ../../../../../../tools/nw13_render.py
 [shader-ray]: ../../../../../../shaders/nw13/film.hlsl
+
+[writer-link]: ../../../../../../tools/nw20_composition.py#L175-L205
+[writer-retain]: ../../../../../../tools/nw06_retained_composition_v12.py#L143-L176
