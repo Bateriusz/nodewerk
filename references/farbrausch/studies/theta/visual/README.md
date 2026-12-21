@@ -187,9 +187,12 @@ the [pinned project](#source-and-observations), run:
 
     python references/farbrausch/studies/theta/visual/matte_peers.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k
 
-At the midpoint of each staged clip, actual FHD CPU samples at x=960,
-y=8, 120, 1000 and 1060 change from nonblack to black. The center sample
-is unchanged in all six, including the white Generation 5 control.
+To isolate the **matte only**, the check holds the prior stock lens on both
+arms. At each clip's midpoint, FHD CPU samples at x=960 on rows 8, 120,
+1000 and 1060 change from nonblack to black; the center sample is unchanged
+in all six **in this control**. That is not a stock-to-current center-pixel
+claim: the study also changes the lens, which can change the center pixel
+of the rendered scene. See the separate lens-only comparison below.
 These 208 beats are **already linked**. The matte changes their framing, not
 their content coverage or fidelity percentage; it is not an
 archived original or native playback comparison. No shipping peer is
