@@ -1,0 +1,54 @@
+# Debris • two bridge decks in the direction camera
+
+Open `direction-bridges.nwgraph` in Nodewerk Studio. In this part of the released Debris camera, one bridge runs down the left foreground and a lower bridge crosses independently on the right, with the original nine-unit moving cube above it. This editable study reconstructs the deck shells, road tops, cube motion, camera and two lights. It does not reconstruct the complete shot and does not add a cut to the shipping master.
+
+Adapted for Nodewerk from **fr-041: Debris** by Farbrausch, visuals and direction by theunitedstatesofamerica (fiver2), with [original release credits][credits] and the [pinned Debris author projects][upstream]. The source data is licensed [CC BY 3.0 Unported][cc-by-3] by its [upstream directory notice][license]. The graph adapts geometry, transforms, timing and selected material inputs; the renderer and surface finish are changed. This study includes no copy of an original project, bitmap, font, soundtrack, executable, frame or video.
+
+[upstream]: https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris
+[credits]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/release/readme.txt
+[license]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris/LICENSE
+[cc-by-3]: https://creativecommons.org/licenses/by/3.0/
+[center]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4704-L4720
+
+## Original camera and clock
+
+The pinned `debris_9241.k` (Git blob `c325456c7fd64acc471aae210107ad9aaa168f01`) and `debris_9241_c.k` (`8d1b57b9aa7469464fd70a02102df126871fd39a`) agree on the selected source words and root-reachable events. Timeline row 86 runs camera **1159** for **[128,160)**. Viewport 1148 receives scene 1130 and Shaker 1135 acting on 1107. The graph preserves the two eye/Euler/zoom keys (zoom 1.5→1.875), 2:1 aperture, near/far .125/4096 source units and the positive-frequency mode-35 rotational layer. Using 1,687 music samples per eighth beat at 44,100 Hz and a 48 kHz presentation clock, beats 128, 144 and 160 are **1880260, 2115292 and 2350324**. Local active ticks are 0–470063. No audio is included in this child.
+
+The bridge/cube/road branch is 1130 → 1100 → 1058 → 992. With phase `u`, 1058 adds `j=.004999999888 sin(2π·48u)` to X/Y/Z and 1100 adds `k=.010000020266 sin(2π·31u)` to Y. All selected geometry shares these translations, represented by one sampled track on the southwest road tile; their summed Y interpolation error is under .000116 source units. This tile is only the transform parent in the editable graph, not the source owner of either bridge. The four finite upward tops are from 1440 → 13497; they receive light but original ShadowEnable 13496 disables casting. Ambient is 1056; point 1037 casts and point 1064 does not. The original train is a *different* moving subtree (1016), not silently attached to the city.
+
+## One mesh subtree, two distinct placed decks
+
+Both place the deck subtree of `o.bridge.b2b.02` 32711 but with different outer transforms. In source coordinates, 967 places it at (4,2.125,1) and rotates by +.25 turn about source Y; Multiply 930 makes two groups along **local** X, 57.75 apart. The lower 965 places it at (−55,−12,−47), without rotation; Multiply 928 makes **four** groups at the same local spacing. They must not be collapsed into one bridge or duplicated with the near bridge's transform.
+
+- Long primitive **32532** is 18.75×1×4.75. Its center is at X −9.375, Y 2.375 before the +15 Y transform 32668. Multiply 32630 produces three 5.625-spaced strips along local Z; Mesh Center 32642 then centers the full Z bounds.
+- Short primitive **32344** is 13×1×4.75. Its center is at X −6.5, Y 1.375 before +16 Y at 32469. Multiply 32441 and Mesh Center 32452 supply the same three centered crosswise strips. Along X, 32693 repeats it three times by 13, with 32697 shifting that group by +13.
+- [Mesh Center][center] with mask 0 and axis bits 4 subtracts the midpoint of the aggregate Z bounds, not a per-piece offset. Both branches therefore have local strip centers **−5.625, 0, +5.625**. Each strip contains one long and three short flush plates per repeated span. Both primitives' local Y center is 17.375 after the subtree poses. The graph retains two editable shapes, places 24 plates for 967 and 48 for 965, and uses the existing 32514 diffuse metal ingredient. The source transforms marked 5→5 edit UVs, not plate positions; the graph does not reproduce those UVs, surface subdivisions, wear, coincident material passes, beams or the full original bridge mesh. The third, elevated 966 placement is not included.
+
+The other moving object is 981 → 1276 → 1273 → 1267 → 1260 → 1252 → 1245 → 1234 → 1208 → **1196**. Its center before the common shake is (−50+24u, 27+2 sin(2πu), −46). Local 1252 places it at X +.15000000596 turn and Z −.125 turn before the three-axis outer .25u-turn rotation. 1245 rewrites time only for the child; it is not a scale. The nine-unit hull uses the shared diffuse input 8454 and tint 8462, not their legacy shader. The base movement is sampled into 256 intervals; combined worst-case Y interpolation error is under .000267 source units. The direction cube uses 24 units of X travel, not the visibly similar cube in the adjoining visuals scene.
+
+## What the checks prove
+
+All coordinates are FHD, from the stock CPU renderer with the original camera path, before the held original post:
+
+| Local tick / pixel | Study primary | Removing only that branch |
+| --- | --- | --- |
+| 235032 (24,441) | Near short plate, depth 2.2279 | Road, 6.9083 |
+| 0 (345,386) | Near short plate on the newly centered strip, depth 2.5269 | Road, 7.7224 |
+| 0 (1493,526) | Lower long plate on the newly centered strip, depth 3.4659 | Road, 4.3214 |
+| 235032 (1623,603) | Lower long plate, depth 3.1846 | Road, 3.9773 |
+| 235032 (1425,414) | Direction cube, depth 2.5152 | Road, 7.8494 |
+
+At tick 0, skipping **only** the two local-Z Center operations reveals road at (345,386) and (1493,526). It also adds incorrect foreground plates at (17,414) (correctly clear) and (1739,554) (correctly road). This rejects the superficially plausible uncentered [0,5.625,11.25] variant on both sides of both decks.
+
+At tick 267936, (1406,363) hits the cube with and without its outer rotation, but at depths 2.2352 and 2.3414 with different RGB. Stopping both local cube tracks leaves the first sampled ray unchanged but loses the last. Removing just the camera Shaker changes the original midpoint cube ray to road. These are selected output comparisons against actual controlled ablations of this new graph, not video-reference or final-release equivalence.
+
+From the repository root:
+
+```sh
+python tools/nodewerkc.py validate references/farbrausch/studies/debris/direction-bridges/direction-bridges.nwgraph
+python references/farbrausch/studies/debris/direction-bridges/check.py
+```
+
+The check also validates source-space plate spacing, both outer orientations, original clock bounds, the actual Studio edit/save/reopen/undo route, and ordinary FHD/QHD/UHD shader generation for this child. The initial/still and removed-branch controls are deliberately separate. No Windows player run, native render, physical-device test or original-image comparison is asserted.
+
+Still missing are the train, additional bridge surfaces and upper 966, city, glass, sky, original materials, both depth-read screen-blended world-space credits meshes and early post 10474/10464 (the only other exported event active over [128,160)). A clear-color hit is not a replacement for the sky. The standalone child is not in the master, production catalog or required CI. No claimed change to linked timing or whole-film visual fidelity.
