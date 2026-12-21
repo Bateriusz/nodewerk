@@ -48,6 +48,41 @@ class PackageActionTests(unittest.TestCase):
                 app.pipeline.toolchain.dxc_version = version
                 self.assertIn("cached version pin only", " ".join(_developer_notes(app, {})))
 
+    def test_package_action_rejects_replaced_application_after_dialog(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        import nw05_export
+
+        for action in (StudioWindow.edit_export_settings, StudioWindow.export):
+            with self.subTest(action=action.__name__), TemporaryDirectory() as output:
+                document = object()
+                session = SimpleNamespace(document=document, snapshot_generation=1,
+                                          source_path=Path("composition.nwgraph"), source_text="draft")
+                window = StudioWindow.__new__(StudioWindow)
+                window.application = SimpleNamespace(session=session, dxc_executable=None, cache_dir=None)
+                window.root, window.status = None, Mock()
+                form = settings(GraphKind.COMPOSITION)
+                choice = form.apply(ExportAction.PACKAGE, form.values(ExportAction.PACKAGE))
+                before = (session, document, 1, session.source_path, choice)
+                choice = replace(choice, destination=output)
+                window._package_settings = before
+
+                def switch_application(*args, **kwargs):
+                    # Only the window owner changes; every captured session fact stays valid.
+                    window.application = SimpleNamespace(session=session, dxc_executable=None, cache_dir=None)
+                    return choice
+
+                with (patch("nw20_composition.is_composition", return_value=True),
+                      patch("nw08_export_form.show_export_settings", side_effect=switch_application),
+                      patch("nw08_editor.parse_graph_text", return_value=(document, [])) as parse,
+                      patch.object(nw05_export, "export_film_composition") as send):
+                    action(window)
+                self.assertIs(window._package_settings, before)
+                send.assert_not_called()
+                parse.assert_not_called()
+                window.status.configure.assert_called_once_with(
+                    text="Package export failed: Composition changed. Reopen export settings.")
+
     def test_isolated_composition_action(self):
         import tempfile
         from unittest.mock import Mock

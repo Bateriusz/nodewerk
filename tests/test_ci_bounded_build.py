@@ -1,6 +1,6 @@
 """Portable controls for the hosted build primitive (not Windows proof)."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from dataclasses import replace
 from hashlib import sha256
 import io
@@ -365,6 +365,217 @@ def test_predecessor_compile_or_link_fault_admits_no_pool_and_keeps_scratch():
                     raise AssertionError("failed predecessor admitted the pool")
             assert calls[-1][0] == phase and not pool and not publish
             assert (root / "runtime-smoke-parallel/nw02-predecessor").is_dir()
+
+    _check_stock_compile_observation()
+
+def _check_stock_compile_observation():
+    """Exercise exact runtime-smoke with simulated owned process/pipe clocks."""
+    for case, job_name, sink in (
+        ("success", "generated-artifacts", "full"),
+        ("success", "legacy-native-producer", "full"),
+        ("success", "generated-artifacts", "broken"),
+        ("success", "generated-artifacts", "short"),
+        ("success", "generated-artifacts", "oversize"),
+        ("known-helper", "generated-artifacts", "full"),
+        ("quiet", "generated-artifacts", "full"),
+        ("zero-at-cutoff", "generated-artifacts", "full"),
+        ("descendant", "generated-artifacts", "full"),
+        ("pipe", "generated-artifacts", "full"),
+        ("nonzero", "generated-artifacts", "full"),
+        ("nonzero", "generated-artifacts", "broken"),
+        ("nonzero", "generated-artifacts", "short"),
+        ("nonzero", "legacy-native-producer", "full"),
+    ):
+        with TemporaryDirectory() as raw:
+            root = Path(raw).resolve()
+            profile = root / "ci-profile" / "generated.nw02-predecessor.jsonl"
+            sentinel = b"existing retained file must not be changed"
+            protected = profile.parent if sink == "broken" else root / "outside-ci-profile"
+            protected.write_bytes(sentinel)
+            if sink != "broken":
+                profile.parent.mkdir()
+                try:
+                    profile.symlink_to(protected)
+                except OSError:
+                    os.link(protected, profile)
+            descriptors = []
+
+            class Console(io.StringIO):
+                def fileno(self):
+                    return 73  # a fake descriptor, never opened by the test
+
+            def write(fd, wire):
+                assert fd == 73 and type(wire) is bytes
+                descriptors.append(wire)
+                if sink == "broken":
+                    raise BrokenPipeError("fixture optional console failure")
+                return len(wire) - int(sink == "short")
+
+            now = [100.0]
+            clock = lambda: now[0]
+
+            def elapse(duration):
+                now[0] += duration
+
+            phases, readers, terminated, pool = [], [], [], []
+            passing = case in {"success", "known-helper"}
+            work = 1.5 if case == "known-helper" else .25
+            with _mock_hosted(root) as (_, _, published, _):
+                original = build.run_command
+                owner = runner_budget.OwnedBuilds(8, 2, 4, .125, clock=clock)
+
+                class Reader:
+                    """Timestamped fixed-state pipe; no real waits or child shell."""
+                    def __init__(self, _pipe, _emit, _clock, _error):
+                        self.done = self
+                        self.eof = False
+                        self.finished_at = None
+                        self.error = None
+                        self.tail = b"fixture compiler tail must not be copied"
+                        readers.append(self)
+                        if case not in {"quiet", "pipe", "descendant", "zero-at-cutoff", "known-helper"}:
+                            self.close()
+
+                    def close(self):
+                        self.eof = True
+                        self.finished_at = clock()
+
+                    def is_set(self):
+                        return self.finished_at is not None
+
+                    def wait(self, duration):
+                        elapse(duration)
+                        return self.is_set()
+
+                def windows(name, argv, *, cwd, env, family, window, emit, emit_stderr=None, observation=None):
+                    phase = name.split("/")[-1]
+                    phases.append(name)
+                    if name == "owned-build/source":
+                        emit(b"e"*40+b"\n")
+                        return build.Result("succeeded", 0, None, (), True, True, b"")
+                    if phase != "compile":
+                        result = original(name, argv, cwd=cwd, env=env, family=family, window=window,
+                                          emit=emit, emit_stderr=emit_stderr)
+                        if observation is not None:
+                            assert phase in {"link", "golden"} and not observation.detailed
+                            observation.admitted = True
+                        return result
+
+                    assert window.work_end == 100.0+work and window.effective_hard_end == 100.125+work
+                    assert (observation is not None) == (job_name == "generated-artifacts")
+                    child = Child(code=7 if case == "nonzero" else None if case in {"quiet", "zero-at-cutoff"} else 0)
+                    child.error_output = io.BytesIO()
+                    if case == "zero-at-cutoff":
+                        def poll():
+                            if clock() >= window.work_end and not child.terminated.is_set():
+                                child.code = 0
+                            return child.code
+                        child.poll = poll
+
+                    # Metadata fixtures do not imply the native files are complete.
+                    (cwd / "nw_graph.obj").write_bytes(b"partial-or-complete metadata example")
+                    if passing:
+                        (cwd / "nw_graph_cli.obj").write_bytes(b"second metadata example")
+
+                    def cleanup():
+                        terminated.append(clock())
+                        if case == "nonzero":
+                            raise OSError("injected secondary retirement fault")
+                        for reader in readers:
+                            reader.close()
+
+                    class KnownHelperJob(Job):
+                        def retire_idle_msvc(self):
+                            self.terminate()
+                            return True
+
+                    job = (KnownHelperJob if case == "known-helper" else Job)(
+                        leak=case in {"descendant", "known-helper"}, on_terminate=cleanup)
+                    with (patch.object(build, "_Output", Reader),
+                          patch.object(build.time, "sleep", side_effect=elapse),
+                          patch.object(family, "wait", side_effect=elapse)):
+                        return build._run(name, argv, cwd, env, family, window, emit,
+                            emit_stderr=emit_stderr, observation=observation,
+                            job_factory=lambda: job,
+                            child_factory=lambda *_: child)
+
+                def workers(tasks, role, **_):
+                    assert role == "runtime-smoke" and tasks and not descriptors
+                    pool.append(role)
+
+                argv = ["independent_builds.py", "runtime-smoke", "--examples", str(root / "output"), "--dxc", "dxc",
+                        "--nw02-predecessor-window", str(work), ".125",
+                        "--owned-build-window", "8", "2", "4", ".125"]
+                oversized = (patch.object(independent_builds._Nw02CompileObservation, "row",
+                                          return_value={"fixture": "x"*independent_builds.NW02_OBSERVATION_LIMIT})
+                             if sink == "oversize" else nullcontext())
+                with (patch.dict(os.environ, {"GITHUB_JOB":job_name}), oversized,
+                      patch.object(independent_builds, "os", SimpleNamespace(name="nt", environ=os.environ, write=write)),
+                      patch.object(sys, "argv", argv), patch.object(sys, "stdout", Console()),
+                      patch.object(independent_builds, "OwnedBuilds", return_value=owner),
+                      patch.object(independent_builds, "_run_recipe", side_effect=workers),
+                      patch.object(build, "run_command", side_effect=windows)):
+                    try:
+                        independent_builds.main()
+                    except ValueError as exc:
+                        assert not passing
+                        error = str(exc)
+                        expected = {"quiet":"command exceeded work deadline",
+                                    "zero-at-cutoff":"command exceeded work deadline",
+                                    "descendant":"job still has active members after command exit",
+                                    "pipe":"stdout retirement not confirmed within cutoff",
+                                    "nonzero":"command exited 7; secondary cleanup: terminate owned tree: "
+                                              "injected secondary retirement fault"}
+                        assert error.startswith(expected[case]), error
+                    else:
+                        assert passing
+                assert bool(pool) == bool(published) == passing
+            assert phases[0] == "owned-build/source"
+            assert ("nw02-predecessor/link" in phases) == ("nw02-predecessor/golden" in phases) == passing
+            if case in {"quiet", "zero-at-cutoff", "descendant"}:
+                assert terminated == [100.25]
+            assert protected.read_bytes() == sentinel
+            if sink != "broken":
+                assert profile.read_bytes() == sentinel and profile.samefile(protected)
+            if job_name != "generated-artifacts" or sink == "oversize":
+                assert not descriptors
+                continue
+            # Failed or partial descriptor output is attempted only once and
+            # the success/primary-error assertions above remain authoritative.
+            wire, = descriptors
+            prefix = independent_builds.NW02_OBSERVATION_PREFIX.encode("ascii")
+            assert len(wire) + 1 <= independent_builds.NW02_OBSERVATION_LIMIT and wire.count(b"\n") == 1
+            assert wire.startswith(prefix)
+            assert str(root).encode() not in wire and b"fixture compiler tail" not in wire
+            row = json.loads(wire.removeprefix(prefix))
+            assert row["stage"] == "generated.nw02-predecessor.compile"
+            assert row["work_deadline_seconds"] == work and row["hard_deadline_seconds"] == work+.125
+            assert row["link_admitted"] == row["golden_admitted"] == passing
+            assert row["managed_bootstrap"]["admitted"]
+            assert row["managed_bootstrap"]["created_seconds"] == row["managed_bootstrap"]["gate_seconds"] == 0
+            assert row["object_status"] == {"nw_graph.obj": "unknown", "nw_graph_cli.obj": "unknown"}
+            if case in {"quiet", "zero-at-cutoff"}:
+                assert row["before_retirement"]["last_observed_bootstrap"] == ("running" if case == "quiet" else "exited")
+                assert not row["before_retirement"]["pipes"]["stdout"]["eof"]
+                assert row["first_fault"] == {"phase":"work-deadline", "seconds":.25}
+                assert row["returncode"] == (1 if case == "quiet" else 0)
+                assert row["managed_bootstrap"]["exit_seconds"] == .25
+            elif case == "descendant":
+                assert row["first_fault"]["phase"] == "descendants-after-exit"
+                assert row["before_retirement"]["last_observed_bootstrap"] == "exited"
+                assert row["before_retirement"]["last_active"] == 1
+            elif case == "pipe":
+                assert row["first_fault"]["phase"] == "retirement"
+                assert row["before_retirement"]["last_active"] == row["last_active"] == 0
+                assert not row["pipes_after_retirement"]["stdout"]["reader_done"]
+            elif case == "nonzero":
+                assert row["first_fault"]["phase"] == "exit" and row["cleanup_faults"] == 1
+            else:
+                assert row["status"] == "succeeded" and row["returncode"] == row["last_active"] == 0
+                assert row["tree_empty"] and row["pipes_after_retirement"]["stderr"]["eof"]
+                assert row["known_idle_msvc_retire_requested"] == (case == "known-helper")
+                assert row["first_nonzero_post_exit_members"] == (1 if case == "known-helper" else None)
+
 
 
 def test_runtime_smoke_rejects_stderr_only_golden_and_wrong_checkout():

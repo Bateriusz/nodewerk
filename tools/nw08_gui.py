@@ -1473,7 +1473,7 @@ class StudioWindow:
             return
 
         def current():
-            return (app.session is session and session.document is document
+            return (self.application is app and app.session is session and session.document is document
                     and session.snapshot_generation == generation and session.source_path == source)
 
         before = SettingsSnapshot(GraphKind.COMPOSITION)

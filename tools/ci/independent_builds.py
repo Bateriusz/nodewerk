@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -25,6 +26,8 @@ from ci.runner_budget import (OwnedBuilds, child_environment, hosted_build_slots
                               run_independent, run_independent_owned)
 
 NW02_CAPTURE_LIMIT = 64 * 1024  # per structured stream; not a command lifetime
+NW02_OBSERVATION_LIMIT = 2048  # one bounded console line, never process output
+NW02_OBSERVATION_PREFIX = "CI NW02 compile observation "
 NW11_TARGETS = (
     "nw11_capability_probe", "nw11_common_baseline", "nw11_common_analytic",
     "nw11_fallback_common", "nw11_fallback_analytic", "nw11_optional_mesh", "nw11_optional_ray",
@@ -127,10 +130,103 @@ def _shared_digest_values(binary, digest, source):
             "NW_CI_SHARED_DIGEST_SOURCE": source}
 
 
+class _Nw02CompileObservation:
+    """Path-free diagnostic for one stock generated-artifacts predecessor."""
+
+    def __init__(self):
+        self.commands = {}
+        self.compile = None
+
+    def begin(self, phase, start, window):
+        if phase not in {"compile", "link", "golden"}:
+            return {}
+        command = bounded_build.CommandObservation(detailed=phase == "compile")
+        self.commands[phase] = command
+        if phase == "compile":
+            self.compile = start, window
+        return {"observation": command}
+
+    def completed(self, phase, result):
+        if phase == "compile":
+            self.status = result.status
+            self.first_fault = (result.primary.phase, result.primary.observed_at) if result.primary else (None, None)
+            self.cleanup_faults = len(result.cleanup_faults)
+
+    def publish(self):
+        # Only after the runtime owner has unwound. Use the existing console
+        # descriptor once, with no new file sink or retry. A direct write also
+        # leaves no new pending Python buffer for shutdown to flush on failure.
+        if self.compile is None:
+            return
+        try:
+            wire = (NW02_OBSERVATION_PREFIX +
+                    json.dumps(self.row(), separators=(",", ":"), allow_nan=False) + "\n").encode("ascii")
+            if len(wire) + 1 > NW02_OBSERVATION_LIMIT:  # possible Windows CRLF expansion
+                return False
+            written = os.write(sys.stdout.fileno(), wire)
+            # Do not retry a short/failed write or give it proof semantics.
+            return type(written) is int and written == len(wire)
+        except Exception:
+            # Telemetry is best effort, not an admission or result predicate.
+            return False
+
+    def row(self):
+        start, window = self.compile
+        trace = self.commands["compile"]
+
+        def seconds(stamp):
+            value = None if stamp is None else stamp - start
+            return round(value, 6) if value is not None and 0 <= value <= 86400 else None
+
+        def bounded_int(value, low=0):
+            return value if type(value) is int and low <= value <= 0xffffffff else None
+
+        def pipes(snapshot):
+            return None if snapshot is None else {
+                name: {"eof": eof, "reader_done": done, "reader_seconds": seconds(finished)}
+                for name, (eof, done, finished) in zip(("stdout", "stderr"), snapshot, strict=True)
+            }
+
+        before = None
+        if trace.before_retirement is not None:
+            state, active, snapshot = trace.before_retirement
+            before = {"last_observed_bootstrap": state, "last_active": bounded_int(active), "pipes": pipes(snapshot)}
+
+        # Stock admission does not retain an identity for this working
+        # directory. Do not follow a potentially replaced path after the
+        # command, and do not infer object presence from the banner or exit.
+        objects = {"nw_graph.obj": "unknown", "nw_graph_cli.obj": "unknown"}
+        phase, when = getattr(self, "first_fault", (None, None))
+        if phase not in (None, "admission", "work-deadline", "exit", "descendants-after-exit",
+                         "retirement", "command", "live-output"):
+            phase = "unknown"
+        status = getattr(self, "status", None)
+        return {
+            "version": 1, "stage": "generated.nw02-predecessor.compile", "kind": "observation",
+            "span": 1, "parent": None, "started_seconds": 0.0, "seconds": seconds(trace.retired_at),
+            "status": status if status in ("succeeded", "failed", "cancelled", "not-started") else "unknown",
+            "returncode": bounded_int(trace.exit_code, -(1 << 31)),
+            "work_deadline_seconds": seconds(window.work_end),
+            "hard_deadline_seconds": seconds(window.effective_hard_end),
+            "first_fault": {"phase": phase, "seconds": seconds(when)},
+            "cleanup_faults": bounded_int(getattr(self, "cleanup_faults", None)),
+            "managed_bootstrap": {"created_seconds": seconds(trace.created_at), "admitted": trace.admitted,
+                                  "gate_seconds": seconds(trace.admitted_at), "exit_seconds": seconds(trace.exit_at),
+                                  "handle_closed": trace.bootstrap_handle_closed},
+            "before_retirement": before, "last_active": bounded_int(trace.last_active),
+            "first_nonzero_post_exit_members": bounded_int(trace.first_nonzero_post_exit_members),
+            "known_idle_msvc_retire_requested": trace.known_idle_msvc_retire_requested,
+            "tree_empty": trace.tree_empty, "pipes_after_retirement": pipes(trace.pipes),
+            "object_status": objects,
+            "link_admitted": "link" in self.commands and self.commands["link"].admitted,
+            "golden_admitted": "golden" in self.commands and self.commands["golden"].admitted,
+        }
+
+
 class _Nw02Predecessor:
     """Explicit hosted admission only; never ambient or a new default."""
 
-    def __init__(self, work_seconds, cleanup_seconds, *, parent=None, clock=time.monotonic):
+    def __init__(self, work_seconds, cleanup_seconds, *, parent=None, clock=time.monotonic, observation=None):
         if not all(math.isfinite(x) and x > 0 for x in (work_seconds, cleanup_seconds)):
             raise ValueError("invalid explicit NW-02 predecessor bounds")
         if parent is not None:
@@ -150,6 +246,7 @@ class _Nw02Predecessor:
             raise ValueError("unrepresentable absolute NW-02 predecessor bounds")
         self.cleanup = cleanup_seconds
         self.env = child_environment(1)
+        self.observation = observation
 
     def call(self, phase, argv, *, cwd, timeout):
         name = f"nw02-predecessor/{phase}"
@@ -174,9 +271,21 @@ class _Nw02Predecessor:
         limit = max(0.0, window.work_end - start)
         print(f"START CI {name} work={limit:.3f}s cleanup={self.cleanup:.3f}s", flush=True)
         try:
+            observed = self.observation
+            optional = {}
+            if observed is not None:
+                try:
+                    optional = observed.begin(phase, start, window)
+                except Exception:
+                    pass
             result = bounded_build.run_command(
                 name, argv, cwd=cwd, env=self.env, family=self.family, window=window,
-                emit=lambda chunk: sink(0, chunk), emit_stderr=lambda chunk: sink(1, chunk))
+                emit=lambda chunk: sink(0, chunk), emit_stderr=lambda chunk: sink(1, chunk), **optional)
+            if observed is not None:
+                try:
+                    observed.completed(phase, result)
+                except Exception:
+                    pass
             if result.status != "succeeded" or not result.safe_to_release:
                 detail = result.primary.detail if result.primary is not None else result.status
                 errors = "; ".join(result.cleanup_faults)
@@ -202,18 +311,18 @@ class _Nw02Predecessor:
             raise ValueError("tracked NW-02 predecessor checkout differs from the planned revision")
 
 
-def _bounded_shared_digest_environment(scratch, bounds, *, parent=None):
+def _bounded_shared_digest_environment(scratch, bounds, *, parent=None, observation=None):
     source = _require_current_hosted_source("bounded NW-02 predecessor")
-    return prepare_shared_digest_for_checkout(scratch, bounds, source, parent=parent)
+    return prepare_shared_digest_for_checkout(scratch, bounds, source, parent=parent, observation=observation)
 
 
-def prepare_shared_digest_for_checkout(scratch, bounds, source, *, parent=None):
+def prepare_shared_digest_for_checkout(scratch, bounds, source, *, parent=None, observation=None):
     """The caller authenticates its workflow route before opening this owner."""
     import nw03_compiler
 
     if os.environ.get("GITHUB_ACTIONS") != "true" or not re.fullmatch(r"[a-f0-9]{40}", source):
         raise ValueError("bounded NW-02 predecessor requires exact hosted Windows source")
-    owner = _Nw02Predecessor(*bounds, parent=parent)
+    owner = _Nw02Predecessor(*bounds, parent=parent, observation=observation)
     root = scratch.resolve(strict=True) / "nw02-predecessor"
     began = owner.family.clock()
     print("START CI nw02-predecessor", flush=True)
@@ -296,12 +405,23 @@ def runtime_smoke(examples, dxc, *, helper_bounds=None, owned_bounds=None):
     scratch.mkdir(exist_ok=False)
     staged = scratch / "examples"
     staged.mkdir()
+    observation = (_Nw02CompileObservation() if owned_bounds is not None and
+                   os.environ.get("GITHUB_JOB") == "generated-artifacts" else None)
+    try:
+        _runtime_builds(examples, dxc, scratch, staged, helper_bounds, owned_bounds, observation)
+    finally:
+        if observation is not None:
+            observation.publish()
+
+
+def _runtime_builds(examples, dxc, scratch, staged, helper_bounds, owned_bounds, observation):
     # The explicit runtime owner starts once, before the helper. The
     # predecessor must retire before worker admission; it and the pool spend
     # only the residue of that same absolute window.
     owner = _owned_recipe(owned_bounds)
+    optional = {} if observation is None else {"observation": observation}
     shared = (shared_digest_environment() if helper_bounds is None
-              else _bounded_shared_digest_environment(scratch, helper_bounds, parent=owner))
+              else _bounded_shared_digest_environment(scratch, helper_bounds, parent=owner, **optional))
     if owner is not None and owner.clock() >= owner.work_end:
         raise ValueError("runtime owner work deadline before worker admission")
     import nw09_ci_examples

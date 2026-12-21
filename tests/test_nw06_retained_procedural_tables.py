@@ -424,3 +424,22 @@ def test_neutral_linked_typed_replay(tmp_path):
         result=subprocess.run([sys.executable,"-I","-B",str(fixture/script),*args],
                               capture_output=True,text=True,timeout=60)
         assert not result.returncode, result.stdout+result.stderr
+
+    # Reopen the same linked package using only the actual film-local handoff.
+    import film_local
+    import shutil
+    sandbox = tmp_path / "handoff"
+    sandbox.mkdir()
+    for name in film_local.HELPERS:
+        dest = sandbox / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / "tools" / name, dest)
+    code = """
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path.cwd()))
+import nwp_package
+raw = pathlib.Path(sys.argv[1]).read_bytes()
+assert nwp_package.encode_package(nwp_package.decode_package(raw, allow_dev=True)) == raw
+"""
+    subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code, str(tmp_path / "linked-typed.nwp")],
+                   cwd=sandbox, check=True, timeout=15)
