@@ -235,6 +235,37 @@ the new shadow at the final tick, while both previously checked foreground
 owners and depths are unchanged. None of these sparse checks establishes
 full-renderer fidelity or a shipping-master integration.
 
+### Clothing02 rises from the mid-distance
+
+The original Clothing02 house is a different occurrence from Clothing03
+and Clothing04: 15831 → 15817 → 15801 → animated Transform **15793**
+→ Transform **15781** (+27,0,−10) → Marker 15773 → Load 15766 →
+Store 16157 and mesh **16156**. Its Event 52 source anchor is
+**(+3,+.125,−58)**. Both original author documents select `downer2`
+on 15793 with translation words 6–8. The scene marker records that
+transform for other consumers without replacing the house mesh; its
+separate rope use remains out of scope.
+
+The editable house adds ten original brick wall parts (owners 12262,
+12269 and 12260), four metal ledges (31212), and the opaque roof (31613).
+All 15 preserve the admitted shadow casting of the thirteen finite-face
+recipes from Tumble job 120 (eleven new, two reused), but not Tumble's
+distinct world transform or half-turn. The moving identity-scale wall carries the other 14 parts
+with the same independently tested local `downer2` offset knots as
+Clothing04, at the Clothing02 anchor. This is the opaque shell, not its
+textured windows, secondary passes, ornaments or companion rope draw.
+
+At FHD, p2 replaces street at (1198,371) at tick 0 (4.6756 instead of
+10.9714 units). The moved upper wall p2 replaces sky at (1225,214) at
+tick 411307 and (1226,232) at tick 470064. Removing the shell restores
+road/sky; freezing just the house leaves both upper pixels clear. At
+(1195,352), the last active pose shows lower wall p20 while the frozen
+pose shows upper wall p2. When Clothing03 alone is omitted, its previously
+checked road pixels now reveal the distinct Clothing02 wall in between; both
+must be removed to recover the road. Omitting the original −48 Z city parent
+is a distinct wrong placement. These are sparse stock CPU observations, not
+released-player or original-frame likeness evidence.
+
 ## Evidence and bounds
 
 Run `python references/farbrausch/studies/debris/visuals-02/check.py` from the

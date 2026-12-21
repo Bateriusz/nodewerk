@@ -40,6 +40,7 @@ DOWNER_Y = ((0.,0.),(.44999998807907104,0.),(.5,-.375),(1.,-16.))
 DOWNER2_Y = ((0.,0.),(.6499999761581421,0.),(.699999988079071,0.),(1.,16.))
 CLOTHES_ANCHOR = "clothes03_r16682_o121_p0"
 CLOTHES04_ANCHOR = "clothes04_16139_p5"
+CLOTHES02_ANCHOR = "clothes02_16156_p10"
 
 
 def downer_reference(tick, keys=DOWNER_Y):
@@ -74,7 +75,7 @@ def visible_scene():
     house_objects = [o for o in scene["objects"] if o["id"].startswith("ms02_south_")]
     donor_house = [o for o in donor_scene["objects"] if o["id"].startswith("ms02_south_")]
     assert len(house_objects) == 11 and house_objects == donor_house
-    assert len(scene["objects"]) == 603 and len(road_objects) == 4 and len(scene["lights"]) == 1
+    assert len(scene["objects"]) == 618 and len(road_objects) == 4 and len(scene["lights"]) == 1
     assert {o["transform"]["position"][1] for o in road_objects} == {-0.1015625}
     assert scene["lights"][0]["position"] == [-1.3125, 1.65625, -0.5625]
     for obj in house_objects:
@@ -117,7 +118,7 @@ def visible_scene():
         for mat in ("m_12269","m_31501","m_31212")} == {"m_12269":8,"m_31501":1,"m_31212":8}
     anchor, = (o for o in clothing if o["id"]==CLOTHES_ANCHOR)
     assert "parent" not in anchor and anchor["transform"]["scale"]==[1,1,1]
-    assert {o["id"] for o in scene["objects"] if "tracks" in o} == {CLOTHES_ANCHOR,CLOTHES04_ANCHOR}
+    assert {o["id"] for o in scene["objects"] if "tracks" in o} == {CLOTHES_ANCHOR,CLOTHES04_ANCHOR,CLOTHES02_ANCHOR}
     curve = oracle.scene.objects[CLOTHES_ANCHOR].tracks["transform.position"]
     assert len(curve.keys)==158 and (curve.keys[0].tick,curve.keys[-1].tick)==(0,470065)
     assert all(k.interpolation=="linear" for k in curve.keys)
@@ -216,13 +217,60 @@ def visible_scene():
             assert abs(wy-expected[1]-downer_reference(t,DOWNER2_Y))<5e-5
 
     assert len({o["geometry"] for o in clothes04})==9
-    fields = {o["geometry"] for o in rosen+factory+clothing+brown+clothes04}
+    clothes02 = [o for o in scene["objects"] if o["id"].startswith("clothes02_16156_")]
+    roster02 = {"m_12262":4,"m_12269":3,"m_12260":3,"m_31613":1,"m_31212":4}
+    known02 = {name:o for name,o in sources.items() if name.startswith("r16156_o120_")
+               and o["material"] in roster02}
+    assert len(clothes02)==len(known02)==15
+    assert {m:sum(o["material"]==m for o in clothes02) for m in roster02}==roster02
+    assert {o["id"].replace("clothes02_16156_","r16156_o120_") for o in clothes02}==set(known02)
+    assert set(known02).isdisjoint(donor_exclusion)
+    donor_materials = {m["id"]:m for m in json.loads(donor.params["scene"][0])["materials"]}
+    for m in (m for m in scene["materials"] if m["id"] in {"m_12262","m_12260","m_31613"}):
+        assert m=={**donor_materials[m["id"]],"emission":m["emission"]}
+    source02, = (r for r in source_map["cuts"]["tumble"]["mesh_occurrences"] if r["job"]==120)
+    assert source02["identity"]["source"]==16156 and source02["identity"]["request"]==15766
+    assert source02["identity"]["ancestry"][-5:]==[15817,15801,15793,15781,15773]
+    assert [row["id"] for row in source02["poses"]]==[3455,3442,3427,3414,15852,15817,15781]
+    v02=[row["source_srt"] for row in source02["poses"]]
+    assert [v[4] for v in v02]==[0,0,0,1.5,0,0,0]
+    donor02 = tuple(sum(v[i] for v in v02[:4])+sign*sum(v[i] for v in v02[4:])
+                    for i,sign in zip((6,7,8),(-1,1,-1),strict=True))
+    assert donor02==(-272,.125,-39)
+    origin02 = (-24+v02[-1][6],v02[-3][7],-48+v02[-1][8])
+    assert origin02==(3,.125,-58)
+    house02, = (o for o in clothes02 if o["id"]==CLOTHES02_ANCHOR)
+    ax,ay,az = house02["transform"]["position"]
+    curve02 = oracle.scene.objects[CLOTHES02_ANCHOR].tracks["transform.position"]
+    # Matching knot offsets and interpolation imply the same previously
+    # checked phase/error bound between knots; no second all-tick replay.
+    for this,other in zip(curve02.keys,curve04.keys,strict=True):
+        assert (this.tick,this.interpolation)==(other.tick,"linear")
+        assert (this.value[0],this.value[2])==(ax,az)
+        assert abs((this.value[1]-ay)-(other.value[1]-py))<1e-14
+    for o in clothes02:
+        ref = known02[o["id"].replace("clothes02_16156_","r16156_o120_")]
+        assert (o["geometry"],o["material"])==(ref["geometry"],ref["material"])
+        assert o["transform"]["rotation"]==[0,0,0] and o["transform"]["scale"]==ref["transform"]["scale"]==[1,1,1]
+        assert o.get("parent") == (None if o is house02 else CLOTHES02_ANCHOR)
+        x,y,z = ref["transform"]["position"]
+        qx,qy,qz = (donor02[0]+32*x,32*y-donor02[1],donor02[2]-32*z)
+        expected = (-(origin02[0]+qx+174)/32,(origin02[1]+qy-3)/32,(origin02[2]+qz-42)/32)
+        for t in (0,321211,411307,470064):
+            wx,wy,wz = object_world_position(oracle.scene,o["id"],t)
+            assert abs(wx-expected[0])<1e-12 and abs(wz-expected[2])<1e-12
+            assert abs(wy-expected[1]-downer_reference(t,DOWNER2_Y))<5e-5
+
+    geometry02 = {o["geometry"] for o in clothes02}
+    inherited_fields = {o["geometry"] for o in rosen+factory+clothing+brown+clothes04}
+    assert len(geometry02-inherited_fields)==11 and geometry02&inherited_fields=={"patch_0214","patch_1478"}
+    fields = {o["geometry"] for o in rosen+factory+clothing+brown+clothes04+clothes02}
     def prototypes(node):
         return json.loads(node.params["production"][0])["finite_patches"]["prototypes"]
     assert {q["geometry"]:q for q in prototypes(root)} == {
         q["geometry"]:q for q in prototypes(donor) if q["geometry"] in fields}
     trim = [o for o in rosen if o["material"]=="m_35365"]
-    assert len(trim)==400 and len(fields)==61
+    assert len(trim)==400 and len(fields)==72
     assert set(json.loads(root.params["production"][0])["point_shadow_casters"]["exclude"]) == {
         o["id"] for o in road_objects+trim}
 
@@ -311,7 +359,8 @@ def visible_scene():
     for t,x,y,part in ((0,935,237,49),(235032,931,229,49),(470064,883,225,23)):
         assert primary(oracle,t,x,y)[0]==f"rosen_1521_p{part}"
 
-    without_clothes = frame(subset(graph,lambda o: o["id"].startswith("clothes03_")))
+    only_new_clothes = frame(subset(graph,lambda o: o["id"].startswith("clothes03_")))
+    without_clothes = frame(subset(graph,lambda o: o["id"].startswith(("clothes03_","clothes02_"))))
     frozen_graph = deepcopy(graph)
     frozen_node = frozen_graph.nodes["film"]
     frozen_scene = json.loads(frozen_node.params["scene"][0])
@@ -333,6 +382,11 @@ def visible_scene():
             assert name=="clothes03_"+obj and 2.5<z<3.5 and z<far and rgb!=base
             if xy==wall:
                 assert old=="street_13497_1_0" and z+6<far
+                # With Clothing03 alone omitted, the new mid-distance
+                # wall should hide the road, but never the near facade.
+                mid,_,mid_depth,_ = primary(only_new_clothes,t,*xy)
+                expected = "p20" if t==470064 else "p2"
+                assert mid=="clothes02_16156_"+expected and z+.8<mid_depth<far-5.9
             else:
                 assert old is None and isinf(far)
 
@@ -389,11 +443,11 @@ def visible_scene():
             print(json.dumps({"scope":"full study","tick":t,"pixel":xy,"monkeybrown":visible,
                               "depth":z,"without_house":before,"wrong_parent":misplaced[0]}))
 
-    def wrong04(mode):
+    def wrong_house_motion(anchor,mode):
         document = deepcopy(graph)
         node = document.nodes["film"]
         altered = json.loads(node.params["scene"][0])
-        owner, = (o for o in altered["objects"] if o["id"]==CLOTHES04_ANCHOR)
+        owner, = (o for o in altered["objects"] if o["id"]==anchor)
         if mode=="frozen":
             del owner["tracks"]
         else:
@@ -404,7 +458,8 @@ def visible_scene():
         node.params["scene"] = [json.dumps(altered)]
         return frame(document)
 
-    frozen04, misplaced04 = wrong04("frozen"), wrong04("skip city parent")
+    frozen04 = wrong_house_motion(CLOTHES04_ANCHOR,"frozen")
+    misplaced04 = wrong_house_motion(CLOTHES04_ANCHOR,"skip city parent")
     for t,xy,piece,back in ((0,(1761,503),13,"street_13497_0_0"),
                             (0,(1682,220),1,None),
                             (411307,(1703,420),13,"street_13497_1_0"),
@@ -432,6 +487,31 @@ def visible_scene():
     assert name=="clothes04_16139_p13" and isfinite(depth)
     assert old_id is None and isinf(old_depth) and color!=sky
 
+    without02 = frame(subset(graph,lambda o: o["id"].startswith("clothes02_")))
+    frozen02 = wrong_house_motion(CLOTHES02_ANCHOR,"frozen")
+    misplaced02 = wrong_house_motion(CLOTHES02_ANCHOR,"skip city parent")
+    for t,xy,piece,back,still in (
+        (0,(1198,371),"p2","street_13497_1_0","p2"),
+        (321211,(1184,463),"p20","street_13497_1_0","p20"),
+        (411307,(1225,214),"p2",None,None),
+        (470064,(1226,232),"p2",None,None),
+        (470064,(1195,352),"p20","street_13497_1_0","p2"),
+    ):
+        oid = "clothes02_16156_"
+        name,rgb,z,_ = primary(oracle,t,*xy)
+        absent,prior,far,_ = primary(without02,t,*xy)
+        held,old,held_z,_ = primary(frozen02,t,*xy)
+        wrong,_,bad_z,_ = primary(misplaced02,t,*xy)
+        assert name==oid+piece and 4.4<z<5.0
+        assert absent==back and far>z+1.4 and rgb!=prior
+        assert held==(oid+still if still else None)
+        assert wrong!=name and bad_z+1.5<z
+        if still is None:
+            assert isinf(held_z) and rgb!=old
+        if t==0:
+            assert (name,rgb,z)==(held,old,held_z)
+        print(json.dumps({"layer":"clothing02","tick":t,"pixel":xy,"piece":name,
+                          "depth":z,"without_house":absent,"without_motion":held}))
     roof_depths = []
     for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):
         owner, rgb, depth, camera = primary(oracle, t, 960, 540)
