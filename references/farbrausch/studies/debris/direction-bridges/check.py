@@ -45,6 +45,15 @@ def main():
     assert all(objects[n]["parent"]=="car_00_33677" for n in train_ids if n!="car_00_33677")
     assert options["point_shadow_casters"] == dict(version=2, lights=["light_1037"], exclude=road_ids+trim_ids+train_ids)
     prototypes = {q["geometry"]:q for q in options["finite_patches"]["prototypes"]}
+    park_wall,park_roof="park_16913_12269","park_16913_31501"
+    park_ids={park_wall,park_roof}
+    assert {n for n in objects if n.startswith("park_")}==park_ids
+    assert all(objects[n]["parent"]=="road_sw" for n in park_ids)
+    assert [len(prototypes[n]["faces"]) for n in (park_wall,park_roof)]==[5,1]
+    roof=prototypes[park_roof]["faces"][0]
+    assert roof["origin"][1]==31/64 and roof["u"][1]==roof["v"][1]==0
+    assert all(f["origin"][1]==-31/64 for f in prototypes[park_wall]["faces"])
+    assert {objects[n]["material"] for n in park_ids}=={"m_12269","m_31501"}
     hull_owners={33677:4,33744:2,33716:14,33659:21,33933:21}
     assert {int(n[5:]):len(q["faces"]) for n,q in prototypes.items() if n.startswith("hull_")}==hull_owners
     assert Counter(objects[n]["material"] for n in train_ids if n.startswith("car_"))=={
@@ -87,6 +96,12 @@ def main():
         for key, x, z in (("sw",-128,-128),("se",128,-128),("nw",-128,128),("ne",128,128)):
             assert max(abs(p-q) for p,q in zip(original("road_"+key), (x,0,z))) < .000116
         assert max(abs(p-q) for p,q in zip(original("cube_1196"),(-50+24*phase,27+2*sin(2*pi*phase),-46))) < .000267
+        # 16913 bottom-origin shell: parent 16879 +.25turn/-64,0,14,
+        # outer 1441 +.5turn/-83,.125,0. Both authored owners share that pose.
+        for n in park_ids:
+            assert max(abs(p-q) for p,q in zip(original(n),(-19,15.625,-14)))<.000116
+            mp=scene.world_matrix(run.scene,n,t)
+            assert abs(mp[2][0]+1)<1e-9 and abs(mp[0][2]-1)<1e-9
         # 1016's train does not share city jitter. Every component tracks
         # its separated parent, even at nonzero city-wave ticks.
         for car in range(11):
@@ -137,12 +152,21 @@ def main():
         _,_,zoom=run.scene.film_camera_optics.pose(t)
         assert abs(zoom-(1.5+.375*phase))<1e-6
 
-    def alternative(mode):
+    def alternative(mode, *, without_park=False):
         g=deepcopy(graph)
         r=g.nodes["film"]
         s,p=deepcopy(doc),deepcopy(options)
         if mode in ("bridge_965", "bridge_967", "cube_1196"):
             s["objects"]=[o for o in s["objects"] if not o["id"].startswith(mode)]
+        elif mode=="park_identity_local":
+            for obj in s["objects"]:
+                if obj["id"] in park_ids:
+                    obj["transform"]["rotation"]=[0,-180,0]
+        elif mode in ("no_park_cast","no_deck_or_park_cast"):
+            extra=park_ids if mode=="no_park_cast" else park_ids|{n for n in objects if n.startswith("bridge_")}
+            p["point_shadow_casters"]["exclude"]+=sorted(extra)
+        elif mode=="unchanged":
+            pass
         elif mode in ("still", "no_turn"):
             cube=next(o for o in s["objects"] if o["id"]=="cube_1196")
             cube["tracks"]=[] if mode=="still" else [t for t in cube["tracks"] if t["channel"]!="transform.rotation"]
@@ -195,6 +219,9 @@ def main():
         else:
             assert mode=="no_shaker"
             p["camera_optics"]["layers"][0]["amplitude"]=[0,0,0]
+        if without_park:
+            s["objects"]=[o for o in s["objects"] if o["id"] not in park_ids]
+            p["finite_patches"]["prototypes"]=[q for q in p["finite_patches"]["prototypes"] if q["geometry"] not in park_ids]
         r.params["scene"]=[json.dumps(s)]
         r.params["production"]=[json.dumps(p)]
         return FrameOracle(g,r)
@@ -213,24 +240,28 @@ def main():
     for mode,cases in (
         ("bridge_967", ((0,345,386,"bridge_967_32344_1_2_0","road_sw"),
                         (0,961,492,"bridge_967_32532_1_0_0","road_sw"))),
-        ("bridge_965", ((0,1493,526,"bridge_965_32532_0_0_0","road_sw"),
-                        (mid,1623,603,"bridge_965_32532_0_0_1","road_sw"))),
-        ("cube_1196", ((0,1517,255,"cube_1196",None),
-                        (mid,1425,414,"cube_1196","road_sw"),
-                        (duration-1,1395,251,"cube_1196",None)))):
+        ("bridge_965", ((mid,1280,819,"bridge_965_32344_0_2_1","road_sw"),
+                        (duration-1,1280,900,"bridge_965_32532_1_0_2","road_sw"))),
+        ("cube_1196", ((0,1504,153,"cube_1196",None),
+                        (mid,1453,153,"cube_1196",None),
+                        (duration-1,1300,111,"cube_1196",None)))):
         removed=alternative(mode)
         for t,x,y,wanted,behind in cases:
             who,rgb,z=pixel(run,t,x,y)
             before,base,dist=pixel(removed,t,x,y)
             assert who==wanted and before==behind and z+.2<dist and rgb!=base
     off_center=alternative("skip_center")
+    no_park=alternative("unchanged",without_park=True)
+    off_center_no_park=alternative("skip_center",without_park=True)
     for x,y,correct,incorrect,margin in (
         (345,386,"bridge_967_32344_1_2_0","road_sw",5),
         (1493,526,"bridge_965_32532_0_0_0","road_sw",.8),
         (1739,554,"road_sw","bridge_965_32532_0_0_2",-1),
     ):
-        before,rgb,z=pixel(run,0,x,y)
-        after,wrong,zz=pixel(off_center,0,x,y)
+        # On the right these old edge witnesses are now hidden by park05.
+        # Keep their diagnostic only in a controlled house-off comparison.
+        before,rgb,z=pixel(run if x==345 else no_park,0,x,y)
+        after,wrong,zz=pixel(off_center if x==345 else off_center_no_park,0,x,y)
         assert before==correct and after==incorrect and rgb!=wrong
         assert (z+margin<zz if margin>0 else zz+.75<z)
 
@@ -254,9 +285,21 @@ def main():
         previous,_,far=pixel(no_house,t,x,y)
         assert who==f"r15220_o61_p{part}" and who in trim_ids and previous==back
         assert wall_id==f"r15220_o61_p{wall}" and rgb!=base and .00025<dz-z<.002 and dz+.5<far
-        if t==0 or x==124:
+        if t==0:
             seen,lit,same=pixel(no_deck_cast,t,x,y)
             assert seen==who and same==z and sum(lit)>sum(rgb)+.002
+    # In the composed scene either caster can independently block 1037
+    # at this late masonry point. Removing only one must not brighten it.
+    no_park_cast=alternative("no_park_cast")
+    no_both_cast=alternative("no_deck_or_park_cast")
+    t,x,y=duration-1,124,900
+    who,rgb,z=pixel(run,t,x,y)
+    assert pixel(no_deck_cast,t,x,y)==pixel(no_park_cast,t,x,y)==(who,rgb,z)
+    seen,lit,same=pixel(no_both_cast,t,x,y)
+    assert seen==who=="r15220_o61_p1048" and same==z and sum(lit)>sum(rgb)+.002
+    who,rgb,z=pixel(run,0,961,492)
+    seen,lit,same=pixel(no_park_cast,0,961,492)
+    assert seen==who=="bridge_967_32532_1_0_0" and same==z and sum(lit)>sum(rgb)+.002
     no_train, still_train, no_steps, box=map(alternative,("no_train","still_train","no_steps","box_hull"))
     for t,x,y,body,behind in (
             (mid,293,412,"car_00_33677","bridge_967_32344_1_2_0"),
@@ -280,14 +323,27 @@ def main():
     prev,base,dist=pixel(no_house,mid,5,348)
     assert who=="r15220_o61_p18" and prev=="car_02_33677" and rgb!=base and z+.8<dist
 
-    assert pixel(run,0,1517,255)==pixel(alternative("still"),0,1517,255)
-    assert pixel(alternative("still"),duration-1,1395,251)[0] is None
-    assert pixel(alternative("no_turn"),mid,1425,414)[0]=="road_sw"
-    assert pixel(alternative("no_shaker"),mid,1425,414)[0]=="road_sw"
-    who,rgb,z=pixel(run,267936,1406,363)
-    other,base,dist=pixel(alternative("no_turn"),267936,1406,363)
+    # These older controls inspect the source cube behind the new foreground.
+    # Preserve the original live camera, materials and time in both arms.
+    still_cube=alternative("still",without_park=True)
+    assert pixel(no_park,0,1517,255)==pixel(still_cube,0,1517,255)
+    assert pixel(still_cube,duration-1,1395,251)[0] is None
+    no_turn=alternative("no_turn",without_park=True)
+    assert pixel(no_turn,mid,1425,414)[0]=="road_sw"
+    assert pixel(alternative("no_shaker",without_park=True),mid,1425,414)[0]=="road_sw"
+    who,rgb,z=pixel(no_park,267936,1406,363)
+    other,base,dist=pixel(no_turn,267936,1406,363)
     assert who==other=="cube_1196" and z+.1<dist and rgb!=base
 
+    wrong_pose=alternative("park_identity_local")
+    for t,x,y,behind in ((0,1523,248,"cube_1196"),(mid,1602,259,"cube_1196"),
+                         (0,1493,526,"bridge_965_32532_0_0_0"),
+                         (mid,1623,603,"bridge_965_32532_0_0_1")):
+        who,rgb,z=pixel(run,t,x,y)
+        old,new,far=pixel(no_park,t,x,y)
+        assert who==park_wall and old==behind and rgb!=new and z+.70<far
+        if behind=="cube_1196":
+            assert pixel(wrong_pose,t,x,y)==(old,new,far)
     def read(name, suffix):
         assert name==path.name and suffix==path.suffix
         return path.read_bytes()
@@ -307,11 +363,18 @@ def main():
             ("endstep_shape_34021",["0.008","0.00625","0.03125"]),
         ):
             assert app.set_parameter(node,"half_extents",value).valid
+        newdoc=deepcopy(doc)
+        for obj in newdoc["objects"]:
+            if obj["id"] in park_ids:
+                obj["transform"]["position"][0]+=.125
+        token=json.dumps(newdoc,sort_keys=True,separators=(",",":"))
+        assert app.set_parameter("film","scene",[token]).valid
         saved=session.save(Path(td)/path.name)
         assert GraphEditorSession.open(saved).semantic_digest==session.semantic_digest!=before
         assert app.undo().valid and session.semantic_digest!=before
+        assert app.undo().valid and session.semantic_digest!=before
         assert app.undo().valid and session.semantic_digest==before
-    print("Source 86: two bridge placements, train motion/hull/step ablations, facade occlusion, camera/clock and Studio checks pass.")
+    print("Source 86: two bridge placements, train motion/hull/step ablations, facade and park-group occlusion, camera/clock and Studio checks pass.")
 
 
 if __name__=="__main__":
