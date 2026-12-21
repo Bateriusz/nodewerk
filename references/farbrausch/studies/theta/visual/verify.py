@@ -108,11 +108,14 @@ class VisualStudy(unittest.TestCase):
         candidate["lights"] = source["lights"]
         for name in ("position_track", "target_track"):
             a, b = old[name]["keys"], camera[name]["keys"]
-            self.assertEqual((len(a), len(b)), (129, 357))
+            self.assertEqual((len(a), len(b)), (129, 792))
             ticks = [k["tick"] for k in b]
             self.assertEqual(ticks, sorted(set(ticks)))
             self.assertTrue({k["tick"] for k in a}.issubset(ticks))
             self.assertTrue(all(k["interpolation"] == "linear" for k in b))
+            camera[name] = old[name]
+        for name in ("position", "target"):
+            self.assertTrue(all(abs(x-y) < 1e-6 for x,y in zip(camera[name],old[name],strict=True)))
             camera[name] = old[name]
         self.assertEqual(source, candidate)
 
@@ -197,18 +200,26 @@ class VisualStudy(unittest.TestCase):
             self.assertLess(lo,delta)
             self.assertLess(delta,hi)
 
-    def test_source_pulse_and_look_direction(self):
-        before, after = oracle(self.original), oracle(self.study)
+    def test_nonuniform_source_pose_and_coupled_light(self):
         from nw13_scene import camera_state
-        for t, lift in ((0, 0), (2000, .012317255), (166957, 0), (168960, .133582503),
-                        (502873, .376291156), (667825, 0)):
-            a = camera_state(before.scene, t)
-            b = camera_state(after.scene, t)
-            self.assertLess(abs(b.position[1] - a.position[1] - lift), .00026)
-            for i in (0, 2):
-                self.assertAlmostEqual(a.position[i], b.position[i], places=7)
-            for i in (0, 1, 2):
-                self.assertAlmostEqual(a.forward[i], b.forward[i], places=7)
+        renderer = oracle(self.study)
+        # Independently decoded original Hermite position/orientation and pulse.
+        for t, eye, direction in (
+                (0, (-5.55518293,.20896704,6.85608006),(.26010076,.07532681,-.96263880)),
+                (169499, (-4.98462057,.33934308,5.49400949),(.99714379,-.01668248,-.07366113)),
+                (466830, (-.34205210,.24503208,.48414940),(.72049668,.01290061,-.69333838)),
+                (502873, (.05178834,.61089855,-.48299152),(.39639487,.03908011,-.91724798)),
+                (667825, (2.15928388,.19060516,-1.82880962),(-.45040602,-.68454317,-.57317979))):
+            camera = camera_state(renderer.scene,t)
+            self.assertLess(math.dist(camera.position,eye),1/1024)
+            self.assertLess(math.dist(camera.forward,direction),math.radians(.022))
+            self.assertEqual(renderer.scene.lights["viewport_headlight"].position_track.value_at(t),
+                             camera.position)
+        # Two sides of the same corrected framing edge, not predicates on an image source.
+        for x,y,lo,hi in ((960,770,.0249,.0251),(1320,800,.20,.21),(1440,724,.0249,.0251)):
+            red = renderer.render_crop(466830,(x,y,x+1,y+1))[0]
+            self.assertLess(lo,red)
+            self.assertLess(red,hi)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ from pathlib import Path
 import shlex
 import struct
 
+import source_pose
+
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parents[4] / "samples/theta/generation9.nwgraph"
 START, END = 6678261, 667826
@@ -99,22 +101,6 @@ def knots(source, base):
     return sorted(ticks)
 
 
-def with_shift(track, ticks, source):
-    rows = track["keys"]
-    values = []
-    for t in ticks:
-        i = bisect_right(rows, t, key=lambda k: k["tick"]) - 1
-        a = rows[i]
-        p = a["value"].copy()
-        if t != a["tick"]:
-            b = rows[i + 1]
-            u = (t - a["tick"]) / (b["tick"] - a["tick"])
-            p = [x + u * (y - x) for x, y in zip(p, b["value"], strict=True)]
-        p[1] += shift(source, t)
-        values.append(dict(tick=t, value=[round(x, 9) for x in p], interpolation="linear"))
-    return dict(track, keys=values)
-
-
 def scene(path):
     lines = path.read_text(encoding="utf-8").splitlines()
     ix, = (i for i, line in enumerate(lines) if line.startswith("  param scene "))
@@ -159,9 +145,12 @@ def author(project):
     lines, ix, result = scene(HERE / "generation9.nwgraph")
     base = original["cameras"][0]["shots"][0]
     shot = result["cameras"][0]["shots"][0]
-    times = knots(source, base["position_track"])
-    for key in ("position_track", "target_track"):
-        shot[key] = with_shift(base[key], times, source)
+    controls = source_pose.load(project.read_bytes())
+    times = set(knots(source, base["position_track"]))
+    shot["position_track"], shot["target_track"] = source_pose.tracks(
+        controls, times, START, END, lambda t: shift(source,t))
+    shot["position"] = shot["position_track"]["keys"][0]["value"]
+    shot["target"] = shot["target_track"]["keys"][0]["value"]
     # The original viewport installs a camera-position default point light
     # when this scene registers no lights (genoverlay.cpp, Exec_IPP_Viewport).
     result["lights"] = [dict(id="viewport_headlight", type="point", color=[f32(120/255)]*3,
@@ -181,35 +170,56 @@ def author(project):
     return "\n".join(lines) + "\n"
 
 def check_all_ticks(project, graph):
-    """Measure only the extra Y translation against the original binary32 model."""
+    """Independent original Hermite basis vs binary32-staged editable keys."""
     source = curves(project)
-    charts = [scene(path)[2]["cameras"][0]["shots"][0] for path in (BASE, graph)]
+    controls = source_pose.load(project.read_bytes())
+    def hermite(c):
+        rows = c.keys
+        times = tuple(p for p,_ in rows)
+        def at(p):
+            if p <= times[0]: return rows[0][1]
+            if p >= times[-1]: return rows[-1][1]
+            i = bisect_right(times,p)-1
+            a,x = rows[i]; b,y = rows[i+1]; u=(p-a)/(b-a)
+            before, after = rows[max(0,i-1)], rows[min(i+2,len(rows)-1)]
+            m0=(b-a)*(y-before[1])/(b-before[0]); m1=(b-a)*(after[1]-x)/(after[0]-a)
+            return ((2*u**3-3*u*u+1)*x + (u**3-2*u*u+u)*m0
+                    + (-2*u**3+3*u*u)*y + (u**3-u*u)*m1)
+        return at
+    axes = [hermite(c) for c in controls[:5]]  # roll is identically zero
+    shot = scene(graph)[2]["cameras"][0]["shots"][0]
     def sample(rows):
-        for a, b in zip(rows, rows[1:]):
-            n = b["tick"] - a["tick"]
-            v, dv = a["value"][1], b["value"][1] - a["value"][1]
-            for j in range(n):
-                yield v + (j / n) * dv
-        yield rows[-1]["value"][1]
-    tracks = [sample(s[key]["keys"]) for key in ("position_track", "target_track") for s in charts]
-    worst = [0., 0.]
-    count = 0
-    for tick, (eye0, eye1, target0, target1) in enumerate(zip(*tracks, strict=True)):
-        expected = shift(source, tick)
-        worst[0] = max(worst[0], abs(eye1-eye0-expected))
-        worst[1] = max(worst[1], abs(target1-target0-expected))
-        count += 1
-    if count != END + 1 or max(worst) >= .00026:
-        raise ValueError(f"source camera pulse residual {worst} over {count} ticks")
-    return dict(local_tick_count=count, worst_eye_lift_error=worst[0],
-                worst_target_lift_error=worst[1])
+        for a,b in zip(rows, rows[1:]):
+            n=b["tick"]-a["tick"]; v=list(map(f32,a["value"]))
+            slopes=tuple(f32(f32(y)-x) for x,y in zip(v,b["value"],strict=True))
+            for k in range(n):
+                u=f32(k/n)
+                yield tuple(f32(x+f32(u*dy)) for x,dy in zip(v,slopes,strict=True))
+        yield tuple(map(f32,rows[-1]["value"]))
+    e,aim = (shot[k]["keys"] for k in ("position_track","target_track"))
+    lifts = [{"tick":r["tick"],"value":[shift(source,r["tick"])]} for r in e]
+    worst_eye=worst_angle=worst_lift=0.; count=0
+    for t,(eye,target,(lift,)) in enumerate(zip(sample(e),sample(aim),sample(lifts),strict=True)):
+        p=source_pose.phase(t,START)
+        x,y,z,pitch,yaw = (axis(p) for axis in axes)
+        a,b = math.tau*pitch,math.tau*yaw
+        direction=(-math.cos(a)*math.sin(b),-math.sin(a),math.cos(a)*math.cos(b))
+        expected_lift=shift(source,t)
+        worst_eye=max(worst_eye,math.dist(eye,(-x/16,y/16+expected_lift,z/16)))
+        worst_angle=max(worst_angle,source_pose.angle(direction,tuple(b-a for a,b in zip(eye,target,strict=True))))
+        worst_lift=max(worst_lift,abs(lift-expected_lift)); count+=1
+    if (count != END+1 or worst_eye >= source_pose.POSITION_LIMIT
+            or worst_angle >= source_pose.ANGLE_LIMIT or worst_lift >= .00026):
+        raise ValueError(f"direct-view residual: {count} ticks; {worst_eye}, {worst_angle}, {worst_lift}")
+    return dict(local_tick_count=count, keys=len(e), max_eye_world=worst_eye,
+                max_direction_degrees=math.degrees(worst_angle), max_isolated_lift_world=worst_lift)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
     parser.add_argument("output", type=Path, help="new editable graph, or an existing graph with --check")
-    parser.add_argument("--check", action="store_true", help="measure eye/target lift at all local ticks")
+    parser.add_argument("--check", action="store_true", help="compare cubic pose and isolated lift at every local tick")
     args = parser.parse_args()
     if args.check:
         print(json.dumps(check_all_ticks(args.project, args.output), indent=2))

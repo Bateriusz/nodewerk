@@ -60,16 +60,36 @@ the Y components of the original linear splines `echo2` and `stompecho`.
 Their final-project byte intervals are [251388,251584) and [254732,254964).
 At master sample `t`, map to 16:16 beat `floor(5888*t/1875)` for the
 48 kHz authored clock. This is not a measurement of historic sound-device
-scheduling. The 129 existing eye/target knots remain; both tracks now have
-357 editable linear knots including both spline families' breakpoints and
-refinements for the product with event phase. Both translate together:
-the inherited viewing direction, fixed up and lens are not corrected here.
+scheduling. The source pulse breakpoints and their additional
+refinements remain editable. They are now combined with the original
+three independently keyed position and three rotation curves, rather than
+interpolating the old 129-sample base track.
 
-At local ticks 168960 and 502873 the additional lift is about 0.134 and
-0.376 world units. Across all 667,827 local ticks the largest measured
-difference between the baked eye (or target) lift and its source binary32
-model is less than 0.00026 world units. This bound is for the **additional
-vertical motion**, not the base cubic position, roll or original pixels.
+The `campos9c` and `camrot9c` spans are [255424,255900) and [254964,255424).
+The source's [nonuniform cubic tangent rule](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1562-L1603)
+and [Euler axes](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.cpp#L2692-L2714)
+give both the eye and the reflected forward vector. All 17 roll values
+are exactly zero; the entire pitch curve stays within ±1/4 turn. Thus a
+world-up look-at with the reflected forward direction preserves the source
+horizon. The independent cubic keys and their interior stationary points
+are included in the sampling intervals. Local refinement uses the complete
+eye displacement and forward angle, including quarter-interval probes;
+unrelated axes are not forced to share the original source key times.
+The resulting eye, aim and attached light share 792 editable knot times.
+
+The authoring limits are 1/1024 world unit (1/64 of a one-source-unit city
+feature) and .022° (under a quarter FHD pixel near the optical center,
+not a whole-image displacement bound). All 667,827 local integer ticks,
+including the terminal knot, were checked using the ordinary key values
+staged as binary32 against an independent Hermite-basis and trigonometric
+source model. Maximum observed eye-position error: .000725 world unit;
+view-direction error: .01809°; isolated vertical pulse interpolation error:
+.000255 world unit. This does not claim bit identity with historical SSE
+sine/cosine, original real-time frame cadence or hardware. Compared with
+the preceding study, t=466830 at FHD changes red at (960,770) from .13433
+to .025 and at (1320,800) from .025 to .20437. Pixel (1440,724) remains
+.025. All other geometry, materials and screen operations are unchanged.
+
 To rebuild an independent graph copy with the licensed submodule initialized:
 
     python references/farbrausch/studies/theta/visual/source_camera.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k rebuilt.nwgraph
@@ -111,7 +131,7 @@ The ordinary Common camera matches those slopes at a vertical FOV of
 **82.62488251°**, instead of 90°. Eye, target, headlight and clock are unchanged.
 The original [projection matrix](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_start.cpp#L6785-L6792)
 has a depth-dependent raster bias; matching slopes does not reproduce that
-bias, roll, clipping, render-target history, or historical output pixels.
+bias, clipping, render-target history, or historical output pixels.
 
 After the existing scene and white fades, the original root draws bottom
 and top bands 528/527 with `mat.BlackSub`. Its color0 is `0xffffffff`,
@@ -149,8 +169,8 @@ the timeline or claim that 352/609 beats are visually faithful.
   photographic plane lacks a cleared source. No substitute image is supplied.
 * 288–352: Gen9RT event 50 runs backwards underneath Gen5. Its 256/128
   targets, distinct from the direct Gen9 viewport, are not reconstructed.
-  The city still lacks the source tower, bridges, pipes, particles, exact base camera/roll
-  and most materials.
+  The city still lacks the source tower, bridges, pipes, particles and most
+  materials. Its bounded sampled motion is not historic raster parity.
 * 352–448: Gen10's image writer and its switched successor require
   reference-backed current/previous target and initialization semantics.
 * 448–592: the [late floor study](late/README.md) restores the source torus
