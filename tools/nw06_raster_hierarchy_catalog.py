@@ -7,7 +7,7 @@ fit before global append. Source sharing never discounts an owned role.
 """
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 
 from film_glare_wire import Glare
@@ -19,6 +19,7 @@ MASTER_SOURCE_LIMIT = 16 * MIB
 MASTER_ROLE_LIMIT = 4096
 TRANSIENT_CHILD_LIMIT = 8 * MIB
 LEGACY_RASTER_QUOTA = (MIB, 256)
+PLAIN_V1_LIMIT = 896 * 1024
 LEGACY_SDF_QUOTA = (256 * 1024, 32)
 COMPOSITOR_QUOTA = (64 * 1024, 1)
 
@@ -185,8 +186,12 @@ def make_plan(film, raster, extent):
         return None
     from nw06_raster_hierarchy_scene import plan_scene
 
+    from nw06_export import RENDER_OPERATORS
+
     rows, owners, bank_ids = [], {}, {}
     actor_bytes = 0
+    compact = set()
+    fixed_bytes = 0
     for ordinal, clip in enumerate(film.clips):
         # Match the actual linker: raster A/B/A shares A once; each legacy SDF
         # occurrence keeps its own data/roles even when source bytes coincide.
@@ -210,12 +215,20 @@ def make_plan(film, raster, extent):
             size, count = forecast["source_bytes"], forecast["roles"]
         else:
             family, (size, count) = "legacy_raster", LEGACY_RASTER_QUOTA
+            roots = [n for n in raster[ordinal].nodes.values() if n.operator_id in RENDER_OPERATORS]
+            if (len(roots) == 1 and roots[0].operator_id == "nw.render.raster_passes"
+                    and roots[0].version == "1.0.0"):
+                compact.add(identity)
         source = clip.graph.encode("utf-8") if isinstance(clip.graph, str) else clip.graph
         rows.append(Reservation(identity, family, sha256(source).hexdigest(),
                                 size, count, (ordinal,)))
         require(sum(row.roles for row in rows) <= MASTER_ROLE_LIMIT,
                 "complete prospective role reservation exceeds 4096")
-        require(sum(row.source_bytes for row in rows) <= MASTER_SOURCE_LIMIT,
+        # A partial catalog can only prove impossibility. Each distinct
+        # eligible owner must retain at least one byte, even after sharing.
+        if identity not in compact:
+            fixed_bytes += size
+        require(fixed_bytes + len(compact) <= MASTER_SOURCE_LIMIT,
                 "complete prospective source reservation exceeds 16 MiB")
     if getattr(film, "glare", None) is not None:
         from nw20_whole_film import glare_source_reservation
@@ -226,6 +239,17 @@ def make_plan(film, raster, extent):
     identity = len(rows)
     owners["compositor"] = identity
     rows.append(Reservation(identity, "master_compositor", "", *COMPOSITOR_QUOTA, ()))
+    # Preserve all previously admitted budgets. Only the complete catalog
+    # (including glare and compositor) can opt into stricter per-bank caps.
+    total = sum(row.source_bytes for row in rows)
+    if total > MASTER_SOURCE_LIMIT and compact:
+        fixed = total - len(compact) * LEGACY_RASTER_QUOTA[0]
+        # Preserve the compact plan when it fits. Otherwise divide only the
+        # residual among eligible owners, leaving fractional bytes unused.
+        share = min(PLAIN_V1_LIMIT, (MASTER_SOURCE_LIMIT - fixed) // len(compact))
+        require(share > 0, "complete linked source reservation exceeds 16 MiB")
+        for index in compact:
+            rows[index] = replace(rows[index], source_bytes=share)
     plan = CatalogPlan(tuple(extent), tuple(rows), owners)
     require(plan.reserved_roles <= MASTER_ROLE_LIMIT, "complete linked role reservation exceeds 4096")
     require(plan.reserved_bytes <= MASTER_SOURCE_LIMIT, "complete linked source reservation exceeds 16 MiB")

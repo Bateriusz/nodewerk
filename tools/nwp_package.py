@@ -1787,6 +1787,15 @@ def _decode_parameters(
         if ptype == "raster_parts_v8":
             value = reader.bytes(6736)
         elif ptype in nwp_retained.V12_RECIPE_LIMITS:
+            if ptype == nwp_retained.v12.layout.PROCEDURAL_TABLES_TYPE:
+                # A curated legacy reader can still open ordinary/SKIN inputs.
+                # On RGT1 only, refuse the missing optional decoder before copy.
+                try:
+                    nwp_retained.v12._table_module()
+                except ValueError as exc:
+                    diagnostics.append(package_diagnostic("package_retained_schedule", str(exc),
+                                                          section=SECTION_PARAMETERS))
+                    return None
             value=reader.bytes(nwp_retained.V12_RECIPE_LIMITS[ptype])
         elif ptype == nwp_retained.spatial.TYPE:
             value = reader.bytes(nwp_retained.spatial.MAX_BYTES)

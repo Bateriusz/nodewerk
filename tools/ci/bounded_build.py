@@ -89,6 +89,34 @@ class Result:
         return self.tree_empty and self.output_retired and not self.cleanup_faults
 
 
+@dataclass
+class CommandObservation:
+    """Optional memory-only observations from the existing managed command."""
+
+    detailed: bool = True
+    admitted: bool = False
+    created_at: float | None = None
+    admitted_at: float | None = None
+    exit_at: float | None = None
+    exit_code: int | None = None
+    before_retirement: tuple | None = None
+    first_nonzero_post_exit_members: int | None = None
+    known_idle_msvc_retire_requested: bool = False
+    last_active: int | None = None
+    bootstrap_handle_closed: bool = False
+    tree_empty: bool = False
+    pipes: tuple | None = None
+    retired_at: float | None = None
+
+    @staticmethod
+    def timestamp(clock):
+        # A diagnostic clock read is not part of the authority/deadline checks.
+        try:
+            return clock()
+        except Exception:
+            return None
+
+
 class BuildFamily:
     """One wake signal and immutable causal fault for dependent commands."""
 
@@ -338,6 +366,7 @@ class _Output:
         self._tail = b""
         self.error = None
         self.finished_at = None
+        self.eof = False
         self.done = Event()
         self.worker = Thread(target=self._pump, name="ci-build-output", daemon=True)
         self.worker.start()
@@ -354,6 +383,7 @@ class _Output:
                     with self._lock:
                         self._tail = (self._tail + chunk)[-TAIL_BYTES:]
                     self.emit(chunk)
+                self.eof = True
         except Exception as exc:
             self.error = str(exc)
             # Do not wait for the owner to reach this pump in drain order.
@@ -369,7 +399,7 @@ def _console(raw):
     sys.stdout.buffer.flush()
 
 
-def run_command(name, argv, *, cwd, env, family, window, emit=_console, emit_stderr=None):
+def run_command(name, argv, *, cwd, env, family, window, emit=_console, emit_stderr=None, observation=None):
     """Run one hosted Windows command. Never fall back to an unowned child.
 
     Structured stdout can request a separate bounded stderr pump. Both pipes
@@ -382,7 +412,7 @@ def run_command(name, argv, *, cwd, env, family, window, emit=_console, emit_std
         # MSVC must not share a PDB server between independently owned arms.
         env = dict(env)
         env["_MSPDBSRV_ENDPOINT_"] = "nwci-" + uuid.uuid4().hex
-    return _run(name, argv, cwd, env, family, window, emit, emit_stderr=emit_stderr,
+    return _run(name, argv, cwd, env, family, window, emit, emit_stderr=emit_stderr, observation=observation,
                 job_factory=lambda: _WindowsJob(helpers),
                 child_factory=lambda *args: _WindowsChild(*args, separate_stderr=emit_stderr is not None))
 
@@ -400,7 +430,8 @@ def _expected_exit(name, argv, code):
 
 
 def _run(name, argv, cwd, env, family, window, emit, *,
-         job_factory, child_factory, emit_stderr=None):
+         job_factory, child_factory, emit_stderr=None, observation=None):
+    trace = observation if observation is not None and observation.detailed else None
     token = object()
     cause = family.first_fault
     if cause is not None:
@@ -416,6 +447,19 @@ def _run(name, argv, cwd, env, family, window, emit, *,
     code = None
     declined = False
     cleanup = []
+    polled = False
+    members = None
+
+    def observe_exit(when):
+        if trace is not None and code is not None and trace.exit_code is None:
+            trace.exit_code = code
+            trace.exit_at = when
+
+    def pipe_state():
+        # EOF can precede reader closure; done can also mean a pump failed.
+        return tuple((out.eof, out.done.is_set(), out.finished_at) if
+                     (out := outputs.get(stream)) is not None else (None, None, None)
+                     for stream in ("stdout", "stderr"))
 
     def fail(phase, detail):
         family.fail(name, phase, detail)
@@ -442,6 +486,8 @@ def _run(name, argv, cwd, env, family, window, emit, *,
     try:
         job = job_factory()
         child = child_factory(argv, cwd, env)
+        if trace is not None:
+            trace.created_at = trace.timestamp(family.clock)
         tree_empty = False
         job.assign(child)
         assigned = True
@@ -451,6 +497,10 @@ def _run(name, argv, cwd, env, family, window, emit, *,
             outputs["stderr"] = _Output(child.error_output, emit_stderr, family.clock,
                                         lambda detail: fail("live-output", f"stderr: {detail}"))
         admitted = family._admit(token, name, job, child, window)
+        if observation is not None:
+            observation.admitted = admitted
+        if trace is not None and admitted:
+            trace.admitted_at = trace.timestamp(family.clock)
         child.close_gate()
         if not admitted:
             declined = True
@@ -458,13 +508,20 @@ def _run(name, argv, cwd, env, family, window, emit, *,
             while family.first_fault is None:
                 # Check process state independently of the output pump.
                 code = child.poll()
+                if trace is not None:
+                    polled = True
                 if code is not None and not _expected_exit(name, argv, code):
                     fail("exit", f"command exited {code}")
+                    if trace is not None:
+                        observe_exit(trace.timestamp(family.clock))
                     break
-                if family.clock() >= window.work_end:
+                checked_at = family.clock()
+                if checked_at >= window.work_end:
                     fail("work-deadline", "command exceeded work deadline")
+                    observe_exit(checked_at)
                     break
                 if code is not None:
+                    observe_exit(checked_at)
                     clean("close retired bootstrap handle", close_exited_handle)
                     if not closed_handle:
                         break
@@ -473,19 +530,23 @@ def _run(name, argv, cwd, env, family, window, emit, *,
                     observe_end = min(window.work_end, family.clock() + 1.0)
                     helpers_retired = False
                     while family.first_fault is None:
-                        if job.active() == 0 and family.clock() < window.work_end:
+                        if (members := job.active()) == 0 and family.clock() < window.work_end:
                             tree_empty = True
                             break
+                        if trace is not None and members and trace.first_nonzero_post_exit_members is None:
+                            trace.first_nonzero_post_exit_members = members
                         remaining = observe_end - family.clock()
                         if remaining <= 0:
                             retire = getattr(job, "retire_idle_msvc", None)
                             if (not helpers_retired and retire is not None and
                                     family.clock() < window.work_end and retire()):
                                 helpers_retired = True
+                                if trace is not None:
+                                    trace.known_idle_msvc_retire_requested = True
                                 observe_end = min(window.work_end, family.clock() + 5.0)
                                 continue
                             # It may have drained while inspecting the process list.
-                            if job.active() == 0 and family.clock() < window.work_end:
+                            if (members := job.active()) == 0 and family.clock() < window.work_end:
                                 tree_empty = True
                                 break
                             fail("descendants-after-exit", "job still has active members after command exit")
@@ -498,6 +559,9 @@ def _run(name, argv, cwd, env, family, window, emit, *,
         if not isinstance(exc, Exception):
             raise
     finally:
+        if trace is not None:
+            status = "unknown" if not polled else "running" if code is None else "exited"
+            trace.before_retirement = (status, members, pipe_state())
         if child is not None:
             clean("close bootstrap gate", child.close_gate)
             if not tree_empty:
@@ -509,6 +573,8 @@ def _run(name, argv, cwd, env, family, window, emit, *,
             while not closed_handle and not close_attempted:
                 if code is None:
                     code = clean("query bootstrap retirement", child.poll)
+                    if trace is not None and code is not None:
+                        observe_exit(trace.timestamp(family.clock))
                 if code is not None:
                     clean("close retired bootstrap handle", close_exited_handle)
                     break
@@ -521,6 +587,7 @@ def _run(name, argv, cwd, env, family, window, emit, *,
             if assigned and not tree_empty:
                 while True:
                     count = clean("query owned tree retirement", job.active)
+                    members = count
                     if (count == 0 and closed_handle and
                             family.clock() <= window.retirement_end(family.first_fault)):
                         tree_empty = True
@@ -556,6 +623,12 @@ def _run(name, argv, cwd, env, family, window, emit, *,
         if family.clock() > window.retirement_end(family.first_fault):
             cleanup_fault("command retirement completed after cutoff")
         cause = family._complete(token)
+        if trace is not None:
+            trace.last_active = members
+            trace.bootstrap_handle_closed = closed_handle
+            trace.tree_empty = tree_empty
+            trace.pipes = pipe_state()
+            trace.retired_at = trace.timestamp(family.clock)
 
     status = ("succeeded" if cause is None else "failed" if cause.command == name
               else "not-started" if declined and not cleanup else "cancelled")

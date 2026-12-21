@@ -1,4 +1,5 @@
 #include "nwp_format.h"
+#include "nwp_retained_v12_geometry_tables.h"
 #include "film_transform_wire.h"
 #include "mesh_half_edges.h"
 #include "retained_shell_wire.h"
@@ -46,6 +47,14 @@
 #ifndef NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
 #define NW06_COMPILE_INDEXED_INSTANCED_INDIRECT 1
 #endif
+#ifndef NW06_COMPILE_GPU_INITIALIZATION
+#define NW06_COMPILE_GPU_INITIALIZATION 1
+#endif
+#ifndef NW06_COMPILE_RDL12_TYPED_GEOMETRY_TABLES
+#define NW06_COMPILE_RDL12_TYPED_GEOMETRY_TABLES 1
+#endif
+#define NW_NWP_CAN_READ_RGT1 (NW06_COMPILE_INDEXED_INSTANCED_INDIRECT && \
+                             NW06_COMPILE_GPU_INITIALIZATION && NW06_COMPILE_RDL12_TYPED_GEOMETRY_TABLES)
 
 namespace nw::package {
 
@@ -3268,6 +3277,7 @@ bool RasterShader(const ShaderRecord& s, std::string_view family, std::uint32_t 
 
 #include "nwp_raster_multipart.inl"
 
+static_assert(rgt1::kMaxBytes==kMaxRetainedProceduralTableBytesV12);
 #include "nwp_retained.inl"
 
 bool ParseRasterOwnership(const Package& package, RasterOwnership& proof, const RasterOwnership* other = nullptr,
@@ -5453,9 +5463,63 @@ bool ValidateNativeUhd(const Package& package) {
 }
 #endif
 
+// Frozen admission must see an attempted typed role even when its supplied
+// parameter, resource or entry metadata is missing or contradicts another.
+[[maybe_unused]] static bool DeclaresRetainedProceduralTables(const Package& package) {
+    for(const auto& p:package.parameters) {
+        if(p.type==kRetainedProceduralTablesTypeV12)return true;
+        if(p.type!=kRetainedDrawsTypeV12||p.value.size()<128u)continue;
+        const auto count=ReadU32(p.value.data()+5u*4u);
+        if(count>8u||count>(p.value.size()-128u)/(12u*4u))continue;
+        for(std::size_t i=0u;i<count;++i) {
+            const auto* row=p.value.data()+128u+i*12u*4u;
+            if(ReadU32(row+2u*4u)==6u||ReadU32(row+11u*4u))return true;
+        }
+    }
+    for(const auto& r:package.resources)
+        if(r.pass_family==kRetainedInitV12&&(r.binding_slot==23u||r.name=="procedural_geometry_tables"))
+            return true;
+    for(const auto& shader:package.shaders)
+        if(shader.entry_point=="RetainedV12ProceduralGeometryTableCS")return true;
+    for(const auto& root:package.root_signatures)
+        for(const auto& binding:root.bindings)
+            if(binding.name=="procedural_geometry_tables")return true;
+    return false;
+}
+
+static bool DeclaresOtherRawGeometry(const Package& package) {
+    const auto name = [](std::string_view value) {
+        return value == "subdivision_stencils3" || value == kRasterMeshTopologyName;
+    };
+    return std::any_of(package.parameters.begin(), package.parameters.end(), [](const auto& p) {
+               return p.type == kRasterSubdivisionStencilType || p.type == kRasterMeshTopologyType;
+           }) ||
+           std::any_of(package.resources.begin(), package.resources.end(), [&](const auto& r) {
+               return r.pass_family == kRasterInit && name(r.name);
+           }) ||
+           std::any_of(package.shaders.begin(), package.shaders.end(), [](const auto& shader) {
+               return shader.entry_point == "RasterSubdivideStencilsCS" || shader.entry_point == "RasterMeshTopologyCS";
+           }) ||
+           std::any_of(package.root_signatures.begin(), package.root_signatures.end(), [&](const auto& root) {
+               return std::any_of(root.bindings.begin(), root.bindings.end(),
+                                  [&](const auto& binding) { return name(binding.name); });
+           });
+}
+
 bool ValidatePackage(const Package& package,
                      std::vector<Diagnostic>& diagnostics,
                      bool allow_dev) {
+    if (DeclaresRetainedProceduralTables(package)) {
+#if !NW_NWP_CAN_READ_RGT1
+        AddDiagnostic(diagnostics,"package_retained_table_unsupported","RDL12 typed geometry requires indexed raster and GPU INIT");
+        return false;
+#else
+        if (DeclaresOtherRawGeometry(package)) {
+            AddDiagnostic(diagnostics,"package_retained_table_ownership","RDL12 typed geometry cannot share stencil or topology custody");
+            return false;
+        }
+#endif
+    }
     if ((package.flags & ~kSupportedPackageFlags) != 0u) {
         AddDiagnostic(diagnostics, "package_header_flags", "unsupported package header flags");
     }
@@ -7044,6 +7108,14 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
             // The actor requires the full indexed direct/linked reader.
             if (parameter.type == kRasterSkinPartsType || IsRasterSkinPayload(parameter.type)) return false;
 #endif
+#if !NW_NWP_CAN_READ_RGT1
+            // Reject the explicit typed role before Reader allocates its payload.
+            if(parameter.type==kRetainedProceduralTablesTypeV12) {
+                NW_NWP_DECODE_DIAGNOSTIC(diagnostics,"package_retained_table_unsupported",
+                    "RDL12 typed geometry requires indexed raster and GPU INIT",std::string(kSectionParameters));
+                return false;
+            }
+#endif
 #if NW05_FROZEN_EMBEDDED_SPECIALIZATION
             // Frozen scalar/vector parameters are at most four words.
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
@@ -7601,15 +7673,46 @@ bool DecodePackage(const std::uint8_t* data, std::size_t size_bytes,
                     }) ||
         std::any_of(package.shaders.begin(), package.shaders.end(),
                     [](const auto& s) { return s.entry_point == "RasterSubdivideStencilsCS" || s.entry_point == "RasterMeshTopologyCS"; });
-    if (raw_raster_program) {
+    const bool tables_program = DeclaresRetainedProceduralTables(package);
+    // Never use a partial stencil/topology marker to justify a mixed owner.
+    if (tables_program && DeclaresOtherRawGeometry(package)) return false;
+    if (tables_program || raw_raster_program) {
 #if NW06_COMPILE_INDEXED_INSTANCED_INDIRECT
+#if !NW_NWP_CAN_READ_RGT1
+        if (tables_program) return false;
+#endif
         RasterOwnership raster_proof, retained_proof;
         const RasterOwnership* retained = nullptr;
-        if (HasRetainedRecords(package)) {
+        if (tables_program || HasRetainedRecords(package)) {
             if (!ParseRetainedOwnership(package, retained_proof, true)) return false;
             retained = &retained_proof;
         }
-        if (!ParseRasterOwnership(package, raster_proof, retained, true)) return false;
+#if NW_NWP_CAN_READ_RGT1
+        if (tables_program) {
+            std::set<std::uint32_t> parameter_ids;
+            std::set<std::string_view> parameter_names;
+            for (const auto& p : package.parameters) {
+                if (!p.parameter_id || !parameter_ids.insert(p.parameter_id).second ||
+                    !parameter_names.insert(p.name).second) return false;
+            }
+            for (const auto& r : package.resources) {
+                if (r.pass_family == kRetainedInitV12 &&
+                    (r.binding_slot == 23u || r.name == "procedural_geometry_tables") &&
+                    (RetainedV12PayloadType(r) != kRetainedProceduralTablesTypeV12 ||
+                     !retained_proof.resources.count(r.resource_id))) return false;
+            }
+            for (const auto& shader : package.shaders) {
+                if (shader.entry_point == "RetainedV12ProceduralGeometryTableCS" &&
+                    !retained_proof.shaders.count(shader.shader_id)) return false;
+            }
+            for (const auto& root : package.root_signatures) {
+                if (std::any_of(root.bindings.begin(), root.bindings.end(), [](const auto& binding) {
+                        return binding.name == "procedural_geometry_tables";
+                    }) && !retained_proof.roots.count(root.root_signature_id)) return false;
+            }
+        }
+#endif
+        if (raw_raster_program && !ParseRasterOwnership(package, raster_proof, retained, true)) return false;
 #else
         return false;
 #endif

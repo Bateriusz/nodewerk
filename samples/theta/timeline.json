@@ -85,6 +85,22 @@
       "event_index": 10,
       "event_op": 926,
       "label": "Highway lattice"
+    },
+    {
+      "beat_end": 320,
+      "beat_start": 288,
+      "child": "generation5",
+      "event_index": 5,
+      "event_op": 727,
+      "label": "Generation 5 lattice"
+    },
+    {
+      "beat_end": 352,
+      "beat_start": 320,
+      "child": "generation9",
+      "event_index": 36,
+      "event_op": 981,
+      "label": "Generation 9 city"
     }
   ],
   "clock": "tick = ceil(beat*480000/23)",
@@ -200,13 +216,16 @@
       "end": 320,
       "scene": "generation5 + generation9rt",
       "start": 288,
-      "status": "unbuilt; producer 987\u2192983 with 128/256 squared targets before viewport 723 via Select725; materials 731/732 consume; real texel/copy semantics remain separate; 3 extra flashes"
+      "status": "Linked Generation 5 lattice and wrapped camera with five Screen transitions. Authored silver surface and lights substitute for the live targets. Gen9RT event 50, selection and animated offset are absent.",
+      "geometry_ops": [705, 706, 711, 712, 714, 715],
+      "viewport_source": 723,
+      "missing_reverse_phase": {"event": 50, "interval": [0.5, 0.0], "writers": [987, 983], "consumers": [731, 732]}
     },
     {
       "end": 352,
       "scene": "generation9",
       "start": 320,
-      "status": "unbuilt; viewports/camera/material evolution preceding wipe"
+      "status": "Linked repeated city boxes and perimeter, sampled camera and two Screen ramps. Missing bridges, tower, pipes, particles, roll, camera overlays and source shading."
     },
     {
       "end": 416,
@@ -245,7 +264,7 @@
       "status": "Unbuilt interval to the 609-beat SoundEnd in the final project."
     }
   ],
-  "duration_ticks": 6010435,
+  "duration_ticks": 7346087,
   "reference": "b9b6450921937993ee33c138ebab43a6faea788a",
   "reference_end_beat": 609,
   "rights_focus": {
@@ -274,7 +293,7 @@
     "presentation": "Unfilled. No eye plane, mask, traced replacement, original pixels, or chosen alternate is rendered. The stock road, lights, traffic, camera and Screen transitions are independent of this missing landmark.",
     "source_eye_git_blob": "167b54938a0ee48cf45665b5df4dc8035306d293"
   },
-  "score_sha256": "dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620",
+  "score_sha256": "e73eea5d7ad38561dbd6f6c98679ec2a5fea5aa1652035bab9f0ba1a0ef7a6a5",
   "score_source": "theta_marker_clock.song.json",
   "source_gate_phases": [
     [
@@ -914,6 +933,76 @@
         "event_sha256": "f721013ae5f1d034844f33d9ac9af22cb11b0b52f7c64b9d05d65d6854754560",
         "child": "orbital_transit",
         "local_samples": [0, 41739]
+      },
+      {
+        "event": 27,
+        "ops": [525, 517, 491],
+        "beats": [288, 292],
+        "samples": [6010435, 6093914],
+        "source_bytes": [241448, 241560],
+        "event_sha256": "8a3a96559a200b1f2a0c9563c69906b4f0903858c3f3a06484457dfd397c3f88",
+        "child": "generation5",
+        "local_samples": [0, 83479]
+      },
+      {
+        "event": 29,
+        "ops": [525, 517, 491],
+        "beats": [296, 300],
+        "samples": [6177392, 6260870],
+        "source_bytes": [241668, 241780],
+        "event_sha256": "89a9cb630fb94e03588cae814cc611eea2fc280f160cc8fab101575e4b08891b",
+        "child": "generation5",
+        "local_samples": [166957, 250435]
+      },
+      {
+        "event": 30,
+        "ops": [525, 517, 491],
+        "beats": [304, 308],
+        "samples": [6344348, 6427827],
+        "source_bytes": [241780, 241892],
+        "event_sha256": "5cb21335ee60303303f1bbb22ffea9175ace5cd749557171c03cc81690c62796",
+        "child": "generation5",
+        "local_samples": [333913, 417392]
+      },
+      {
+        "event": 31,
+        "ops": [525, 517, 491],
+        "beats": [312, 316],
+        "samples": [6511305, 6594783],
+        "source_bytes": [241892, 242004],
+        "event_sha256": "874cb101834214621f1a840b706f7b069f31b484837e3030b7cb18835117b8b5",
+        "child": "generation5",
+        "local_samples": [500870, 584348]
+      },
+      {
+        "event": 38,
+        "ops": [526, 520, 490],
+        "beats": [318, 320],
+        "samples": [6636522, 6678261],
+        "source_bytes": [242664, 242772],
+        "event_sha256": "c1f86d384222e79d46ed4c50cd498f195cc707cf242c562292d54e08b255c4e9",
+        "child": "generation5",
+        "local_samples": [626087, 667826]
+      },
+      {
+        "event": 37,
+        "ops": [525, 517, 491],
+        "beats": [320, 324],
+        "samples": [6678261, 6761740],
+        "source_bytes": [242552, 242664],
+        "event_sha256": "16a8dbc1daacbd304fdf60fccc8ff6178525e7719dee71a3419c5a03c9dca04d",
+        "child": "generation9",
+        "local_samples": [0, 83479]
+      },
+      {
+        "event": 79,
+        "ops": [526, 520, 490],
+        "beats": [351, 352],
+        "samples": [7325218, 7346087],
+        "source_bytes": [247064, 247172],
+        "event_sha256": "9a46230f2bbce136504116138cfdacc078fa96167672cb8fb4fa4664e2bc3f47",
+        "child": "generation9",
+        "local_samples": [646957, 667826]
       }
     ],
     "flash_11_rgb_gain": [

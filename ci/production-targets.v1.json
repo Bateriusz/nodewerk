@@ -343,7 +343,9 @@
     "fixtures/graphs/channels15/neutral-two-group.nwgraph",
     "fixtures/graphs/channels15/neutral-two-group-edited.nwgraph",
     "fixtures/graphs/channels15/source-two-group.nwgraph",
-    "fixtures/release-samples/point-shadow/neutral-stock.nwgraph"
+    "fixtures/release-samples/point-shadow/neutral-stock.nwgraph",
+    "references/farbrausch/studies/candytron/bday-room/bday.nwgraph",
+    "references/farbrausch/studies/theta/generation9/generation9.nwgraph"
   ],
   "whole_film": {
     "id": "nw20.the_cube",

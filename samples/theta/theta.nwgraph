@@ -53,6 +53,18 @@ node generation11_return nw.film.clip@1.0.0 frequency=initialization residency=l
   param local_start 960000
   param production generation11.nwgraph
   input previous wormhole.out
+node generation5 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 667826
+  param label "Generation 5 lattice"
+  param local_start 0
+  param production generation5.nwgraph
+  input previous highway_lattice.out
+node generation9 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 667826
+  param label "Generation 9 city"
+  param local_start 0
+  param production generation9.nwgraph
+  input previous generation5.out
 node grid_cascade nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 333913
   param label "Grid cascade"
@@ -90,11 +102,11 @@ node red_wells nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production red_wells.nwgraph
   input previous grid_cascade.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 dc6d09cac99ea6036560b0eef42fe58217ee93662b0045d9a93de3eaf57d2620
+  param sha256 e73eea5d7ad38561dbd6f6c98679ec2a5fea5aa1652035bab9f0ba1a0ef7a6a5
   param source theta_marker_clock.song.json
 node start nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 node theta nw.film.compose@1.0.0 frequency=initialization residency=logical
-  input clips highway_lattice.out
+  input clips generation9.out
   input clock clock.out
   input score score.out
   input titles flash_cross_cut.out
@@ -105,4 +117,6 @@ node tripod_array nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production tripod_array.nwgraph
   input previous interlock.out
+layout generation5 2040 430
+layout generation9 2270 430
 layout highway_lattice 1810 430
