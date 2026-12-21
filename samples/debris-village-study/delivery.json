@@ -3,6 +3,8 @@
   "children": [
     "intro-clothes-01.nwgraph",
     "credits-street.nwgraph",
+    "visuals-02.nwgraph",
+    "sound-07.nwgraph",
     "breakout-wall.nwgraph",
     "breakout.nwgraph",
     "facade.nwgraph",
@@ -37,6 +39,6 @@
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "400e4f539185ef4c6f2c315bbd285e8cb96c14613631fbf5fffde0eefd673d07"
+    "sha256": "395bc928041f85ba382a3ce2477ec16b569693ca9c809676b83eb76ae0b7ecb8"
   }
 }

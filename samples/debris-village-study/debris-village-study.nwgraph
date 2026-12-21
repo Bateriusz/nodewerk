@@ -36,6 +36,18 @@ node event55 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 235033
   param production credits-street.nwgraph
   input previous intro_clothes_01.out
+node event52 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 470065
+  param label "Source visuals beats 64-96 (Event 52, selected layers)"
+  param local_start 0
+  param production visuals-02.nwgraph
+  input previous event55.out
+node event57 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Source Sound 07 beats 96-112 (Event 57, selected layers)"
+  param local_start 0
+  param production sound-07.nwgraph
+  input previous event52.out
 node fade_black nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 209849
   param label "Greetings: saturated black transition"
@@ -127,20 +139,20 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 400e4f539185ef4c6f2c315bbd285e8cb96c14613631fbf5fffde0eefd673d07
+  param sha256 395bc928041f85ba382a3ce2477ec16b569693ca9c809676b83eb76ae0b7ecb8
   param source silent-clock.song.json
 node sequence nw.film.compose@2.0.0 frequency=initialization residency=logical
-  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[7286005,8696199],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
+  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[7991102,9401296],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
   input clips hund_source.out
   input clock clock.out
   input score score.out
   input titles titles.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
-  param label "Study cut to village at beat 784 (beats 64-784 omitted)"
+  param label "Study cut to village at beat 784 (beats 112-784 omitted)"
   param local_start 0
   param production facade.nwgraph
-  input previous event55.out
+  input previous event57.out
 node stairs nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Full stair approach"

@@ -1,41 +1,50 @@
 # NW-42 village study and retained facades
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
-`debris-village-study.nwgraph` in Nodewerk Studio. This **study montage** starts with the [opening clothes-line passes](intro-clothes-01.md)
-at source beats [0,48). It continues the actual Event 55 credits camera from
-beats [48,64), then cuts to [784,1248) at presentation tick 940130. Beats
-[64,784) are still omitted, including the independent Event 52 study. No
-silent filler or pause represents them. These 16 added source beats are an
-editable camera, city, street and moving-cube reconstruction, not the complete
-credits shot: cards, textured detail, sky, scripts and the early source post
-are still missing. The first 48 beats still cover only one concurrent layer.
-The linked scene documents
-`intro-clothes-01.nwgraph`, `credits-street.nwgraph`,
-`facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
-`release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
-`greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
-`greet-lines-04.nwgraph`, `fade-black.nwgraph`, `hund-street.nwgraph` and
-`hund-lookout.nwgraph`, `hund-breakout.nwgraph`, `breakout-wall.nwgraph`,
-`retained-facades.nwgraph`, `bridge-under.nwgraph`, `tumble-source.nwgraph`
-and `hund-source.nwgraph` are ordinary editable Common
-film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the master, linked scenes and score together. There are no external asset
-dependencies, runtime forks, optional vendor feature, or media files.
+`debris-village-study.nwgraph` in Nodewerk Studio. This study montage uses
+selected source layers on the original timeline from beats **[0,112)**,
+then cuts directly to the existing village sequence at beat **784**. The
+gap **[112,784)** has no filler. The first 48 beats still cover only one
+concurrent source layer; the following views are partial too.
+
+| Selected source beats | Master ticks [start,end) | Child local start |
+| --- | --- | ---: |
+| [0,48), opening clothes lines | [0,705098) | 0 |
+| [48,64), Event 55 credits camera | [705098,940130) | 235033 |
+| [64,96), Event 52 street and facades | [940130,1410195) | 0 |
+| [96,112), Event 57 Sound 07 and Southcentral | [1410195,1645227) | 0 |
+| [784,1248), existing village montage | [1645227,8461167) | unchanged per cut |
+
+The linked [Event 52 study](../../references/farbrausch/studies/debris/visuals-02/README.md)
+adds the road, original camera/zoom, opaque city sections and separately
+driven clothing facades. Its moving Explode cube, world credit cards,
+clothing ropes, original textures and original post are still missing.
+The [Event 57 study](../../references/farbrausch/studies/debris/sound-07/README.md)
+adds its distinct road, solid Southcentral walls/roofs, light rig and
+original Shaker camera. Its independent credits, Explode 1307 and the
+early source post remain absent. Event 57 keeps its complete
+470065-tick camera normalization, but its master clip selects only the
+first **235032** ticks. Sound 07 is the original scene name, not an audio
+track. The linked score retains only the existing zero-gain clock marker;
+no soundtrack is supplied or implied. Keep the master, manifest, linked
+child files and score together. There are no external asset dependencies.
 
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add **940130** to those presentation times for this
-montage. The Event 55 clip selects [705098,940130), with `local_start=235033`
-and duration 235032: it uses the second half of the source camera's [32,64)
-domain, never a phase reset. See the [original source routes, adaptation and
-limits](../../references/farbrausch/studies/debris/credits-street/README.md).
-All existing child-local times, including retained passes and the fade,
-stay unchanged. The final two cuts play at [7286005,7521037) and
-[7521037,7756070). Existing Glare owner 10441 keeps its original parameters
-and these same two shots: its presentation interval is translated by exactly
-235032 to [7286005,8696199), clipped at the study end. It does not become an
-earlier effect and serves neither Event 55 nor Bridge-under.
+with beat 784 at zero. Add **1645227** to those presentation times for
+this montage. The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
+still uses the second half of its [32,64) event and never restarts its
+phase. All existing child-local times remain unchanged. The two inserted
+views add **705097 ticks** (about **14.69 s**), raising the montage from
+7756070 to 8461167 ticks. The final two cuts now play at
+[7991102,8226134) and [8226134,8461167).
+
+Existing Glare owner 10441 keeps its original parameters and remains on
+the same two later shots. Its presentation interval translates by exactly
+705097 ticks to **[7991102,9401296)**, clipped at the study end. It serves
+neither Bridge-under nor the two newly inserted views. The missing early
+source post 10474 begins at beat 32; the late Glare cannot substitute for it.
 
 ## Retained red and clothing facades
 
@@ -1193,7 +1202,7 @@ does not establish complete visual fidelity or completion of the demo.
 
 ## Remaining source groups and a production route
 
-Following the isolated opening pass, the village section runs from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+After the linked partial study through beat 112, the village section resumes from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -1201,7 +1210,9 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | --- | --- |
 | [0,48) | Three clothes-line passes linked. Remaining title, scripts, environment, fade and composition open. |
 | [48,64) | Linked Event 55 camera, city, street and moving cube. Credits cards, scripts, sky and early post remain open. |
-| [64,160) | Unlinked Event 52 study and further Rorschach camera layers. |
+| [64,96) | Linked Event 52 street, camera and opaque city layers. The moving Explode cube, ropes, credits cards, other materials and early post remain open. |
+| [96,112) | Linked the first 16 beats of Event 57, with the original camera phase, road and selected Southcentral structure. Credits, the sound cube and early post remain open. |
+| [112,160) | Unlinked continuation, including the rest of Event 57 and the separate direction study. Check independent source events and effect ownership before adding another cut. |
 | [160,272) | Cube, bridge/crossing and train. |
 | [272,464) | Park, wool and pipe passages. |
 | [464,640) | Tower/bridge, noise and wool sequences. |
@@ -1226,10 +1237,10 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all twenty-two linked graphs and the silent 48 kHz score.
+declares all twenty-four linked graphs and the silent 48 kHz score.
 The compiled NWAS SHA-256 is the same as the master's score node:
-`400e4f539185ef4c6f2c315bbd285e8cb96c14613631fbf5fffde0eefd673d07`.
-The connected clip duration and source score endpoint are both **7,756,070 ticks** (161.584792 seconds). The Event 55 splice preserves the preceding opening and all existing child graph blobs and local cue clocks, including the 705,097-tick retained-house slice. It changes only the technical score endpoint, not the silent score's voices or notes. Earlier Tumble/Hund, Hund and fade edits remain historical partial-study evidence.
+`395bc928041f85ba382a3ce2477ec16b569693ca9c809676b83eb76ae0b7ecb8`.
+The connected clip duration and score endpoint are both **8,461,167 ticks** (176.274313 seconds). Adding Events 52 and 57 preserves the earlier Event 55 splice and all existing child graph blobs and local cue clocks, including the 705,097-tick retained-house slice. The silent score's voices and notes are unchanged. Earlier Tumble/Hund, Hund and fade edits remain historical partial-study evidence.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
