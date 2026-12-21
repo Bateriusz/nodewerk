@@ -89,6 +89,60 @@ pass/geometry ownership still prevent a full playable scene here.
 
     python references/farbrausch/studies/theta/visual/gen10/direct_rig.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k --check-all
 
+### Gen10b: the direct tunnel travel camera [416,448)
+
+[travel-camera.json](travel-camera.json) contains the independently
+editable eye and look-at tracks of viewport **1186**, not the earlier
+1156 receiver, not the nearby 1187 viewport that writes
+`rt.g10finale` through 1193/1195, and not the 1204 viewport in the
+`rt.g10roehre` writer. In final 1.01, event **40** (bytes
+[242880,242996)) enters 1176, the travel-scene load, then Select
+1196; the direct branch is 1192 → 1186. Its 16-box program at
+[143744,144464) reads the local event phase. The named source splines are
+`campos10r` with 4/9/8 X/Y/Z cubic keys ([256536,256760)) and
+`camrot10r` with 7/6/2 pitch/yaw/roll cubic keys ([256360,256536)).
+Read the events on the original 16:16 beat counter at 48 kHz, from
+master sample **8,681,740**. The cubic axes' control times remain
+independent; the bound on source pitch stays strictly within a
+quarter turn and every source roll key is zero.
+
+This is not a continuous X spline. For sampled source spline output
+`x`, the animation computes `−130 − 32 × frac((x + 130) / 8)`.
+Y and Z are stored separately from another unwrapped lookup at the
+same event phase. With the existing Common coordinate conversion
+`(−X,Y,Z)/16`, reflected world X moves across a two-unit span
+before each wrap. All **56** crossings have paired adjacent integer
+keys, rather than a slow interpolation across the jump.
+For example at local samples 225041/225042 the eye's X is
+10.124990463/8.125011444; Y and Z do not jump. This does not claim
+a step guarantee at fractional sample times.
+
+The 497 editable key times preserve the cubic landmarks and the
+sampled resets. The stock compiler admits the actual camera bank
+through an unchanged-duration temporary fixture, and the stock
+camera selector exercises both sides of each reset. Independently
+evaluating the original [cubic arithmetic][spline] and [wrap
+operation][ramp] at all **667,827** integer samples (including the
+terminal key) gives max eye error .000847 world unit and max
+direction error .011025°. Bounds are 1/1024 world unit (one
+2048th of the two-unit wrap) and .014° (under a quarter central
+FHD pixel at this nominal lens). These are camera-input comparisons,
+not a scene render. The stored FOV 58.715507° matches only the
+nominal source slopes (Zoom 1, sector aspect 2 and a 960-row
+viewport inside 1080); Common still uses the original .125/4096
+input depths converted to finite .0078125/256 and does not
+reproduce the old half-texel shift.
+
+No tunnel geometry, shadow/light route, original 512² target content,
+or frame is substituted. The direct branch visits Crashzoom 1192,
+but the pinned [demo-player overlay pool][travelpool] returns a
+null-bitmap sentinel and [Blend4x][travelblend] draws nothing for
+that input. This is not a finding about the archived executable.
+The camera is not wired into the linked master or an ordinary
+shipping sample.
+
+    python references/farbrausch/studies/theta/visual/gen10/travel_camera.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k --check-all
+
 ### What changes the image
 
 The checker does not use a generic chessboard. Its first stamp is centered
@@ -138,3 +192,8 @@ is included.
 [light]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/engine.cpp#L3931-L3971
 [projection]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_start.cpp#L6761-L6793
 [repeat]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L384-L409
+
+[spline]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1562-L1618
+[ramp]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1243-L1249
+[travelpool]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.hpp#L18-L24
+[travelblend]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L773-L810
