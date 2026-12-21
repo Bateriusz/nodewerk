@@ -124,6 +124,33 @@ Rosen is still directly visible above the factory at (935,237), (931,229),
 and (883,225) respectively. These are CPU geometry/occlusion observations,
 not original screenshots.
 
+### A second near city block: the clothing district
+
+The *other* child of scene 1401 reaches **1397** (−24 X) →
+Load 1389 → `s.clothes.lines` 15867. Parent 1409 supplies −48 Z;
+15852 adds +.125 Y. Within that block, 15803 places
+`o.h.clothing03` (Load 15791 → Store 16693) at (+4.5,0,+17):
+the building anchor is **(−19.5,.125,−31)**. It does not share the
+`s.ROSEN.cleann` placement or its house anchors.
+
+The editable building uses eight wall runs (16682/16688, owner 12269),
+eight sloped ledge pieces (16675/16661, owner 31212), and the opaque
+roof under 16757 (owner 31501). The upper walls retain their 56.375-unit
+rise and original taper; the upper ledges retain Transform 16758's
+(.95,1,.94) scale and 72.375-unit rise. These are the individual
+original selected surfaces, each marked for casting, not a single box
+around the city block. The coincident shadow-sheet owners, glass,
+window materials, brick patterns, and the other buildings in this
+district are not reconstructed here. Geometry matches the five source
+occurrences 121, 122, 128, 129 and 130 recorded in Tumble; their old
+world translation and half-turn do not apply to this camera.
+
+At FHD the near wall replaces road at (1364,368), (1252,368), (1294,354)
+across the shot. Actual depths are about 2.96, 3.39, 3.27 compared with
+11.21, 10.42, 10.64 without this building. The upper wall and separately
+the sloped ledge replace empty sky at all three times. Factwhite and
+Rosen remain on their own left-side sight lines.
+
 ## Evidence and bounds
 
 Run `python references/farbrausch/studies/debris/visuals-02/check.py` from the

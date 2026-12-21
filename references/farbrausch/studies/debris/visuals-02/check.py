@@ -47,7 +47,7 @@ def visible_scene():
     house_objects = [o for o in scene["objects"] if o["id"].startswith("ms02_south_")]
     donor_house = [o for o in donor_scene["objects"] if o["id"].startswith("ms02_south_")]
     assert len(house_objects) == 11 and house_objects == donor_house
-    assert len(scene["objects"]) == 456 and len(road_objects) == 4 and len(scene["lights"]) == 1
+    assert len(scene["objects"]) == 473 and len(road_objects) == 4 and len(scene["lights"]) == 1
     assert {o["transform"]["position"][1] for o in road_objects} == {-0.1015625}
     assert scene["lights"][0]["position"] == [-1.3125, 1.65625, -0.5625]
     for obj in house_objects:
@@ -85,13 +85,24 @@ def visible_scene():
         x,y,z = ref["transform"]["position"]
         expected = (-179/32-x,y-3/32,-139/32-z)
         assert max(abs(a-b) for a,b in zip(o["transform"]["position"], expected, strict=True)) < 1e-12
-    fields = {o["geometry"] for o in rosen+factory}
+    clothing = [o for o in scene["objects"] if o["id"].startswith("clothes03_")]
+    assert len(clothing)==17 and {mat:sum(o["material"]==mat for o in clothing)
+        for mat in ("m_12269","m_31501","m_31212")} == {"m_12269":8,"m_31501":1,"m_31212":8}
+    for o in clothing:
+        same = sources[o["id"].removeprefix("clothes03_")]
+        assert (o["geometry"],o["material"])==(same["geometry"],same["material"])
+        assert o["transform"]["scale"] == same["transform"]["scale"] and "parent" not in o
+        assert o["transform"]["rotation"] == [0,0,0]
+        x,y,z = same["transform"]["position"]
+        expected = (95/32-x,y-3/32,-139/32-z)
+        assert max(abs(a-b) for a,b in zip(o["transform"]["position"], expected, strict=True)) < 1e-12
+    fields = {o["geometry"] for o in rosen+factory+clothing}
     def prototypes(node):
         return json.loads(node.params["production"][0])["finite_patches"]["prototypes"]
     assert {q["geometry"]:q for q in prototypes(root)} == {
         q["geometry"]:q for q in prototypes(donor) if q["geometry"] in fields}
     trim = [o for o in rosen if o["material"]=="m_35365"]
-    assert len(trim)==400 and len(fields)==27
+    assert len(trim)==400 and len(fields)==40
     assert set(json.loads(root.params["production"][0])["point_shadow_casters"]["exclude"]) == {
         o["id"] for o in road_objects+trim}
 
@@ -179,6 +190,19 @@ def visible_scene():
         assert f=="factory_1522_p24" and b=="rosen_1521_p24" and z+2.5<far and color!=prior
     for t,x,y,part in ((0,935,237,49),(235032,931,229,49),(470064,883,225,23)):
         assert primary(oracle,t,x,y)[0]==f"rosen_1521_p{part}"
+
+    without_clothes = frame(subset(graph,lambda o: o["id"].startswith("clothes03_")))
+    for t,wall,upper,ledge in ((0,(1364,368),(1308,102),(1406,144)),
+                               (235032,(1252,368),(1322,88),(1252,130)),
+                               (470064,(1294,354),(1350,74),(1294,102))):
+        for xy,obj in ((wall,"r16682_o121_p0"),(upper,"r16688_o122_p0"),(ledge,"r16675_o128_p0")):
+            name,rgb,z,_=primary(oracle,t,*xy)
+            old,base,far,_=primary(without_clothes,t,*xy)
+            assert name=="clothes03_"+obj and 2.5<z<3.5 and z<far and rgb!=base
+            if xy==wall:
+                assert old=="street_13497_1_0" and z+6<far
+            else:
+                assert old is None and isinf(far)
 
     roof_depths = []
     for t, tangent in ((0, .5), (235032, 8/17), (470064, 4/9)):
