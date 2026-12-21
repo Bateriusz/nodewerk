@@ -23,6 +23,7 @@ from nw08_editor import GraphEditorSession
 from nw08_studio import StudioApplication
 import nw13_audio
 from nw13_film import FrameOracle
+from nw13_scene import object_world_position
 import nw20_composition as composition
 import nw20_whole_film as whole
 
@@ -32,6 +33,31 @@ PREFIX = runpy.run_path(str(HERE.parent / "check-linked-prefix.py"))
 
 def source_clock(beat):
     return (beat * 8 * 1687 * 48000 + 44100 - 1) // 44100
+
+
+# Both pinned `.k` files encode these binary32 scalar keys on channel Y.
+DOWNER_Y = ((0.,0.),(.44999998807907104,0.),(.5,-.375),(1.,-16.))
+CLOTHES_ANCHOR = "clothes03_r16682_o121_p0"
+
+
+def downer_reference(tick):
+    start = source_clock(64)
+    audio_sample = (start + tick) * 44100 // 48000
+    beat = (audio_sample * 65536 // 1687) // 8
+    phase = max(0.,min(1.,(beat - 64*65536)/(32*65536)))
+    if phase == 1:
+        return -.5
+    keys = DOWNER_Y
+    i = next(i for i in range(len(keys)-1) if phase < keys[i+1][0])
+    a,b = keys[i:i+2]
+    h = b[0]-a[0]
+    u = (phase-a[0])/h
+    previous,next_ = keys[max(0,i-1)],keys[min(len(keys)-1,i+2)]
+    ma = (b[1]-previous[1])/(b[0]-previous[0])
+    mb = (next_[1]-a[1])/(next_[0]-a[0])
+    s2,s3 = u*u,u*u*u
+    return ((2*s3-3*s2+1)*a[1]+(-2*s3+3*s2)*b[1]
+            +(s3-2*s2+u)*h*ma+(s3-s2)*h*mb)/32
 
 
 def visible_scene():
@@ -88,14 +114,31 @@ def visible_scene():
     clothing = [o for o in scene["objects"] if o["id"].startswith("clothes03_")]
     assert len(clothing)==17 and {mat:sum(o["material"]==mat for o in clothing)
         for mat in ("m_12269","m_31501","m_31212")} == {"m_12269":8,"m_31501":1,"m_31212":8}
+    anchor, = (o for o in clothing if o["id"]==CLOTHES_ANCHOR)
+    assert "parent" not in anchor and anchor["transform"]["scale"]==[1,1,1]
+    assert all("tracks" not in o for o in scene["objects"] if o is not anchor)
+    curve = oracle.scene.objects[CLOTHES_ANCHOR].tracks["transform.position"]
+    assert len(curve.keys)==158 and (curve.keys[0].tick,curve.keys[-1].tick)==(0,470065)
+    assert all(k.interpolation=="linear" for k in curve.keys)
+    base_x,base_y,base_z = anchor["transform"]["position"]
+    assert all((k.value[0],k.value[2])==(base_x,base_z) for k in curve.keys)
+    error,where = max((abs(curve.value_at(t)[1]-base_y-downer_reference(t)),t) for t in range(470065))
+    assert error<1.6e-5 and curve.value_at(160000)[1]>base_y and curve.value_at(470065)[1]==base_y-.5
+    assert abs(curve.value_at(235032)[1]-base_y+0.01171875)<1.6e-5
+    print(json.dumps({"track_keys":len(curve.keys),"active_ticks":470065,"max_source_residual":error,"worst_tick":where}))
     for o in clothing:
         same = sources[o["id"].removeprefix("clothes03_")]
         assert (o["geometry"],o["material"])==(same["geometry"],same["material"])
-        assert o["transform"]["scale"] == same["transform"]["scale"] and "parent" not in o
-        assert o["transform"]["rotation"] == [0,0,0]
+        assert o["transform"]["scale"]==same["transform"]["scale"]
+        assert o["transform"]["rotation"]==[0,0,0]
+        if o is not anchor:
+            assert o["parent"]==CLOTHES_ANCHOR
         x,y,z = same["transform"]["position"]
         expected = (95/32-x,y-3/32,-139/32-z)
-        assert max(abs(a-b) for a,b in zip(o["transform"]["position"], expected, strict=True)) < 1e-12
+        for t in (0,160000,235032,352549,470064):
+            wx,wy,wz=object_world_position(oracle.scene,o["id"],t)
+            assert abs(wx-expected[0])<1e-12 and abs(wz-expected[2])<1e-12
+            assert abs(wy-expected[1]-downer_reference(t))<1.6e-5
     brown = [o for o in scene["objects"] if o["id"].startswith("monkeybrown_1523_")]
     brown_materials = {"m_11956", "m_31212"}
     selected = {name:o for name,o in sources.items() if name.startswith("r25160_o93_")
@@ -222,17 +265,44 @@ def visible_scene():
         assert primary(oracle,t,x,y)[0]==f"rosen_1521_p{part}"
 
     without_clothes = frame(subset(graph,lambda o: o["id"].startswith("clothes03_")))
+    frozen_graph = deepcopy(graph)
+    frozen_node = frozen_graph.nodes["film"]
+    frozen_scene = json.loads(frozen_node.params["scene"][0])
+    frozen_anchor, = (o for o in frozen_scene["objects"] if o["id"]==CLOTHES_ANCHOR)
+    del frozen_anchor["tracks"]  # keep every renderer, actor, parent and camera unchanged
+    frozen_node.params["scene"] = [json.dumps(frozen_scene)]
+    frozen = frame(frozen_graph)
     for t,wall,upper,ledge in ((0,(1364,368),(1308,102),(1406,144)),
                                (235032,(1252,368),(1322,88),(1252,130)),
                                (470064,(1294,354),(1350,74),(1294,102))):
         for xy,obj in ((wall,"r16682_o121_p0"),(upper,"r16688_o122_p0"),(ledge,"r16675_o128_p0")):
-            name,rgb,z,_=primary(oracle,t,*xy)
+            name,rgb,z,_=primary(frozen,t,*xy)
+            if t==0:
+                assert primary(oracle,t,*xy)[:3]==(name,rgb,z)
             old,base,far,_=primary(without_clothes,t,*xy)
             assert name=="clothes03_"+obj and 2.5<z<3.5 and z<far and rgb!=base
             if xy==wall:
                 assert old=="street_13497_1_0" and z+6<far
             else:
                 assert old is None and isinf(far)
+
+    # Same input, camera and piece IDs. Removing only the source position
+    # track must restore the frozen facade or a different surface.
+    for t,xy,piece,prior in (
+        (160000,(1394,124),"r16675_o128_p0","r16688_o122_p0"),
+        (235032,(1252,130),"r16688_o122_p0","r16675_o128_p0"),
+        (352549,(1352,108),"r16688_o122_p0","r16675_o128_p0"),
+        (470064,(1394,92),"r16661_o129_p0","r16675_o128_p0"),
+    ):
+        current,color,z,_=primary(oracle,t,*xy)
+        previous,old,depth,_=primary(frozen,t,*xy)
+        assert current=="clothes03_"+piece and previous=="clothes03_"+prior
+        assert abs(z-depth)>.0005 and color!=old
+        print(json.dumps({"tick":t,"pixel":xy,"moving":current,"without_downer":previous,"depth":z,"previous_depth":depth}))
+    current,sky,z,_=primary(oracle,470064,1350,74)
+    held,old,depth,_=primary(frozen,470064,1350,74)
+    assert current is None and isinf(z) and sky!=old
+    assert held=="clothes03_r16688_o122_p0" and 2.9<depth<3.1
 
     # These are actual visible structural sections, not unused scenario data.
     without_brown = frame(subset(graph,lambda o: o["id"].startswith("monkeybrown_1523_")))

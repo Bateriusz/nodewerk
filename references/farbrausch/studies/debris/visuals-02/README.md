@@ -145,11 +145,33 @@ district are not reconstructed here. Geometry matches the five source
 occurrences 121, 122, 128, 129 and 130 recorded in Tumble; their old
 world translation and half-turn do not apply to this camera.
 
-At FHD the near wall replaces road at (1364,368), (1252,368), (1294,354)
-across the shot. Actual depths are about 2.96, 3.39, 3.27 compared with
-11.21, 10.42, 10.64 without this building. The upper wall and separately
-the sloped ledge replace empty sky at all three times. Factwhite and
-Rosen remain on their own left-side sight lines.
+The previous frozen-pose controls remain reproducible by removing only the
+new position track: the near wall replaced road at (1364,368), (1252,368)
+and (1294,354). Factwhite and Rosen retain their own sight lines.
+
+The original parent **15818** is animated: bytecode loads `KV_TIME`, evaluates
+`downer`, then stores translation (parameter words 6–8). Both original author
+files have mode **0 (cubic)** and source Y keys `(0,0)`,
+`(0.44999998807907104,0)`, `(0.5,-0.375)` and `(1,-16)`; X and Z are zero.
+Its clock is Event 52's [0,1] over [64,96), not the separate script's split
+at beat 80. The [source cubic evaluator](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1562-L1628)
+uses endpoint secants and nonuniform neighboring tangents: it permits a small
+initial positive Y excursion even though the first two Y keys are zero.
+
+One stock 158-key `transform.position` track on the existing identity-scale
+wall drives the 16 other original parts through ordinary parent transforms.
+It preserves IDs, materials, scales, shared alignment and source-space X/Z;
+chart Y ends just above −0.5 relative to the starting pose on the last active
+tick. The test compares its straight-line interpolation against an independent
+Hermite basis on every one of the 470,065 active ticks using the 16.16 Buzz
+clock. Max error is below 0.000016 chart units. This is a trajectory-model
+bound, not an x87, raster, native GPU or original-frame accuracy claim.
+
+At FHD tick 235032, the moving upper wall replaces the fixed lower ledge at
+(1252,130); at tick 470064, the wall leaves (1350,74), revealing sky. Removing
+only the track restores the old occlusion. Separate witnesses check a change
+at the initial cubic rise and later the upper ledge, while existing road and
+adjacent buildings remain subject to the same positive/negative controls.
 
 ### Another original facade and rooftop: `o.house.monkey.brown01`
 
@@ -208,6 +230,15 @@ Do not insert a proxy for the missing moving cube: Event 52 loads store
 1382, whose own rotation/translation path reaches **Explode 1295**
 (operator `0x134`), not the simpler Event 55 box. Credits cards,
 the separate source post 10474 and other visible branches remain open.
+The canonical text cards are 1079/1078/1092 (material 1279, depth-tested
+moving world geometry and screen blend `D+S-D*S`),
+not the alternate timeline script discussed below. The canonical clothing
+lines are the 25 material-bearing ChainLine draws under 15832 → 16568 →
+16567. Their marker 1 is reached through source parent 15793 and its
+`downer2` curve, which is not the house's `downer` curve: the former rises
+16 source units, the house sinks 16. The stock ordered-ribbon contract takes
+only static marker matrices. No frozen rope, overlay title, or post substitute
+was added.
 
 The overlapping author-timeline records for script operators 80, 109 and
 108 are enabled but only reachable from the alternate `root_` (82) in
