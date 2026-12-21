@@ -15,7 +15,7 @@ are in original units. The [pinned final project][project] has SHA-256
 | `direct_panel` | Grid 1115 → MatLink 1117 → mesh transform 1122 → add 1133 → scene transform 1146 → add 1154 → direct viewport 1156. | A separate four-triangle assembly, not a second draw of the writer owner. Material 1165/pass 0. |
 | `canal_wall` | The two loads 1124/1123 both name `scene.generationcanal` 1367. Cube 1349 → MatLink 1358 → UVProjection 1361 → ShadowEnable 1363. | A 6 × 1 × 1, bottom-origin box (flags 15), 26 quads/52 triangles. Cubic position-derived UVs use the stored scale .2500000298023224 and Y offset .5 **before** the outer scene transform. 1363 clears each original face's shadow-use flag; it is not an invisible wall. Local stock range 433/pass 0 identifies the checker material; it is not a shadow implementation. |
 | `canal_checker` | Bitmap 362, ten ordered GlowRects 365…414, RotateMul 419, store 426, named texture on material 433. | A full 1024 × 1024 procedural `nw.texture.channels15@4` source: opaque black, alternating white/black stamps, actual asymmetric first center, then both original clamped additive copies. Normalized XY/half-extents, turns, tint and fade remain editable. This **static wall texture** is not the 512 × 512 temporal target. |
-| `writer_camera` | Fixed viewport 1155 and the sole explicit light 1365 in its reachable scene. No camera spline input, animation store or ambient operator. | The ordinary fixed-producer camera record reads eye (−98,2.5,0), yaw .75 turn, clipping [.125,4096], angular scales .95200002 and 1.90400004. Its single point slot holds the actual explicit source light, **not** the original fallback: world (−145.25,5,0), ARGB 0xffffcbcb, gain .980000019, range 18, no shadow. No generic lit stock palette is substituted for the source materials. |
+| `writer_camera` | Fixed viewport 1155 and the sole explicit light 1365 in its reachable scene. No camera spline input, animation store or ambient operator. | The ordinary fixed-producer camera record reads eye (−98,2.5,0), yaw .75 turn, authored near/far fields .125/4096, angular scales .95200002 and 1.90400004. Its single point slot holds the actual explicit source light, **not** the original fallback: world (−145.25,5,0), ARGB 0xffffcbcb, gain .980000019, range 18, no shadow. No generic lit stock palette is substituted for the source materials. |
 
 The three mesh values target `nw.mesh.assembly@2`. Both panels have
 source scale (65,1,48.75), yaw −.25, X translation 2.5, followed by the
@@ -31,6 +31,63 @@ not proof that those pixels reach the target. Light 1365 is at positive
 depth 47.25 and only 2.5 units above the view center. Its center lies
 inside the fixed frustum and gain exceeds 1/255, so the pinned player's
 [light-admission test][light] does not remove its only explicit job.
+
+The two near/far numbers are original **input fields**, not D3D9 depth
+parity: the [pinned perspective matrix][projection] intentionally uses
+q=1 (infinite far) and a half-texel shift, whereas the fixed stock producer
+encodes a finite near/far projection.
+
+### The direct viewer, separately from the writer
+
+[direct-rig.json](direct-rig.json) contains ordinary editable camera and
+point-light inputs for direct viewport 1156 in event 0. No object or
+substitute texture is included. The original viewer uses two independent
+XYZ stores: event time → `campos10a` (6/8/3 nonuniform cubic keys) at
+[256168,256360), and event time → `camrot10a` (3/3/3) at [256040,256168).
+Yaw remains .75 turn and every source roll key is zero; the complete
+pitch hull stays inside ±.25 turn. A world-up look-at thus preserves
+the horizon. Common coordinates are (−X,Y,Z)/16, the same conversion
+as the existing Gen9 direct study. The lens uses the source direct zoom
+1, aspect 2 and the pinned 16:9 player setting: full FHD vertical FOV
+58.715507°. The stored .125/4096 near/far fields become .0078125/256;
+there is **no claim of historic depth or half-texel equivalence**.
+
+The camera's 117 editable knot times include the independent source
+knots and cubic extrema. At local sample 0 the eye is approximately
+(−.17856,15.87594,.06250); by sample 1,335,652 it approaches
+(8.125,.15625,0) facing +X. The bound is 1/1024 world unit (1/64 of
+one original source unit) and .014° (under a quarter central FHD pixel
+at this lens, not a whole-image error bound). Across **1,335,654**
+integer samples including the terminal knot, maximum observed eye error
+was .000776 world unit and direction error .003647° against independent
+Hermite-basis and trigonometric equations with binary32-staged input keys.
+No source frame was rendered by this comparison.
+
+The six original unshadowed point light operators yield eleven **candidate
+jobs**, not eleven guaranteed visible contributions: three transforms of
+1134, four of 1135, and the independent 1148, 1150, 1153 and 1365.
+The source [scene repeat][repeat] submits the unshifted first instance,
+then accumulates each translation; positions, individual ranges, RGB
+and gains are kept apart. The demo player retains up to 16 jobs after
+frustum, projected-bound and importance processing. It is not the game's
+four-light configuration. Common's source-point receiver list caps eight
+per surface, but that is not a reason to drop three jobs arbitrarily.
+
+One discriminating case: at local sample **667826**, six input spheres
+pass the original camera's initial five-plane frustum test (1148,
+three 1134s, 1153 and 1365). At the source wall's upper-face center
+(−148,0,0), only 1365 is in range: distance about 5.706, range 18.
+The same point is inside the direct frustum. A surviving (or rejecting)
+plane is checked across the possible inverse-viewport shifts; none of
+these classifications depends on the prior target's dimensions. This is a geometric
+receiver control, not a measured visible pixel, a complete per-surface
+assignment, or a proof that no other receiver ever needs more than eight.
+A stock Common scene-reader fixture admitted the shot and all eleven
+separate light definitions using ±32 study bounds; no scene was rendered
+or mixed into this input. The Gen10 feedback materials and the original
+pass/geometry ownership still prevent a full playable scene here.
+
+    python references/farbrausch/studies/theta/visual/gen10/direct_rig.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k --check-all
 
 ### What changes the image
 
@@ -79,3 +136,5 @@ is included.
 [rt]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1620-L1647
 [license]: ../../../../../../samples/theta/README.md#attribution-and-license-for-this-sample-and-its-packaged-content
 [light]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/engine.cpp#L3931-L3971
+[projection]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_start.cpp#L6761-L6793
+[repeat]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genscene.cpp#L384-L409
