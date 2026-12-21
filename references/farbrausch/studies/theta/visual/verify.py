@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import math
 import shlex
 import subprocess
 import sys
@@ -17,10 +18,14 @@ import nw13_audio as audio
 import nw13_film as film
 
 
-def scene(graph):
+def field(graph, name):
     lines = graph.read_text(encoding="utf-8").splitlines()
-    offset, = (i for i, line in enumerate(lines) if line.startswith("  param scene "))
+    offset, = (i for i, line in enumerate(lines) if line.startswith(f"  param {name} "))
     return lines[:offset] + lines[offset + 1:], json.loads(shlex.split(lines[offset])[2])
+
+
+def scene(graph):
+    return field(graph, "scene")
 
 
 def oracle(path):
@@ -69,10 +74,20 @@ class VisualStudy(unittest.TestCase):
                           for n in decoded["notes"]], [(0, 24, 0, 0)])
         self.assertEqual(decoded["automation"], [])
 
-    def test_ground_camera_tracks_and_source_light_are_the_only_changes(self):
+    def test_only_declared_scene_and_presentation_fields_changed(self):
         lines, source = scene(self.original)
         other_lines, candidate = scene(self.study)
-        self.assertEqual(other_lines, lines)
+        strip = lambda seq: [line for line in seq if not line.startswith("  param production ")]
+        self.assertEqual(strip(other_lines), strip(lines))
+        _, oldprod = field(self.original, "production")
+        _, prod = field(self.study, "production")
+        additions = prod["screen_layers"]["layers"][2:]
+        self.assertEqual([x["blend"] for x in additions], ["subtract"]*2 + ["multiply"]*2)
+        self.assertEqual([x["base_rgb_q16"] for x in additions], [[65280]*3]*2 + [[0]*3]*2)
+        self.assertEqual(prod["screen_layers"]["version"], 2)
+        del prod["screen_layers"]["layers"][2:]
+        prod["screen_layers"]["version"] = 1
+        self.assertEqual(prod, oldprod)
         ground, = (obj for obj in candidate["objects"] if obj["material"] == "black_floor")
         self.assertEqual((ground["id"], ground["geometry"]), ("ground_0", "ground"))
         black = candidate["materials"].pop()
@@ -81,6 +96,11 @@ class VisualStudy(unittest.TestCase):
         ground["material"] = "silver"
         camera = candidate["cameras"][0]["shots"][0]
         old = source["cameras"][0]["shots"][0]
+        # For a 16:9 presentation, X slope=source ZoomX and Y slope=ZoomY*2*8/9.
+        focal = 1/math.tan(math.radians(camera["projection"]["fov_degrees"])/2)
+        self.assertAlmostEqual(focal/(16/9), .6399999856948853, places=7)
+        self.assertAlmostEqual(focal, .6399999856948853*2*960/1080, places=7)
+        camera["projection"]["fov_degrees"] = old["projection"]["fov_degrees"]
         light, = candidate["lights"]
         self.assertEqual(light, dict(id="viewport_headlight", type="point",
                          color=[0.47058823704719543]*3, intensity=1, range=2,
@@ -106,7 +126,7 @@ class VisualStudy(unittest.TestCase):
         control.write_text(variant, encoding="utf-8")
         before, after = oracle(control), oracle(self.study)
         for t, x, y, is_floor in ((83479, 960, 840, True), (333913, 1280, 920, True),
-                                  (500870, 960, 1020, True), (83479, 1280, 920, False),
+                                  (168960, 960, 850, True), (83479, 1280, 920, False),
                                   (83479, 970, 300, False)):
             crop = (x, y, x + 1, y + 1)
             old, new = before.render_crop(t, crop), after.render_crop(t, crop)
@@ -137,6 +157,45 @@ class VisualStudy(unittest.TestCase):
                 self.assertTrue(all(sign*(b[k] - a[k]) > .05 for k in range(3)))
             else:
                 self.assertEqual(b, a)
+
+    def test_presentation_boundaries_and_isolated_lens(self):
+        actual = oracle(self.study)
+        from film_screen_layers import parse
+        bands = parse(field(self.study, "production")[1]["screen_layers"], 667826)[2:]
+        for width, height in ((1920,1080), (2560,1440), (3840,2160)):
+            h = width//2
+            pad = (height-h)//2
+            cuts = ((pad+9*h//10,pad+h), (pad,pad+h//10), (0,pad), (pad+h,height))
+            self.assertEqual([b.bounds(width,height) for b in bands],
+                             [(0,lo,width,hi) for lo,hi in cuts])
+            generated, errors = compiler.lower_to_fused_hlsl(
+                compiler.load_graph(self.study), portable_scene=True,
+                composition_extent=None if width == 1920 else (width,height))
+            self.assertFalse(errors)
+            shader, = generated
+            self.assertEqual((shader.entry_point, shader.target), ("CSMain", "cs_6_0"))
+            guards = [f"pixel.x>=0u && pixel.x<{width}u && pixel.y>={lo}u && pixel.y<{hi}u"
+                      for lo,hi in cuts]
+            order = [shader.hlsl.index(g) for g in guards]
+            self.assertEqual(order, sorted(order))
+        # Original event 37 makes this interior white: a visible ordering test.
+        for y in (0,59,60,155,156,923,924,1019,1020,1079):
+            rgb = actual.render_crop(0, (960,y,961,y+1))[:3]
+            self.assertEqual(tuple(rgb), ((1.,)*3 if 156 <= y < 924 else (0.,)*3))
+        lines = self.study.read_text(encoding="utf-8").splitlines()
+        i, = (i for i,l in enumerate(lines) if l.startswith("  param scene "))
+        camera = json.loads(shlex.split(lines[i])[2])
+        camera["cameras"][0]["shots"][0]["projection"]["fov_degrees"] = 90
+        lines[i] = "  param scene " + json.dumps(json.dumps(camera, sort_keys=True, separators=(",", ":")))
+        path = self.master.parent.parent / "old-fov.nwgraph"
+        path.write_text("\n".join(lines)+"\n", encoding="utf-8")
+        previous = oracle(path)
+        for t,x,y,lo,hi in ((500870,960,850,-.11,-.09), (500870,900,800,.01,.03),
+                            (502873,960,540,-.00001,.00001)):
+            crop = (x,y,x+1,y+1)
+            delta = actual.render_crop(t,crop)[0] - previous.render_crop(t,crop)[0]
+            self.assertLess(lo,delta)
+            self.assertLess(delta,hi)
 
     def test_source_pulse_and_look_direction(self):
         before, after = oracle(self.original), oracle(self.study)

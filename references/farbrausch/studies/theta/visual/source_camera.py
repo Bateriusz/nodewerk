@@ -1,9 +1,10 @@
-"""Re-author the Gen9 Y camera modifier from the licensed final project."""
+"""Re-author the Gen9 camera pulse, headlight and 16:9 presentation optics."""
 import argparse
 from bisect import bisect_right
 from functools import lru_cache
 import hashlib
 import json
+import math
 from pathlib import Path
 import shlex
 import struct
@@ -120,6 +121,38 @@ def scene(path):
     return lines, ix, json.loads(shlex.split(lines[ix])[2])
 
 
+def presentation(project):
+    """The selected 16:9 monitor configuration; not an archival setting claim."""
+    raw = Path(project).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PIN:
+        raise ValueError("expected the pinned Theta final 1.01 project")
+    size, flags = struct.unpack_from("<2I", raw, 123116)
+    center_x, center_y, zoom_x, zoom_y = struct.unpack_from("<4f", raw, 123116 + 11*4)
+    if (size, flags, center_x, center_y) != (3, 3, 0., 0.) or zoom_x != zoom_y:
+        raise ValueError("unexpected direct viewport 980")
+    # The demo's 2:1 viewport occupies 8/9 of a 16:9 frame's height.
+    # Correct the ordinary camera's angular slopes; no ray-origin/roll change.
+    ratio, height = 16/9, 8/9
+    fov = math.degrees(2*math.atan(1/(zoom_y*2*height)))
+    material = struct.unpack_from("<64I", raw, 64492)
+    if (material[0], material[1], material[9], material[28], material[48] & 0x1e) != (
+            0x6000, 0, 0x10, 0xffffffff, 0):
+        raise ValueError("wrong subtract-band blend/light/combiner/color/pass")
+    def band(tag, top, bottom, code):
+        return dict(blend=tag, rect_q16=[0,round(top*65536),65536,round(bottom*65536)],
+                    base_rgb_q16=[code]*3, offset_q16=[0]*3)
+    top = (1-height)/2
+    rows = []
+    for pos in (67844, 67728):  # root 532 submits bottom 528, then top 527
+        size, x0, y0, x1, y1 = struct.unpack_from("<I4f", raw, pos)
+        if (size, x0, x1, raw[pos+40:pos+44]) != (4, 0., 1., bytes(4)):
+            raise ValueError("unexpected source subtract rectangle")
+        rows.append(band("subtract",top+height*y0,top+height*y1,255*256))
+    # PaintHole writes black outside the master viewport AFTER the root.
+    rows += [band("multiply",0,top,0), band("multiply",1-top,1,0)]
+    return ratio, fov, rows
+
+
 def author(project):
     source = curves(project)
     _, _, original = scene(BASE)
@@ -134,6 +167,16 @@ def author(project):
     result["lights"] = [dict(id="viewport_headlight", type="point", color=[f32(120/255)]*3,
                              intensity=1, range=2, position=shot["position"],
                              position_track=shot["position_track"])]
+    aspect, fov, bands = presentation(project)
+    shot["projection"].update(aspect=aspect, fov_degrees=fov)
+    # Start with the unmodified stock fades; make regeneration idempotent.
+    stock_line, = (l for l in BASE.read_text(encoding="utf-8").splitlines()
+                   if l.startswith("  param production "))
+    production = json.loads(shlex.split(stock_line)[2])
+    production["screen_layers"]["version"] = 2
+    production["screen_layers"]["layers"].extend(bands)
+    ip, = (i for i,l in enumerate(lines) if l.startswith("  param production "))
+    lines[ip] = "  param production " + json.dumps(json.dumps(production, sort_keys=True, separators=(",", ":")))
     lines[ix] = "  param scene " + json.dumps(json.dumps(result, sort_keys=True, separators=(",", ":")))
     return "\n".join(lines) + "\n"
 

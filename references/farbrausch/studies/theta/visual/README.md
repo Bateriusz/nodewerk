@@ -3,7 +3,8 @@
 This is a non-shipping editable source study, not a second production target.
 Its first change restores the black material on the nine tiled city floors
 in Generation 9 (event 36, beats **[320,352)**), and the viewport now
-follows the original vertical camera pulses and carries its default point light. The stock sample used the
+follows the original vertical camera pulses, carries its default point light,
+and uses the selected 16:9 display framing. The stock sample used the
 same silver inspection material on the floor, walls and buildings.
 
 From the repository root, stage the existing 13 clips with a silent clock
@@ -89,11 +90,44 @@ two static blue/orange 14-unit inspection lights. The point light's
 editable position keys are identical to the eye track; no frozen position
 or camera-specific engine operator is used.
 
-In a matched FHD CPU test with the new camera on both arms, the red channel
+Before the framing correction, in a matched FHD CPU test with the moving camera on both arms, the red channel
 on a city block at local tick 168960, pixel (640,900), goes from 0.0642 to
 0.1424. On a rail at tick 502873, pixel (1350,650), it goes from 0.3092 to
 0.2096; sky (970,300) is unchanged. The ordinary Common attenuation law
 and the still-silver surfaces are not original material/lighting parity.
+
+### Framing on a 16:9 display
+
+The direct viewport 980 stores `.6399999857` in both zoom fields; its two
+animation stores target rotation and position, not zoom. There is no second
+spline-camera input. With flags 3 and the demo player's aspect 2, the
+[viewport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L990-L997)
+[multiplies only vertical zoom by 2](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1067-L1094).
+For the original dialog's **16:9 monitor selection** (not a claim about a
+historic run), the [master viewport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/mainplayer.cpp#L203-L225)
+is 1920 × 960 inside FHD, centered at (960,540). The horizontal and vertical
+angular scales on the full frame are therefore `.64` and `.64 × 2 × 960/1080`.
+The ordinary Common camera matches those slopes at a vertical FOV of
+**82.62488251°**, instead of 90°. Eye, target, headlight and clock are unchanged.
+The original [projection matrix](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_start.cpp#L6785-L6792)
+has a depth-dependent raster bias; matching slopes does not reproduce that
+bias, roll, clipping, render-target history, or historical output pixels.
+
+After the existing scene and white fades, the original root draws bottom
+and top bands 528/527 with `mat.BlackSub`. Its color0 is `0xffffffff`,
+its only RGB combiner is `SET COLOR0`, its light mode is off, and blending
+is reverse subtract. On the bounded output the bands thus leave zero RGB.
+The player's final `PaintHole` masks the outside of its master viewport.
+The [control-flow trace](late/README.md#what-the-pinned-demo-player-does-after-beat-592)
+identifies these operations separately. The study uses two ordinary subtract
+layers for the inner bands and two zero multipliers for the outer black bars,
+after the existing fades. At FHD, the outside bars cover `[0,60)` and
+`[1020,1080)`; inside them the source bands cover `[60,156)` and `[924,1020)`.
+At local tick 0 the CPU renderer therefore gives white at rows 156 and 923
+and black at 155 and 924. With only FOV changed, a foreground sample at
+local tick 500870, (960,850), changes in red from .26428 to .16498;
+(900,800) increases from .12488 to .14304. These are isolated Nodewerk
+results. Other clips and original-player configurations are unaffected.
 
 The master keeps the original sample boundaries and two title tracks.
 The stock composition format requires an NWAS clock. Its only 24-tick event
@@ -125,6 +159,18 @@ the timeline or claim that 352/609 beats are visually faithful.
 * 592–609: the [original terminal control flow](late/README.md#what-the-pinned-demo-player-does-after-beat-592)
   establishes black RGB in the pinned demo-player source, not a measured
   archival run. No frozen texture, held shot, or black padding was added.
+
+The source white grid 956 → 963 → 973 is a double-sided 8 × 24 flat mesh
+at (−32,2.008,−40), separate from the tower's checker material. It is not
+a thin box. The existing Common finite-patch and finite-receiver inputs
+reject `screen_layers`; the current unlit-UV route also rejects moving
+position/target tracks, while the point-light receiver route rejects the
+layers. The stock postlight mode likewise cannot coexist with those layers.
+This prevents using them as drop-ins here. A retained scene could own a
+new draw/geometry/material directory and ordered passes, but must also
+preserve the existing city, animated camera/light and fades: a standalone
+retained mesh is not a replacement for the master cue. Any relaxation of
+those renderer contracts requires a separately reviewed shared design.
 
 There is no full-film visual match, Windows artifact, physical GPU result,
 audio reconstruction, or production/qualification-route change in this study.
