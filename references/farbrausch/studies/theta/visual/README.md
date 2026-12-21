@@ -172,7 +172,10 @@ the timeline or claim that 352/609 beats are visually faithful.
   The city still lacks the source tower, bridges, pipes, particles and most
   materials. Its bounded sampled motion is not historic raster parity.
 * 352–448: Gen10's image writer and its switched successor require
-  reference-backed current/previous target and initialization semantics.
+  reference-backed current/previous target and initialization semantics. The
+  [Gen10 input study](gen10/README.md) restores two distinct feedback
+  panels, the separate static canal wall/checker, and the original fixed
+  writer camera/light; none is a substitute for the missing feedback frame.
 * 448–592: the [late floor study](late/README.md) restores the source torus
   geometry, UV and static square-wave input for [448,512); its animated
   material, the retained receiver, lights and closing credits are not linked.
