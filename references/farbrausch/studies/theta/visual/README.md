@@ -15,7 +15,7 @@ Open the generated `theta.nwgraph` in Studio or open the
 [standalone Generation 9 scene](generation9.nwgraph) directly. To edit the
 floor, change material `black_floor` on object `ground_0` in the `film` node.
 The [focused check](verify.py) also runs the stock master validation,
-CPU reference crops and wire/PCM checks:
+CPU reference crops and timing-wire metadata checks; it does not render or compare sound:
 `python references/farbrausch/studies/theta/visual/verify.py`.
 The original [production master](../../../../../samples/theta/theta.nwgraph)
 and its enrolled inputs remain unchanged.

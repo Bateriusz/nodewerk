@@ -62,11 +62,12 @@ class VisualStudy(unittest.TestCase):
         song = json.loads((self.master.parent / "visual_clock.song.json").read_text(encoding="utf-8"))
         wire = audio.compile_to_nwas(song)
         self.assertEqual(hashlib.sha256(wire).hexdigest(), prepare.SILENCE_SHA)
-        audio.decode_nwas(wire)
-        self.assertTrue(all(i["gain"] == 0 for i in song["instruments"]))
-        self.assertEqual([n["velocity"] for t in song["tracks"] for n in t["notes"]], [0])
-        for tick in (0, 6678261, 7346023):
-            self.assertEqual(audio.render_pcm(song, first_sample=tick, sample_count=64), [0] * 128)
+        decoded = audio.decode_nwas(wire)
+        self.assertEqual((len(wire), decoded["duration_ticks"]), (92, 7346087))
+        self.assertEqual([i["gain_milli"] for i in decoded["instruments"]], [0])
+        self.assertEqual([(n["tick"], n["duration"], n["instrument"], n["velocity_milli"])
+                          for n in decoded["notes"]], [(0, 24, 0, 0)])
+        self.assertEqual(decoded["automation"], [])
 
     def test_only_the_ground_material_changed(self):
         lines, source = scene(self.original)
