@@ -1,4 +1,4 @@
-# Gen10: original editable inputs before the first feedback draw
+# Gen10: original editable inputs without feedback execution
 
 Event 0, `generation10` 1175, starts at beat 352 (sample 7,346,087)
 and ends at beat 416. This is a set of **stock operator inputs**, not
@@ -96,8 +96,8 @@ editable eye and look-at tracks of viewport **1186**, not the earlier
 1156 receiver, not the nearby 1187 viewport that writes
 `rt.g10finale` through 1193/1195, and not the 1204 viewport in the
 `rt.g10roehre` writer. In final 1.01, event **40** (bytes
-[242880,242996)) enters 1176, the travel-scene load, then Select
-1196; the direct branch is 1192 → 1186. Its 16-box program at
+[242880,242996)) enters Event 1176 → Load 1169 → Store 1201
+(`scene.g10rohrtravel`) → Select 1196; the direct branch is 1192 → 1186. Its 16-box program at
 [143744,144464) reads the local event phase. The named source splines are
 `campos10r` with 4/9/8 X/Y/Z cubic keys ([256536,256760)) and
 `camrot10r` with 7/6/2 pitch/yaw/roll cubic keys ([256360,256536)).
@@ -142,6 +142,80 @@ The camera is not wired into the linked master or an ordinary
 shipping sample.
 
     python references/farbrausch/studies/theta/visual/gen10/travel_camera.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k --check-all
+
+### Gen10b: two canal wall instances and the separate panel
+
+[travel-geometry.json](travel-geometry.json) keeps the actual two canal
+wall instances and the vertical moving image panel for the same
+**[416,448)** direct shot. Add 1183 visits 1180 before 1179. Both
+contain loads of the same original canal Store 1367. Instance 1180
+places the wall through a quarter turn about Z and translation
+(−160,5,0); 1179 uses the same turn and (−192,5,0). Their static
+wall operand is the same six-section Cube 1349 and its existing
+cubic UV operation and checker owner 433/pass 0. UVs are formed
+before the two scene transforms. The 26 source quads in each
+instance remain distinct (104 triangles total) and share the
+existing static checker recipe. Original 1363 disables shadow use
+on the wall; these editable meshes do not implement a shadow pass.
+
+On the 1179 arm, Add 1173 appends the different Grid 1161 → MatLink
+1162 → mesh transform 1166 → animated SceneTransform 1167. The
+panel has two separately wound faces, four triangles and source
+material 1165/pass 0. The source [animation interpreter][panelvm]
+zeroes its spline temporary, and the [vector initializer][panelvec]
+sets W to zero; the three-channel lookup does not write W. Thus
+the saved two writes compute local X = `−campos10r.w + 2.5 = 2.5`
+and local Z = `campos10r.z`. The latter is exactly the same Z lane
+and event phase as viewport 1186, **not** the wrapped camera X or
+the earlier Gen10a placement. The turn in 1179 maps that fixed X
+offset to Y and preserves Z. In Common world coordinates the
+panel's plane is X=12, Y spans [−1.5234375,1.5234375], and Z spans
+the shared camera Z plus or minus 2.03125.
+
+The file contains two independently admissible `nw.mesh.assembly@2`
+recipes. Both store coordinates relative to the **same** original
+source origin (−160,0,0): the raw source X positions exceeded the
+stock retained [finite ±128-position contract][meshbound]. Subtracting
+that common origin is a rigid coordinate change, not clamping,
+rescaling, dropping triangles, changing UV or moving camera resets.
+The verifier restores the recorded origin before converting to
+R13's reflected Common world units. The small panel-animation
+reference names the separately editable R13 camera Z; it is not
+a retained renderer shader or a new engine-level graph binding.
+
+The stock compiler accepts both exact geometry payloads separately in
+temporary admission fixtures, with material IDs and the expected 104 wall triangles/312 indices
+and 4 panel triangles/12 indices preserved. Against the actual R13 camera, at
+local tick 0 the FHD pixel-center rays (959,650), (959,607) and
+(859,580) intersect respectively the first wall's top, the second
+wall's top, and the panel. With the selected wall omitted its ray
+reaches the panel; without the panel its ray misses. At tick 180000
+the ray (379,540) meets the moving panel at X=12, Z≈−2.053108; the
+frozen-Z and omitted-panel controls miss all three meshes. The
+discriminating ray (859,580) meets the panel at Z≈−.405658. Mirroring
+the X handedness incorrectly reaches its positive-Z side instead.
+At tick 180000 the mirrored ray (1540,540) meets both the moving and
+frozen panels at Z≈+1.169239; it does not distinguish their motion.
+
+The probe captures the stock [Common CPU primary ray][cpu-ray]
+before scene intersection, which agrees with the [Common shader's
+source convention][shader-ray]: zero-based raster coordinates at
+(x+.5,y+.5), right = forward × up, corrected up = right × forward.
+The triangle vertices and independent reference planes agree on
+the intersections. This verifies ingredients and coordinate
+conventions only, **not** rendered pixels, native shader execution,
+final visibility, or interactions with other scene geometry.
+
+The wall checker is not a substitute for the panel's named 512²
+`rt.g10roehre` dependency. The stock validation fixtures exercise
+the bounded mesh route with one material/pass each and their own
+camera, not that combination of two original texture roles and
+the true discontinuous camera. The tube meshes, tetra animation,
+lighting, temporal inputs and actual render ordering are still
+outside this proof. No targets, pixels, historical build behavior,
+linked master interval or shipping role are added.
+
+    python references/farbrausch/studies/theta/visual/gen10/travel_geometry.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k --engine references/farbrausch/fr_public/werkkzeug3
 
 ### What changes the image
 
@@ -197,3 +271,10 @@ is included.
 [ramp]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1243-L1249
 [travelpool]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.hpp#L18-L24
 [travelblend]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L773-L810
+
+[panelvm]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L1270-L1280
+[panelvec]: https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/_types.hpp#L920-L926
+[meshbound]: ../../../../../../tools/nw06_static_retained.py
+
+[cpu-ray]: ../../../../../../tools/nw13_render.py
+[shader-ray]: ../../../../../../shaders/nw13/film.hlsl
