@@ -52,8 +52,29 @@ The zoom-1 framing uses a centered 2:1 crop within the 16:9 canvas.
 The 336 static capsules and adapted rope material are taken from the shared
 line branch in greet-04. They approximate the camera-facing ribbons. The
 black background isolates these passes. Buildings, the simultaneous title
-camera 1158, scripts 80/111/110, spline.test 21687, noise, fade,
+camera 1158, scripts 80/111/110, spline.test 21687, noise, remaining fades,
 compositing and audio are outside this component. In [32,48), the missing
 concurrent roots are cam.code.05 (1155), e.script00 (80), e.scr.0.03 (112)
 and e.ipp.01nn (10474). Event 113 e.ipp.01 (10452) is disabled.
 No whole-intro or visual parity claim.
+
+## First-beat blackout (source event 80)
+
+The opening camera and its geometry run from tick zero, **under** a final
+black layer. Enabled event 80 on lane 11 calls `fadeout` (store 663) over
+the half-open beat interval [0,1). Its event interval is [1,1], so its
+local output time remains one throughout; this is a hold, not a gradual fade.
+The independent later greeting fade, event 133 on lane 7, uses that same
+store with different times. In Demo 664 the 53rd and last operand is 663.
+The source chain 663 → Layer2D 610 → Viewport 609 / MatHack 608 uses
+material 584. The full-screen layer selects black for RGB, and the animated
+alpha register is fully opaque at event time one. See the
+[material, blending and execution-order analysis](README.md#source-fade-event-663-display-rgb-overlap-and-saturated-black-plateau).
+
+The existing editable `screen_layers` display multiply holds black on
+[0,14690), then uses the identity factor. Beat one begins at source sample
+8 × 1687 = 13496, so the first eligible 48 kHz tick is
+ceil(13496 × 48000 / 44100) = 14690. Tick 14689 is still black; at
+14690 the underlying camera is already at its own tick 14690, not
+restarted. This adds no clip, timing offset, shader contract or audio;
+it does not recreate the missing background, typography or the later cuts.
