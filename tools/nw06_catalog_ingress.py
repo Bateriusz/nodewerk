@@ -441,7 +441,7 @@ class _Graph:
                     marks[peer]=1;stack.append((peer,self.fields(peer)))
 
 
-def _operators(raw,g,root,graph):
+def _operators(raw,g,root,graph,projection=None):
     # Settings are lexical-only for leaves, never authority to run an
     # operator. Reuse a fixed 32x64 packed duplicate index.
     settings=bytearray(32*64);setting_count=0;head=0;cur=None
@@ -475,6 +475,8 @@ def _operators(raw,g,root,graph):
                          'unknown leaf attribute')
                     seen_attr.add(k)
             cur=graph.new(ident,op)
+            if projection is not None:
+                projection.node(cur,op,attrs)
         elif kw==b'layout':
             need(len(parts)==4 and all(not q for _,q in parts),'layout syntax')
             ident,x,y=(p[0] for p in parts[1:])
@@ -491,6 +493,8 @@ def _operators(raw,g,root,graph):
                 need(not settings.startswith(padded,64*j,64*j+64),'setting roster')
             settings[64*setting_count:64*(setting_count+1)]=padded
             setting_count+=1;cur=None
+            if projection is not None:
+                projection.setting(k,v)
         else:
             need(cur is not None and kw in (b'param',b'input') and len(parts)>=3 and not parts[1][1],
                  'unexpected graph directive')
@@ -517,7 +521,8 @@ def _operators(raw,g,root,graph):
                 else:
                     need(all(len(v)<=192 and not v.lstrip().startswith((b'{',b'[')) for v,_ in parts[2:]),
                          'unsupported structured parameter')
-                graph.add(cur,kind,k)
+                window_value=projection.duration(op,k,parts) if projection is not None else b''
+                graph.add(cur,kind,k,window_value)
         del parts
     need(head==2 and graph.n,'empty graph')
     graph.topology()
@@ -636,13 +641,13 @@ class _Members:
     def _row(self,index):
         return _MEMBER_ROW.unpack_from(self.buf,index*_MEMBER_ROW.size)
 
-    def exists(self,name):
+    def locate(self,name):
         wanted=name.ljust(112,b"\0")
         for i in range(self.n):
             self.g.pay('visits')
             at=i*_MEMBER_ROW.size
-            if self.buf.startswith(wanted,at,at+112):return True
-        return False
+            if self.buf.startswith(wanted,at,at+112):return i
+        return None
 
     def check_identity(self,ids):
         need(all(0<=v<=0xffffffffffffffff for v in ids),'invalid filesystem identity')
@@ -660,7 +665,8 @@ class _Members:
             self.g.pay('visits')
             name,_,_,kind=self._row(i);raw=self.refs[i]
             yield (name.rstrip(b"\0"),len(raw),hashlib.sha256(raw).hexdigest(),
-                   ('root-structural','leaf-lexical-unsupported','silent-marker-declaration')[kind])
+                   ('root-structural','leaf-lexical-unsupported','silent-marker-declaration',
+                    'rpt7-declaration-owner')[kind])
 
 
 def _make_receipt(g,captured,roster,n,end,digest):
@@ -678,9 +684,15 @@ def _make_receipt(g,captured,roster,n,end,digest):
                    tuple(g.used.items()))
 
 
-def _run(fd,root,g):
-    with g.hold(_CAPTURE_BYTES+_ROOT_LIVE):
+def _run(fd,root,g,windows=False):
+    if windows:
+        # Internal closed adapter: no caller-supplied producer or mutable plan.
+        import nw06_catalog_windows as window_mode
+    else:
+        window_mode=None
+    with g.hold(_CAPTURE_BYTES+_ROOT_LIVE+(window_mode._STORED if windows else 0)):
         captured=_Members(g)
+        owned=window_mode._Windows() if windows else None
         with _fd(os.dup(fd)) as owner:
             need(stat.S_ISDIR(os.fstat(owner).st_mode),'not pinned directory')
             raw,ids=_capture(owner,root,b'.nwgraph',g,captured)
@@ -694,13 +706,21 @@ def _run(fd,root,g):
                 g.pay('visits')
                 at=i*_CUE_ROW.size
                 name=bytes(memoryview(roster)[at:at+112]).rstrip(b"\0")
-                if not captured.exists(name):
+                member=captured.locate(name)
+                if member is None:
                     raw,ids=_capture(owner,name,b'.nwgraph',g,captured)
-                    with g.hold(_GRAPH_BYTES+_GRAPH_SCRATCH):
+                    with g.hold(_GRAPH_BYTES+_GRAPH_SCRATCH+(window_mode._LEAF_BYTES if windows else 0)):
                         graph=_Graph(g)
-                        _operators(raw,g,False,graph)
-                        del graph
-                    captured.add(name,raw,ids,1)
+                        projection=window_mode._Leaf() if windows else None
+                        _operators(raw,g,False,graph,projection)
+                        member=captured.n
+                        if owned is not None:
+                            owned.save(member,projection.window(graph))
+                        del graph,projection
+                    captured.add(name,raw,ids,3 if windows else 1)
+                if owned is not None:
+                    length,offset=_TICKS.unpack_from(roster,at+112+96)
+                    owned.check(member,offset,length)
                 del name
             raw,ids=_capture(owner,score,b'.song.json',g,captured)
             _clock(raw,g,end)
@@ -708,20 +728,27 @@ def _run(fd,root,g):
         # No sealed strings are copied or hashes materialized yet. Reserve
         # exact fixed-width upper backing while the input roster is still live.
         output=_RECEIPT_CORE+n*_RECEIPT_CUE+captured.n*_RECEIPT_MEMBER
+        if windows:
+            output+=window_mode._RESULT_CORE+n*window_mode._RESULT_ROW
         g.pay('receipt',output)
         with g.hold(output):
-            return _make_receipt(g,captured,roster,n,end,digest)
+            base=_make_receipt(g,captured,roster,n,end,digest)
+            return owned.freeze(base,captured,g) if owned is not None else base
 
 
 def census(directory_fd, root, *, test_limits=None):
     """Pinned-dirfd-only G2a entry, no stock parse or external writes."""
+    return _entry(directory_fd,root,test_limits,windows=False)
+
+
+def _entry(directory_fd,root,test_limits,*,windows):
     need(type(directory_fd) is int and directory_fd>=0 and hasattr(os,'O_PATH'),
          'trusted Linux directory required')
     root=_peer(root,b'.nwgraph')
     g=_Gauge(test_limits)
     signal=None
     try:
-        return _run(directory_fd,root,g)
+        return _run(directory_fd,root,g,windows)
     except Refusal as e:
         reason=e.args[0]
     except Exception:
