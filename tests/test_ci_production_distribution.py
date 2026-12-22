@@ -2291,6 +2291,28 @@ def test_candidate_plan_and_subset_are_replayed_from_dispatch(event, plan, tmp_p
     assert not any(p.startswith(("QHD/", "evidence/QHD/")) for p in names)
     assert b"Premerge candidate PR #234" in shipping.guide(candidate, selected)
 
+    # The final Tripod join must use the same authenticated subset as the builder.
+    _candidate_event(event, tmp_path, monkeypatch, ["sample.theta"], ["FHD"])
+    theta = shipping.make_plan(ROOT)
+    shipping.validate_plan(theta, ROOT)
+    seen = []
+    monkeypatch.setattr(shipping, "require_tripod_replay",
+                        lambda replay, profile: seen.append((replay, profile["name"])))
+    role = shipping.RETAINED_SAMPLING_PROGRAMS
+    fhd = {role: {"FHD": "first"}}
+    shipping._require_tripod_profiles(fhd, plan=theta)
+    assert seen == [("first", "FHD")]
+    for invalid in ({}, {"QHD": "other"}, {"FHD": "first", "UHD": "extra"}):
+        with pytest.raises(ValueError, match="incomplete Theta profile proof"):
+            shipping._require_tripod_profiles({role: invalid}, plan=theta)
+    for ordinary in (plan, {"role": shipping.QUALIFICATION_ROLE}):
+        with pytest.raises(ValueError, match="incomplete Theta profile proof"):
+            shipping._require_tripod_profiles(fhd, plan=ordinary)
+        seen.clear()
+        shipping._require_tripod_profiles({role: {p["name"]: p["name"] for p in shipping.PROFILES}},
+                                          plan=ordinary)
+        assert seen == [(p["name"], p["name"]) for p in shipping.PROFILES]
+
 
 def test_candidate_preparation_budget_authenticates_workflow_and_owner(event, plan, tmp_path, monkeypatch):
     from ci import wait_oracle

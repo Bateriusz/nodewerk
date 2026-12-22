@@ -996,10 +996,12 @@ def _require_tripod_package(path):
          "prepared Theta package lacks exact Tripod tables")
 
 
-def _require_tripod_profiles(replays):
+def _require_tripod_profiles(replays, *, plan=None):
+    # Only an authenticated candidate plan may narrow the final replay.
+    profiles = PROFILES if plan is None else delivery_profiles(plan)
     sampled = replays.get(RETAINED_SAMPLING_PROGRAMS, {})
-    need(set(sampled) == {p["name"] for p in PROFILES}, "incomplete Theta profile proof")
-    for profile in PROFILES:
+    need(profiles and set(sampled) == {p["name"] for p in profiles}, "incomplete Theta profile proof")
+    for profile in profiles:
         require_tripod_replay(sampled[profile["name"]], profile)
 
 
@@ -2415,7 +2417,7 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
             need(set(program_replays[role]) == {p["name"] for p in delivery_profiles(plan)},
                  "incomplete " + role + " profile inventory")
     if _theta(target):
-        _require_tripod_profiles(program_replays)
+        _require_tripod_profiles(program_replays, plan=plan)
     result.update(program_replays)
     return result
 
