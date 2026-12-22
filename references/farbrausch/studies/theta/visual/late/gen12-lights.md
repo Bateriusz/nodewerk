@@ -39,3 +39,21 @@ Open the generated copy of `gen12-arrow-512-515.nwgraph` in Studio. The tracked 
 The new beat occupies absolute samples [10,726,957,10,747,827). Its three intervals again have lengths 3943, 16926 and 1, but the 178 Arrow transforms and camera use the new absolute time. The loose individual composition digest is the same as beat 513 (same peer names, lengths and timing): it does **not** identify the visual content. At FHD pixel (400,460), the modeled red channel changes from .21743 to .20036 across the final two samples. Muting either original light group separates its color contribution without moving the hit. The frustum proof bounds eye translation by .034 and the raw forward deviation by .016 over this beat.
 
 The 8-clip whole-film composition source-lowers at all three standard extents with 25 shader roles; no native pixels, RTX run, source background, shadow or production-master extension is claimed.
+
+## Arrow on beats 518 through 520
+
+Generate three independent editable compositions from the same pinned final project.
+
+    python -B gen12_lights.py /path/to/theta_final.k out518 --beat 518 --check
+    python -B gen12_lights.py /path/to/theta_final.k out519 --beat 519 --check
+    python -B gen12_lights.py /path/to/theta_final.k out520 --beat 520 --check
+
+Together they cover source samples [10810435,10873044) at 48 kHz. Each starts
+with 3,943 low samples. Beats 518 and 520 return to low for one final
+sample, while 519 ends bright. The three outputs contain eight clips.
+Each clip retains 178 Arrow objects and six point lights. The check compares
+positions and yaw against the absolute event clock and tests the prior beat
+as a negative control. It lowers all three extents without packaging.
+The world-up bound uses the unit forward and horizontal right vectors to
+exclude only lamps outside the full camera envelope. These silent studies
+do not modify the master or establish completeness of other viewport layers.

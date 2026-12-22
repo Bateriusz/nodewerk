@@ -9,7 +9,7 @@ from gen12_camera import HERE,PIN,compiler,curves,F,require,sample,spline
 from floor_torus import floats,parameters,geometry
 import film_finite_patches as finite
 
-STUDY_BEATS = (512, 513, 514)
+STUDY_BEATS = (512, 513, 514, 518, 519, 520)
 
 
 def offsets(scale):

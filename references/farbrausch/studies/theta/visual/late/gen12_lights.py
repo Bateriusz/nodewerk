@@ -22,6 +22,13 @@ STUDIES = {
           "2ce32850ca2800b746ed4463c0132121774c0e5f1d8c36db839c75ed110b2dc2"),
 }
 
+# Same composition layout as 513/512. The emitter still evaluates each
+# beat at its own absolute time, including the last low sample of 518/520.
+for beat, layout in ((518, 513), (519, 512), (520, 513)):
+    cuts, _, palette, digest = STUDIES[layout]
+    STUDIES[beat] = cuts, .05, palette, digest
+
+
 def light_inputs(raw):
     # Both original animated operators are wired to the same scene Add and
     # Multiply. The ancestor viewport is 1815 (outside the pulsed transform).
@@ -132,13 +139,20 @@ def produce(raw,directory,beat=512):
     df=math.sqrt(sum(max(abs(q[j]-v) for q in slopes)**2 for j,v in enumerate((0,0,-1))))
     require(ed<.04 and df<direction_bound,"frustum/eye envelope changed")
     tangent=math.tan(math.radians(late["projection"]["fov_degrees"]*.5))*late["projection"]["aspect"]
+    rotation=4*df
+    if beat in (518,519,520):
+        require(late["up"]==[0,1,0] and df<.05,"expected near-horizontal world-up camera")
+        # For unit u and v within df of u, |v-u|^2 =
+        # (|v|-1)^2 + |v|*|normalize(v)-u|^2. Apply this to both
+        # forward and its horizontal projection (right after rotation).
+        # Unit side-plane coefficients have L1 norm at most sqrt(2).
+        # sqrt(2/.95) < 1.5. Reserve an additional numeric margin.
+        rotation=1.5*df+1e-5
     retained=[]
     for r in rows:
         x,y,z=[v-o for v,o in zip(r["position"],eye)]
         hplane=( -z*tangent-abs(x))/math.sqrt(1+tangent*tangent)
-        # Rotation of either right-plane normal is <=4*df by norm/cross
-        # stability around horizontal -Z; reserve for eye translation.
-        reserve=ed+4*df*(math.hypot(x,y,z)+ed)
+        reserve=ed+rotation*(math.hypot(x,y,z)+ed)
         if min(hplane,-z)+r["range"] < -reserve:continue
         retained.append(r)
     require([r["id"] for r in retained]==[f"point_{n}_{i}" for n in (1795,1797) for i in (1,2,3)],
@@ -174,6 +188,37 @@ def produce(raw,directory,beat=512):
     master.nodes["score"].params["sha256"]=[hashlib.sha256(nw13_audio.compile_to_nwas(song)).hexdigest()]
     (directory/"lights.nwgraph").write_text(compiler.emit_semantic_graph_text(master),encoding="utf-8")
     print("cuts",changes,"lamps",[r["id"] for r in retained])
+def check_late_motion(raw, directory, beat):
+    """Distinguish source motion from a prior beat with identical clip layout."""
+    from gen12_emitter import poses, value
+    import nw20_composition as composition
+    import nw20_whole_film as whole
+    inputs=load(raw)
+    doc=compiler.load_graph(directory/"lights.nwgraph")
+    film=composition.read(doc)
+    cuts=STUDIES[beat][0]
+    for clip, start, end in zip(film.clips,cuts[:-1],cuts[1:],strict=True):
+        require((clip.start,clip.end,clip.local_start)==(start,end,0),"shifted light phase")
+        child,errors=compiler.parse_graph_text(clip.graph)
+        require(child is not None and not errors,"invalid linked Arrow peer")
+        root,=compiler._reachable_shader_roots(child)
+        scene=json.loads(root.params["scene"][0])
+        require(len(scene["objects"])==178 and len(scene["lights"])==6,"wrong Arrow roster")
+        for t in (start,(start+end-1)//2,end-1):
+            worst=0.
+            for i,(obj,(pos,rot),(previous,_)) in enumerate(zip(
+                    scene["objects"],poses(inputs,sample(beat)+t),
+                    poses(inputs,sample(beat-1)+t),strict=True)):
+                xyz,angles=(value(track,t-start) for track in obj["tracks"])
+                require(obj["id"]==f"arrow_{i:03}" and math.dist(xyz,pos)<.00029
+                        and abs((angles[1]-rot[1]+180)%360-180)<.13,"source motion mismatch")
+                worst=max(worst,math.dist(xyz,previous))
+            require(worst>.39,"prior beat control no longer discriminates")
+    for extent in ((1920,1080),(2560,1440),(3840,2160)):
+        parts=whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
+        require(len(parts[5])==1+3*len(film.clips),"wrong Arrow shader role count")
+
+
 def check(directory,beat=512):
     import nw13_film as film
     import subprocess
@@ -218,7 +263,7 @@ def check(directory,beat=512):
     require(result["valid"] and result["composition"]==dict(clips=len(colors),presentation_end=cuts[-1],
                                                             score_end=cuts[-1],titles=0)
             and result["semantic_digest"]=="sha256:v1:"+digest,"stock composition did not preserve the source phases")
-    print("Exact source colours and cuts, mute controls and stock composition pass.")
+    print("Exact source colours, cuts and stock composition pass.")
 
 
 if __name__=="__main__":
@@ -226,4 +271,7 @@ if __name__=="__main__":
     cli.add_argument("--beat",type=int,choices=STUDY_BEATS,default=512,help="select one original beat (default: 512)")
     cli.add_argument("--check",action="store_true",help="verify the two editable films and their stock composition")
     a=cli.parse_args();produce(a.project.read_bytes(),a.new_directory,a.beat)
-    if a.check:check(a.new_directory,a.beat)
+    if a.check:
+        check(a.new_directory,a.beat)
+        if a.beat in (518,519,520):
+            check_late_motion(a.project.read_bytes(),a.new_directory,a.beat)
