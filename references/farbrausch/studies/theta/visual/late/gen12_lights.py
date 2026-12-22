@@ -18,6 +18,8 @@ STUDIES = {
           "cec88294c0c7f360d5a935cd4ce0512379bf49caca974e5cbb80121519fd8913"),
     513: ((0,3943,20869,20870), .011, (LOW_STROBE,HIGH_STROBE,LOW_STROBE),
           "2ce32850ca2800b746ed4463c0132121774c0e5f1d8c36db839c75ed110b2dc2"),
+    514: ((0,3943,20869,20870), .016, (LOW_STROBE,HIGH_STROBE,LOW_STROBE),
+          "2ce32850ca2800b746ed4463c0132121774c0e5f1d8c36db839c75ed110b2dc2"),
 }
 
 def light_inputs(raw):
@@ -198,6 +200,16 @@ def check(directory,beat=512):
             rgb,depth=ray(480,420,{},t);off,mute_depth=ray(480,420,muted(1797),t)
             require(depth==mute_depth and 2.33<depth<2.34 and off==[0,0,0],"terminal cool collector")
             boundary.append((rgb[2],depth))
+        if beat==514 and i>=1:
+            t=o.scene.duration_ticks-1
+            rgb,d=ray(400,460,{},t)
+            warm,d1=ray(400,460,muted(1797),t)
+            cool,d2=ray(400,460,muted(1795),t)
+            require(d==d1==d2 and 1.355<d<1.357 and warm[0]>.15 and cool[2]>.14,"wrong 514 pose or light ownership")
+            boundary.append((rgb[0],d))
+    if beat==514:
+        (r0,d0),(r1,d1)=boundary
+        require(.016<r0-r1<.018 and abs(d0-d1)<.0001,"514 terminal spectral switch lost")
     if beat==513:
         (b0,d0),(b1,d1)=boundary
         require(.022<b0-b1<.026 and abs(d0-d1)<.0001,"missing final low-strobe tick before nominal beat 514")

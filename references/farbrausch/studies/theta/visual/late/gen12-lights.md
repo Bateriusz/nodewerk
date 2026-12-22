@@ -26,3 +26,16 @@ The source camera's local eye displacement bound is below .034 world unit and it
 Stock FHD source lowering also emits ten shader roles. A separate 3,026-sample pose check at the three child boundaries and interior ticks observes a maximum position error of .000246 world unit and yaw error .01054° against the absolute source pose evaluator. This is a sparse check, not an all-ticks bound.
 
 The separate 85 rotating grid cubes, static torus background, source filtered attenuation, shadow and post/composite remain outside this editable Arrow layer. No production/sample master change or additional contiguous master coverage, native GPU render, RTX test or historical-pixel parity is claimed.
+
+## Continuous Arrow layer [512,515), including new beat 514
+
+From this directory, generate the same-directory scene peers into a **new** directory:
+
+    python -B gen12_arrow_sequence.py /path/to/theta_final.k out-sequence
+    python -B ../../../../../../tools/nodewerkc.py validate out-sequence/gen12-arrow-512-515.nwgraph
+
+Open the generated copy of `gen12-arrow-512-515.nwgraph` in Studio. The tracked composition is an ordinary editable 8-clip graph, not a replacement for the production master. It joins the previously admitted source beats with [514,515) and preserves both one-tick tails. The 62,609 ticks are silent timing only. For a diagnostic of the new beat by itself, use `gen12_lights.py /path/to/theta_final.k new-out --beat 514 --check`.
+
+The new beat occupies absolute samples [10,726,957,10,747,827). Its three intervals again have lengths 3943, 16926 and 1, but the 178 Arrow transforms and camera use the new absolute time. The loose individual composition digest is the same as beat 513 (same peer names, lengths and timing): it does **not** identify the visual content. At FHD pixel (400,460), the modeled red channel changes from .21743 to .20036 across the final two samples. Muting either original light group separates its color contribution without moving the hit. The frustum proof bounds eye translation by .034 and the raw forward deviation by .016 over this beat.
+
+The 8-clip whole-film composition source-lowers at all three standard extents with 25 shader roles; no native pixels, RTX run, source background, shadow or production-master extension is claimed.
