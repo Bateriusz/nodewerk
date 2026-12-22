@@ -1,0 +1,1 @@
+{"faces": 24, "indices": 144, "named_material": "mat.BWCityRectFB", "placements": 4, "rejected": ["missing_repeat", "uv_divide_wrong", "wrong_half_turn", "foreign_material"], "source_uv_max_u": [400.0, 496.0, 400.0, 496.0], "triangles": 48, "vertices_before_triangulation": 96}
