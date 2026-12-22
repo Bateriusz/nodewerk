@@ -6,6 +6,7 @@
     "visuals-02.nwgraph",
     "sound-07.nwgraph",
     "direction-deck-scale.nwgraph",
+    "cube-greetings-parking.nwgraph",
     "breakout-wall.nwgraph",
     "breakout.nwgraph",
     "facade.nwgraph",
@@ -40,6 +41,6 @@
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "3cbc452691eea34d63499141c0f86357d3a253e820a7bb1a2c68a8b52fc2830d"
+    "sha256": "bb81bc968752098c8965bb80e4e121ac7825e20dfe554e204b838823369315e9"
   }
 }

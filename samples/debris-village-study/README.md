@@ -2,9 +2,9 @@
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. This study montage uses
-selected source layers on the original timeline from beats **[0,160)**,
-then cuts directly to the existing village sequence at beat **784**. The
-gap **[160,784)** has no filler. The first 48 beats still cover only one
+selected source layers from beats **[0,160)** and **[176,192)**, then cuts
+to the existing village sequence at beat **784**. The unrepresented
+source intervals **[160,176)** and **[192,784)** have no filler. The first 48 beats still cover only one
 concurrent source layer; the following views are partial too.
 
 | Selected source beats | Master ticks [start,end) | Child local start |
@@ -14,7 +14,8 @@ concurrent source layer; the following views are partial too.
 | [64,96), Event 52 street and facades | [940130,1410195) | 0 |
 | [96,128), Event 57 Sound 07 and Southcentral | [1410195,1880260) | 0 |
 | [128,160), Event 86 direction bridges | [1880260,2350324) | 0 |
-| [784,1248), existing village montage | [2350324,9166264) | unchanged per cut |
+| [176,192), Event 37 parking concrete | [2350324,2585356) | 0 |
+| [784,1248), existing village montage | [2585356,9401296) | unchanged per cut |
 
 The linked [Event 52 study](../../references/farbrausch/studies/debris/visuals-02/README.md)
 adds the road, original camera/zoom, opaque city sections and separately
@@ -29,27 +30,32 @@ Sound 07 is the original scene name, not an audio track. The linked
 [Event 86 study](../../references/farbrausch/studies/debris/direction-deck-scale/README.md)
 uses its separate source camera, opaque moving city, selected road/deck
 geometry and light rig. Early post 10474 and unrepresented draw layers
-are still missing. The linked score retains only the existing zero-gain clock marker;
+are still missing. The [Event 37 study](../../references/farbrausch/studies/debris/cube-greetings-parking/README.md)
+uses the original widening camera, opaque garage and paired columns. Its
+absolute source ticks **[2585357,2820389)** use the complete authored interval [0,1];
+the detached montage placement does not retime it. Source phase-cropped Event 72,
+Post126 and the remaining animated greetings are not substituted. The linked
+score retains only the existing zero-gain clock marker;
 no soundtrack is supplied or implied. Keep the master, manifest, linked
 child files and score together. There are no external asset dependencies.
 
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add **2350324** to those presentation times for
+with beat 784 at zero. Add **2585356** to those presentation times for
 this montage. The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
 still uses the second half of its [32,64) event and never restarts its
-phase. The full Event 57 and the separate Event 86 add **705097 ticks**
-(about **14.69 s**) to the 24-cue cut, raising the montage from 8461167
-to 9166264 ticks across 25 cues. Event 55, Event 52 and all village
-child-local times remain unchanged. The final two cuts now play at
-[8696199,8931231) and [8931231,9166264).
+phase. The Event 37 insertion adds **235032 ticks** (4.8965 seconds) to the
+25-cue cut, raising the montage from 9166264 to **9401296 ticks** across
+26 cues. All old child bytes and child-local phase are unchanged. Output
+time is contiguous because missing source windows are omitted, not filled.
+The last two cuts now play at [8931231,9166263) and [9166263,9401296).
 
 Existing Glare owner 10441 keeps its original parameters and remains on
-the same two later shots. Its presentation interval translates by exactly
-705097 ticks to **[8696199,10106393)**, clipped at the study end. It serves
+the same two later shots. Its interval translates by exactly 235032
+ticks to **[8931231,10341425)**, clipped at the study end. It serves
 neither Bridge-under nor the expanded early section. The missing early
-source post 10474 begins at beat 32; the late Glare cannot substitute for it.
+source post cannot be replaced with this Glare.
 
 ## Retained red and clothing facades
 
@@ -1207,7 +1213,7 @@ does not establish complete visual fidelity or completion of the demo.
 
 ## Remaining source groups and a production route
 
-After the linked partial study through beat 160, the village section resumes from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+After selected source layers through beat 160 and the separate Event 37 span [176,192), the village section resumes from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -1218,7 +1224,9 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [64,96) | Linked Event 52 street, camera and opaque city layers. The moving Explode cube, ropes, credits cards, other materials and early post remain open. |
 | [96,128) | Linked one continuous Event 57 shot with both selected Southcentral structures. Credits, the sound cube and early post remain open. |
 | [128,160) | Linked Event 86 with its separate camera, corrected bridge decks and opaque city layers. Early post, world credit cards and other draws remain open. |
-| [160,272) | Cube, bridge/crossing and train. |
+| [160,176) | Event 72: exact nonzero source phase, moving cube and other layers still open. |
+| [176,192) | Linked selected Event37 garage and columns. Post, animated greeting and remaining graphics open. |
+| [192,272) | Remaining cube, bridge/crossing and train. |
 | [272,464) | Park, wool and pipe passages. |
 | [464,640) | Tower/bridge, noise and wool sequences. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
