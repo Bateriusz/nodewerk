@@ -145,9 +145,13 @@ def _scan(token, start, end):
 
 def _compare_midpoint(order, prefix, sticky, lower):
     digits = str((2 * lower + 1) * _MIDPOINT_FACTOR)
-    midpoint_order = len(digits) - _MIDPOINT_SHIFT - 1
-    if order != midpoint_order:
-        return -1 if order < midpoint_order else 1
+    return _compare_digits(order, prefix, sticky, digits, _MIDPOINT_SHIFT)
+
+
+def _compare_digits(order, prefix, sticky, digits, scale):
+    target_order = len(digits) - scale - 1
+    if order != target_order:
+        return -1 if order < target_order else 1
     for i in range(max(len(prefix), len(digits))):
         left = prefix[i] if i < len(prefix) else 48
         right = ord(digits[i]) if i < len(digits) else 48
@@ -165,6 +169,18 @@ def parse_decimal(source, budget, *, start=0, end=None):
     Conversion separately debits up to 48 digit slots per attempted midpoint
     comparison before doing that work. No unattempted comparison is charged.
     """
+    return _parse(source, budget, start, end, exact=False)
+
+
+def parse_exact_decimal(source, budget, *, start=0, end=None):
+    """Require a multiple of 2**-24 without rounding the authored value.
+
+    As for parse_decimal, plus one comparison for a nonzero candidate.
+    """
+    return _parse(source, budget, start, end, exact=True)
+
+
+def _parse(source, budget, start, end, *, exact):
     if type(source) is not bytes or type(budget) is not WorkBudget:
         raise WorldFrameError("expected immutable source bytes and a work ledger")
     if end is None:
@@ -174,6 +190,8 @@ def parse_decimal(source, budget, *, start=0, end=None):
     budget._reserve_lexical(end - start)
     negative, order, prefix, sticky = _scan(source, start, end)
     if order is None or order < _ZERO_MIDPOINT_ORDER:
+        if exact and order is not None:
+            raise WorldFrameError("nonzero source below the coordinate grid")
         return WorldCoordinate(0, 0)
     cap = _MAX_NEGATIVE if negative else _MAX_POSITIVE
     budget._charge_comparison()
@@ -189,5 +207,14 @@ def parse_decimal(source, budget, *, start=0, end=None):
             lo = mid + 1
         else:
             hi = mid
+    if exact:
+        if not lo:
+            raise WorldFrameError("nonzero source rounds to zero")
+        budget._charge_comparison()
+        # lo / 2**24 has at most 46 coefficient digits. The scan keeps
+        # 48, so a sticky tail always distinguishes an off-grid token.
+        digits = str(lo * 5**_FRACTION_BITS)
+        if _compare_digits(order, prefix, sticky, digits, _FRACTION_BITS):
+            raise WorldFrameError("source is off the coordinate grid")
     cell, remainder = divmod(-lo if negative else lo, _CELL_QUANTA)
     return WorldCoordinate(cell, remainder)

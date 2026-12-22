@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from nw06_world_frame import (WorkBudget, WorldCoordinate, WorldFrameError,
-                              parse_decimal)
+                              parse_decimal, parse_exact_decimal)
 
 _UNIT = 1 << 24
 _CELL = 1 << 32
@@ -200,3 +200,31 @@ def test_conversion_work_is_bounded_independently_of_exponent(monkeypatch):
     assert _parse(_decimal(0, 1) + "0" * 100_000 + "1").remainder == 1
     assert 0 < len(retained) <= 97
     assert max(retained) == 48
+
+
+def test_exact_world_lattice_preserves_authored_axes():
+    for n in (_BOTTOM, -_CELL - 1, -1, 0, 1, _CELL + 1, _TOP):
+        token = _decimal(n).encode()
+        work = WorkBudget(len(token), 98 * 48)
+        coord = parse_exact_decimal(b'[' + token + b']', work, start=1, end=1 + len(token))
+        assert coord == WorldCoordinate(*divmod(n, _CELL))
+        assert work.lexical_bytes == 0
+    for token in (b'-0e999', b'+0001.25000e2', b'129.' + b'0' * 10000):
+        assert parse_exact_decimal(token, WorkBudget(len(token), 98 * 48)) == _parse(token.decode())
+    for token in (b'1e-9999', b'-0.0000000298023223876953125', b'0.1',
+                  b'1.' + b'0' * 10000 + b'1', _decimal(_TOP + 1).encode(),
+                  _decimal(_BOTTOM - 1).encode(), b'1e9999', b'1' + b'0' * 10000 + b'x'):
+        with pytest.raises(WorldFrameError):
+            parse_exact_decimal(token, WorkBudget(len(token), 98 * 48))
+
+
+def test_exact_comparison_has_separate_work_charge():
+    work = WorkBudget(1, 97 * 48)
+    rounded = parse_decimal(b'1', work)
+    used = 97 * 48 - work.comparison_digits
+    with pytest.raises(WorldFrameError, match='comparison'):
+        parse_exact_decimal(b'1', WorkBudget(1, used + 47))
+    work = WorkBudget(1, used + 48)
+    assert parse_exact_decimal(b'1', work) == rounded
+    assert work.comparison_digits == 0
+    assert parse_exact_decimal(b'-0', WorkBudget(2, 0)) == WorldCoordinate(0, 0)
