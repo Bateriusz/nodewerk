@@ -1,0 +1,157 @@
+cuts [0, 3943, 20869] lamps ['point_1795_1', 'point_1795_2', 'point_1795_3', 'point_1797_1', 'point_1797_2', 'point_1797_3']
+cuts [0, 3943, 20869, 20870] lamps ['point_1795_1', 'point_1795_2', 'point_1795_3', 'point_1797_1', 'point_1797_2', 'point_1797_3']
+cuts [0, 3943, 20869, 20870] lamps ['point_1795_1', 'point_1795_2', 'point_1795_3', 'point_1797_1', 'point_1797_2', 'point_1797_3']
+{
+  "absolute": [
+    10685218,
+    10768696
+  ],
+  "beat_cuts_absolute": [
+    [
+      512,
+      [
+        10685218,
+        10689161,
+        10706087
+      ]
+    ],
+    [
+      513,
+      [
+        10706087,
+        10710030,
+        10726956,
+        10726957
+      ]
+    ],
+    [
+      514,
+      [
+        10726957,
+        10730900,
+        10747826,
+        10747827
+      ]
+    ],
+    [
+      515,
+      [
+        10747827,
+        10751770,
+        10768696
+      ]
+    ]
+  ],
+  "clip_count": 10,
+  "fhd_roles": 31,
+  "files": {
+    "arrow-512-0.nwgraph": "f33e29dfdcf9209124494707163007fe069e93da71ffc11051e0ded267096716",
+    "arrow-512-1.nwgraph": "7d77f9cd1fc2d71a22edcc2fa1e7a3ea2e7c090f67361af4b4e57896712c1d0f",
+    "arrow-513-0.nwgraph": "4d0909843acaf53c44286c73864718f68c156790fa76d11ca326f547604885dd",
+    "arrow-513-1.nwgraph": "f2298a6cc25361d829b7a854264c47ff9efa8d57981b058d08d62128423bf034",
+    "arrow-513-2.nwgraph": "56a391f0cdca57d221c211c89f8583f030c182010b634956d28445287bffc708",
+    "arrow-514-0.nwgraph": "7f6710ff955685e88aa3614a9677846042fedeae4765e00d80ea5b423d9b9463",
+    "arrow-514-1.nwgraph": "116b58fc6eb647b371bb51af4ad984a7c01f7c69c12278ce55400160ccfb922c",
+    "arrow-514-2.nwgraph": "534a43ac328bb3728b3ef8ff285dd3b731521c3c73afb482202d063a26c734a0",
+    "arrow-515-0.nwgraph": "e1ae47d0ff0efcaedb0b6addd52ad9ab564ecc486778a6cbf99b637142b876ba",
+    "arrow-515-1.nwgraph": "496c209d8eaad3d0c7aae29eb2f2f99edd2a322e6359cd2b216d3581bf560abc",
+    "arrow-clock.song.json": "699ee7782e57fc553c4e7fa9203c3203c1ed9c3a7c40b8bce1c676d01eeb726e",
+    "gen12-arrow-512-516.nwgraph": "1f8e4e02ac65bbda41a9e6f2ffb9322b1640077f8156d2bf89ae63ef2abdb497"
+  },
+  "phase_reset_distance": 1.171313391738781,
+  "rate": 48000,
+  "score_end": 83478,
+  "seam": [
+    {
+      "absolute": 10747825,
+      "clip": "arrow_514_1",
+      "depth": 1.3558875250564344,
+      "local": 16925,
+      "palette": [
+        255,
+        129,
+        84,
+        93,
+        137,
+        255
+      ],
+      "pose_error_chart": 4.019047696510992e-05,
+      "pose_error_degrees": 0.0014045370436974736,
+      "rgb": [
+        0.21742984239362267,
+        0.16295841054150334,
+        0.20373038203150334
+      ]
+    },
+    {
+      "absolute": 10747826,
+      "clip": "arrow_514_2",
+      "depth": 1.3558609370356085,
+      "local": 0,
+      "palette": [
+        243,
+        113,
+        68,
+        77,
+        121,
+        243
+      ],
+      "pose_error_chart": 7.552352142362101e-08,
+      "pose_error_degrees": 4.960592150382581e-07,
+      "rgb": [
+        0.20036278938936225,
+        0.1433293534152284,
+        0.186446029011055
+      ]
+    },
+    {
+      "absolute": 10747827,
+      "clip": "arrow_515_0",
+      "depth": 1.355860576520072,
+      "local": 0,
+      "palette": [
+        243,
+        113,
+        68,
+        77,
+        121,
+        243
+      ],
+      "pose_error_chart": 7.552352142362101e-08,
+      "pose_error_degrees": 4.960592150382581e-07,
+      "rgb": [
+        0.2003631536140106,
+        0.14332938825476535,
+        0.18644578122899474
+      ]
+    },
+    {
+      "absolute": 10747828,
+      "clip": "arrow_515_0",
+      "depth": 1.355859494973462,
+      "local": 1,
+      "palette": [
+        243,
+        113,
+        68,
+        77,
+        121,
+        243
+      ],
+      "pose_error_chart": 6.993693419411584e-06,
+      "pose_error_degrees": 0.00022857302928969148,
+      "rgb": [
+        0.20036369844842314,
+        0.14332927496252107,
+        0.18644498061523138
+      ]
+    }
+  ],
+  "seam_absolute": 10747827,
+  "seam_pixel_xy": [
+    400,
+    460
+  ],
+  "semantic_digest": "sha256:v1:e39c9efb1d6ecd0e45509a215f57a787789615ff2a6dbc1ae2e2ce5dd4b98d7f",
+  "silent": true
+}
