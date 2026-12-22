@@ -211,7 +211,11 @@ def delivery_profiles(plan):
     return plan["profiles"] if plan.get("role") == CANDIDATE_ROLE else PROFILES
 
 
-def require_owned_plan_scope(plan):
+def require_owned_plan_scope(plan, *, film_repo=None):
+    if film_repo is not None and plan.get("role") == QUALIFICATION_ROLE:
+        need(all(plan[k] == v for k, v in _worker_identity(plan, film_repo).items()),
+             "qualification worker differs from the event scope")
+        return
     ident = run_identity()
     candidate = "pr" in ident
     need(candidate == (plan.get("role") == CANDIDATE_ROLE)
@@ -227,6 +231,59 @@ def validate_plan(plan, root=ROOT, environ=None):
          "production plan differs from exact source/catalog/run/attempt")
     verify_checkout_sources(root, plan["targets"])
     return plan
+
+
+QUALIFICATION_ROLE = "theta-offline-three-profile.v1"
+
+
+def _qualification_identity(repo):
+    """The dispatch API gate authenticates H/B/S/T before checkout on both runners."""
+    env = os.environ
+    binding = object_json(env["NW_THETA_BINDING"].encode())
+    need(set(binding) == {"head","base","source","tree","pr","run","attempt","repository","ref"}
+         and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+         and env.get("GITHUB_ACTIONS") == "true"
+         and binding["repository"] == env["GITHUB_REPOSITORY"] == "Bateriusz/nodewerk"
+         and binding["ref"] == env["GITHUB_REF"] and binding["ref"].startswith("refs/heads/")
+         and binding["ref"] != "refs/heads/main"
+         and binding["head"] == env["GITHUB_SHA"]
+         and binding["run"] == env["GITHUB_RUN_ID"]
+         and binding["attempt"] == env["GITHUB_RUN_ATTEMPT"] == "1"
+         and all(re.fullmatch("[1-9][0-9]{0,19}", binding[k]) for k in ("pr", "run"))
+         and all(HEX40.fullmatch(binding[k]) for k in ("base","head","source","tree")),
+         "foreign qualification dispatch")
+    source = binding["source"]
+    need(git(repo,"rev-parse","HEAD").decode().strip() == source
+         and git(repo,"rev-list","--parents","-1",source).decode().split() ==
+             [source, binding["base"], binding["head"]]
+         and git(repo,"rev-parse","HEAD^{tree}").decode().strip() ==
+             git(repo,"rev-parse",binding["head"]+"^{tree}").decode().strip() == binding["tree"],
+         "qualification requires the exact current merge and head tree")
+    return binding
+
+
+def qualification_plan(repo):
+    from release_sample_delivery import toolchain
+    ident = _qualification_identity(repo)
+    target = selected({"targets": catalog(repo, ident["source"])}, "sample.theta")
+    plan = dict(version=1, role=QUALIFICATION_ROLE, **ident, profiles=PROFILES,
+                targets=[target], toolchain=toolchain(repo, ident["source"]))
+    return {**plan, "id":digest(plan)}
+
+
+def _validate_distribution(plan, repo):
+    if plan.get("role") != QUALIFICATION_ROLE:
+        return validate_plan(plan, repo)
+    need(same(plan, qualification_plan(repo)), "foreign qualification source or plan")
+    verify_checkout_sources(repo, plan["targets"])
+    return plan
+
+
+def _worker_identity(plan, repo):
+    if plan.get("role") == QUALIFICATION_ROLE:
+        need(len(plan["targets"]) == 1 and _theta(plan["targets"][0]), "invalid qualification target")
+        return _qualification_identity(repo)
+    return run_identity()
 
 
 def verify_checkout_sources(root, targets):
@@ -899,28 +956,65 @@ def read_film(target, root):
     return document, composition.read(document)
 
 
+def require_tripod_replay(sampled, profile):
+    need(sampled is not None, "missing Theta replay")
+    rows = _validate_typed_peer(RETAINED_SAMPLING_PROGRAMS, sampled)
+    tables = [r for r in rows if r["entry"] == "RetainedV12ProceduralGeometryTableCS"]
+    pairs = [(r["slot"], r["local_slot"]) for r in tables]
+    occurrence = [[7, "7fd7aed1d552c94b23c866ec27e264731d7b8edbebabda9a25d539a2a440cdc0"]]
+    need(profile in PROFILES and sampled["extent"] == profile["extent"]
+         and sampled["source"] == "sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6"
+         and pairs == [(641, 601), (642, 602), (643, 603), (654, 606), (655, 607)]
+         and all(r["occurrences"] == occurrence for r in tables)
+         and not any(r["entry"] == "RetainedV12ProceduralGeometryCS" for r in rows),
+         "missing or unexpected Theta table replay")
+    return pairs
+
+
+def _theta(target):
+    # The caller selects from a freshly validated catalog, never from a package.
+    if target["id"] != "sample.theta":
+        return False
+    need(target.get("kind") == "sample" and target.get("slug") == "theta"
+         and target.get("shipping_role") == FILM_ROLE, "invalid Theta catalog identity")
+    return True
+
+
+def _film_geometry(target):
+    if not _theta(target):
+        return nullcontext()
+    from nw20_whole_film import candidate_geometry
+    return candidate_geometry(target["id"])
+
+
+def _require_tripod_package(path):
+    import nwp_package as nwp
+    shaders = nwp.decode_package(path.read_bytes(), allow_dev=False).shaders
+    need([s.shader_id for s in shaders if s.entry_point == "RetainedV12ProceduralGeometryTableCS"]
+         == [641, 642, 643, 654, 655]
+         and not any(s.entry_point == "RetainedV12ProceduralGeometryCS" for s in shaders),
+         "prepared Theta package lacks exact Tripod tables")
+
+
+def _require_tripod_profiles(replays):
+    sampled = replays.get(RETAINED_SAMPLING_PROGRAMS, {})
+    need(set(sampled) == {p["name"] for p in PROFILES}, "incomplete Theta profile proof")
+    for profile in PROFILES:
+        require_tripod_replay(sampled[profile["name"]], profile)
+
+
 def _film_stage_identity(row, repo):
     need(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
          "owned film stage requires hosted Windows")
     plan = row["plan"]
-    require_owned_plan_scope(plan)
+    require_owned_plan_scope(plan, film_repo=repo)
     need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"}) and
          git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
          "film stage source/run/attempt differs")
     return plan
 
 
-def _film_stage(request, stage, repo=ROOT):
-    row = object_json(request.read_bytes())
-    plan = _film_stage_identity(row, repo)
-    local = ordinary_root(request.parent)
-    if stage == "helper":
-        import nw03_compiler as compiler
-        need(local.name == "film-helper", "invalid film helper scope")
-        helper = compiler._ensure_windows_nw02_digest_binary()
-        need(helper is not None, "pinned NW-02 helper is unavailable")
-        write_new(local, "nw_graph_cli.exe", helper.read_bytes())
-        return
+def _film_inputs(plan, row, local, repo):
     target = selected(plan, row["target"])
     profile = next((p for p in delivery_profiles(plan) if p["name"] == row["profile"]), None)
     need(target["kind"] in ("sample", "film") and profile is not None and
@@ -938,14 +1032,52 @@ def _film_stage(request, stage, repo=ROOT):
     identity = {"plan": plan["id"], "target": target["id"], "profile": profile["name"],
                 **{k: plan[k] for k in ("source", "tree", "run", "attempt")},
                 "graph_sha256": members.sha(graph)}
+    return target, profile, graph, options, prepared, identity
+
+
+def admit_qualification_prepared(request, *, graph, prepared, output, assets, build, options):
+    """Repeat the scoped admission at link entry and before promotion."""
+    local = ordinary_root(request.parent)
+    need(request == local / "request.json", "wrong qualification request path")
+    raw = members.member(local, "request.json").read_bytes()
+    row = object_json(raw)
+    plan = _film_stage_identity(row, ROOT)
+    need(plan["role"] == QUALIFICATION_ROLE, "not a qualification request")
+    _validate_distribution(plan, ROOT)
+    target, profile, source, expected, folder, identity = _film_inputs(plan, row, local, ROOT)
+    player = local / "nodewerk-player.exe"
+    need(_theta(target) and graph == source and prepared == folder and output == player
+         and assets == player.with_suffix(".export") and build == local.parent / "shared-film-build"
+         and options == expected, "foreign qualification linker inputs")
+    receipt = object_json(members.member(local, "prepared-receipt.json").read_bytes())
+    need(same(receipt, {**identity, "files":inventory(folder)}), "unsealed qualification preparation")
+    return rs.sha(raw), digest(receipt)
+
+
+def _film_stage(request, stage, repo=ROOT):
+    row = object_json(request.read_bytes())
+    plan = _film_stage_identity(row, repo)
+    local = ordinary_root(request.parent)
+    if stage == "helper":
+        import nw03_compiler as compiler
+        need(local.name == "film-helper", "invalid film helper scope")
+        helper = compiler._ensure_windows_nw02_digest_binary()
+        need(helper is not None, "pinned NW-02 helper is unavailable")
+        write_new(local, "nw_graph_cli.exe", helper.read_bytes())
+        return
+    import nw05_export
+    target, profile, graph, options, prepared, identity = _film_inputs(plan, row, local, repo)
     if stage == "prepare":
         # The three preparations are ordered cache writers; the parallel
         # linker reads only its previously sealed asset directory.
-        result = nw05_export.export_graph(graph, prepared, composition_generic_assets=True,
+        with _film_geometry(target):
+            result = nw05_export.export_graph(graph, prepared, composition_generic_assets=True,
                                           cache_dir=local.parent / "film-shader-cache", **options)
         need(result.report.get("delivery_state") == "whole-film-package" and
              result.report.get("render_profile") == profile["render_profile"],
              "film preparer did not emit the requested shipping profile")
+        if _theta(target):
+            _require_tripod_package(members.member(prepared, "film.nwp"))
         receipt = {**identity, "files": inventory(prepared)}
         write_new(local, "prepared-receipt.json", encode(receipt))
     elif stage == "link":
@@ -958,9 +1090,13 @@ def _film_stage(request, stage, repo=ROOT):
         build = local.parent / "shared-film-build"
         film_executable.link(graph, player, player.with_suffix(".export"),
                              build_directory=build, export_options=options,
-                             report_path=None, _prepared_assets=prepared)
+                             report_path=None, _prepared_assets=prepared,
+                             _qualification_request=request if plan["role"] == QUALIFICATION_ROLE else None)
         need(same(receipt, {**identity, "files": inventory(prepared)}),
              "linker modified the sealed film preparation")
+        if _theta(target):
+            need(members.sha(player.with_suffix(".export") / "film.nwp") == receipt["files"]["film.nwp"],
+                 "linked Theta package differs from sealed preparation")
         write_new(local, "link-facts.json", encode(release_inputs.configuration(build)))
         cmake=Path(release_inputs.cache_entries(build)["CMAKE_COMMAND"][1])
         write_new(local,"link-cmake.sha256",members.sha(cmake).encode("ascii"))
@@ -1053,6 +1189,7 @@ def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_bu
         return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner,
                                     shared_preparation=shared_preparation, shared_helper_hash=shared_helper_hash,
                                     expected_tools=expected_tools)
+    need(not _theta(target), "Theta requires the owned three-profile builder")
     need(shared_preparation is None and shared_helper_hash is None, "shared helper requires the owned production pipeline")
     from ci import release_inputs
     run_export = subprocess.run if run_export is None else run_export
@@ -1093,11 +1230,11 @@ def guide(plan, target):
 
 def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
           shared=None, shared_digest=None):
-    validate_plan(plan, repo)
+    _validate_distribution(plan, repo)
     need(os.name == "nt", "production executables require the pinned Windows builder")
     need((shared is None) == (shared_digest is None),
          "shared production preparation path and digest must be supplied together")
-    need(not (owned or plan["role"] == CANDIDATE_ROLE) or shared is not None,
+    need(plan["role"] == QUALIFICATION_ROLE or not (owned or plan["role"] == CANDIDATE_ROLE) or shared is not None,
          "hosted production requires its authenticated shared preparation")
     if shared is not None:
         need(owned, "shared production preparation requires the owned hosted builder")
@@ -1123,7 +1260,7 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
             options = {"owner": owner}
             if target["kind"] == "native":
                 options.update(shared=shared, shared_digest=shared_digest, admitted=(receipt, local_tools))
-            else:
+            elif shared is not None:
                 from ci import release_inputs
                 options.update(shared_preparation=shared, shared_helper_hash=receipt["files"][release_inputs.SHARED_DIGEST],
                                expected_tools=preparation_tool_digests(shared, receipt))
@@ -1889,7 +2026,11 @@ def _profile_replay(repo, plan, target, root, profile, row, work, *, remaining=9
         verify_native(repo, plan, target, root, profile, row, work)
         return None
     auth = _profile_authority(plan,target,profile,members.sha(root / RECEIPT))
-    return verify_film(target, root, profile, row, sampled_remaining=remaining, expires=expires, replay_authority=auth)
+    with _film_geometry(target):
+        proof = verify_film(target, root, profile, row, sampled_remaining=remaining, expires=expires, replay_authority=auth)
+    if _theta(target):
+        require_tripod_replay(program_replay_roles(proof).get(RETAINED_SAMPLING_PROGRAMS), profile)
+    return proof
 
 
 def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
@@ -1904,7 +2045,7 @@ def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
     request_raw = members.member(local,request.name).read_bytes()
     row = object_json(request_raw)
     plan = row["plan"]
-    require_owned_plan_scope(plan)
+    require_owned_plan_scope(plan, film_repo=repo)
     need(row["artifact"] == producer_archive(), "verification child original archive authority differs")
     need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"})
          and git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"]
@@ -1930,10 +2071,11 @@ def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
          "expired or unowned Linux verification child")
     if prepare:
         need(target["kind"] != "native", "native target has no film source demand")
-        demand_options = {"candidate": True} if plan.get("role") == CANDIDATE_ROLE else {}
-        prepared = _profile_stencil_demand(target,root,profile,_profile_authority(plan,target,profile,row["receipt"]),
-            helper_scope=lambda:_verified_nw02_executable(helper,local,expected_hash=row["helper_sha256"]),
-            **demand_options)
+        with _film_geometry(target):
+            demand_options = {"candidate": True} if plan.get("role") == CANDIDATE_ROLE else {}
+            prepared = _profile_stencil_demand(target,root,profile,_profile_authority(plan,target,profile,row["receipt"]),
+                helper_scope=lambda:_verified_nw02_executable(helper,local,expected_hash=row["helper_sha256"]),
+                **demand_options)
         need(time.monotonic() < deadline and members.sha(receipt_path) == row["receipt"],
              "expired or changed source demand evidence")
         seal_profile_stencil_demand(local,request_raw,prepared)
@@ -2029,11 +2171,16 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
             roles = program_replay_roles(proof)
             if target["kind"] != "native":
                 prepared = demands[profile["name"]]
+                if _theta(target):
+                    need(prepared["demand"] is not None, "missing independent Theta demand")
+                    require_tripod_replay(roles.get(RETAINED_SAMPLING_PROGRAMS), profile)
                 if plan.get("role") == CANDIDATE_ROLE:
                     need(prepared["demand"] is not None
                          and all(prepared["demand"]["binding"].get(k) == v for k,v in prepared["authority"].items()),
                          "candidate source demand binding differs from the retired request")
                     join_profile_stencil_proof(prepared,proof,candidate=True)
+                elif _theta(target):
+                    join_profile_stencil_proof(prepared, proof, theta=True)
                 else:
                     join_profile_stencil_proof(prepared,proof)
             sampled = roles.get(RETAINED_SAMPLING_PROGRAMS)
@@ -2089,7 +2236,7 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
     result = {"authority":authority,"extent":profile["extent"],"demand":None}
     # This proves only absence in the independently inspected package. The
     # actual verifier must still compare the package to authenticated source.
-    if not expected and not expected_topology and not candidate:
+    if not expected and not expected_topology and not candidate and not whole._theta_candidate.get():
         return result
 
     artifact_identity(authority.get("artifact"))
@@ -2141,7 +2288,7 @@ def receive_profile_stencil_demand(scratch, request_raw, authority, profile):
     return prepared
 
 
-def join_profile_stencil_proof(prepared, proof, *, candidate=False):
+def join_profile_stencil_proof(prepared, proof, *, candidate=False, theta=False):
     """Check exact receipt parts using only the retired independent demand result."""
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
     from raster_mesh_topology_verify import ROLE as TOPOLOGY, validate_receipt as validate_topology
@@ -2149,6 +2296,8 @@ def join_profile_stencil_proof(prepared, proof, *, candidate=False):
     roles = program_replay_roles(proof)
     if candidate:
         need(demand is not None, "missing candidate source demand")
+    elif theta:
+        need(demand is not None, "missing independent Theta demand")
     elif demand is not None:
         need(demand["stencils"] or demand.get("topology"),
              "missing or unexpected sealed stencil proof at verifier join")
@@ -2211,12 +2360,14 @@ def verify_delivery_inventory(plan, target, root, repo):
 
 
 def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
-    validate_plan(plan, repo)
+    _validate_distribution(plan, repo)
     if plan["role"] == CANDIDATE_ROLE:
         need(parallel and producer_archive() is not None,
              "candidate requires independent owned verification of the original upload")
     target = selected(plan, identifier)
     root = ordinary_root(root)
+    if _theta(target):
+        need(parallel and producer_archive() is not None, "Theta requires independent owned archive verification")
     receipt = verify_delivery_inventory(plan, target, root, repo)
     program_replays = {}
     remaining = 900
@@ -2263,6 +2414,8 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
         if role in program_replays:
             need(set(program_replays[role]) == {p["name"] for p in delivery_profiles(plan)},
                  "incomplete " + role + " profile inventory")
+    if _theta(target):
+        _require_tripod_profiles(program_replays)
     result.update(program_replays)
     return result
 

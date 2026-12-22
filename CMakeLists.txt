@@ -346,6 +346,7 @@ target_compile_features(nw_package_player PUBLIC cxx_std_20)
 nw_apply_player_profile(nw_package_player QUIET_PACKAGE_READER)
 target_compile_definitions(nw_package_player PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
+    NW06_COMPILE_GPU_INITIALIZATION=$<BOOL:${NW06_COMPILE_GPU_INITIALIZATION}>
     NW06_COMPILE_INDEXED_INSTANCED_INDIRECT=$<BOOL:${NW06_COMPILE_INDEXED_INSTANCED_INDIRECT}>
 )
 if(NW05_FROZEN_EMBEDDED_SPECIALIZATION)
@@ -371,6 +372,9 @@ target_compile_features(nw_package_player_diagnostic PUBLIC cxx_std_20)
 nw_apply_player_profile(nw_package_player_diagnostic QUIET_PACKAGE_READER)
 target_compile_definitions(nw_package_player_diagnostic PRIVATE
     NW10_COMPACT_PACKAGE=$<BOOL:${NW10_COMPACT_PACKAGE}>
+    # Keep legacy diagnostic decoder features independent of bootstrap flags.
+    # This new role alone requires both corresponding runtime features.
+    NW06_COMPILE_RDL12_TYPED_GEOMETRY_TABLES=$<AND:$<BOOL:${NW06_COMPILE_INDEXED_INSTANCED_INDIRECT}>,$<BOOL:${NW06_COMPILE_GPU_INITIALIZATION}>>
 )
 target_compile_definitions(nw_package_player_diagnostic PRIVATE
     NW05_FROZEN_EMBEDDED_SPECIALIZATION=0

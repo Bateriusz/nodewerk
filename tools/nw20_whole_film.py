@@ -9,7 +9,8 @@ typed initialization and stage roots; SDF entries share prepared scratch.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import replace
 from hashlib import sha256
 import json
@@ -352,14 +353,54 @@ def shader_root_ids(initialization):
     return result
 
 
+# Scoped by the authenticated distribution worker. Ordinary CLI and editor stay literal.
+_theta_candidate = ContextVar("theta_candidate", default=False)
+_TRIPOD_SLOTS = (641, 642, 643, 654, 655)
+
+
+@contextmanager
+def candidate_geometry(target):
+    token = _theta_candidate.set(target == "sample.theta")
+    try:
+        yield
+    finally:
+        _theta_candidate.reset(token)
+
+
+def _tripod_cue(document, film, raster, extent):
+    if not _theta_candidate.get():
+        return None
+    closure = [(c.target, c.start, c.end, c.local_start, sha256(c.graph.encode()).hexdigest())
+               for c in film.clips]
+    require(tuple(extent) in RENDER_PROFILES.values() and len(closure) == 13
+            and document.semantic_digest() == film.digest ==
+            "sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6"
+            and sha256(json.dumps(closure).encode()).hexdigest() ==
+            "0bc86ec26ac36133e9aab715ffab2f1619dc3ac173b6e4e2958c7c6758c3e9f6"
+            and sha256(film.score).hexdigest() ==
+            "e73eea5d7ad38561dbd6f6c98679ec2a5fea5aa1652035bab9f0ba1a0ef7a6a5",
+            "unexpected Theta candidate master, cue inputs or score")
+    cues = [i for i, child in raster.items() for node in child.nodes.values()
+            if node.operator_id == "nw.render.retained_passes" and node.version == "16.0.0"]
+    require(cues == [7], "expected exactly one Tripod renderer16")
+    return cues[0]
+
+
 def lower_program(document,film,atlas,render_extent,*,observer=False,observe_budget=None):
     """Lower an ordinary whole film; preserve the all-SDF program literally."""
     raster = raster_inputs(film)
+    tripod = _tripod_cue(document, film, raster, render_extent)
     if raster:
         require(not observer, "stock observer requires one SDF scene")
         require(render_extent in RENDER_PROFILES.values(),
                 "linked raster films require a supported FHD/QHD/UHD render profile")
-        return _lower_raster_program(document,film,atlas,render_extent,raster,observe_budget=observe_budget)
+        program = _lower_raster_program(document, film, atlas, render_extent, raster,
+                                        observe_budget=observe_budget, tripod=tripod)
+        if tripod is not None:
+            slots = tuple(i for i, shader in enumerate(program[5], 1)
+                          if shader.entry_point == "RetainedV12ProceduralGeometryTableCS")
+            require(slots == _TRIPOD_SLOTS, "Theta candidate lost mandatory table shaders")
+        return program
     result = _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
     _check_linked_parameters(result[1], mixed_glare=False)
     return result
@@ -440,7 +481,8 @@ def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
     return maximum,selected
 
 
-def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None):
+def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None,
+                          _neutral_v12_tables=False, tripod=None):
     """Relocate typed leaf records, with only the clock/output aliases shared."""
     from nw06_export import raster_backend
     import nwp_retained
@@ -492,7 +534,18 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
         if key not in banks:
             child=raster[ordinal]
             with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
-                leaf=raster_backend(child).lower_program(child, extent=render_extent)
+                if ordinal == tripod:
+                    import nw06_retained
+                    import nw06_retained_v12_program
+                    leaf = nw06_retained_v12_program._lower_typed_transport(
+                        child, nw06_retained.read(child), render_extent)
+                elif _neutral_v12_tables:
+                    import nw06_retained
+                    import nw06_retained_v12_program
+                    leaf=nw06_retained_v12_program._lower_typed_for_neutral(
+                        child,nw06_retained.read(child),render_extent)
+                else:
+                    leaf=raster_backend(child).lower_program(child, extent=render_extent)
             if source_plan is not None:
                 source_plan.accept(ordinal,[row.generated for row in leaf.shaders])
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
@@ -516,13 +569,15 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
             generated.extend(replace(s.generated,specialization_id=f"cue_{ordinal:02d}.{s.generated.specialization_id}")
                              for s in leaf.shaders)
             parameter_ids={leaf.parameters[0].parameter_id:1}
+            leaf_parameters_by_id={p.parameter_id:p for p in leaf.parameters}
             for parameter in leaf.parameters[1:]:
                 if parameter.type in nwp_retained.V12_RECIPE_TYPES:
                     import nwp_retained_v12 as retained_v12
                     recipe_id=resource_ids[parameter.parameter_id]
                     parameter_ids[parameter.parameter_id]=recipe_id
                     parameters.append(replace(parameter,parameter_id=recipe_id,name=f'{nwp_retained.PREFIX}{recipe_id}',
-                                              value=retained_v12.relocate_recipe(parameter,resource_ids)))
+                                              value=retained_v12.relocate_recipe(
+                                                  parameter,resource_ids,parameters=leaf_parameters_by_id)))
                     continue
                 if parameter.type == nwp_retained.spatial.TYPE:
                     recipe_id = resource_ids[parameter.parameter_id]

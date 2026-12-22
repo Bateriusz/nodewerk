@@ -2123,6 +2123,132 @@ def test_rpt5_standalone_receipt_reopens_ordinary_package_and_companion(tmp_path
             receive_ordinary_zip(rejected,authority,expires=end)
     assert seen == [(slot.shader_id,slot.blob)]
 
+
+def test_scoped_geometry_requires_complete_profile_join(plan):
+    target = shipping.selected(plan, "sample.theta")
+    assert not whole._theta_candidate.get()
+    with shipping._film_geometry(target):
+        assert whole._theta_candidate.get()
+    assert not whole._theta_candidate.get()
+    with shipping._film_geometry(shipping.selected(plan, "sample.candytron")):
+        assert not whole._theta_candidate.get()
+    with pytest.raises(ValueError, match="catalog identity"):
+        shipping._theta(dict(target, slug="unrelated"))
+
+    def proof(profile):
+        pairs = [(641,601), (642,602), (643,603), (654,606), (655,607)]
+        hashes = dict.fromkeys(("hlsl_sha256", "windows_dxil_sha256", "linux_dxil_sha256",
+                                "canonical_ir_sha256"), "d"*64)
+        rows = [dict(slot=a, local_slot=b, entry="RetainedV12ProceduralGeometryTableCS",
+                     table=3, group=[64,1,1], root=2, family="fixture", target="cs_6_0",
+                     occurrences=[[7,"7fd7aed1d552c94b23c866ec27e264731d7b8edbebabda9a25d539a2a440cdc0"]],
+                     expected_program=i, **hashes) for i,(a,b) in enumerate(pairs)]
+        return dict(extent=list(profile["extent"]), records=rows, seconds=1,
+                    source="sha256:v1:6df33d44f869f61ab8db1404ea3fdcb7c8a1b809957a3a83073d1dce506379d6",
+                    metrics=dict(distinct_compiles=5, matched_slots=5, peak_single_tool_rss_kib=1,
+                                 wall_seconds_since_first_replay=1))
+    role = shipping.RETAINED_SAMPLING_PROGRAMS
+    proofs = {p["name"]:proof(p) for p in shipping.PROFILES}
+    shipping._require_tripod_profiles({role:proofs})
+    for invalid in ({}, {role:{"FHD":proofs["FHD"]}}, {role:dict(proofs, UHD=proofs["QHD"])}):
+        with pytest.raises(ValueError):
+            shipping._require_tripod_profiles(invalid)
+    for name in proofs:
+        changed = deepcopy(proofs)
+        changed[name]["records"][-1]["local_slot"] = 608
+        with pytest.raises(ValueError, match="Theta table replay"):
+            shipping._require_tripod_profiles({role:changed})
+
+
+def test_offline_three_profile_identity_is_not_shipping(monkeypatch, tmp_path):
+    binding = dict(head="a"*40, base="b"*40, source="c"*40, tree="d"*40, pr="5",
+                   ref="refs/heads/topic", repository="Bateriusz/nodewerk", run="18", attempt="1")
+    for key, value in dict(GITHUB_REPOSITORY=binding["repository"], GITHUB_SHA=binding["head"],
+                           GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF=binding["ref"],
+                           GITHUB_ACTIONS="true", GITHUB_RUN_ID="18", GITHUB_RUN_ATTEMPT="1",
+                           NW_THETA_BINDING=json.dumps(binding)).items():
+        monkeypatch.setenv(key, value)
+    parents = [binding[key] for key in ("source", "base", "head")]
+    def git(repo, command, *args):
+        if command == "rev-list":
+            return " ".join(parents).encode()
+        return (binding["source"] if args[0] == "HEAD" else binding["tree"]).encode()
+    monkeypatch.setattr(shipping, "git", git)
+    assert shipping._qualification_identity(tmp_path) == binding
+    with pytest.raises(ValueError, match="main push"):
+        shipping.run_identity()
+    parents.reverse()
+    with pytest.raises(ValueError, match="current merge"):
+        shipping._qualification_identity(tmp_path)
+    parents.reverse()
+    for change in (dict(pr="0"), dict(attempt="2"), dict(head="e"*40), dict(tree="f"*40)):
+        monkeypatch.setenv("NW_THETA_BINDING", json.dumps(dict(binding, **change)))
+        with pytest.raises(ValueError):
+            shipping._qualification_identity(tmp_path)
+
+
+def test_three_profile_original_archive_is_checked_before_use(tmp_path):
+    import theta_qualification as offline
+    import zipfile
+    packet = tmp_path / "input.zip"
+    with zipfile.ZipFile(packet, "w") as archive:
+        archive.writestr("FHD/film.nwp", b"fixture")
+    with pytest.raises(ValueError, match="changed original archive"):
+        offline.unpack(packet, tmp_path / "wrong", "0"*64)
+    offline.unpack(packet, tmp_path / "good", shipping.members.sha(packet))
+    assert (tmp_path / "good/FHD/film.nwp").read_bytes() == b"fixture"
+    with zipfile.ZipFile(packet, "a") as archive:
+        archive.writestr("fhd/film.nwp", b"other")
+    with pytest.raises(ValueError, match="foreign archive member"):
+        offline.unpack(packet, tmp_path / "duplicate", shipping.members.sha(packet))
+
+
+def test_offline_prepared_link_requires_separate_sealed_authority(tmp_path, monkeypatch):
+    import film_executable
+    from ci import production_distribution as gate
+    local = tmp_path.resolve() / "QHD"
+    prepared = local / "prepared"
+    prepared.mkdir(parents=True)
+    root = tmp_path.resolve() / "input"
+    (root / "source").mkdir(parents=True)
+    graph = root / "source/theta.nwgraph"
+    graph.write_bytes(b"fixture")
+    dxc = tmp_path / "dxc.exe"
+    dxc.write_bytes(b"unexecuted")
+    target = dict(id="sample.theta", kind="sample", slug="theta", shipping_role=gate.FILM_ROLE, inputs={})
+    plan = dict(role=gate.QUALIFICATION_ROLE, targets=[target], id="a"*64, source="b"*40,
+                tree="c"*40, run="7", attempt="1")
+    row = dict(plan=plan, target=target["id"], profile="QHD", source_root=str(root), dxc=str(dxc))
+    request = local / "request.json"
+    request.write_bytes(gate.encode(row))
+    monkeypatch.setattr(gate, "_film_stage_identity", lambda row, repo: row["plan"])
+    monkeypatch.setattr(gate, "_validate_distribution", lambda candidate, repo: candidate)
+    _, _, _, options, _, identity = gate._film_inputs(plan, row, local, ROOT)
+    (prepared / "film.nwp").write_bytes(b"package")
+    (prepared / "composition.json").write_bytes(gate.encode(dict(delivery_state="whole-film-package",
+        source=graph.name, render_profile="1440p", package_file="film.nwp", package_sha256=rs.sha(b"package"))))
+    (local / "prepared-receipt.json").write_bytes(gate.encode(dict(identity, files=gate.inventory(prepared))))
+    player = local / "nodewerk-player.exe"
+    monkeypatch.setattr(film_executable, "_check_windows", lambda: None)
+    monkeypatch.setattr(film_executable.nw03_compiler, "resolve_dxc", lambda _: dxc)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_ACTIONS", "false")
+    def boundary(*args, **kwargs):
+        raise RuntimeError("reached native boundary")
+    monkeypatch.setattr(film_executable, "_configure_and_build", boundary)
+    def link(authority):
+        film_executable.link(graph, player, player.with_suffix(".export"),
+            build_directory=local.parent / "shared-film-build", export_options=options, report_path=None,
+            _prepared_assets=prepared, _qualification_request=authority)
+    with pytest.raises(exporter.ExportError, match="hosted production route"):
+        link(None)
+    with pytest.raises(RuntimeError, match="native boundary"):
+        link(request)
+    (prepared / "film.nwp").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="unsealed"):
+        link(request)
+
+
 def _candidate_event(event, tmp_path, monkeypatch, targets, profiles):
     payload = tmp_path / "candidate.json"
     payload.write_text(json.dumps({"inputs": {"pr": "234", "source": event["GITHUB_SHA"],
