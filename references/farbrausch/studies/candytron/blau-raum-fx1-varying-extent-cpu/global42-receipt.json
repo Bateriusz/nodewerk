@@ -1,0 +1,185 @@
+{
+  "rows": [
+    {
+      "op": "subtract-color",
+      "read": [
+        1024,
+        1024
+      ],
+      "write": [
+        256,
+        256
+      ],
+      "rgb": [
+        144,
+        0,
+        0
+      ],
+      "gain": 64
+    },
+    {
+      "op": "quarter-horizontal",
+      "read": [
+        256,
+        256
+      ],
+      "write": [
+        256,
+        256
+      ],
+      "offsets_q2": [
+        -10,
+        -2,
+        6,
+        14
+      ],
+      "gain": 64
+    },
+    {
+      "op": "quarter-vertical",
+      "read": [
+        256,
+        256
+      ],
+      "write": [
+        256,
+        256
+      ],
+      "offsets_q2": [
+        -10,
+        -2,
+        6,
+        14
+      ],
+      "gain": 66
+    },
+    {
+      "op": "square-q5",
+      "read": [
+        256,
+        256
+      ],
+      "write": [
+        128,
+        64
+      ],
+      "offsets_q5": [
+        [
+          -27,
+          -27
+        ],
+        [
+          27,
+          -27
+        ],
+        [
+          -27,
+          27
+        ],
+        [
+          27,
+          27
+        ]
+      ],
+      "gain": 74
+    },
+    {
+      "op": "square-q5",
+      "read": [
+        128,
+        64
+      ],
+      "write": [
+        128,
+        64
+      ],
+      "offsets_q5": [
+        [
+          -54,
+          -54
+        ],
+        [
+          54,
+          -54
+        ],
+        [
+          -54,
+          54
+        ],
+        [
+          54,
+          54
+        ]
+      ],
+      "gain": 74
+    },
+    {
+      "op": "square-q5",
+      "read": [
+        128,
+        64
+      ],
+      "write": [
+        128,
+        64
+      ],
+      "offsets_q5": [
+        [
+          -108,
+          -108
+        ],
+        [
+          108,
+          -108
+        ],
+        [
+          -108,
+          108
+        ],
+        [
+          108,
+          108
+        ]
+      ],
+      "gain": 74
+    },
+    {
+      "op": "subtract-color",
+      "read": [
+        128,
+        64
+      ],
+      "write": [
+        256,
+        256
+      ],
+      "rgb": [
+        55,
+        214,
+        55
+      ],
+      "gain": 168
+    },
+    {
+      "op": "smooth-add",
+      "read_direct": [
+        1024,
+        1024
+      ],
+      "read_branch": [
+        256,
+        256
+      ],
+      "output": "root"
+    }
+  ],
+  "first_square_real_uv": [
+    "27/8192",
+    "27/8192"
+  ],
+  "first_square_wrong_uv": [
+    "27/4096",
+    "27/2048"
+  ],
+  "scope": "source operation/coordinate proof only"
+}
