@@ -44,7 +44,10 @@
 namespace nw::player {
 namespace {
 
-constexpr std::uint64_t kSimulatedPlacementAlignment = 64u * 1024u;
+constexpr std::uint64_t kDefaultHeapAlignment = 64u * 1024u;
+#if defined(_WIN32)
+static_assert(kDefaultHeapAlignment == D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+#endif
 
 #if defined(_WIN32)
 DXGI_FORMAT PlacedFormat(const std::string& format) {
@@ -150,18 +153,28 @@ std::uint32_t BytesPerElement(const std::string& format) {
     return 0u;
 }
 
-std::uint64_t RoundUp(std::uint64_t value, std::uint64_t alignment) {
-    if (alignment == 0u) return value;
-    const std::uint64_t remainder = value % alignment;
-    return remainder == 0u ? value : value + (alignment - remainder);
-}
-
 std::uint64_t CheckedAdd(std::uint64_t a, std::uint64_t b, bool* ok) {
     if (b > std::numeric_limits<std::uint64_t>::max() - a) {
         *ok = false;
         return 0u;
     }
     return a + b;
+}
+
+std::uint64_t CheckedRoundUp(std::uint64_t value, std::uint64_t alignment,
+                             bool* ok) {
+    if (!*ok || alignment == 0u) {
+        *ok = false;
+        return 0u;
+    }
+    const std::uint64_t remainder = value % alignment;
+    return CheckedAdd(value, remainder == 0u ? 0u : alignment - remainder, ok);
+}
+
+bool ValidPhysicalAllocation(const ResourceAllocationQuery& q) {
+    return q.valid && q.size_bytes != 0u &&
+           q.size_bytes != std::numeric_limits<std::uint64_t>::max() &&
+           q.alignment != 0u;
 }
 
 std::uint64_t CheckedMul(std::uint64_t a, std::uint64_t b, bool* ok) {
@@ -752,8 +765,7 @@ ResourcePlanResult BuildAliasedResourcePlan(
             continue;
         }
         const ResourceAllocationQuery allocation = query(resource, user_data);
-        if (!allocation.valid || allocation.size_bytes == 0u ||
-            allocation.alignment == 0u) {
+        if (!ValidPhysicalAllocation(allocation)) {
             AddPlanFailure(
                 &result, "resource_allocation_info_unavailable",
                 "GetResourceAllocationInfo", "valid size/alignment",
@@ -798,7 +810,10 @@ ResourcePlanResult BuildAliasedResourcePlan(
         const std::uint32_t instances = is_persistent ? 1u : frames_in_flight;
         std::uint32_t aliased_count = 0u;
         for (std::uint32_t instance = 0u; instance < instances; ++instance) {
-            cursor = RoundUp(cursor, allocation_it->second.alignment);
+            const auto rounded_cursor =
+                CheckedRoundUp(cursor, allocation_it->second.alignment, &arithmetic_ok);
+            if (!arithmetic_ok) break;
+            cursor = rounded_cursor;
             ResourcePlacement placement{};
             placement.descriptor = resource;
             placement.kind = ResourcePlacementKind::NonAliasedCommitted;
@@ -898,6 +913,7 @@ ResourcePlanResult BuildAliasedResourcePlan(
                                &arithmetic_ok);
                 cursor = std::max(cursor, alias_end);
             }
+            if (!arithmetic_ok) break;
             if (placement.aliased) {
                 placement.kind = ResourcePlacementKind::AliasedTransient;
             }
@@ -1049,8 +1065,7 @@ ResourcePlanResult BuildNonAliasedResourcePlan(
             continue;
         }
         const ResourceAllocationQuery allocation = query(resource, user_data);
-        if (!allocation.valid || allocation.size_bytes == 0u ||
-            allocation.alignment == 0u) {
+        if (!ValidPhysicalAllocation(allocation)) {
             AddPlanFailure(
                 &result, "resource_allocation_info_unavailable",
                 "GetResourceAllocationInfo", "valid size/alignment",
@@ -1094,6 +1109,343 @@ ResourcePlanResult BuildNonAliasedResourcePlan(
     return result;
 }
 
+ResourceAdmissionResult VerifyResourceAdmission(
+    const ResourcePlan& plan, const ResourceAdmissionInput& input) {
+    using Key = std::pair<std::uint32_t, std::uint32_t>;
+    using Domain = std::pair<std::uint32_t, AdmissionSegment>;
+    using Role = AdmissionRole;
+    using Backing = AdmissionBacking;
+    using Segment = AdmissionSegment;
+    using AllocationClass = AdmissionAllocationClass;
+    const auto fail = [&](const char* code, std::uint32_t id = 0u,
+                          Role role = Role::NoAllocation, Domain domain = {},
+                          std::uint64_t required = 0u,
+                          std::uint64_t available = 0u) {
+        ResourceAdmissionResult result{};
+        result.source = input.source;
+        result.code = code;
+        result.resource_id = id;
+        result.role = role;
+        result.node = domain.first;
+        result.segment = domain.second;
+        result.required = required;
+        result.available = available;
+        return result;
+    };
+    if (input.required_generation == 0u ||
+        (input.source != AdmissionEvidenceSource::HostSimulation &&
+         input.source != AdmissionEvidenceSource::Adapter))
+        return fail("admission_evidence_missing");
+
+    std::map<Domain, const ResourceAdmissionBudget*> budgets;
+    std::map<std::uint32_t, bool> topology;
+    for (const auto& budget : input.budgets) {
+        const Domain domain{budget.node, budget.segment};
+        const auto node = topology.emplace(budget.node, budget.uma);
+        if (budget.generation != input.required_generation ||
+            !budgets.emplace(domain, &budget).second ||
+            (budget.segment != Segment::Local && budget.segment != Segment::NonLocal) ||
+            (!node.second && node.first->second != budget.uma) ||
+            (budget.uma && budget.segment != Segment::Local))
+            return fail("admission_budget_sample_invalid", 0u, Role::NoAllocation, domain);
+    }
+
+    std::map<Key, const ResourceAdmissionRoleProof*> roles;
+    for (const auto& role : input.roles) {
+        if (!roles.emplace(Key{role.descriptor.resource_id, role.slot}, &role).second)
+            return fail("admission_role_duplicate", role.descriptor.resource_id);
+    }
+    std::map<Key, const ResourceAdmissionAllocation*> allocations;
+    for (const auto& allocation : input.allocations) {
+        if (!allocations.emplace(Key{allocation.resource_id, allocation.slot},
+                                 &allocation).second)
+            return fail("admission_allocation_duplicate", allocation.resource_id);
+    }
+    std::map<std::uint64_t, const ResourceAdmissionCommitment*> commitments;
+    std::map<Domain, std::uint64_t> increments;
+    std::map<Domain, std::uint64_t> resident;
+    std::uint64_t peak = input.other_live_application_bytes;
+    bool ok = true;
+    for (const auto& c : input.commitments) {
+        const Domain domain{c.node, c.segment};
+        if (c.id == 0u || c.bytes == 0u ||
+            c.bytes == std::numeric_limits<std::uint64_t>::max() ||
+            !commitments.emplace(c.id, &c).second)
+            return fail("admission_commitment_invalid", 0u, Role::NoAllocation, domain);
+        if (c.backing == Backing::Placed) {
+            // Alias realization below uses the D3D12 default heap alignment.
+            if (c.allocation_class != AllocationClass::DeviceDefault)
+                return fail("admission_commitment_kind_invalid", 0u, Role::NoAllocation, domain);
+            if (c.placed_width == 0u || c.alignment != kDefaultHeapAlignment ||
+                CheckedRoundUp(c.placed_width, c.alignment, &ok) != c.bytes || !ok)
+                return fail("admission_heap_width_invalid", 0u, Role::NoAllocation, domain,
+                            c.placed_width, c.bytes);
+        } else if ((c.backing != Backing::Committed && c.backing != Backing::Ancillary) ||
+                   c.placed_width != 0u || c.alignment != 0u) {
+            return fail("admission_commitment_kind_invalid", 0u, Role::NoAllocation, domain);
+        }
+        if (budgets.count(domain) == 0u)
+            return fail("admission_budget_missing", 0u, Role::NoAllocation, domain);
+        peak = CheckedAdd(peak, c.bytes, &ok);
+        auto& bytes = c.already_in_usage ? resident[domain] : increments[domain];
+        bytes = CheckedAdd(bytes, c.bytes, &ok);
+        if (!ok) return fail("admission_peak_overflow", 0u, Role::NoAllocation, domain);
+    }
+
+    struct Span {
+        const ResourcePlacement* placement;
+        const ResourceAdmissionRoleProof* proof;
+        Role role;
+        std::uint64_t end;
+    };
+    std::map<std::uint64_t, std::vector<Span>> spans;
+    std::set<Key> seen;
+    std::map<std::uint32_t, std::set<std::uint32_t>> resource_slots;
+    const auto same_descriptor = [](const package::ResourceDescriptor& a,
+                                    const package::ResourceDescriptor& b) {
+        return a.resource_id == b.resource_id && a.name == b.name &&
+               a.kind == b.kind && a.format == b.format && a.usage == b.usage &&
+               a.pass_family == b.pass_family && a.binding_slot == b.binding_slot &&
+               a.binding_space == b.binding_space && a.width == b.width &&
+               a.height == b.height && a.depth == b.depth &&
+               a.array_size == b.array_size && a.mip_levels == b.mip_levels &&
+               a.size_bytes == b.size_bytes && a.flags == b.flags;
+    };
+    std::size_t proven_allocations = 0u;
+    for (const auto& p : plan.placements) {
+        const auto& d = p.descriptor;
+        const Key key{d.resource_id, p.frame_slot_instance};
+        const auto found = roles.find(key);
+        if (!seen.insert(key).second || found == roles.end() ||
+            !same_descriptor(d, found->second->descriptor))
+            return fail("admission_role_join_failed", d.resource_id);
+        resource_slots[d.resource_id].insert(p.frame_slot_instance);
+        const auto& r = *found->second;
+        const Domain domain{r.node, r.segment};
+        const auto expected_kind = p.aliased ? ResourcePlacementKind::AliasedTransient :
+                                               ResourcePlacementKind::NonAliasedCommitted;
+        if (p.kind != expected_kind)
+            return fail("admission_placement_kind_invalid", d.resource_id, r.role, domain);
+        const auto a = allocations.find(key);
+        if (r.role == Role::NoAllocation) {
+            if (r.backing != Backing::None || r.commitment_id != 0u ||
+                r.minimum_bytes != 0u || r.allowed_alignment != 0u ||
+                (d.kind != "buffer" || d.usage != "sampler") ||
+                a != allocations.end() ||
+                p.allocation_size_bytes != 0u || p.allocation_alignment != 0u ||
+                p.heap_offset_bytes != 0u || p.aliased)
+                return fail("admission_no_allocation_role_invalid", d.resource_id, r.role, domain);
+            continue;
+        }
+        // Read the same kind/usage distinction as the native heap selection
+        // and the portable resource contract. Internal upload and descriptor
+        // storage are explicitly typed synthetic entries, not package roles.
+        const bool buffer = d.kind == "buffer";
+        const bool texture2d = d.kind == "texture2d";
+        const bool texture3d = d.kind == "texture3d";
+        const bool plain_shader_access = d.usage == "srv" || d.usage == "uav";
+        bool role_valid = false;
+        AllocationClass expected_class = AllocationClass::DeviceDefault;
+        switch (r.role) {
+            case Role::DeviceBuffer:
+                role_valid = buffer && (plain_shader_access || d.usage == "uav_srv" ||
+                                        d.usage == "cbv");
+                break;
+            case Role::DeviceTexture:
+                role_valid = (texture3d && plain_shader_access) ||
+                    (texture2d && (plain_shader_access || d.usage == "uav_srv" ||
+                                   d.usage == "rtv" || d.usage == "rtv_srv" ||
+                                   d.usage == "dsv" || d.usage == "dsv_srv"));
+                break;
+            case Role::Upload:
+                role_valid = buffer && d.usage == "upload";
+                expected_class = AllocationClass::CpuUpload;
+                break;
+            case Role::Readback:
+                role_valid = buffer && d.usage == "readback";
+                expected_class = AllocationClass::CpuReadback;
+                break;
+            case Role::DescriptorStorage:
+                role_valid = d.kind == "descriptor_storage" && d.usage == "descriptor_storage";
+                expected_class = AllocationClass::DescriptorStorage;
+                break;
+            case Role::NoAllocation:
+                break;
+        }
+        const bool compatible_role = role_valid &&
+            (expected_class == AllocationClass::DeviceDefault ?
+                 (r.backing == Backing::Committed || r.backing == Backing::Placed) :
+                 r.backing == Backing::Ancillary);
+        const auto c = commitments.find(r.commitment_id);
+        if (!compatible_role || c == commitments.end() || c->second->backing != r.backing ||
+            c->second->allocation_class != expected_class ||
+            c->second->node != r.node || c->second->segment != r.segment ||
+            a == allocations.end() || a->second->role != r.role ||
+            a->second->allocation_class != expected_class ||
+            a->second->commitment_id != r.commitment_id)
+            return fail("admission_backing_role_join_failed", d.resource_id, r.role, domain);
+        ++proven_allocations;
+        const auto& q = a->second->allocation;
+        if (!ValidPhysicalAllocation(q) || (q.alignment & (q.alignment - 1u)) != 0u ||
+            q.alignment != r.allowed_alignment || r.minimum_bytes == 0u ||
+            q.size_bytes % q.alignment != 0u ||
+            q.size_bytes != p.allocation_size_bytes || q.alignment != p.allocation_alignment ||
+            q.size_bytes < r.minimum_bytes ||
+            (d.kind == "buffer" && q.size_bytes < d.size_bytes) ||
+            p.heap_offset_bytes % q.alignment != 0u)
+            return fail("admission_allocation_info_invalid", d.resource_id, r.role, domain,
+                        r.minimum_bytes, q.size_bytes);
+        const auto end = CheckedAdd(p.heap_offset_bytes, q.size_bytes, &ok);
+        if (!ok || end > c->second->bytes ||
+            (r.backing == Backing::Placed && end > c->second->placed_width) ||
+            (r.backing != Backing::Placed && (p.heap_offset_bytes != 0u || p.aliased ||
+                                             q.size_bytes != c->second->bytes)))
+            return fail("admission_backing_span_invalid", d.resource_id, r.role, domain,
+                        end, c->second->bytes);
+        spans[r.commitment_id].push_back({&p, &r, r.role, end});
+    }
+    if (seen.size() != roles.size() || proven_allocations != allocations.size() ||
+        spans.size() != commitments.size())
+        return fail("admission_evidence_extra");
+
+    using BarrierKey = std::pair<std::uint32_t, std::uint32_t>;
+    struct ExpectedBarrier {
+        std::string group;
+        std::uint32_t activation = 0u;
+        bool frame_boundary = false;
+        bool uav = false;
+        std::set<std::uint32_t> slots;
+    };
+    std::map<BarrierKey, ExpectedBarrier> expected;
+    for (auto& [id, views] : spans) {
+        const auto& c = *commitments.at(id);
+        const Domain domain{c.node, c.segment};
+        if (c.backing != Backing::Placed && views.size() != 1u)
+            return fail("admission_commitment_reused", 0u, Role::NoAllocation, domain);
+        std::sort(views.begin(), views.end(), [](const Span& a, const Span& b) {
+            if (a.placement->heap_offset_bytes != b.placement->heap_offset_bytes)
+                return a.placement->heap_offset_bytes < b.placement->heap_offset_bytes;
+            return a.placement->lifetime.first_use_frame < b.placement->lifetime.first_use_frame;
+        });
+        std::uint64_t previous_region_end = 0u;
+        for (std::size_t i = 0u; i < views.size();) {
+            const auto& first = *views[i].placement;
+            const auto offset = first.heap_offset_bytes;
+            auto reject_alias = [&] {
+                return fail("admission_alias_region_invalid", first.descriptor.resource_id,
+                            views[i].role, domain);
+            };
+            if (offset < previous_region_end) return reject_alias();
+            std::size_t next = i + 1u;
+            previous_region_end = views[i].end;
+            while (next < views.size() && views[next].placement->heap_offset_bytes == offset) {
+                const auto& view = *views[next].placement;
+                const auto& prior = *views[next - 1u].placement;
+                if (views[i].role != views[next].role ||
+                    first.frame_slot_instance != view.frame_slot_instance ||
+                    first.descriptor.kind != view.descriptor.kind ||
+                    first.descriptor.format != view.descriptor.format ||
+                    first.descriptor.usage != view.descriptor.usage ||
+                    first.descriptor.flags != view.descriptor.flags ||
+                    first.lifetime.permitted_alias_group.empty() ||
+                    first.lifetime.permitted_alias_group != view.lifetime.permitted_alias_group ||
+                    prior.lifetime.last_use_frame >= view.lifetime.first_use_frame)
+                    return reject_alias();
+                previous_region_end = std::max(previous_region_end, views[next].end);
+                ++next;
+            }
+            if (next != i + 1u) {
+                std::size_t base_count = 0u;
+                for (std::size_t j = i; j < next; ++j) {
+                    if (!views[j].placement->aliased) ++base_count;
+                }
+                if (base_count != 1u) return reject_alias();
+                for (std::size_t j = i; j < next; ++j) {
+                    const auto& incoming = *views[j].placement;
+                    const auto& outgoing = *views[j == i ? next - 1u : j - 1u].placement;
+                    if (!incoming.lifetime.referenced_by_frame ||
+                        incoming.lifetime.resource_id != incoming.descriptor.resource_id ||
+                        incoming.lifetime.first_use_frame > incoming.lifetime.last_use_frame)
+                        return reject_alias();
+                    // DeriveResourceUses records first_frame and activation_frame
+                    // from the same wire frame_index. The unversioned player
+                    // selects alias barriers by that instruction index, so a
+                    // separately agreeing proof and barrier cannot move activation.
+                    const auto first_use = incoming.lifetime.first_use_frame;
+                    if (first_use > std::numeric_limits<std::uint32_t>::max() ||
+                        first_use != views[j].proof->activation_instruction)
+                        return fail("admission_alias_activation_not_first_use",
+                                    incoming.descriptor.resource_id, views[j].role, domain,
+                                    first_use, views[j].proof->activation_instruction);
+                    const auto activation = static_cast<std::uint32_t>(first_use);
+                    const auto uav = UsageRequiresUavOrdering(incoming.descriptor.usage) ||
+                                     UsageRequiresUavOrdering(outgoing.descriptor.usage);
+                    const BarrierKey key{outgoing.descriptor.resource_id,
+                                         incoming.descriptor.resource_id};
+                    auto [it, inserted] = expected.try_emplace(
+                        key, ExpectedBarrier{first.lifetime.permitted_alias_group, activation,
+                                             j == i, uav, {}});
+                    auto& edge = it->second;
+                    if ((!inserted && (edge.group != first.lifetime.permitted_alias_group ||
+                                       edge.activation != activation ||
+                                       edge.frame_boundary != (j == i) || edge.uav != uav)) ||
+                        !edge.slots.insert(incoming.frame_slot_instance).second)
+                        return reject_alias();
+                }
+            } else if (first.aliased) {
+                return reject_alias();
+            }
+            i = next;
+        }
+    }
+
+    // Executable barrier rows contain logical resource IDs, not heap/offset/slot
+    // IDs. Each expected edge has been derived from one proved reuse region
+    // per slot; it can be represented once only if both logical endpoints
+    // have that exact slot coverage. Never emit an edge in a non-reusing slot.
+    for (const auto& [key, edge] : expected) {
+        if (edge.slots != resource_slots.at(key.first) ||
+            edge.slots != resource_slots.at(key.second))
+            return fail("admission_alias_schedule_slot_conflict", key.second);
+    }
+    std::set<BarrierKey> matched;
+    for (const auto& barrier : plan.alias_barriers) {
+        const BarrierKey key{barrier.before_resource_id, barrier.resource_id};
+        const auto edge = expected.find(key);
+        if (edge == expected.end() || !matched.insert(key).second ||
+            barrier.group != edge->second.group ||
+            barrier.activation_instruction != edge->second.activation ||
+            barrier.frame_boundary != edge->second.frame_boundary ||
+            barrier.uav_barrier != edge->second.uav)
+            return fail("admission_alias_schedule_invalid", barrier.resource_id);
+    }
+    if (matched.size() != expected.size())
+        return fail("admission_alias_schedule_incomplete");
+
+    for (const auto& [domain, accounted] : resident) {
+        const auto usage = budgets.at(domain)->current_usage;
+        if (accounted > usage)
+            return fail("admission_resident_usage_inconsistent", 0u, Role::NoAllocation,
+                        domain, accounted, usage);
+    }
+    if (peak > input.application_budget)
+        return fail("admission_application_budget_exceeded", 0u, Role::NoAllocation, {},
+                    peak, input.application_budget);
+    for (const auto& [domain, required] : increments) {
+        const auto& s = *budgets.at(domain);
+        const std::uint64_t headroom =
+            s.budget > s.current_usage ? s.budget - s.current_usage : 0u;
+        if (required > headroom)
+            return fail("admission_segment_budget_exceeded", 0u, Role::NoAllocation, domain,
+                        required, headroom);
+    }
+    ResourceAdmissionResult result{};
+    result.admitted = true;
+    result.source = input.source;
+    result.application_peak = peak;
+    return result;
+}
+
 ResourceAllocationQuery SimulateResourceAllocation(
     const package::ResourceDescriptor& resource, void* user_data) {
     (void)user_data;
@@ -1108,6 +1460,10 @@ ResourceAllocationQuery SimulateResourceAllocation(
             return result;
         }
         bool arithmetic_ok = true;
+        if (resource.mip_levels > std::numeric_limits<decltype(resource.width)>::digits) {
+            result.detail = "mip shift outside descriptor width";
+            return result;
+        }
         for (std::uint32_t mip = 0u; mip < resource.mip_levels; ++mip) {
             const std::uint64_t width =
                 std::max<std::uint64_t>(1u, resource.width >> mip);
@@ -1135,10 +1491,11 @@ ResourceAllocationQuery SimulateResourceAllocation(
         result.detail = "zero-sized resource";
         return result;
     }
-    result.valid = true;
-    result.alignment = kSimulatedPlacementAlignment;
-    result.size_bytes = RoundUp(bytes, result.alignment);
-    result.detail = "simulated";
+    bool arithmetic_ok = true;
+    result.alignment = kDefaultHeapAlignment;
+    result.size_bytes = CheckedRoundUp(bytes, result.alignment, &arithmetic_ok);
+    result.valid = arithmetic_ok;
+    result.detail = arithmetic_ok ? "simulated" : "alignment overflow";
     return result;
 }
 
@@ -1153,8 +1510,13 @@ void* CreateAliasedResourceHeap(void* device,
     }
     auto* d3d_device = static_cast<ID3D12Device*>(device);
     D3D12_HEAP_DESC desc{};
-    desc.SizeInBytes = RoundUp(
-        heap_size_bytes, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+    bool arithmetic_ok = true;
+    desc.SizeInBytes = CheckedRoundUp(
+        heap_size_bytes, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, &arithmetic_ok);
+    if (!arithmetic_ok || desc.SizeInBytes == 0u) {
+        if (detail != nullptr) *detail = "alias heap alignment overflow";
+        return nullptr;
+    }
     desc.Properties.Type = static_cast<D3D12_HEAP_TYPE>(heap_type);
     desc.Properties.CreationNodeMask = 1u;
     desc.Properties.VisibleNodeMask = 1u;
