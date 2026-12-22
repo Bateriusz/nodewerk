@@ -1,0 +1,19 @@
+# `blau_raum_fx9`: its own room’s editable source cage
+
+`room-cage.json` is the stock `nw.mesh.indexed_cage@2` **`recipe` parameter**, not a presentable `.nwgraph`. It contains no material, renderer, audio, image or cue. A cage-only `.nwgraph` is not a stock scene (the CLI refuses it without Present); adding a fake material or preview graph would misrepresent this witness. The genuine FX9 carrier study and 23-cut master are unchanged.
+
+## Exact topology, bounded source arithmetic
+
+The original [room path](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1335-L1377) begins with closed `Cube(2,2,2,0)`: 26 vertices, 48 edges and 24 ordered quads. In the [release-intro branch](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/_config.hpp#L54-L76), `SelectRandom(39,66,…)` skips `26+48=74` calls before its face pass. The pinned [seed/skip](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genmesh.cpp#L4995-L5015) and [PRNG arithmetic](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/_types.cpp#L28-L90) select faces **14 (+Z) and 23 (+Y)** with values 0 and 7. They share an edge. Original extrusion mode 3 treats both directed sides as separate face borders, rather than fusing a selected adjacency. Two global steps preserve the source cap IDs and append eight side quads per step. The recipe keeps all **42 vertices, 80 edges, 40 oriented quads and 160 halfedge ranks**, with exact reciprocal endpoints and per-cap pre-subdivision planes `21411819/16777216` on their respective axes. Coordinates use the closed square chart and exact dyadic global step expression, not a claim about x87 last bits. The two real stock subdivision levels bake 642 vertices and 3,840 indices once on CPU; that proof does not qualify old native subdivision or normals. The one dummy UV record satisfies the geometry schema only; no texture channel is reconstructed.
+
+The source signed mesh scale `[-65281,-41943,-65281]/65536` follows subdivision and stays separate. The original Label 3 placement, FX9 room attachment and common scene translation remain anchored to [the scene source](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L1365-L1425), on the fixed-room interval `[179.4375,184)` / `[3914912,4014455)` with no room animation callback. The check applies these transforms to the geometry-only bake as a measurement, not an edited recenter: **150** vertices exceed radius 128, maximum **204.914771** (vertex 286). The original placement cannot be asserted valid under the old chart based on local cage acceptance.
+
+## Reproduce one CPU check
+
+```sh
+python references/farbrausch/studies/candytron/blau-raum-fx9-room-cage/check.py /path/to/candytron_final_064.csl
+```
+
+The exact final 1.01 CSL SHA‑256 is `11ef6a83302afd02cd702725558eb5886932f96b79d0deee246ed5b6512b5aeb`. `--emit` prints the cage parameter. The checker refuses wrong source bytes, seed/skip controls and merged selected-face topology. No existing product path, CI, Windows, render or GPU is touched.
+
+**Next exact input:** the original [Arial `030` coverage](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/genbitmap.cpp#L1761-L1774) and ordered first/second material binding; final integration must also keep original-world provenance and the source’s transparent carrier draw order. Do not copy the SDF placeholder material, substitute contours, or silently change the world origin or limits. Original authoring data: Farbrausch Candytron, [CC BY 3.0](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/LICENSE). No originals are embedded.
