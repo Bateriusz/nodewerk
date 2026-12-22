@@ -114,6 +114,97 @@ ResourcePlanResult BuildAliasedResourcePlan(
     void* user_data,
     std::uint32_t frames_in_flight = 2u);
 
+// Opt-in verifier for already authenticated portable roles and device evidence.
+// The current player does not invoke it. Alias lifetime facts must come from
+// the admitted frame instructions, not from externally asserted plan metadata.
+// An untrusted package cannot prove its own role, allocation, or budget.
+enum class AdmissionRole : std::uint8_t {
+    NoAllocation, DeviceBuffer, DeviceTexture, Upload, Readback, DescriptorStorage
+};
+enum class AdmissionBacking : std::uint8_t {
+    None, Committed, Placed, Ancillary
+};
+// Actual heap/storage class from the platform allocation proof, not a package
+// role that is permitted to change how the allocation will be realized.
+enum class AdmissionAllocationClass : std::uint8_t {
+    DeviceDefault, CpuUpload, CpuReadback, DescriptorStorage
+};
+enum class AdmissionSegment : std::uint8_t { Local, NonLocal };
+enum class AdmissionEvidenceSource : std::uint8_t { HostSimulation, Adapter };
+
+struct ResourceAdmissionRoleProof {
+    package::ResourceDescriptor descriptor;
+    std::uint32_t slot = 0u;
+    AdmissionRole role = AdmissionRole::NoAllocation;
+    AdmissionBacking backing = AdmissionBacking::None;
+    std::uint64_t commitment_id = 0u;
+    std::uint32_t node = 0u;
+    AdmissionSegment segment = AdmissionSegment::Local;
+    std::uint64_t minimum_bytes = 0u;
+    std::uint64_t allowed_alignment = 0u;
+    // Independently proved on the same wire index domain as placement.first_use_frame.
+    std::uint32_t activation_instruction = 0u;
+};
+
+struct ResourceAdmissionAllocation {
+    std::uint32_t resource_id = 0u;
+    std::uint32_t slot = 0u;
+    AdmissionRole role = AdmissionRole::NoAllocation;
+    std::uint64_t commitment_id = 0u;
+    ResourceAllocationQuery allocation;
+    AdmissionAllocationClass allocation_class = AdmissionAllocationClass::DeviceDefault;
+};
+
+struct ResourceAdmissionCommitment {
+    std::uint64_t id = 0u;
+    AdmissionBacking backing = AdmissionBacking::None;
+    std::uint32_t node = 0u;
+    AdmissionSegment segment = AdmissionSegment::Local;
+    std::uint64_t bytes = 0u;         // Exact physical commitment.
+    std::uint64_t placed_width = 0u;  // Unrounded placed-heap width.
+    std::uint64_t alignment = 0u;    // Zero for non-placed commitments.
+    bool already_in_usage = false;  // Included in this sample's CurrentUsage.
+    AdmissionAllocationClass allocation_class = AdmissionAllocationClass::DeviceDefault;
+};
+
+struct ResourceAdmissionBudget {
+    std::uint32_t node = 0u;
+    AdmissionSegment segment = AdmissionSegment::Local;
+    std::uint64_t generation = 0u;
+    std::uint64_t budget = 0u;
+    std::uint64_t current_usage = 0u;
+    bool uma = false;  // Canonical accounting uses Local only on this node.
+};
+
+struct ResourceAdmissionInput {
+    std::vector<ResourceAdmissionRoleProof> roles;
+    std::vector<ResourceAdmissionAllocation> allocations;
+    std::vector<ResourceAdmissionCommitment> commitments;
+    std::vector<ResourceAdmissionBudget> budgets;
+    std::uint64_t required_generation = 0u;
+    std::uint64_t application_budget = 0u;
+    // Already-live application bytes not listed in commitments, including any
+    // old resize backing. They are charged to the application, not to DXGI again.
+    std::uint64_t other_live_application_bytes = 0u;
+    AdmissionEvidenceSource source = AdmissionEvidenceSource::HostSimulation;
+};
+
+struct ResourceAdmissionResult {
+    bool admitted = false;
+    AdmissionEvidenceSource source = AdmissionEvidenceSource::HostSimulation;
+    std::string code;
+    std::uint32_t resource_id = 0u;
+    AdmissionRole role = AdmissionRole::NoAllocation;
+    std::uint32_t node = 0u;
+    AdmissionSegment segment = AdmissionSegment::Local;
+    std::uint64_t required = 0u;
+    std::uint64_t available = 0u;
+    std::uint64_t application_peak = 0u;  // Reported only on success.
+};
+
+ResourceAdmissionResult VerifyResourceAdmission(
+    const ResourcePlan& plan, const ResourceAdmissionInput& input);
+
 // Deterministic fallback for GPU-less host verification.  It applies D3D12's
 // documented 64 KiB placement alignment and checked byte arithmetic; it never
 // claims to be an adapter query.
