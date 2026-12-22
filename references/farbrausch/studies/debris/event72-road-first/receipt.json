@@ -1,0 +1,189 @@
+{
+  "graph": "fb120110b38ff9cec11a26a2ada064595532628cfd9bf59bf696b1bb980472a6",
+  "extent": [
+    1920,
+    1080
+  ],
+  "event72_only_local_tick0": true,
+  "retained_same_camera_cube_and_lights": true,
+  "positions": {
+    "event72_street_13497_0_0": [
+      12.125,
+      0,
+      -3.8499999046325684
+    ],
+    "event72_street_13497_1_0": [
+      4.125,
+      0,
+      -3.8499999046325684
+    ],
+    "event72_street_13497_0_1": [
+      12.125,
+      0,
+      4.150000095367432
+    ],
+    "event72_street_13497_1_1": [
+      4.125,
+      0,
+      4.150000095367432
+    ]
+  },
+  "geometry_top_face": [
+    {
+      "id": "event72_street_13497_0_0",
+      "point": [
+        13.125,
+        0.0,
+        -4.849999904632568
+      ],
+      "uv": [
+        39.0,
+        36.0
+      ]
+    },
+    {
+      "id": "event72_street_13497_1_0",
+      "point": [
+        5.125,
+        0.0,
+        -4.849999904632568
+      ],
+      "uv": [
+        39.0,
+        36.0
+      ]
+    },
+    {
+      "id": "event72_street_13497_0_1",
+      "point": [
+        13.125,
+        0.0,
+        3.1500000953674316
+      ],
+      "uv": [
+        39.0,
+        36.0
+      ]
+    },
+    {
+      "id": "event72_street_13497_1_1",
+      "point": [
+        5.125,
+        0.0,
+        3.1500000953674316
+      ],
+      "uv": [
+        39.0,
+        36.0
+      ]
+    }
+  ],
+  "analytic_vs_renderer_viewport": [
+    {
+      "pixel": [
+        480,
+        660
+      ],
+      "depth": 0.24654692987830015,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        960,
+        660
+      ],
+      "depth": 0.2469260753054835,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        1440,
+        660
+      ],
+      "depth": 0.24730638864548102,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        480,
+        780
+      ],
+      "depth": 0.14478474447421888,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        960,
+        780
+      ],
+      "depth": 0.14491541470490882,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        1440,
+        780
+      ],
+      "depth": 0.14504632101203535,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        480,
+        900
+      ],
+      "depth": 0.10248435276921525,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        960,
+        900
+      ],
+      "depth": 0.10254980608858394,
+      "source_without_road": "sky"
+    },
+    {
+      "pixel": [
+        1440,
+        900
+      ],
+      "depth": 0.10261534306706326,
+      "source_without_road": "sky"
+    }
+  ],
+  "phase_seam_control": {
+    "correct": "event72_street_13497_1_0",
+    "reset": "event72_street_13497_1_1",
+    "uv": [
+      51.0,
+      95.09999885559083
+    ],
+    "reset_uv": [
+      51.0,
+      0.9000000000000021
+    ]
+  },
+  "lowered_roles": {
+    "CSMain": {
+      "sha256": "3baef445ae264efc251b4c7925898fd757f4119c0c98a91f70304c77dfb3d0f3",
+      "bytes": 34657
+    },
+    "FilmPrepare": {
+      "sha256": "aa562c2150781d492574f72d7c38d26cfd0dabd441b989e77998908bf2e3d0b0",
+      "bytes": 33494
+    },
+    "FilmRefit": {
+      "sha256": "d34d83806a06478c91e109462c7ba8e03a6be5ff392e9b01651baeedbadf8b77",
+      "bytes": 32230
+    }
+  },
+  "linked_prepared_bytes": 960,
+  "closed_holds": [
+    "full Buzz road motion",
+    "original concrete texture",
+    "CZ4 combination",
+    "full shot and master",
+    "DXIL and device"
+  ]
+}
