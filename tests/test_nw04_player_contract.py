@@ -1197,3 +1197,168 @@ def test_evidence_preserves_failure_after_later_successes(
     ) == 0
     record = json.loads(output.read_text(encoding="utf-8"))
     assert record["verification_status"] == "executed_failure"
+
+
+def test_portable_resource_admission_and_alias_wire_first_use(tmp_path: Path) -> None:
+    """Check allocator policy on the host without creating a D3D12 device."""
+    import shutil
+    import subprocess
+
+    compiler = (
+        (shutil.which("cl") if os.name == "nt" else None)
+        or shutil.which("c++")
+        or shutil.which("clang++")
+        or shutil.which("g++")
+    )
+    assert compiler, "portable resource admission requires a C++20 compiler"
+    source = tmp_path / "resource_admission.cpp"
+    source.write_text(
+        r"""
+#include "player/resource_plan.h"
+#include <cassert>
+#include <limits>
+
+using namespace nw::package;
+using namespace nw::player;
+
+int main() {
+    constexpr std::uint64_t alignment = 65536u;
+    constexpr std::uint64_t old_limit = 64u * 1024u * 1024u;
+    ResourceDescriptor buffer{};
+    buffer.resource_id = 1u;
+    buffer.kind = "buffer";
+    buffer.format = "DXGI_FORMAT_R32_UINT";
+    buffer.usage = "uav";
+    buffer.size_bytes = 16u;
+    Package pkg{};
+    pkg.resources = {buffer};
+
+    const auto legacy = BuildNonAliasedResourcePlan(pkg, nullptr, nullptr);
+    assert(legacy.exit_code == ExitCode::Success && legacy.plan.placements.size() == 1u);
+    const auto& original = legacy.plan.placements.front();
+    assert(original.kind == ResourcePlacementKind::NonAliasedCommitted && !original.aliased);
+    assert(original.heap_offset_bytes == 0u && original.allocation_alignment == alignment);
+    assert(legacy.plan.total_engine_bytes == alignment);
+    auto overflowing = buffer;
+    constexpr auto max = std::numeric_limits<std::uint64_t>::max();
+    overflowing.size_bytes = max - (alignment - 1u);
+    assert(SimulateResourceAllocation(overflowing, nullptr).valid);
+    ++overflowing.size_bytes;
+    assert(!SimulateResourceAllocation(overflowing, nullptr).valid);
+
+    // Non-UHD footprint above the old cap. This proves only the opt-in planner
+    // policy with injected evidence, not the package reader or native GPU.
+    pkg.resources[0].size_bytes = 2560ULL * 1700u * 16u;
+    const auto& wide = pkg.resources[0];
+    const auto wide_plan = BuildNonAliasedResourcePlan(pkg, nullptr, nullptr);
+    assert(wide_plan.exit_code == ExitCode::Success);
+    const auto query = SimulateResourceAllocation(wide, nullptr);
+    assert(query.valid && query.size_bytes >= wide.size_bytes && wide.size_bytes > old_limit);
+    ResourceAdmissionInput budget{};
+    budget.required_generation = 1u;
+    budget.application_budget = query.size_bytes;
+    budget.roles.push_back({wide, 0u, AdmissionRole::DeviceBuffer, AdmissionBacking::Committed,
+                            1u, 0u, AdmissionSegment::Local, wide.size_bytes, alignment});
+    budget.allocations.push_back({1u, 0u, AdmissionRole::DeviceBuffer, 1u, query});
+    budget.commitments.push_back({1u, AdmissionBacking::Committed, 0u, AdmissionSegment::Local,
+                                  query.size_bytes, 0u, 0u, false});
+    constexpr std::uint64_t resident = alignment;
+    budget.budgets.push_back({0u, AdmissionSegment::Local, 1u, query.size_bytes + resident,
+                              resident, false});
+    assert(VerifyResourceAdmission(wide_plan.plan, budget).admitted);
+
+    auto wrong = budget;
+    wrong.allocations[0].allocation.size_bytes -= alignment;
+    assert(VerifyResourceAdmission(wide_plan.plan, wrong).code ==
+           "admission_allocation_info_invalid");
+    wrong = budget;
+    wrong.roles[0].role = wrong.allocations[0].role = AdmissionRole::Upload;
+    wrong.roles[0].backing = wrong.commitments[0].backing = AdmissionBacking::Ancillary;
+    wrong.allocations[0].allocation_class = wrong.commitments[0].allocation_class =
+        AdmissionAllocationClass::CpuUpload;
+    assert(VerifyResourceAdmission(wide_plan.plan, wrong).code ==
+           "admission_backing_role_join_failed");  // actual usage is still UAV
+    auto upload_plan = wide_plan.plan;
+    upload_plan.placements[0].descriptor.usage = "upload";
+    wrong.roles[0].descriptor = upload_plan.placements[0].descriptor;
+    assert(VerifyResourceAdmission(upload_plan, wrong).admitted);
+    wrong.allocations[0].allocation_class = AdmissionAllocationClass::DeviceDefault;
+    assert(VerifyResourceAdmission(upload_plan, wrong).code ==
+           "admission_backing_role_join_failed");
+    wrong = budget;
+    --wrong.budgets[0].budget;
+    const auto shortfall = VerifyResourceAdmission(wide_plan.plan, wrong);
+    assert(!shortfall.admitted && shortfall.code == "admission_segment_budget_exceeded");
+    assert(shortfall.required == query.size_bytes && shortfall.available == query.size_bytes - 1u);
+
+    // The existing aliased planner derives first use from these wire indices.
+    auto next = buffer;
+    next.resource_id = 2u;
+    pkg.resources = {buffer, next};
+    const auto write = [](std::uint32_t id) {
+        InstructionOperand state{};
+        state.u32 = 4u;
+        InstructionOperand target{};
+        target.type = OperandType::ResourceRef;
+        target.u32 = id;
+        return Instruction{"frame.barrier", {state, target}};
+    };
+    pkg.frame = {{"frame.select_cue", {}}, write(1), write(1), write(2), write(2)};
+    const auto aliases = BuildAliasedResourcePlan(pkg, SimulateResourceAllocation, nullptr, 1u);
+    assert(aliases.exit_code == ExitCode::Success);
+    const auto& plan = aliases.plan;
+    assert(plan.placements.size() == 2u && plan.placements[1].aliased);
+    assert(plan.placements[0].lifetime.first_use_frame == 1u);
+    assert(plan.placements[1].lifetime.first_use_frame == 3u && plan.alias_barriers.size() == 2u);
+    ResourceAdmissionInput alias_proof{};
+    alias_proof.required_generation = 1u;
+    alias_proof.application_budget = plan.total_engine_bytes;
+    alias_proof.budgets.push_back({0u, AdmissionSegment::Local, 1u, plan.total_engine_bytes,
+                                  0u, false});
+    alias_proof.commitments.push_back({1u, AdmissionBacking::Placed, 0u, AdmissionSegment::Local,
+                                      plan.total_engine_bytes, plan.total_engine_bytes,
+                                      alignment, false});
+    for (const auto& descriptor : pkg.resources) {
+        alias_proof.roles.push_back({descriptor, 0u, AdmissionRole::DeviceBuffer,
+                                    AdmissionBacking::Placed, 1u, 0u, AdmissionSegment::Local,
+                                    descriptor.size_bytes, alignment,
+                                    descriptor.resource_id == 1u ? 1u : 3u});
+        alias_proof.allocations.push_back({descriptor.resource_id, 0u, AdmissionRole::DeviceBuffer,
+                                          1u, SimulateResourceAllocation(descriptor, nullptr)});
+    }
+    assert(VerifyResourceAdmission(plan, alias_proof).admitted);
+
+    auto late = plan;
+    auto agreeing_late_proof = alias_proof;
+    for (auto& barrier : late.alias_barriers) {
+        if (barrier.resource_id == 2u) barrier.activation_instruction = 4u;
+    }
+    agreeing_late_proof.roles[1].activation_instruction = 4u;
+    const auto rejected_late = VerifyResourceAdmission(late, agreeing_late_proof);
+    assert(!rejected_late.admitted && rejected_late.code == "admission_alias_activation_not_first_use");
+    assert(rejected_late.required == 3u && rejected_late.available == 4u);
+
+    auto extra = plan;
+    auto conflict = plan.alias_barriers.front();
+    conflict.activation_instruction = 0u;
+    extra.alias_barriers.push_back(conflict);
+    assert(VerifyResourceAdmission(extra, alias_proof).code == "admission_alias_schedule_invalid");
+}
+""",
+        encoding="utf-8",
+    )
+    binary = tmp_path / ("resource-admission.exe" if os.name == "nt" else "resource-admission")
+    include = REPO_ROOT / "src"
+    planner = include / "player" / "resource_plan.cpp"
+    if Path(compiler).stem.lower() == "cl":
+        command = [
+            compiler, "/nologo", "/std:c++20", "/EHsc", "/DNOMINMAX", f"/I{include}",
+            str(source), str(planner), f"/Fe:{binary}",
+        ]
+    else:
+        command = [
+            compiler, "-std=c++20", "-DNOMINMAX", "-I", str(include),
+            str(source), str(planner), "-o", str(binary),
+        ]
+    subprocess.run(command, cwd=tmp_path, check=True, timeout=120)
+    subprocess.run([str(binary)], cwd=tmp_path, check=True, timeout=20)
