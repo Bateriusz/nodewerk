@@ -1,0 +1,133 @@
+"""Small bounded source, stock FHD and ownership controls for the Event82 study."""
+from argparse import ArgumentParser
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+import event82 as e
+
+
+def set_param(text,key,value):
+    prefix='  param '+key+' '
+    token=json.dumps(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False))
+    return '\n'.join(prefix+token if v.startswith(prefix) else v for v in text.split('\n'))
+
+
+def run(repo,inputs,frozen):
+    sys.path.insert(0,str(repo/'tools'))
+    import nw03_compiler as compiler
+    import nw13_film as film
+    import nw13_scene as scenes
+    import nw20_composition as comp
+    import nw20_whole_film as whole
+    import film_camera_optics as optics
+    import film_finite_receivers as receiver
+    import film_point_shadow_casters as casters
+    text=e.entry(repo,inputs)
+    e.need(text.encode()==frozen.read_bytes(),'unexpected frozen graph change')
+
+    def test_graph(raw,source):
+        d,diag=compiler.parse_graph_text(raw,source_name=source)
+        e.need(d is not None and not diag,'ordinary type parse failed')
+        r,=compiler._reachable_shader_roots(d)
+        return film.FrameOracle(d,r)
+    base=test_graph(text,frozen.name)
+    D=base.scene.duration_ticks
+    e.need(D==352549 and len(base.scene.objects)==12,'duration or shape count drift')
+    # Full phase is an ordinary V3 path. Quantify the exact source
+    # integer Buzz vs stock normalized phase; do not claim x87 identity.
+    fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
+    A,B=e.RANGE
+    # Bound one new source cue's phase arithmetic only, no frame decode.
+    largest=(-1,-1.)
+    for i in range(D):
+        original=(A+i)*147//160*65536//13496-(536<<16)
+        q=fp(original/(24<<16))
+        stock=fp(i/D)
+        ab=abs(q-stock)
+        if ab>largest[1]:largest=(i,ab)
+    e.need(0<largest[1]<4.0e-6,'integer Buzz/normalized port diverges at full phase')
+
+    def primary(v,t,x,y):
+        veh=scenes.camera_state(v.scene,t)
+        l,tp,w,h=v.scene.film_camera_optics.rectangle(*((1920,1080)))
+        sample=v.sample(t,(x,y,x+1,y+1))
+        if not (l<=x<l+w and tp<=y<tp+h):
+            return None,sample[0][:3],sample[1][0]
+        right=scenes._normalize(scenes._cross(veh.forward,veh.up))
+        up=scenes._normalize(scenes._cross(right,veh.forward))
+        a=(2*(x-l+.5)/w-1)*veh.vertical_tangent*veh.aspect
+        b=(1-2*(y-tp+.5)/h)*veh.vertical_tangent
+        direction=scenes._normalize(tuple(p+a*q+b*r for p,q,r in zip(veh.forward,right,up,strict=True)))
+        projection=scenes._dot(direction,veh.forward)
+        near=veh.near/projection
+        origin=tuple(p+q*near for p,q in zip(veh.position,direction,strict=True))
+        hit=v.renderer.trace(origin,direction,max_distance=min(veh.far/projection,v.renderer.max_distance)-near)
+        q=sample[1][0]
+        e.need((hit is None and math.isinf(q)) or
+               (hit is not None and abs((hit.distance+near)*projection-q)<1e-10),
+               'actual viewport vs source ray selection')
+        return hit,sample[0][:3],q
+
+    wave=[(0,(440,342),'face_19625'),(58758,(20,286),'face_19627'),
+          (117516,(384,342),'face_19624'),(D-1,(888,762),'road_0_1')]
+    receipt=[]
+    for t,(x,y),owner in wave:
+        hit,col,z=primary(base,t,x,y)
+        e.need(hit is not None and hit.object_id==owner,'source tower or road is not visually selected')
+        receipt.append(dict(tick=t,pixel=[x,y],owner=owner,depth=z,color=col))
+
+    pr=e.read_param(text,'production')
+    pr['camera_optics']['keys']=[[t,eye,angles,1.25] for t,eye,angles,lens in pr['camera_optics']['keys']]
+    unzoom=test_graph(set_param(text,'production',pr),'no-authored-zoom.nwgraph')
+    unzoom_hit,_,unzoom_depth=primary(unzoom,D-1,888,762)
+    e.need(abs(unzoom_depth-receipt[-1]['depth'])>.1,'stale fixed zoom indistinguishable')
+
+    scene=e.read_param(text,'scene')
+    for item in scene['objects']:
+        if item['id'].startswith('face_'):
+            p=item['transform']['position']
+            p[0]+=50*1.25/32
+            p[2]+=-39*1.25/32
+    wrong_center=test_graph(set_param(text,'scene',scene),'ignored-integer-xz-center.nwgraph')
+    hit,col,z=primary(wrong_center,0,440,342)
+    e.need(hit is None or hit.object_id!='face_19625' or abs(z-receipt[0]['depth'])>1,
+           'an omitted original Center mask looks like the same source')
+    negative_center=dict(owner=hit.object_id if hit else 'empty',depth=z if not math.isinf(z) else None)
+    hit,col,z=primary(base,0,960,22)
+    e.need(hit is None and col==[0,0,0] and math.isinf(z),'authored 2:1 shutter aperture')
+    # A finite road front UV trace refuses its rear and cannot cast a
+    # point shadow when the one genuine source caster is selected.
+    y=-.125/32
+    stra=base.renderer.trace((2,1,1),(0,-1,0))
+    rev=base.renderer.trace((2,-1,1),(0,1,0))
+    occ=base.renderer.trace((2,1,1),(0,-1,0),point_occlusion=True)
+    e.need(stra is not None and stra.normal==(0.,1.,0.)
+           and stra.position[1]==y and stra.uv is not None and rev is None and occ is None,
+           'authentic top road depth/finite UV and exclusions')
+    tag=sha256(text.encode()).hexdigest()
+    leaf_name='noise-82-town.nwgraph'
+    _,_,d,source=comp._linked_graph(lambda *unused:text.encode(),leaf_name,1920,1080)
+    e.need(d==D and source=={'graph':tag},'stock linked author admission')
+    clip=comp.Clip('shot','Source Event82 town',leaf_name,0,D,0,text,source)
+    _,scratch,generated,frame=whole.scene_program(clip,0,16,1,portable_scene=True)
+    e.need(tuple(s.entry_point for s in generated)==('CSMain','FilmPrepare','FilmRefit') and
+           [s.hlsl.count(optics.ZOOM_MARKER) for s in generated]==[1,1,0] and
+           [s.hlsl.count(receiver.MARKER) for s in generated]==[1,0,0] and
+           [s.hlsl.count(casters.MARKER_V2) for s in generated]==[1,0,0],
+           'actual linked FHD role scope')
+    desc={s.entry_point:dict(hlsl_sha256=s.hlsl_sha256,bytes=len(s.hlsl.encode())) for s in generated}
+    return dict(graph=tag,absolute_source_window=e.RANGE,duration_ticks=D,
+                phase_max_error_tick=largest[0],phase_max_error=largest[1],
+                FHD_cpu=receipt,negative_raw_center=negative_center,negative_fixed_zoom_depth=unzoom_depth,
+                finite_top_test=dict(owner=stra.object_id,UV=stra.uv,y=y),
+                role_receipt=desc,stock_prepared_bytes=scratch,frame_operations=len(frame))
+
+
+if __name__=='__main__':
+    a=ArgumentParser()
+    for arg in ('repo','inputs','graph'):a.add_argument('--'+arg,type=Path,required=True)
+    ns=a.parse_args()
+    print(json.dumps(run(ns.repo,ns.inputs,ns.graph),indent=2))

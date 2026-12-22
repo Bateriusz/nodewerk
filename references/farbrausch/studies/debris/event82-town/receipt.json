@@ -1,0 +1,97 @@
+{
+  "graph": "2a69f602ff81eb450dfcf2a92a470f0afb3512c91598e669e854c1aaad53d6ea",
+  "absolute_source_window": [
+    7873585,
+    8226134
+  ],
+  "duration_ticks": 352549,
+  "phase_max_error_tick": 2132,
+  "phase_max_error": 2.998393028974533e-06,
+  "FHD_cpu": [
+    {
+      "tick": 0,
+      "pixel": [
+        440,
+        342
+      ],
+      "owner": "face_19625",
+      "depth": 7.108973537544554,
+      "color": [
+        0.0995294256514288,
+        0.10821100921602839,
+        0.11190540869038723
+      ]
+    },
+    {
+      "tick": 58758,
+      "pixel": [
+        20,
+        286
+      ],
+      "owner": "face_19627",
+      "depth": 6.532429435100726,
+      "color": [
+        0.11578103277793084,
+        0.13290559112253966,
+        0.13689658683156794
+      ]
+    },
+    {
+      "tick": 117516,
+      "pixel": [
+        384,
+        342
+      ],
+      "owner": "face_19624",
+      "depth": 7.387635645366863,
+      "color": [
+        0.09919241161398126,
+        0.1079421299622603,
+        0.1117216338683018
+      ]
+    },
+    {
+      "tick": 352548,
+      "pixel": [
+        888,
+        762
+      ],
+      "owner": "road_0_1",
+      "depth": 3.2865776115393963,
+      "color": [
+        0.10926796501818384,
+        0.12833325352519426,
+        0.13555328906388306
+      ]
+    }
+  ],
+  "negative_raw_center": {
+    "owner": "empty",
+    "depth": null
+  },
+  "negative_fixed_zoom_depth": 1.3693925671537093,
+  "finite_top_test": {
+    "owner": "road_0_1",
+    "UV": [
+      75.0,
+      12.0
+    ],
+    "y": -0.00390625
+  },
+  "role_receipt": {
+    "CSMain": {
+      "hlsl_sha256": "9983c237816466a01f7c745e85c53ce08108a3e63b36a1a269fbec661b6268b7",
+      "bytes": 38582
+    },
+    "FilmPrepare": {
+      "hlsl_sha256": "44b199a27def61e4dcaaf3a68b54482ac25d6c249d37525b7ac51a2b3eb36e4c",
+      "bytes": 46690
+    },
+    "FilmRefit": {
+      "hlsl_sha256": "b1e8b71b3b0e2a627387eb1d4d8ac13fb4f3adb2bb2722725495660bab3fbb7c",
+      "bytes": 36147
+    }
+  },
+  "stock_prepared_bytes": 2064,
+  "frame_operations": 13
+}
