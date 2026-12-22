@@ -73,12 +73,13 @@ belong to this root closure.
 - **Street and light.** Input 8393 leads to the unshifted finite
   road store 13497. Four originating grid receivers retain the
   256-unit square dimensions and positions without texture/stripes.
-  Static point 8381 and the five scene points under 8615 retain their
+  Static point 8381 and the three active scene points under 8615 retain their
   source center, color, range and intensity; the sibling points
   8544/8545 receive 8585's (0,12,6) translation before the common
   8615 yaw and placement. Only 8381/8566 are caster lights and the
-  road is a noncaster. Both ambient sources (8616 and 8382) are
-  [added by channel][ambient], then adapted to Common emission.
+  road is a noncaster. Only ambient 8382 (0x203038) contributes to Common emission. In both pinned author files
+  [WerkPage::Connect1](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkkzeug.cpp#L5132-L5165)
+  resolves bypassed leaf operators 8557, 8567 and 8616 to no input. They supply neither point light nor ambient.
   The roof, brick and road materials retain opaque responses but
   do not reproduce the original maps, shader or shadow-volume pixels.
 
