@@ -1,0 +1,509 @@
+{
+  "gate": "one actual stock FHD mixed composition admission and whole source lower; no DXIL or executable",
+  "exact_synthetic": "1c40ca998d35b78944f20435338d90fec3be4ade",
+  "original_master": "874bdf1746a64663d31131f5d78b2ea88ed3b0aec0c8db95997f1afeefc21a05",
+  "current_master": "8800b42466939679dc737f707f9b52c12401f9f967707d7b2db00126e930ef1a",
+  "original_end": 9753845,
+  "new_end": 10106394,
+  "old_clips": 27,
+  "new_clips": 28,
+  "original_score": "ae5f169031819f7aae44e917ef5205d6089391a71b1a0d5c4cb3bf6ec72a7c4f",
+  "current_score": "91cb38833e017f9a84533262e4b0f118192e04f8391a5d1fdf3b3dc7fbdb25df",
+  "source_window": [
+    8461166,
+    8813715
+  ],
+  "local_event115": [
+    0,
+    352549
+  ],
+  "new_presentation": [
+    2937905,
+    3290454
+  ],
+  "linked_child_sha256": "90adb787f75b55013fcf49142006c1c2ff70e86259d18f894baf540a8fe8ca94",
+  "existing_clips": [
+    {
+      "cue": "intro_clothes_01",
+      "old": [
+        0,
+        705098
+      ],
+      "new": [
+        0,
+        705098
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "92174ff5dd80b24fa347581ea74136f009985f0ffd0eff41bcb3ed48dc025540"
+      }
+    },
+    {
+      "cue": "event55",
+      "old": [
+        705098,
+        940130
+      ],
+      "new": [
+        705098,
+        940130
+      ],
+      "local": 235033,
+      "sources": {
+        "graph": "da01af9630607a544175f4cfb0d6c55a3a782fb99c1e9131dee25f3ede9b955d"
+      }
+    },
+    {
+      "cue": "event52",
+      "old": [
+        940130,
+        1410195
+      ],
+      "new": [
+        940130,
+        1410195
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "5043c28466e45e8bcdbbff44a0ced005bad233560e2414aafcd955fbe6ae8a60"
+      }
+    },
+    {
+      "cue": "event57",
+      "old": [
+        1410195,
+        1880260
+      ],
+      "new": [
+        1410195,
+        1880260
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "1d64b867faa063553549ee2c7412069537a163c5c24a53a32ce7f2f1321793eb"
+      }
+    },
+    {
+      "cue": "event86",
+      "old": [
+        1880260,
+        2350324
+      ],
+      "new": [
+        1880260,
+        2350324
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "f11c223642e55d20bcd1630b8e1ac22dc30153138f9f87c6517213c4bd7d8d5c"
+      }
+    },
+    {
+      "cue": "event37",
+      "old": [
+        2350324,
+        2585356
+      ],
+      "new": [
+        2350324,
+        2585356
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "11b3f1c19bb794b06a1fc3da9aad40bc163a70f2241e17b9c8373f9b9826791d"
+      }
+    },
+    {
+      "cue": "event82",
+      "old": [
+        2585356,
+        2937905
+      ],
+      "new": [
+        2585356,
+        2937905
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "eba6dd41fc321d8d9d620ecf8ba28658951947d71d8e151d21616fa7334148fb"
+      }
+    },
+    {
+      "cue": "shot",
+      "old": [
+        2937905,
+        3172938
+      ],
+      "new": [
+        3290454,
+        3525487
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "c6a9631bdd991999108f6f94b19e960108189a725e0e2b0ed8bdf1bc0d118cf1"
+      }
+    },
+    {
+      "cue": "stairs",
+      "old": [
+        3172938,
+        3407970
+      ],
+      "new": [
+        3525487,
+        3760519
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e7adda4968cf2d57c4341430b3199a420d9247e22a9f6e019771f5f874499e99"
+      }
+    },
+    {
+      "cue": "rise",
+      "old": [
+        3407970,
+        3643003
+      ],
+      "new": [
+        3760519,
+        3995552
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "2df24948a3bbf3e7aa9a217dee6a3743635d7b71503947fbb6f408a4b76adbe2"
+      }
+    },
+    {
+      "cue": "breakout",
+      "old": [
+        3643003,
+        3878035
+      ],
+      "new": [
+        3995552,
+        4230584
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "2732ef722ef573c6f419a7bfc6605283e914f52f2ca256023eee535e172c2ae6"
+      }
+    },
+    {
+      "cue": "release",
+      "old": [
+        3878035,
+        4348100
+      ],
+      "new": [
+        4230584,
+        4700649
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "25caff4cdaaa4ae2a99ff0d3995161ab9e1813f52aa83bacfaf010fd7afac4e3"
+      }
+    },
+    {
+      "cue": "greet_06",
+      "old": [
+        4348100,
+        4583132
+      ],
+      "new": [
+        4700649,
+        4935681
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "5e4c3bc5c2ac53572e3f85153edfe236460698fed8b9a46923d60134c2a255f6"
+      }
+    },
+    {
+      "cue": "greet_02",
+      "old": [
+        4583132,
+        4818165
+      ],
+      "new": [
+        4935681,
+        5170714
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "a766b871f69f258e12bdb106ded2151ab07559dbc99cffd473f25a31116a5311"
+      }
+    },
+    {
+      "cue": "greet_03",
+      "old": [
+        4818165,
+        5053197
+      ],
+      "new": [
+        5170714,
+        5405746
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e4dfc96f998d9386f743489009ffb8ace2f1a51bc79f70c3d14ea3489071cdbe"
+      }
+    },
+    {
+      "cue": "parking_01",
+      "old": [
+        5053197,
+        5288229
+      ],
+      "new": [
+        5405746,
+        5640778
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "c1efb5f52d9118deb4847578292d73cab1f05ddc4d646645aa52eedbbc799841"
+      }
+    },
+    {
+      "cue": "greet_04",
+      "old": [
+        5288229,
+        5640778
+      ],
+      "new": [
+        5640778,
+        5993327
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "ce72da51a26ab94b336c3fd3a144cda4c70be816ad8a53eebe2e81c17fd161f9"
+      }
+    },
+    {
+      "cue": "greet_lines_04",
+      "old": [
+        5640778,
+        6194784
+      ],
+      "new": [
+        5993327,
+        6547333
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "de688f9d7aacf425794cdb41c05415f50d1e891db0961210ddac65c7376fd4aa"
+      }
+    },
+    {
+      "cue": "fade_black",
+      "old": [
+        6194784,
+        6404633
+      ],
+      "new": [
+        6547333,
+        6757182
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e7e5639a931ff11c07c81450842b7aea70df5edf3c91e9522566d5c1cbbe12c7"
+      }
+    },
+    {
+      "cue": "hund_street",
+      "old": [
+        6404633,
+        6639665
+      ],
+      "new": [
+        6757182,
+        6992214
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "0f8b3bc9868f0af4947ec1a661f722895279909591a048cf83363ed161061263"
+      }
+    },
+    {
+      "cue": "hund_lookout",
+      "old": [
+        6639665,
+        6933456
+      ],
+      "new": [
+        6992214,
+        7286005
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "fbf06f2072bdb16963c0763e0c9eef29799322862738b13ba12caa10dffca03e"
+      }
+    },
+    {
+      "cue": "hund_breakout",
+      "old": [
+        6933456,
+        7403521
+      ],
+      "new": [
+        7286005,
+        7756070
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "26dc14e25f82372ab218acf24e41d282931333dedf005f51c1bc168a5def671b"
+      }
+    },
+    {
+      "cue": "breakout_wall",
+      "old": [
+        7403521,
+        8108618
+      ],
+      "new": [
+        7756070,
+        8461167
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "9c60257cb6fa7104bca919835abcae416fbfdf77305dd5beb647bcc10fc145ad"
+      }
+    },
+    {
+      "cue": "red_house_fragments",
+      "old": [
+        8108618,
+        8813715
+      ],
+      "new": [
+        8461167,
+        9166264
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "ee7ed98b9ca9380f4521d93b0c86eb8059bd7c1a68a5869b019276eb6096f288"
+      }
+    },
+    {
+      "cue": "bridge_under",
+      "old": [
+        8813715,
+        9283780
+      ],
+      "new": [
+        9166264,
+        9636329
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "869f904a8f63b60fed6def3d7688e706f95dbfde9eb680412496c1eab6623f25"
+      }
+    },
+    {
+      "cue": "tumble_source",
+      "old": [
+        9283780,
+        9518812
+      ],
+      "new": [
+        9636329,
+        9871361
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "aa6e9a12a2b9e5e44c8bc8b90ad361f1769610dbaa19af01fea9dd11a5c1baa8"
+      }
+    },
+    {
+      "cue": "hund_source",
+      "old": [
+        9518812,
+        9753845
+      ],
+      "new": [
+        9871361,
+        10106394
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "cf92c961154bc7aecb17284920370adf8dafeecf5c63bf8ff10b03653341858c"
+      }
+    }
+  ],
+  "unchanged_assets": {
+    "visuals-02.nwgraph": "5043c28466e45e8bcdbbff44a0ced005bad233560e2414aafcd955fbe6ae8a60",
+    "tumble-source.nwgraph": "aa6e9a12a2b9e5e44c8bc8b90ad361f1769610dbaa19af01fea9dd11a5c1baa8",
+    "tumble-hund-source-map.json": "29be53d120071be20598e1c47f55b163b8ed214b5cb88e9904411cfbf551ecc2",
+    "stairs.nwgraph": "e7adda4968cf2d57c4341430b3199a420d9247e22a9f6e019771f5f874499e99",
+    "sound-07.nwgraph": "1d64b867faa063553549ee2c7412069537a163c5c24a53a32ce7f2f1321793eb",
+    "rise.nwgraph": "2df24948a3bbf3e7aa9a217dee6a3743635d7b71503947fbb6f408a4b76adbe2",
+    "retained-facades.nwgraph": "ee7ed98b9ca9380f4521d93b0c86eb8059bd7c1a68a5869b019276eb6096f288",
+    "release.nwgraph": "25caff4cdaaa4ae2a99ff0d3995161ab9e1813f52aa83bacfaf010fd7afac4e3",
+    "parking-01.nwgraph": "c1efb5f52d9118deb4847578292d73cab1f05ddc4d646645aa52eedbbc799841",
+    "noise-82-town.nwgraph": "eba6dd41fc321d8d9d620ecf8ba28658951947d71d8e151d21616fa7334148fb",
+    "intro-clothes-01.nwgraph": "92174ff5dd80b24fa347581ea74136f009985f0ffd0eff41bcb3ed48dc025540",
+    "intro-clothes-01.md": "44861cb95760daeccb6a95b36812c80122e386ee3b31a741589fee3adcc1534d",
+    "hund-street.nwgraph": "0f8b3bc9868f0af4947ec1a661f722895279909591a048cf83363ed161061263",
+    "hund-source.nwgraph": "cf92c961154bc7aecb17284920370adf8dafeecf5c63bf8ff10b03653341858c",
+    "hund-lookout.nwgraph": "fbf06f2072bdb16963c0763e0c9eef29799322862738b13ba12caa10dffca03e",
+    "hund-breakout.nwgraph": "26dc14e25f82372ab218acf24e41d282931333dedf005f51c1bc168a5def671b",
+    "greet-lines-04.nwgraph": "de688f9d7aacf425794cdb41c05415f50d1e891db0961210ddac65c7376fd4aa",
+    "greet-06.nwgraph": "5e4c3bc5c2ac53572e3f85153edfe236460698fed8b9a46923d60134c2a255f6",
+    "greet-04.nwgraph": "ce72da51a26ab94b336c3fd3a144cda4c70be816ad8a53eebe2e81c17fd161f9",
+    "greet-03.nwgraph": "e4dfc96f998d9386f743489009ffb8ace2f1a51bc79f70c3d14ea3489071cdbe",
+    "greet-02.nwgraph": "a766b871f69f258e12bdb106ded2151ab07559dbc99cffd473f25a31116a5311",
+    "fade-black.nwgraph": "e7e5639a931ff11c07c81450842b7aea70df5edf3c91e9522566d5c1cbbe12c7",
+    "facade.nwgraph": "c6a9631bdd991999108f6f94b19e960108189a725e0e2b0ed8bdf1bc0d118cf1",
+    "event82-master-link-fhd.json": "0174407f2b50339a0902c420dd06d13290c866b558c84592f397bbbe652209ae",
+    "direction-deck-scale.nwgraph": "f11c223642e55d20bcd1630b8e1ac22dc30153138f9f87c6517213c4bd7d8d5c",
+    "delivery.json": "ce48e0bdd953d75d732169dbd134d24ec8c11c41e94a3b838e6fdc9884784da8",
+    "cube-greetings-parking.nwgraph": "11b3f1c19bb794b06a1fc3da9aad40bc163a70f2241e17b9c8373f9b9826791d",
+    "credits-street.nwgraph": "da01af9630607a544175f4cfb0d6c55a3a782fb99c1e9131dee25f3ede9b955d",
+    "build.ps1": "a5a0a07bbbf33fc9bbcc4bd0a7140d52da1610022e54bc0b129d4b7a8a90a363",
+    "bridge-under.nwgraph": "869f904a8f63b60fed6def3d7688e706f95dbfde9eb680412496c1eab6623f25",
+    "breakout.nwgraph": "2732ef722ef573c6f419a7bfc6605283e914f52f2ca256023eee535e172c2ae6",
+    "breakout-wall.nwgraph": "9c60257cb6fa7104bca919835abcae416fbfdf77305dd5beb647bcc10fc145ad",
+    "README.md": "7358c29d9271fe9b18ef218e7d6979260bd2208ec0da28bfd3750127715b6740"
+  },
+  "clip_roles": {
+    "CSMain": "05659bcd94153597d33cf2196e095f0efb705f1ae9cd2d2d2943fb0748e5ded4",
+    "FilmPrepare": "42a285ab3bd27dea7bd7a629a1f72dabfddd43869fd411e23e43a4baff4bb25e",
+    "FilmRefit": "c52083331f1cabde00c7729bd9e8d001bf13448a434b3e8d87d9fa3d31a21a18"
+  },
+  "glare": {
+    "previous": [
+      9283780,
+      10693974
+    ],
+    "current": [
+      9636329,
+      11046523
+    ],
+    "selected": [
+      "tumble_source",
+      "hund_source"
+    ],
+    "unshifted_wrong": [
+      "bridge_under",
+      "tumble_source",
+      "hund_source"
+    ]
+  },
+  "source_axis": {
+    "previous": 664,
+    "current": 688,
+    "total": 1425
+  },
+  "total_roles": 310,
+  "role_utf8_bytes": 17754178,
+  "prepare_bytes": 9342976,
+  "section_records": {
+    "RES": 133,
+    "PARM": 37,
+    "INIT": 1000,
+    "FRAM": 812
+  },
+  "seconds": {
+    "old_new_admission": 83.44363609700031,
+    "new_only_FHD_source_lower": 116.18642253799953
+  }
+}

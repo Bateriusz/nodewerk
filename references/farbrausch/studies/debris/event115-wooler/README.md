@@ -1,0 +1,16 @@
+# Debris Event 115 — selected moving opaque environment
+
+The original `cam.wooler.01` is the only enabled viewport/event in `[576,600)`, with no independent global post. Both pinned source files reproduce the six-key camera `2496 → 2494 → 2492 → 2490`, full phase, original Mode35, 2:1 crop, clipping planes and viewport clear. The stock V3 compatibility slot is identity; it is not a second source shake. Original 48 kHz interval `[8461166,8813715)`, detached local `[0,352549)`. Full-density comparison with the original integer Buzz phase shows max phase difference 2.873131e−6 and three one-tick knot crossings; the translated Common X position differs by at most 1.149253e−5. This is not a bit-exact original clock reconstruction or pixel parity claim.
+
+The selected moving layer is original Scene Transform `2493 → 2491 → 2489`. The source VM rows load event time, multiply by −128, and write source-X word 6. The stock shared translation track uses the same authored linear ramp after the reflected-X /32 chart; no dummy geometry: the first actual post is its neutral transform anchor. Eight opaque cuboids of source house `2236 → 2230 → 2221 → 19724 → 19717 → 19707 → 19691 → 19678` use the actual centered owner, scale 1.5, +quarter yaw, offsets, and original material assignments. The complete original shape input to `19707` includes overlay twins that do not alter the XZ center; their textures are *not* claimed. Sixteen genuine closed posts under `2233 → 2229 → 2219` retain original spacing and placement. Both original Points inherit the same translation via stock position tracks, and only the authored cast light owns point shadows; color/texture on the selected surfaces is an explicitly scoped matte approximation. See the [original animation VM declarations](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.hpp#L65-L114) and [original editor operator compilation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkkzeug.cpp#L4915-L4993).
+
+Actual stock CPU rendering sees the posts at all seven tested FHD camera times and the selected house at two tested times; the same rays miss with only the house removed. One focused full-duration FHD *leaf source* link checks the three stock shader roles and real NFS1 prepared resources. No DXIL, physical playback, full master link or current master time added by this detached check. The original dynamically transformed road cannot use the stock static finite-receiver path; the differently transformed authored source sky, actual scene-embedded Grid `2488`/material15718, additional curved meshes and all absent texture work remain excluded. No artificial replacement sky, ground or post.
+
+Reproduce the detached study from the repository root with the two original source files held locally (none are redistributed):
+
+```sh
+study=references/farbrausch/studies/debris/event115-wooler
+python "$study/source.py" --repo "$PWD" --inputs /path/to/authorized-local-source-directory --out /tmp/nodewerk-event115.nwgraph
+cmp "$study/wooler.nwgraph" /tmp/nodewerk-event115.nwgraph
+PYTHONPATH="$PWD/tools" python "$study/check.py" "$study/wooler.nwgraph"
+```
