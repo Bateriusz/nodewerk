@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.point_only = prepare.prepare(Path(temp.name) / "gen6-point-only", source_gen6_cylinder=False)
         cls.camera_only = prepare.prepare(Path(temp.name) / "gen6-camera-only", source_gen6_points=False)
         cls.historical = prepare.prepare(Path(temp.name) / "pre-gen6", source_gen6_pose=False)
         cls.original = prepare.THETA / "generation9.nwgraph"
@@ -288,7 +289,7 @@ class VisualStudy(unittest.TestCase):
 
     def test_gen6_point_job_update_is_one_light_bank_only(self):
         name = "orbital_transit.nwgraph"
-        old, new = self.camera_only.parent/name, self.master.parent/name
+        old, new = self.camera_only.parent/name, self.point_only.parent/name
         self.assertEqual(hashlib.sha256(old.read_bytes()).hexdigest(),
                          "af29e94ccf77b7ccb7a8a782c824a09a0e89ac79ceaccbc646a9381692f703b0")
         self.assertEqual(hashlib.sha256(new.read_bytes()).hexdigest(),
@@ -307,6 +308,30 @@ class VisualStudy(unittest.TestCase):
         actual=oracle(new)
         self.assertAlmostEqual(actual.render_crop(800000,(500,800,501,801))[0],.02937922,places=7)
         self.assertEqual(tuple(actual.render_crop(265000,(800,90,801,91))), (0.,0.,0.,1.))
+
+    def test_gen6_closed_hull_changes_one_staged_peer(self):
+        old, new = self.point_only.parent, self.master.parent
+        name="orbital_transit.nwgraph"
+        self.assertEqual({f.name for f in old.iterdir()},{f.name for f in new.iterdir()})
+        self.assertEqual([f.name for f in new.iterdir() if f.read_bytes()!=(old/f.name).read_bytes()],[name])
+        self.assertEqual(hashlib.sha256((new/name).read_bytes()).hexdigest(),
+                         "0e4ab6b1047a068dcfb3db0e1a1280318fa9e9c153a18a5577eb61efdc59c272")
+        _,s=field(new/name,"scene");_,prev=field(old/name,"scene")
+        obj=s["objects"].pop();mat=s["materials"].pop()
+        self.assertEqual(s,prev);self.assertEqual(obj["material"],mat["id"])
+        self.assertEqual(len(obj["tracks"]),2);self.assertEqual(mat["specular"],0)
+        _,production=field(new/name,"production");_,oldprod=field(old/name,"production")
+        patch,=production.pop("finite_patches")["prototypes"]
+        self.assertEqual(production,oldprod)
+        self.assertEqual(patch["geometry"],obj["geometry"])
+        self.assertEqual(([f["corners"] for f in patch["faces"]].count(4),
+                          [f["corners"] for f in patch["faces"]].count(3)),(19,38))
+        self.assertTrue(all(f["sides"]=="front" for f in patch["faces"]))
+        renderer=oracle(new/name)
+        result,depth,_=renderer.sample(880000,(991,559,992,560))
+        self.assertEqual(result,[1.,1.,1.,1.]);self.assertAlmostEqual(depth[0],.72680198,places=6)
+        result,depth,_=renderer.sample(880000,(902,449,903,450))
+        self.assertAlmostEqual(result[0],.56856389,places=6);self.assertAlmostEqual(depth[0],2.57767022,places=6)
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:
