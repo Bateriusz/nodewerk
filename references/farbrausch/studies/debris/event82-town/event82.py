@@ -82,6 +82,23 @@ PATHS+=tuple((18868 if mat==31512 else 18867,m,mul,k)
              for m,mul,k,mat,_,_,_,_ in MS02_CENTERED)
 PATHS+=tuple((18871 if mat==31512 else 18870,m,mul,k)
              for _,_,_,mat,m,mul,k,_ in MS02_CENTERED)
+# Literal closed wall/roof branches of the separate size01 19969 donor.
+# primitive, source material, optional world translate/yaw, Z-repeat and Center.
+ANNEX=((20647,12050,0,0,0),(20648,12046,0,0,0),
+       (20574,12046,0,20589,20606),(20590,12046,20607,0,0),
+       (20575,12050,0,20591,20604),(20592,12050,20603,0,0),
+       (20593,31501,20602,0,0),(20594,31501,20601,0,0),
+       (20600,31512,20620,0,0))
+ANNEX_TRANSLATE={20607:(.25,-36.,0.,0.),20603:(.25,-32.,62.,0.),
+                 20602:(0.,0.,62.,0.),20601:(0.,0.,66.,0.),20620:(0.,8.,0.,1.5)}
+ANNEX_REPEAT={20589:40.,20591:36.}
+PATHS+=((19980,19969,20670,20668,20660,20651,20647),(20651,12050),
+        (20668,20659,20653,20648),(20653,12046),
+        (20668,20661,20652,20645,20636,20623,20606,20589,20574),(20636,12046),
+        (20623,20607,20590),(20652,20646,20635,20622,20604,20591,20575),
+        (20635,12050),(20622,20603,20592),
+        (20652,20644,20634,20621,20602,20593),(20634,31501),(20621,20601,20594),
+        (20652,20642,20632,20620,20600),(20632,31512))
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -309,8 +326,30 @@ def authority(b,name):
              and ops[cube][3][:4]==(1,1,1,15) and ops[ocube][3][:4]==(1,1,1,5)
              and ops[cube][3][4:]==ops[ocube][3][4:] and fl(cube)[7:10]==(0,0,0),
              'Mesh_Center X mask, source repeat/translation and equivalent overlay geometry')
+    need(child(20668)==[20661,20660,20659,20658,20666,20667]
+         and child(20652)==[20645,20646,20644,20642,20643]
+         and child(20623)==[20606,20607] and child(20622)==[20604,20603]
+         and child(20621)==[20602,20601],
+         'size01 selected annex closure and separately omitted groups')
+    need(ops[20661][0][0]==0x88 and fl(20661)==(0,1,1,1,0,0,0,-16.125,0,0)
+         and all(ops[k][0][0]==0x89 and ops[k][3][-2:]==(5,5)
+                 for k in (20660,20659,20645,20646,20644,20642)),
+         'annex X translation, UV-only transforms and prior placement')
+    need(all(ops[k][0][0]==0x96 and ops[k][3]==(0,8)
+             for k in (20651,20653,20636,20635,20634,20632))
+         and all(ops[k][0][0]==0xd3 for k in (12046,12050,31501,31512)),
+         'size01 annex actual brick and roof material owners')
+    need(all(ops[k][0][0]==0x88 and fl(k)==(0,1,1,1,0,q,0,x,y,z)
+             for k,(q,x,y,z) in ANNEX_TRANSLATE.items())
+         and all(ops[k][0][0]==0x95 and fl(k)[:9]==FIX+(0,0,step)
+                 and ops[k][3][9:]==(2,0,0,0,0,0,0,0) for k,step in ANNEX_REPEAT.items())
+         and all(not pair or (ops[c][0][0]==0xa6 and ops[c][3]==(0,4)) for _,_,_,pair,c in ANNEX),
+         'size01 original translated quarters and two whole-pair Z centers')
+    need(all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) and fl(k)[7:10]==(0,0,0)
+             for k,*_ in ANNEX), 'all selected size01 annex donors are closed unrotated bottom-Y cubes')
     ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,5726,5600,18711,*MS03_MAT,5603,5602,18197,18176,
          *(k for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),5604,*MS02_MAT,*(k for _,_,k,_,_,_,_,_ in MS02_CENTERED),*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+    ids+=tuple(k for k,*_ in ANNEX)+tuple(ANNEX_TRANSLATE)+tuple(ANNEX_REPEAT)+(20661,)
     return data,{i:ops[i][3] for i in ids}
 
 
@@ -337,7 +376,7 @@ def make(repo,picked):
         lamps.append(dict(id=f'point_{i}',type='point',color=rgb(rows[i][8]),range=d[10]/32,
                           intensity=d[9],position=chart((d[3]-24,d[4],d[5]))))
     palette={24162:(.32,.32,.32),12050:(.325,.285,.269),31512:(.351,.328,.315),31580:(.395,.369,.346),
-             31501:(.351,.328,.315),12048:(.325,.285,.269),12269:(.325,.285,.269),
+             31501:(.351,.328,.315),12046:(.325,.285,.269),12048:(.325,.285,.269),12269:(.325,.285,.269),
              12051:(.325,.285,.269),12256:(.325,.285,.269),31613:(.351,.328,.315),12141:(.395,.369,.346)}
     ambient=rgb(rows[5380][0])
     materials=[dict(id=f'm_{k}',base_color=[*v,1],roughness=1.,specular=0.,metallic=0.,
@@ -457,6 +496,27 @@ def make(repo,picked):
             center=(ms02_offset[0]+z,ms02_offset[1]+y+sy/2,ms02_offset[2]-cx)
             objects.append(dict(id=f'ms02_pair_{center_id}_{occurrence}',geometry=name,material=f'm_{material}',
                                 transform=dict(position=chart(center),rotation=[0,-90,0])))
+    annex_origin=tuple(map(F,rows[5743][6:9]))
+    for k,material,placement,pair,_ in ANNEX:
+        sx,sy,sz,_,_,_,x,y,z=tuple(map(F,rows[k][4:]))
+        half[f'box_{k}']=[sx/64,sy*gains[1]/64,sz/64]
+        yaw,tx,ty,tz=ANNEX_TRANSLATE[placement] if placement else (0.,0.,0.,0.)
+        if yaw:
+            x,z=z,-x
+        z_offsets=(0.,)
+        if pair:
+            dz=ANNEX_REPEAT[pair]
+            midpoint=.5*((z-sz/2)+(z+dz+sz/2))
+            z_offsets=(-midpoint,dz-midpoint)
+        input_x=0. if k in (20647,20648) else F(rows[20661][7])
+        for occurrence,delta in enumerate(z_offsets):
+            point=(x+tx+input_x,y+sy/2+ty,z+tz+delta)
+            center=tuple(v*g+off for v,g,off in zip(point,gains,annex_origin,strict=True))
+            shape=dict(position=chart(center))
+            if yaw:
+                shape['rotation']=[0,-90,0]
+            objects.append(dict(id=f'annex_{k}_{occurrence}',geometry=f'box_{k}',material=f'm_{material}',
+                                transform=shape))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):
@@ -483,15 +543,23 @@ def make(repo,picked):
     prefix=sample.read_text().split('node film ')[0]
     param=lambda p:json.dumps(json.dumps(p,sort_keys=True,separators=(',',':'),allow_nan=False))
     graph=prefix+'node film nw.shader.film@1.0.0 frequency=frame residency=logical\n'
-    graph+='  param production '+param(prod)+'\n  param scene '+param(scene)+'\n  input geometry geom_bank_%02d.out\n'%(len(half)-2)
+    graph+='  param production '+param(prod)+'\n  param scene '+param(scene)+'\n  input geometry geom_scene_bank.out\n'
     for k,h in half.items():
         graph+=f'node {k} nw.geom.box@1.0.0 frequency=initialization residency=logical\n'
         graph+='  param half_extents '+' '.join(str(v) for v in h)+'\n'
-    owners=list(half)
-    for i,k in enumerate(owners[1:]):
-        left=owners[0] if not i else f'geom_bank_{i-1:02d}'
-        graph+=f'node geom_bank_{i:02d} nw.geom.library@1.0.0 frequency=initialization residency=logical\n'
-        graph+=f'  input a {left}.out\n  input b {k}.out\n'
+    # Isolate the annex bank. Keep the existing bank's complete graph and
+    # traversal order, then add one root rather than extending its old chain
+    # beyond the standard geometry-library depth budget.
+    annexe={f'box_{k}' for k,*_ in ANNEX}
+    owners=[k for k in half if k not in annexe]
+    annex_owners=[k for k in half if k in annexe]
+    for bank,members in (('geom_bank',owners),('annex_bank',annex_owners)):
+        for i,k in enumerate(members[1:]):
+            left=members[0] if not i else f'{bank}_{i-1:02d}'
+            graph+=f'node {bank}_{i:02d} nw.geom.library@1.0.0 frequency=initialization residency=logical\n'
+            graph+=f'  input a {left}.out\n  input b {k}.out\n'
+    graph+='node geom_scene_bank nw.geom.library@1.0.0 frequency=initialization residency=logical\n'
+    graph+=f'  input a geom_bank_{len(owners)-2:02d}.out\n  input b annex_bank_{len(annex_owners)-2:02d}.out\n'
     graph+='''node image nw.render.film@1.0.0 frequency=frame residency=gpu
   input shader film.out
 node present nw.render.present@1.0.0 frequency=frame residency=gpu
@@ -503,6 +571,9 @@ layout present 890 170
     for i,name in enumerate(owners):
         graph+=f'layout {name} 20 {120+i*105}\n'
     graph+=''.join(f'layout geom_bank_{i:02d} {180+i*28} {130+i*77}\n' for i in range(len(owners)-1))
+    graph+=''.join(f'layout {name} 2300 {120+i*105}\n' for i,name in enumerate(annex_owners))
+    graph+=''.join(f'layout annex_bank_{i:02d} {2460+i*28} {130+i*77}\n' for i in range(len(annex_owners)-1))
+    graph+='layout geom_scene_bank 300 82\n'
     return graph
 
 

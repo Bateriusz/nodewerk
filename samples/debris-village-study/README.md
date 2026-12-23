@@ -42,7 +42,10 @@ Post126 and the remaining animated greetings are not substituted.
 The [Event 82 town study](../../references/farbrausch/studies/debris/event82-town/README.md)
 adds the genuine camera, road, selected houses and source light rig at
 absolute source ticks **[7873585,8226134)**. It includes selected MS01, MS03, MS05 opaque geometry and all eleven
-MS02 opaque wall/roof pieces, including four source X-centered pairs.
+MS02 opaque wall/roof pieces, including four source X-centered pairs,
+plus eleven original closed size01 annex pieces under the separate 19969
+source path, including two Z-centered pairs. At tick 180000 of the child,
+FHD pixel (0,353) now belongs to an annex wall, not clear color.
 It does not include MS02's separate window/trim and overlay passes,
 remaining town layers, original textures, sky or clouds. It keeps the original viewport clear
 color instead of inventing a substitute sky. The stock normalized camera
@@ -77,7 +80,7 @@ Glare, silent score and 307 linked shader roles; Event 82 owns its
 CSMain, FilmPrepare and FilmRefit, bound to the initial Event82 leaf
 listed in that receipt at exact Draft head
 `61f93211ee14de3c397157049822a303eeb90978`. After adding MS02's closed
-geometry and centered pairs, only the
+geometry, its centered pairs and the size01 annex, only the
 [changed leaf's FHD source roles and witnesses](../../references/farbrausch/studies/debris/event82-town/receipt.json)
 were rechecked. This is source lowering only, not a new DXIL
 package, native executable, QHD/UHD qualification, visible playback

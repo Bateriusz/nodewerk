@@ -86,9 +86,9 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   with box yaw +¼; other shapes retain +90° in the reflected chart.
   This is a matte material translation, including the lighter brick
   border, not the original texture or light response. The separate
-  source overlay 19359 and windows 19379 are omitted. Additional
-  geometry under 19968/19969 at the other building is not modeled as
-  solid boxes where it actually uses source centering, repeats or separate window geometry.
+  source overlay 19359 and windows 19379 are omitted. The separate
+  19969 donor at the other building adds only the verified closed pieces
+  below, not its separate windows, trim or masked layers.
   [Source-event and dependency ledger](../visual-source-ledger.md).
 - The street cluster **5726 → 5720 → 5718 → 5614 → 5610**
   adds the distinct MS03 house at scene transform 5600 and mesh load
@@ -133,6 +133,17 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   flags; the matte translation does not render this overlay.
   Window and trim stores 18902/18903 still use distinct source
   assemblies including Multiply2 and are not represented.
+- The separate **5743 → 5733 → 5722 → 19995 → 19980 → 19969 →
+  20670 → 20668** occurrence now carries 11 exact closed annex pieces.
+  The 20660/20659 branches have UV-only transforms; the selected 20661
+  branches add (−16.125,0,0) before the enclosing 5743 placement and Y
+  gain 1.125. The closed 20574 and 20575 walls each keep two repeats,
+  centered on **Z** after a 40 or 36 source-unit step (0xA6 mask 4).
+  Retain both +¼ walls and actual roof placements/material identities;
+  the 12046 brick uses the same matte translation as 12050, not the
+  original texture. No source geometry from 19967 is reused as an annex.
+  The distinct 20643 material group, masked 20658, windows 20666, trim
+  20667 and other 19968/19970/19971 branches remain out of scope.
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -213,8 +224,14 @@ pieces have independently checked world-space ownership and the other
 two make no camera-visibility claim. All eight now-restored centering
 placements have separate world-space owners, not new camera witnesses.
 Omitting centering changes the first pair ray from 18853_0 to 18856_0.
-Existing scene/camera/timing
-and independent earlier witness geometry are preserved. The linked
+The new stock FHD source-witness pixel (0,353) at tick 180000 now hits
+20574_0 at depth 3.192621 instead of the clear color; omitting its original
+Z-centering moves the same ray depth to 2.237879. The other ten additions
+claim only isolated world-space ownership, not actual camera samples.
+The parent Event82 phase, camera, time range and all previous geometry
+remain unchanged. A separate local geometry bank adds one level to the
+historical bank, without changing any engine recursion limit. Existing
+older controls run on their respective previous geometry scopes. The linked
 master leaf is byte-identical to this updated study. Its existing
 27-cut whole-link receipt describes the initial leaf on #412 head
 `61f93211ee14de3c397157049822a303eeb90978`; only ordinary

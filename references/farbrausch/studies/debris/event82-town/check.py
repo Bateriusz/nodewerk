@@ -25,8 +25,12 @@ def run(repo,inputs,frozen):
     import film_camera_optics as optics
     import film_finite_receivers as receiver
     import film_point_shadow_casters as casters
-    text=e.entry(repo,inputs)
-    e.need(text.encode()==frozen.read_bytes(),'unexpected frozen graph change')
+    leaf_text=e.entry(repo,inputs)
+    e.need(leaf_text.encode()==frozen.read_bytes(),'unexpected frozen graph change')
+    annex_scene=e.read_param(leaf_text,'scene')
+    placements=[o for o in annex_scene['objects'] if o['id'].startswith('annex_')]
+    prior_scene=dict(annex_scene,objects=[o for o in annex_scene['objects'] if o not in placements])
+    text=set_param(leaf_text,'scene',prior_scene)
 
     def test_graph(raw,source):
         d,diag=compiler.parse_graph_text(raw,source_name=source)
@@ -70,6 +74,49 @@ def run(repo,inputs,frozen):
                (hit is not None and abs((hit.distance+near)*projection-q)<1e-10),
                'actual viewport vs source ray selection')
         return hit,sample[0][:3],q
+
+    annex=test_graph(leaf_text,frozen.name)
+    e.need(len(placements)==11 and len(annex.scene.objects)==120,'annex geometry count changed')
+    expected_world={
+        '20647_0':(1.75,2.267578125,5.6875),'20648_0':(1.625,2.1357421875,5.6875),
+        '20574_0':(2.75390625,1.107421875,5.0625),'20574_1':(2.75390625,1.107421875,6.3125),
+        '20590_0':(3.87890625,1.107421875,5.6875),
+        '20575_0':(2.75390625,2.267578125,5.125),'20575_1':(2.75390625,2.267578125,6.25),
+        '20592_0':(3.75390625,2.267578125,5.6875),
+        '20593_0':(2.75390625,2.18408203125,5.6875),'20594_0':(2.75390625,2.32470703125,5.6875),
+        '20600_0':(2.50390625,2.53564453125,5.421875),
+    }
+    world=[]
+    for o in placements:
+        owner=o['id']
+        x,y,z=o['transform']['position']
+        e.need((x,y,z)==expected_world[owner.removeprefix('annex_')],
+               'annex center inherited a different source occurrence or axis')
+        # Geometry support comes from the actual admitted graph cube, not the
+        # published expected center, and the probe starts just above it.
+        prefix='node '+o['geometry']+' '
+        line=leaf_text.split(prefix,1)[1].splitlines()[1].removeprefix('  param half_extents ')
+        hy=float(line.split()[1]); ray=(x,y+hy+.015625,z)
+        h=annex.renderer.trace(ray,(0,-1,0)); old=ms02_centers.renderer.trace(ray,(0,-1,0))
+        e.need(h is not None and h.object_id==owner and (old is None or h.distance+.01<old.distance),
+               'annex bounded ownership lost')
+        world.append(dict(owner=owner,start=ray,distance=h.distance,previous=old.object_id if old else 'miss'))
+    hit,color,depth=primary(annex,180000,0,353)
+    old,previous_rgb,previous_depth=primary(ms02_centers,180000,0,353)
+    e.need(hit is not None and hit.object_id=='annex_20574_0' and abs(depth-3.192620529)<1e-8
+           and old is None and math.isinf(previous_depth)
+           and max(abs(a-b) for a,b in zip(color,previous_rgb,strict=True))>.15,
+           'original annex wall must change the real left viewport edge')
+    wrong_annex=e.read_param(leaf_text,'scene')
+    for o in wrong_annex['objects']:
+        if o['id'] in ('annex_20574_0','annex_20574_1'):
+            o['transform']['position'][2]-=32.5/32
+    wrong_annex_oracle=test_graph(set_param(leaf_text,'scene',wrong_annex),'annex-omit-z-center.nwgraph')
+    aw,_,wrong_depth=primary(wrong_annex_oracle,180000,0,353)
+    e.need(aw is not None and abs(wrong_depth-depth)>.9,'omitting original Z-centering did not move the ray depth')
+    annex_witness=dict(tick=180000,pixel=[0,353],owner=hit.object_id,depth=depth,
+                       rgb=color,previous='miss',previous_rgb=previous_rgb,
+                       omitted_center=dict(owner=aw.object_id,depth=wrong_depth))
 
     centered=e.read_param(text,'scene')
     before_pairs=dict(centered,objects=[o for o in centered['objects']
@@ -335,11 +382,11 @@ def run(repo,inputs,frozen):
     e.need(stra is not None and stra.normal==(0.,1.,0.)
            and stra.position[1]==y and stra.uv is not None and rev is None and occ is None,
            'authentic top road depth/finite UV and exclusions')
-    tag=sha256(text.encode()).hexdigest()
+    tag=sha256(leaf_text.encode()).hexdigest()
     leaf_name='noise-82-town.nwgraph'
-    _,_,d,source=comp._linked_graph(lambda *unused:text.encode(),leaf_name,1920,1080)
+    _,_,d,source=comp._linked_graph(lambda *unused:leaf_text.encode(),leaf_name,1920,1080)
     e.need(d==D and source=={'graph':tag},'stock linked author admission')
-    clip=comp.Clip('shot','Source Event82 town',leaf_name,0,D,0,text,source)
+    clip=comp.Clip('shot','Source Event82 town',leaf_name,0,D,0,leaf_text,source)
     _,scratch,generated,frame=whole.scene_program(clip,0,16,1,portable_scene=True)
     e.need(tuple(s.entry_point for s in generated)==('CSMain','FilmPrepare','FilmRefit') and
            [s.hlsl.count(optics.ZOOM_MARKER) for s in generated]==[1,1,0] and
@@ -357,6 +404,7 @@ def run(repo,inputs,frozen):
                 ms01_ms05_camera_samples=cluster_camera,ms01_ms05_world_samples=cluster_world,
                 ms02_camera_sample=ms02_camera,ms02_world_samples=ms02_world,
                 ms02_centered_pair_world_samples=ms02_center_world,
+                annex_camera_sample=annex_witness,annex_local_world_samples=world,
                 ms02_wrong_no_center=wrong_hit.object_id if wrong_hit else None,
                 ms03_wrong_local_repeat=dict(owner=unwitnessed.object_id if unwitnessed else None,
                                             depth=spin_depth if math.isfinite(spin_depth) else None),wrong_scale_depth=wz,

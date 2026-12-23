@@ -1,5 +1,5 @@
 {
-  "graph": "af5a3b7806d6e026826c67d2a955926f4786c121a8a7d518833be4c196b8d380",
+  "graph": "eba6dd41fc321d8d9d620ecf8ba28658951947d71d8e151d21616fa7334148fb",
   "absolute_source_window": [
     7873585,
     8226134
@@ -1052,6 +1052,142 @@
       "previous": "road_1_1"
     }
   ],
+  "annex_camera_sample": {
+    "tick": 180000,
+    "pixel": [
+      0,
+      353
+    ],
+    "owner": "annex_20574_0",
+    "depth": 3.192620529002925,
+    "rgb": [
+      0.10139374519864461,
+      0.1096984156529745,
+      0.11292202804456855
+    ],
+    "previous": "miss",
+    "previous_rgb": [
+      0.19812066047755947,
+      0.2334473560411323,
+      0.27272819814867005
+    ],
+    "omitted_center": {
+      "owner": "annex_20574_0",
+      "depth": 2.237879008026073
+    }
+  },
+  "annex_local_world_samples": [
+    {
+      "owner": "annex_20647_0",
+      "start": [
+        1.75,
+        2.37109375,
+        5.6875
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20648_0",
+      "start": [
+        1.625,
+        2.23046875,
+        5.6875
+      ],
+      "distance": 0.015525,
+      "previous": "stepped_20195"
+    },
+    {
+      "owner": "annex_20574_0",
+      "start": [
+        2.75390625,
+        2.23046875,
+        5.0625
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20574_1",
+      "start": [
+        2.75390625,
+        2.23046875,
+        6.3125
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20590_0",
+      "start": [
+        3.87890625,
+        2.23046875,
+        5.6875
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20575_0",
+      "start": [
+        2.75390625,
+        2.37109375,
+        5.125
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20575_1",
+      "start": [
+        2.75390625,
+        2.37109375,
+        6.25
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20592_0",
+      "start": [
+        3.75390625,
+        2.37109375,
+        5.6875
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20593_0",
+      "start": [
+        2.75390625,
+        2.2041015625,
+        5.6875
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20594_0",
+      "start": [
+        2.75390625,
+        2.3447265625,
+        5.6875
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    },
+    {
+      "owner": "annex_20600_0",
+      "start": [
+        2.50390625,
+        2.5556640625,
+        5.421875
+      ],
+      "distance": 0.015525,
+      "previous": "road_0_1"
+    }
+  ],
   "ms02_wrong_no_center": "ms02_pair_18856_0",
   "ms03_wrong_local_repeat": {
     "owner": "ms03_18670_0",
@@ -1082,18 +1218,18 @@
   },
   "role_receipt": {
     "CSMain": {
-      "hlsl_sha256": "f94b4109c558ec1092d890e756fee4277a6ddadcdf0d9c486397cda0f0fade20",
-      "bytes": 68271
+      "hlsl_sha256": "b24cad19fa224dae1369abb5bbc54d37681d6da93a0a57f99ff1ca10f22259b8",
+      "bytes": 73295
     },
     "FilmPrepare": {
-      "hlsl_sha256": "de7ad2d67033b47bb4a0b2ca4f583b4dc2a69c7ff5e495ae638b4536c4730070",
-      "bytes": 76370
+      "hlsl_sha256": "fa534ef55852497cdab49b5410babc573344f571628946ff7a480bd12760d7df",
+      "bytes": 81394
     },
     "FilmRefit": {
-      "hlsl_sha256": "5d208660650d2f630924b111706573a8aefcfc11e4ca3279bda73ba090e449fa",
-      "bytes": 65827
+      "hlsl_sha256": "d4c2bed3cb901d325661d1254a1e9e60e0956f1a9230c62d8e36259ed5af73c8",
+      "bytes": 70851
     }
   },
-  "stock_prepared_bytes": 17984,
+  "stock_prepared_bytes": 19776,
   "frame_operations": 13
 }
