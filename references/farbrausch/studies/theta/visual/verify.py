@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.camera_only = prepare.prepare(Path(temp.name) / "gen6-camera-only", source_gen6_points=False)
         cls.historical = prepare.prepare(Path(temp.name) / "pre-gen6", source_gen6_pose=False)
         cls.original = prepare.THETA / "generation9.nwgraph"
         cls.study = cls.master.parent / "generation9.nwgraph"
@@ -264,7 +265,7 @@ class VisualStudy(unittest.TestCase):
         name = "orbital_transit.nwgraph"
         self.assertEqual([f for f in files if (self.master.parent/f).read_bytes() !=
                           (self.historical.parent/f).read_bytes()], [name])
-        old, new = self.historical.parent/name,self.master.parent/name
+        old, new = self.historical.parent/name,self.camera_only.parent/name
         self.assertEqual(hashlib.sha256(old.read_text().encode()).hexdigest(),
                          "0461957de63397813caab1f2d3e97107d601caaadfa8dd35edd02e5b3bfdeac1")
         rest0,s0=field(old,"scene");rest1,s1=field(new,"scene")
@@ -284,6 +285,28 @@ class VisualStudy(unittest.TestCase):
         for player,expected in ((before,.40740339),(after,.05007145)):
             self.assertAlmostEqual(player.render_crop(265000,(960,540,961,541))[0],expected,places=5)
             self.assertEqual(tuple(player.render_crop(265000,(800,90,801,91))),(0.,0.,0.,1.))
+
+    def test_gen6_point_job_update_is_one_light_bank_only(self):
+        name = "orbital_transit.nwgraph"
+        old, new = self.camera_only.parent/name, self.master.parent/name
+        self.assertEqual(hashlib.sha256(old.read_bytes()).hexdigest(),
+                         "af29e94ccf77b7ccb7a8a782c824a09a0e89ac79ceaccbc646a9381692f703b0")
+        self.assertEqual(hashlib.sha256(new.read_bytes()).hexdigest(),
+                         "6d04b2ed9f825662a033a6354f8800feece3b06da2b545da99853e2b74b8db19")
+        self.assertEqual({f.name for f in old.parent.iterdir()}, {f.name for f in new.parent.iterdir()})
+        for f in old.parent.iterdir():
+            if f.name != name:
+                self.assertEqual(f.read_bytes(), (new.parent/f.name).read_bytes())
+        rest0,s0=field(old,"scene");rest1,s1=field(new,"scene")
+        self.assertEqual(rest1,rest0)
+        lights0,lights1=s0.pop("lights"),s1.pop("lights")
+        self.assertEqual(s0,s1)
+        self.assertEqual([l["id"] for l in lights0], ["primary","steam","tracking"])
+        self.assertEqual([l["id"] for l in lights1], ["orbital_point_"+str(i) for i in range(5)])
+        self.assertTrue(all(len(l["position_track"]["keys"])==575 for l in lights1))
+        actual=oracle(new)
+        self.assertAlmostEqual(actual.render_crop(800000,(500,800,501,801))[0],.02937922,places=7)
+        self.assertEqual(tuple(actual.render_crop(265000,(800,90,801,91))), (0.,0.,0.,1.))
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:

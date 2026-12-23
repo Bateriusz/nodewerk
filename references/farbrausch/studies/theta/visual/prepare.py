@@ -11,6 +11,7 @@ import shutil
 import matte_peers
 import subtract_keys
 from gen6 import orbital_camera
+from gen6.lighting import orbital_lights
 
 HERE = Path(__file__).resolve().parent
 SAMPLES = HERE.parents[4] / "samples"
@@ -56,7 +57,8 @@ def gen9_join(city: str, grid: str) -> str:
             + "layout grid_956_enclosure 960 1320\nlayout joined_grid_city 1200 1320\n")
 
 
-def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool = True) -> Path:
+def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool = True,
+            source_gen6_points: bool = True) -> Path:
     """Materialize editable stock peer inputs; never write into shipping samples."""
     output = output.resolve()
     if output.is_relative_to(SAMPLES) or output.is_relative_to(HERE):
@@ -86,6 +88,12 @@ def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool
         for name in subtract_keys.CUES:
             raw = inputs[name].read_text(encoding="utf-8")
             framed[name] = subtract_keys.apply(name, raw, framed.get(name, raw))
+    # The source-point projection is admitted only on the exact normal camera
+    # and matte/subtract receiver corpus. Historical optics/subtract arms retain
+    # their original three-lamp control; never reinterpret an old receipt.
+    if source_gen6_pose and source_gen6_points and exact_subtract:
+        name = "orbital_transit.nwgraph"
+        framed[name] = orbital_lights.apply(framed[name])
     framed["generation9.nwgraph"] = gen9_join(
         inputs["generation9.nwgraph"].read_text(encoding="utf-8"),
         (HERE/"gen9_white_grid/study/gen9-white-grid.nwgraph").read_text(encoding="utf-8"))
@@ -105,5 +113,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path, help="a new, empty-by-construction directory")
     parser.add_argument("--historical-gen6-camera", action="store_true",
                         help="stage the preceding visual corpus with its old Gen6 proxy camera")
+    parser.add_argument("--historical-gen6-lights", action="store_true",
+                        help="stage the preceding visual corpus with its source camera and three proxy lamps")
     args = parser.parse_args()
-    print(prepare(args.output, source_gen6_pose=not args.historical_gen6_camera))
+    print(prepare(args.output, source_gen6_pose=not args.historical_gen6_camera,
+                  source_gen6_points=not args.historical_gen6_lights))
