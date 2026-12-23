@@ -1,0 +1,186 @@
+{
+  "graph_sha": "181aeb8f56fd6325c9b3729494608ab9500a56a6164647e2bd0676663fb0ac7a",
+  "source_window": [
+    3290454,
+    3525486
+  ],
+  "stock_fhd_roles": [
+    "CSMain",
+    "FilmPrepare",
+    "FilmRefit",
+    "FilmGlareGrab",
+    "FilmGlareDownsample",
+    "FilmGlareThreshold",
+    "FilmGlareX0",
+    "FilmGlareY0",
+    "FilmGlareX1",
+    "FilmGlareY1",
+    "FilmGlareComposite",
+    "FilmCompose"
+  ],
+  "camera_witnesses": [
+    {
+      "tick": 0,
+      "pixel": [
+        905,
+        537
+      ],
+      "source_owner": "brown_15124_0",
+      "rgba": [
+        0.09513340767398676,
+        0.09495610722162581,
+        0.10646921010988859,
+        1.0
+      ],
+      "view_depth": 4.223495308379294,
+      "road_only_owner": null,
+      "road_only_rgba": [
+        0.188495291265182,
+        0.21997183914380383,
+        0.25155238588143963,
+        1.0
+      ],
+      "road_only_view_depth": null
+    },
+    {
+      "tick": 40000,
+      "pixel": [
+        959,
+        552
+      ],
+      "source_owner": "brown_15124_0",
+      "rgba": [
+        0.09516462391874309,
+        0.09498101241744226,
+        0.1064854218404987,
+        1.0
+      ],
+      "view_depth": 4.225398452349177,
+      "road_only_owner": null,
+      "road_only_rgba": [
+        0.1884619895262512,
+        0.2199252167093007,
+        0.25147912205579187,
+        1.0
+      ],
+      "road_only_view_depth": null
+    },
+    {
+      "tick": 80000,
+      "pixel": [
+        1067,
+        615
+      ],
+      "source_owner": "brown_15124_0",
+      "rgba": [
+        0.0950690188944226,
+        0.09490473604690747,
+        0.10643577067613363,
+        1.0
+      ],
+      "view_depth": 4.2021115585289355,
+      "road_only_owner": null,
+      "road_only_rgba": [
+        0.18853203969042562,
+        0.22002328693914489,
+        0.2516332324169756,
+        1.0
+      ],
+      "road_only_view_depth": null
+    },
+    {
+      "tick": 117516,
+      "pixel": [
+        1138,
+        666
+      ],
+      "source_owner": "brown_15124_0",
+      "rgba": [
+        0.09508346412403787,
+        0.09491626085634532,
+        0.10644327260895586,
+        1.0
+      ],
+      "view_depth": 4.142229107615841,
+      "road_only_owner": null,
+      "road_only_rgba": [
+        0.1885351045283562,
+        0.2200275777122477,
+        0.25163997506042285,
+        1.0
+      ],
+      "road_only_view_depth": null
+    },
+    {
+      "tick": 145000,
+      "pixel": [
+        1157,
+        668
+      ],
+      "source_owner": "brown_15124_0",
+      "rgba": [
+        0.09514798937344013,
+        0.09496774091052906,
+        0.1064767829164584,
+        1.0
+      ],
+      "view_depth": 4.130073539468451,
+      "road_only_owner": null,
+      "road_only_rgba": [
+        0.18849342669968844,
+        0.2199692287521128,
+        0.2515482838373538,
+        1.0
+      ],
+      "road_only_view_depth": null
+    },
+    {
+      "tick": 180000,
+      "pixel": [
+        1128,
+        694
+      ],
+      "source_owner": "brown_15124_0",
+      "rgba": [
+        0.09514887276458125,
+        0.09496844570476437,
+        0.10647724169358919,
+        1.0
+      ],
+      "view_depth": 4.159844627683205,
+      "road_only_owner": null,
+      "road_only_rgba": [
+        0.1884849525675544,
+        0.21995736496712517,
+        0.2515296407466589,
+        1.0
+      ],
+      "road_only_view_depth": null
+    },
+    {
+      "tick": 235031,
+      "pixel": [
+        962,
+        780
+      ],
+      "source_owner": "brown_15124_0",
+      "rgba": [
+        0.09512180416138372,
+        0.0949468496137427,
+        0.10646318398400703,
+        1.0
+      ],
+      "view_depth": 4.189279750150437,
+      "road_only_owner": null,
+      "road_only_rgba": [
+        0.1885038151888692,
+        0.2199837726369659,
+        0.25157113851355145,
+        1.0
+      ],
+      "road_only_view_depth": null
+    }
+  ],
+  "master_delta": 0,
+  "post_scope": "detached complete interval only; second independent master interval unsupported"
+}
