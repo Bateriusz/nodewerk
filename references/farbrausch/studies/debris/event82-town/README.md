@@ -8,7 +8,7 @@ direction by theunitedstatesofamerica/fiver2 and Farbrausch).
 raw project, texture, program, music or movie is redistributed.
 
 This standalone study extends the Event 82 graph at PR #412 head
-`1649980dbfdffee8eee90985499bdd5ba73772ef`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
+`9fb0bf813165f4a2500034085a2d3eb0f8a5ba80`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
 runtime operator, CZ4, retained, history, custom material or
 whole-film source verifier changed. The only scene represented is a
 real opaque subset; the sky, remaining town groups, texture/lighting
@@ -88,6 +88,18 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   geometry under 19968/19969 at the other building is not modeled as
   solid boxes where it actually uses face deletion, repeats or windows.
   [Source-event and dependency ledger](../visual-source-ledger.md).
+- The street cluster **5726 → 5720 → 5718 → 5614 → 5610**
+  adds the distinct MS03 house at scene transform 5600 and mesh load
+  5592 → store 18752. This takes the entire opaque group under 18747:
+  seven authentic bottom-Y primitives with owners 12050/31501 give
+  nine occurrences. The additions (12,0,56) and (5,0,−18) belong to
+  the two scene transforms, not the mesh UV origins. Repeats 18692
+  and 18694 each retain exactly two instances: identity and a ½ turn
+  around the source mesh origin. The (0,0,−6) displacement at 18711
+  applies **after** the 18694 repeat. TransformEx 18737–18740 changes
+  only the selected texture coordinates. The separate material/overlay
+  group 18749, the other three houses and clothes-line root 5717
+  are not included. Brick and roof remain matte material adaptations.
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -99,18 +111,18 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
 
 ## Bounded actual tests
 
-Stock nodewerkc validate passes (80 graph nodes, one primary HLSL,
+Stock nodewerkc validate passes (94 graph nodes, one primary HLSL,
 no diagnostics, semantic SHA-256
-2b4c5d8678cadbca1ef071937e7093df9a5daab14ed19909dd0d02af32d01b5f).
+66b395b886e96de3301ace042b2f1e593952426165c698a7db998c46313f1d15).
 Ordinary FHD leaf/source admission and actual portable linked
-emission produce CSMain/FilmPrepare/FilmRefit and 12,240 B of
+emission produce CSMain/FilmPrepare/FilmRefit and 13,712 B of
 prepared scratch, with closed V3, finite-receiver and selected
 point-caster roles. The FHD leaf also passed ordinary `compile-package` with Linux DXC
 1.8 dev 4662-416fab6b (developer override), followed by `inspect --allow-dev`
-with default integrity checks, 87,663 bytes. This is not a shipping package,
+with default integrity checks, 93,391 bytes. This is not a shipping package,
 executable, physical playback or full profile integration.
 
-At actual FHD CPU pixel centers:
+At actual FHD CPU pixel centers before the MS03 foreground insertion:
 - tick 0 (440,342), wall19625 at depth 7.1089735. Removing the
   actual Center mask makes it empty, not the same house.
 - tick 58758 (20,286), original roof detail19627 at 6.5324294.
@@ -143,6 +155,16 @@ ownership/depth check against the unchanged scene without the new
 group. These are geometric witness rays, not camera visibility
 assertions for the other 21 pieces. No frame-wide fidelity is claimed.
 
+Five new MS03 faces own source-camera samples and all nine occurrences
+have downward world-space owners. The restored nearer walls also correctly
+occlude three historical FHD witnesses. For example, pixel (440,342) at
+tick 0 changes from wall 19625 at 7.108974 to the second 18670 occurrence at
+3.102326. Moving the 18670 repeat's second copy back to the first
+center presents the wrong wall at depth 3.431214 instead of 2.934130 at
+pixel (313,362), tick 0. Previous controls are still exercised against
+the same scene without only MS03; `receipt.json` records the new
+ownership separately.
+
 Run in an exact clean Nodewerk source checkout:
 ```
 python -B event82.py --repo /path/to/clean/nodewerk --inputs /path/to/both/author/k
@@ -153,3 +175,39 @@ python -B /path/to/clean/nodewerk/tools/nodewerkc.py validate noise-82-town.nwgr
 No new actual master footage is claimed. Not a substitute for
 blocked earlier cropped shots/direct-light or later master/qualification
 decisions. FHD only; no QHD/UHD package, hardware or hosted workflow.
+
+
+## Exact sky and clouds: separate renderer requirement, not included
+
+Both original project blobs resolve viewport 5451 → scene 5442 →
+placement 5432 → scale 5409 → load 5387 → store 10692. This is the
+original `o.sky.04n` occurrence, not the later Hund sky:
+
+- The interior sphere is 10622 (opcode 0x84, 37×22 subdivisions), through
+  10652 (0xa3), material 10693 (`m.sky.04`), its source bitmap tree
+  10687 → 10675, UV transform 10674, scale 10682 and scene 10691.
+  The sphere generator uses local radius 0.5. Scaling by 2048 then 4
+  and applying the ordinary chart (/32) yields nominal radius 128 and
+  shifted center Y = −20.625; original row vertices reach below −148.
+  The Event82 viewport's far depth is 128 in the same chart. Keep the
+  original clipping, faceted surface and spherical UV/texture evaluation;
+  do not shrink, center on the eye or reuse Hund's color controls.
+- The same 10692 store separately owns two instances of planar Grid
+  10620 through Multiply 10663 and one of Grid 10621 through 10662.
+  They have independent SRT, dimensions and materials 10744
+  (`m_clouds03`) and 10738 (`m_clouds04`), with the original procedural
+  texture rooted at 10727. Preserve all three corner/UV charts and
+  their effective material order instead of inheriting Hund's recipe.
+
+Stock `unlit_uv.latitude_sky` admits a concentric sphere/subtract shell
+and computes a smooth latitude/horizon/detail color. It does not evaluate
+this finite original mesh and bitmap tree. `ordered_planar_layers`
+requires that registered sky shell and an explicitly derived affine
+support and ordered add/subtract texture/glow rows. Neither capability
+establishes parity for Event82 simply because it supports the Hund
+adaptation. A reusable renderer task must retain bounded source geometry
+(or prove equivalence of a source-specific mapping), evaluate the
+independently recovered texture/blend contracts, and verify clipped
+angular/UV samples of the dome and all three planes. Approve that
+separately before production activation. No renderer option, bound or
+shared engine file is changed in this study.

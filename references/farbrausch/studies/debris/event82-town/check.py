@@ -33,9 +33,9 @@ def run(repo,inputs,frozen):
         e.need(d is not None and not diag,'ordinary type parse failed')
         r,=compiler._reachable_shader_roots(d)
         return film.FrameOracle(d,r)
-    base=test_graph(text,frozen.name)
-    D=base.scene.duration_ticks
-    e.need(D==352549 and len(base.scene.objects)==74,'duration or shape count drift')
+    candidate=test_graph(text,frozen.name)
+    D=candidate.scene.duration_ticks
+    e.need(D==352549 and len(candidate.scene.objects)==83,'duration or shape count drift')
     # Full phase is an ordinary V3 path. Quantify the exact source
     # integer Buzz vs stock normalized phase; do not claim x87 identity.
     fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
@@ -71,6 +71,13 @@ def run(repo,inputs,frozen):
                'actual viewport vs source ray selection')
         return hit,sample[0][:3],q
 
+    # Reproduce historical evidence in the identical pre-MS03 scene.
+    # Older points can legitimately be occluded by this foreground house.
+    sc=e.read_param(text,'scene')
+    before_ms03=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('ms03_')])
+    legacy_text=set_param(text,'scene',before_ms03)
+    base=test_graph(legacy_text,'without-ms03.nwgraph')
+    historical_now=[]
     wave=[(0,(440,342),'face_19625'),(58758,(20,286),'face_19627'),
           (117516,(384,342),'face_19624'),(D-1,(888,762),'road_0_1')]
     receipt=[]
@@ -78,10 +85,50 @@ def run(repo,inputs,frozen):
         hit,col,z=primary(base,t,x,y)
         e.need(hit is not None and hit.object_id==owner,'source tower or road is not visually selected')
         receipt.append(dict(tick=t,pixel=[x,y],owner=owner,depth=z,color=col))
+        after,_,nz=primary(candidate,t,x,y)
+        e.need(after is not None and (after.object_id==owner or
+               (after.object_id.startswith('ms03_') and nz+.01<z)),
+               'a historical sample changed without a source MS03 foreground occluder')
+        if after.object_id!=owner:
+            historical_now.append(dict(tick=t,pixel=[x,y],previous=owner,owner=after.object_id,
+                                       previous_depth=z,depth=nz))
 
     # Distinguish the extension from the previous 12-object study on real
     # authored camera rays. These are sample-level checks, not shot parity.
-    sc=e.read_param(text,'scene')
+    ms03_camera=[]
+    for tick,x,y,owner in ((0,180,545,'18695_0'),(0,162,129,'18712_0'),(0,313,362,'18670_1'),
+                           (0,395,341,'18671_0'),(5000,73,361,'18691_0')):
+        h,col,z=primary(candidate,tick,x,y)
+        prev,other,pz=primary(base,tick,x,y)
+        e.need(h is not None and h.object_id==f'ms03_{owner}' and z+.01<pz,
+               'original MS03 occurrence must own its camera witness')
+        ms03_camera.append(dict(tick=tick,pixel=[x,y],owner=h.object_id,depth=z,color=col,
+                                previous=prev.object_id if prev else 'miss',
+                                max_rgb_delta=max(abs(a-b) for a,b in zip(col,other))))
+    e.need(max(row['max_rgb_delta'] for row in ms03_camera)>.01,'MS03 camera samples did not change RGB')
+    ms03_world=[]
+    for o in sc['objects']:
+        if not o['id'].startswith('ms03_'):
+            continue
+        x,_,z=o['transform']['position']
+        ray=(x,8.,z)
+        h=candidate.renderer.trace(ray,(0,-1,0))
+        prev=base.renderer.trace(ray,(0,-1,0))
+        e.need(h is not None and h.object_id==o['id'] and (prev is None or h.distance+.01<prev.distance),
+               'MS03 world-space owner is missing or misplaced')
+        ms03_world.append(dict(start=ray,owner=h.object_id,distance=h.distance,
+                               previous=prev.object_id if prev else 'miss'))
+    # A common incorrect repeat keeps the initial translation and spins
+    # only each local box. This must lose the source-authored second wall.
+    local_spin=e.read_param(text,'scene')
+    by_id={o['id']:o for o in local_spin['objects']}
+    for k in e.MS03_REPEATS:
+        by_id[f'ms03_{k}_1']['transform']['position']=by_id[f'ms03_{k}_0']['transform']['position']
+    wrong_spin=test_graph(set_param(text,'scene',local_spin),'ms03-wrong-local-repeat.nwgraph')
+    unwitnessed,_,spin_depth=primary(wrong_spin,0,313,362)
+    e.need(unwitnessed is None or (unwitnessed.object_id!='ms03_18670_1'
+           and abs(spin_depth-ms03_camera[2]['depth'])>.01),'local-spin control did not remove the wall')
+    sc=e.read_param(legacy_text,'scene')
     before_more=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('more_')])
     without_more=test_graph(set_param(text,'scene',before_more),'without-more01.nwgraph')
     # This wall enters from the right edge of the genuine selected camera.
@@ -129,7 +176,7 @@ def run(repo,inputs,frozen):
     e.need(max(row['max_rgb_delta'] for row in stepped)>.05,'no visible change vs prior study')
     # In 5733 only the vertical mesh gain differs from one. Removing it
     # changes the stepped silhouette independently of the town translation.
-    unit_scene=e.read_param(text,'scene')
+    unit_scene=e.read_param(legacy_text,'scene')
     for o in unit_scene['objects']:
         if o['id'].startswith('stepped_'):
             o['transform']['position'][1]/=1.125
@@ -174,11 +221,11 @@ def run(repo,inputs,frozen):
            'copying the old scale preserved the new surface')
     pr=e.read_param(text,'production')
     pr['camera_optics']['keys']=[[t,eye,angles,1.25] for t,eye,angles,lens in pr['camera_optics']['keys']]
-    unzoom=test_graph(set_param(text,'production',pr),'no-authored-zoom.nwgraph')
+    unzoom=test_graph(set_param(legacy_text,'production',pr),'no-authored-zoom.nwgraph')
     unzoom_hit,_,unzoom_depth=primary(unzoom,D-1,888,762)
     e.need(abs(unzoom_depth-receipt[-1]['depth'])>.1,'stale fixed zoom indistinguishable')
 
-    scene=e.read_param(text,'scene')
+    scene=e.read_param(legacy_text,'scene')
     for item in scene['objects']:
         if item['id'].startswith('face_'):
             p=item['transform']['position']
@@ -216,7 +263,11 @@ def run(repo,inputs,frozen):
                 phase_max_error_tick=largest[0],phase_max_error=largest[1],
                 FHD_cpu=receipt,added_town_camera_samples=added,stepped_building_camera_samples=stepped,
                 stepped_unit_y_negative_depth=unit_depth,
-                more01_camera_sample=more_camera,more01_world_samples=more_world,wrong_scale_depth=wz,
+                more01_camera_sample=more_camera,more01_world_samples=more_world,
+                ms03_camera_samples=ms03_camera,ms03_world_samples=ms03_world,
+                ms03_occluded_prior_pixels=historical_now,
+                ms03_wrong_local_repeat=dict(owner=unwitnessed.object_id if unwitnessed else None,
+                                            depth=spin_depth if math.isfinite(spin_depth) else None),wrong_scale_depth=wz,
                 roof_world_ray=dict(start=roof_ray,owner=rh.object_id,without=old_rh.object_id),
                 negative_raw_center=negative_center,negative_fixed_zoom_depth=unzoom_depth,
                 finite_top_test=dict(owner=stra.object_id,UV=stra.uv,y=y),

@@ -38,6 +38,16 @@ MORE_MAT={**dict.fromkeys((19254,19255,19256,19257,19258,19259),12269),
           **dict.fromkeys((19289,19290),31580),
           **dict.fromkeys((19260,19261,19262,19263),12141)}
 PATHS+=((5747,5742,5732,5719,19382,19380),)
+# MS03 under the original 5726 street cluster: retain the full chosen
+# opaque group, including two distinct two-copy source repeats.
+MS03_MAT={18695:12050,18691:12050,18693:12050,18710:31501,18712:12050,
+          18670:12050,18671:12050}
+MS03_UV=(18737,18738,18739,18740)
+MS03_REPEATS={18670:18692,18671:18694}
+PATHS+=((5747,5726,5720,5718,5614,5610,5600,5592,18752,18751,18747),
+        (18747,18737,18727,18709,18692,18670),
+        (18747,18738,18724,18710),(18747,18739,18725,18711,18694,18671),
+        (18747,18740,18726,18712),(18727,12050),(18724,31501),(18725,12050),(18726,12050))
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -215,7 +225,22 @@ def authority(b,name):
     for i in MORE_DRAW_ORDER:
         opaque(i)
     need(more==MORE_MAT,'more01 exact 22 opaque primitives and owners')
-    ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+    need(all(ops[k][0][0]==0xc3 for k in (5726,5600)) and fl(5726)==FIX+(12,0,56)
+         and fl(5600)==FIX+(5,0,-18) and ops[5592][2]==['o.house.ms03'],
+         'two actual placements for the separate MS03 cluster member')
+    need(child(18751)==[18747,18749] and child(18747)==list(MS03_UV)
+         and child(18709)==[18695,18692,18691,18693]
+         and all(ops[k][0][0]==0x89 and ops[k][3][-2:]==(5,5) for k in MS03_UV),
+         'full selected MS03 opaque group and UV-only transforms')
+    need(ops[18711][0][0]==0x88 and fl(18711)==(0,1,1,1,0,0,0,0,0,-6),
+         'outer MS03 crown translation follows its repeat')
+    need(all(ops[m][0][0]==0x95 and ops[m][3][9:]==(2,0,0,0,0,0,0,0)
+             and fl(m)[:9]==(1,1,1,0,.5,0,0,0,0) and child(m)==[k]
+             for k,m in MS03_REPEATS.items()),
+         'each MS03 repeat is two rigid instances; no random, UV-step or extrude')
+    need(all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) and fl(k)[7:10]==(0,0,0)
+             for k in MS03_MAT),'complete bottom-Y cube set for MS03')
+    ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,5726,5600,18711,*MS03_MAT,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
     return data,{i:ops[i][3] for i in ids}
 
 
@@ -307,6 +332,22 @@ def make(repo,picked):
         if q==0:
             transform['rotation']=[0,90,0]
         objects.append(dict(id=f'more_{i}',geometry=name,material=f'm_{material}',transform=transform))
+    # Draw MS03 independently of the adjacent houses and clothes-line
+    # roots. The second repeat copy rotates about the mesh origin, not
+    # the center of the primitive, before the inherited Z translation.
+    offset=tuple(F(a)+F(b) for a,b in zip(rows[5726][6:9],rows[5600][6:9],strict=True))
+    for k,material in MS03_MAT.items():
+        sx,sy,sz,_,_,_,x,y,z=tuple(map(F,rows[k][4:]))
+        yz=F(rows[18711][9]) if k==18671 else 0
+        name=f'box_{k}'
+        half[name]=[v/64 for v in (sx,sy,sz)]
+        for instance,sign in enumerate((1,-1) if k in MS03_REPEATS else (1,)):
+            pos=(offset[0]+x*sign,offset[1]+y+sy/2,offset[2]+z*sign+yz)
+            transform=dict(position=chart(pos))
+            if instance:
+                transform['rotation']=[0,-180,0]
+            objects.append(dict(id=f'ms03_{k}_{instance}',geometry=name,material=f'm_{material}',
+                                transform=transform))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):

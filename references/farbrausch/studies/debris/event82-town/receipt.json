@@ -1,5 +1,5 @@
 {
-  "graph": "695d528a1bfba2e3e37f164bd23df4bacfc50706ce2258966113b384c4ec3042",
+  "graph": "9e1b782a8e49fbcc459ef8ee19750d97617d102994a7d1bbbeaac38b5865092a",
   "absolute_source_window": [
     7873585,
     8226134
@@ -480,6 +480,219 @@
       "previous": "road_0_0"
     }
   ],
+  "ms03_camera_samples": [
+    {
+      "tick": 0,
+      "pixel": [
+        180,
+        545
+      ],
+      "owner": "ms03_18695_0",
+      "depth": 2.7662180390697775,
+      "color": [
+        0.10348154770755989,
+        0.11136412306642221,
+        0.11406051336562917
+      ],
+      "previous": "road_1_1",
+      "max_rgb_delta": 0.022814898141031104
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        162,
+        129
+      ],
+      "owner": "ms03_18712_0",
+      "depth": 2.8378048628200006,
+      "color": [
+        0.1054033792669481,
+        0.11289741420013863,
+        0.11510849420221284
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.18496850111273574
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        313,
+        362
+      ],
+      "owner": "ms03_18670_1",
+      "depth": 2.9341320521892618,
+      "color": [
+        0.1020037602481868,
+        0.11018510277304364,
+        0.11325467118325827
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.15401889332790197
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        395,
+        341
+      ],
+      "owner": "ms03_18671_0",
+      "depth": 3.0002786912344512,
+      "color": [
+        0.10083776048734294,
+        0.10925483545253692,
+        0.1126188478204582
+      ],
+      "previous": "face_19625",
+      "max_rgb_delta": 0.0012665787961472497
+    },
+    {
+      "tick": 5000,
+      "pixel": [
+        73,
+        361
+      ],
+      "owner": "ms03_18691_0",
+      "depth": 2.7113700052129452,
+      "color": [
+        0.11387196174284459,
+        0.1196538868795507,
+        0.1197264390498836
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.1464510190307195
+    }
+  ],
+  "ms03_world_samples": [
+    {
+      "start": [
+        -0.23046875,
+        8.0,
+        1.4765625
+      ],
+      "owner": "ms03_18695_0",
+      "distance": 7.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.53125,
+        8.0,
+        1.62109375
+      ],
+      "owner": "ms03_18691_0",
+      "distance": 6.9999,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.53125,
+        8.0,
+        0.75390625
+      ],
+      "owner": "ms03_18693_0",
+      "distance": 6.9999,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.53125,
+        8.0,
+        1.1875
+      ],
+      "owner": "ms03_18710_0",
+      "distance": 7.0233375,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.53125,
+        8.0,
+        1.46875
+      ],
+      "owner": "ms03_18712_0",
+      "distance": 6.9452125,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.8125,
+        8.0,
+        1.1875
+      ],
+      "owner": "ms03_18670_0",
+      "distance": 6.9999,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.25,
+        8.0,
+        1.1875
+      ],
+      "owner": "ms03_18670_1",
+      "distance": 6.9999,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.25,
+        8.0,
+        1.0
+      ],
+      "owner": "ms03_18671_0",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.8125,
+        8.0,
+        1.0
+      ],
+      "owner": "ms03_18671_1",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    }
+  ],
+  "ms03_occluded_prior_pixels": [
+    {
+      "tick": 0,
+      "pixel": [
+        440,
+        342
+      ],
+      "previous": "face_19625",
+      "owner": "ms03_18670_1",
+      "previous_depth": 7.108973537544554,
+      "depth": 3.102326274237097
+    },
+    {
+      "tick": 58758,
+      "pixel": [
+        20,
+        286
+      ],
+      "previous": "face_19627",
+      "owner": "ms03_18671_0",
+      "previous_depth": 6.532429435100726,
+      "depth": 2.801311539537484
+    },
+    {
+      "tick": 117516,
+      "pixel": [
+        384,
+        342
+      ],
+      "previous": "face_19624",
+      "owner": "ms03_18670_1",
+      "previous_depth": 7.387635645366863,
+      "depth": 3.174277017796505
+    }
+  ],
+  "ms03_wrong_local_repeat": {
+    "owner": "ms03_18670_0",
+    "depth": 3.431214215884463
+  },
   "wrong_scale_depth": 5.572938459206961,
   "roof_world_ray": {
     "start": [
@@ -505,18 +718,18 @@
   },
   "role_receipt": {
     "CSMain": {
-      "hlsl_sha256": "57ca7fd4e2ce605123e9c292422a25ae2e15e8808e8e0b96c4dc1036dc68118a",
-      "bytes": 55448
+      "hlsl_sha256": "c88fcd2442e42d997a4d13517080f42df689d02f658f7e607ba99b866bf2696e",
+      "bytes": 59336
     },
     "FilmPrepare": {
-      "hlsl_sha256": "425ef201892480bc0eb5eebe235d79b8e8b2a335a44b7d4ffaad7e94d2d0ffba",
-      "bytes": 63553
+      "hlsl_sha256": "73777b00f83c3f1435cd731311088e943be804a2cf57afd7827fe468f37c289d",
+      "bytes": 67441
     },
     "FilmRefit": {
-      "hlsl_sha256": "aa98daca9dfe63add95f41e72181e7d23041d6d6842b7d4263c667500330545e",
-      "bytes": 53010
+      "hlsl_sha256": "1d4df2e8df19225bf52ad12eb86741352ac8b7378adf963d51832ad92a8f5f06",
+      "bytes": 56898
     }
   },
-  "stock_prepared_bytes": 12240,
+  "stock_prepared_bytes": 13712,
   "frame_operations": 13
 }
