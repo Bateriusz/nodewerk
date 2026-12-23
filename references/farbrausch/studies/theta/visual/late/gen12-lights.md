@@ -57,3 +57,33 @@ as a negative control. It lowers all three extents without packaging.
 The world-up bound uses the unit forward and horizontal right vectors to
 exclude only lamps outside the full camera envelope. These silent studies
 do not modify the master or establish completeness of other viewport layers.
+
+## Arrow on beats 521 through 527
+
+From this directory, generate the next seven editable studies from the pinned
+`theta_final.k` (see [source and attribution](gen12-camera.md)):
+
+    for b in 521 522 523 524 525 526 527; do
+      python -B gen12_lights.py /path/to/theta_final.k "out$b" --beat "$b" --check || break
+    done
+
+These cover the Arrow layer on [10,873,044, 11,019,131) at 48 kHz: 146,087
+samples, in 19 clips. Each uses 178 placements and six lights. After the
+3,943-sample low phase, beats 524 and 526 end bright. Beats 521, 523, 525 and
+527 have one final low sample at offset 20,869; in beat **522** that return
+is at **20,868**. Extending the preceding bright clip by one tick gives the
+wrong color on each of these five tails.
+
+The initial-axis bound used for the earlier camera angles does not qualify
+these later shots. The new offline check uses the moving eye, forward and
+horizontal right at **every integer presentation tick**. For each of the
+other six source light spheres it requires the complete sphere to be outside
+at least one frustum half-space, with a positive margin. The smallest measured
+separation was 0.1538256 scene units (beat 527); a control placing an omitted
+lamp in front of the camera is refused. No camera, lamp range, or source
+geometry is altered to obtain this result.
+
+The ordinary validator opens each generated `lights.nwgraph`; each study
+source-lowers at FHD/QHD/UHD (seven roles for two clips, ten for three).
+These are standalone Arrow compositions, not a shipping-master extension,
+proof of other Gen12 layers, a native render, or a full-demo fidelity claim.

@@ -29,6 +29,48 @@ for beat, layout in ((518, 513), (519, 512), (520, 513)):
     STUDIES[beat] = cuts, .05, palette, digest
 
 
+# The absolute event clock produces a distinct one-sample low tail at
+# 522: it begins one tick earlier than the other three-phase layouts.
+NEXT_BEATS = range(521,528)
+for beat, layout in ((521,513),(523,513),(524,512),(525,513),(526,512),(527,513)):
+    cuts, _, palette, digest = STUDIES[layout]
+    STUDIES[beat] = cuts, None, palette, digest
+STUDIES[522] = ((0,3943,20868,20869),None,(LOW_STROBE,HIGH_STROBE,LOW_STROBE),
+                "5c363f32b4bde25a5a59040b7b1775cb751b9d75810b5c8a6c4389aa232c6ddc")
+
+
+def sampled_lamps(shot, rows, duration):
+    """Prune only spheres proven outside at every integer presentation sample."""
+    from gen12_emitter import value
+    require(shot["up"] == [0,1,0], "expected stock world-up camera")
+    six = {f"point_{owner}_{i}" for owner in (1795,1797) for i in (1,2,3)}
+    candidates = [r for r in rows if r["id"] not in six]
+    require(len(rows) == 12 and len(candidates) == 6, "source lamp arrays changed")
+    tangent = math.tan(math.radians(shot["projection"]["fov_degrees"]*.5))*shot["projection"]["aspect"]
+    norm = math.hypot(1,tangent)
+    margin = math.inf
+    for tick in range(duration):
+        eye = value(shot["position_track"],tick)
+        target = value(shot["target_track"],tick)
+        dx,dy,dz = (b-a for a,b in zip(eye,target,strict=True))
+        length = math.hypot(dx,dy,dz)
+        horizontal = math.hypot(dx,dz)
+        require(length > .9 and horizontal > .9, "degenerate camera axis")
+        for r in candidates:
+            x,y,z = (a-b for a,b in zip(r["position"],eye,strict=True))
+            forward = (x*dx+y*dy+z*dz)/length
+            right = (-x*dz+z*dx)/horizontal  # normalized forward x world-up
+            # A whole light sphere must lie outside either the eye plane or
+            # an inward horizontal side plane. Otherwise retain/fail closed;
+            # never reduce a light's source range to make it fit.
+            side = (tangent*forward-abs(right))/norm
+            separation = -min(forward,side)-r["range"]
+            require(math.isfinite(separation) and separation > .001,
+                    f"cannot exclude {r['id']} at local tick {tick}")
+            margin = min(margin,separation)
+    return [r for r in rows if r["id"] in six], margin
+
+
 def light_inputs(raw):
     # Both original animated operators are wired to the same scene Add and
     # Multiply. The ancestor viewport is 1815 (outside the pulsed transform).
@@ -99,29 +141,7 @@ def trim(track,a,b):
     out=[dict(tick=t-a,value=at(t)) for t in times];out.append(dict(out[-1],tick=b-a));return dict(track,keys=out)
 
 
-def produce(raw,directory,beat=512):
-    require(beat in STUDIES,"only one admitted beat of cut 1815")
-    cuts,direction_bound,_,_=STUDIES[beat]
-    inputs=load(raw);rows,strobo,pulse=light_inputs(raw)
-    start,stop=sample(beat),sample(beat+1)
-    origin=start-sample(512)
-    text=graph(inputs,start,stop);duration=stop-start
-    changes=[0];last=None
-    for t in range(duration):
-        pair=tuple(color(r,strobo,pulse,origin+t) for r in (rows[0],rows[6]))
-        if last is not None and pair!=last:changes.append(t)
-        last=pair
-    changes.append(duration);require(tuple(changes)==cuts,"unexpected exact light-color cuts")
-    doc,errors=compiler.parse_graph_text(text);require(doc is not None and not errors,"bad geometry graph")
-    holder=doc.nodes["film"]
-    src=json.loads(holder.params["scene"][0]);settings=json.loads(holder.params["production"][0])
-    mat=parameters(raw,219616,0xd0)[2]
-    require(mat[48:54]==(3,0,0,0x42000000,0xffffffff,0xff000000),"wrong material1839")
-    for f in settings["finite_patches"]["prototypes"][0]["faces"]:f["sides"]="front"
-    # The original has 12 sphere lights. For each admitted beat the source
-    # camera looks near -Z. Discard only six lamps proven off
-    # screen by a positive camera envelope; keep the two borderline lamps.
-    late=src["cameras"][0]["shots"][0]
+def legacy_lamps(late,rows,beat,direction_bound):
     interval_bounds={}
     for field in ("position","target"):
         points=[k["value"] for k in late[field+"_track"]["keys"]]
@@ -155,6 +175,37 @@ def produce(raw,directory,beat=512):
         reserve=ed+rotation*(math.hypot(x,y,z)+ed)
         if min(hplane,-z)+r["range"] < -reserve:continue
         retained.append(r)
+    return retained
+
+
+def produce(raw,directory,beat=512):
+    require(beat in STUDIES,"only one admitted beat of cut 1815")
+    cuts,direction_bound,_,_=STUDIES[beat]
+    inputs=load(raw);rows,strobo,pulse=light_inputs(raw)
+    start,stop=sample(beat),sample(beat+1)
+    origin=start-sample(512)
+    text=graph(inputs,start,stop);duration=stop-start
+    changes=[0];last=None
+    for t in range(duration):
+        pair=tuple(color(r,strobo,pulse,origin+t) for r in (rows[0],rows[6]))
+        if last is not None and pair!=last:changes.append(t)
+        last=pair
+    changes.append(duration);require(tuple(changes)==cuts,"unexpected exact light-color cuts")
+    doc,errors=compiler.parse_graph_text(text);require(doc is not None and not errors,"bad geometry graph")
+    holder=doc.nodes["film"]
+    src=json.loads(holder.params["scene"][0]);settings=json.loads(holder.params["production"][0])
+    mat=parameters(raw,219616,0xd0)[2]
+    require(mat[48:54]==(3,0,0,0x42000000,0xffffffff,0xff000000),"wrong material1839")
+    for f in settings["finite_patches"]["prototypes"][0]["faces"]:f["sides"]="front"
+    # The original has 12 sphere lights. For each admitted beat the source
+    # camera looks near -Z. Discard only six lamps proven off
+    # screen by a positive camera envelope; keep the two borderline lamps.
+    late=src["cameras"][0]["shots"][0]
+    if beat in NEXT_BEATS:
+        retained, margin = sampled_lamps(late,rows,duration)
+        print("minimum omitted-sphere separation",margin)
+    else:
+        retained = legacy_lamps(late,rows,beat,direction_bound)
     require([r["id"] for r in retained]==[f"point_{n}_{i}" for n in (1795,1797) for i in (1,2,3)],
             "changed visible lamp roster")
     directory.mkdir()
@@ -204,6 +255,18 @@ def check_late_motion(raw, directory, beat):
         root,=compiler._reachable_shader_roots(child)
         scene=json.loads(root.params["scene"][0])
         require(len(scene["objects"])==178 and len(scene["lights"])==6,"wrong Arrow roster")
+        if beat == 522 and start == 0:
+            # A deliberately visible formerly omitted sphere must be refused.
+            # Moving the lamp is a negative test in RAM, not an authored edit.
+            rows,_,_=light_inputs(raw)
+            shot=scene["cameras"][0]["shots"][0]
+            moved=[dict(r,position=shot["target"]) if r["id"]=="point_1795_0" else r for r in rows]
+            try:
+                sampled_lamps(shot,moved,1)
+            except ValueError as exc:
+                require("cannot exclude point_1795_0 at local tick 0" in str(exc),"wrong negative control")
+            else:
+                raise ValueError("accepted a visible omitted lamp")
         for t in (start,(start+end-1)//2,end-1):
             worst=0.
             for i,(obj,(pos,rot),(previous,_)) in enumerate(zip(
@@ -214,6 +277,13 @@ def check_late_motion(raw, directory, beat):
                         and abs((angles[1]-rot[1]+180)%360-180)<.13,"source motion mismatch")
                 worst=max(worst,math.dist(xyz,previous))
             require(worst>.39,"prior beat control no longer discriminates")
+    if beat in NEXT_BEATS and cuts[-1]-cuts[-2]==1:
+        rows,strobo,pulse=light_inputs(raw)
+        def pair(t):
+            return tuple(v for r in (rows[0],rows[6])
+                         for v in color(r,strobo,pulse,sample(beat)-sample(512)+t))
+        require(pair(cuts[-1]-2)==HIGH_STROBE and pair(cuts[-1]-1)==LOW_STROBE,
+                "extending the preceding bright clip by one tick must lose the source tail")
     for extent in ((1920,1080),(2560,1440),(3840,2160)):
         parts=whole.lower_program(doc,film,whole.overlay_atlas(film,extent),extent)
         require(len(parts[5])==1+3*len(film.clips),"wrong Arrow shader role count")
@@ -273,5 +343,5 @@ if __name__=="__main__":
     a=cli.parse_args();produce(a.project.read_bytes(),a.new_directory,a.beat)
     if a.check:
         check(a.new_directory,a.beat)
-        if a.beat in (518,519,520):
+        if a.beat in (518,519,520) or a.beat in NEXT_BEATS:
             check_late_motion(a.project.read_bytes(),a.new_directory,a.beat)
