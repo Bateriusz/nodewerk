@@ -8,7 +8,7 @@ direction by theunitedstatesofamerica/fiver2 and Farbrausch).
 raw project, texture, program, music or movie is redistributed.
 
 This standalone study extends the Event 82 graph at PR #412 head
-`fc10777f10c1c5a086a0bdabbdf1dca77ba04f4a`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
+`1649980dbfdffee8eee90985499bdd5ba73772ef`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
 runtime operator, CZ4, retained, history, custom material or
 whole-film source verifier changed. The only scene represented is a
 real opaque subset; the sky, remaining town groups, texture/lighting
@@ -71,8 +71,23 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   (1, 1.125, 1) scale, then the scene translation (−72, 0, 182), before
   reflected-X/32 conversion. Brick and roof colors are matte adaptations
   of the named owners, not recovered source texture samples.
-  The rest of building 5743, the building at 5742 and the sky are still
-  absent. [Source-event and dependency ledger](../visual-source-ledger.md).
+  The rest of building 5743 and the sky are still absent.
+- The separate **5742 → 5732 → 5719 → store 19382** loads
+  `o.house.more01`. Under Add 19380, its first eight opaque groups
+  contribute 22 literal bottom-Y cuboids: walls, roof slabs and the
+  raised border. They belong to material owners 12269, 12051, 31613,
+  31580 and 12141. The source TransformEx wrappers have raw channel
+  selectors 5→5, so their scale/offset is not applied to geometry.
+  Each box retains its own yaw (0 or +¼), then the gain 1.375, the
+  separate scene yaw ¾ turn and translation (−116,0,−72), before
+  reflected-X/32 conversion. The two source turns cancel for pieces
+  with box yaw +¼; other shapes retain +90° in the reflected chart.
+  This is a matte material translation, including the lighter brick
+  border, not the original texture or light response. The separate
+  source overlay 19359 and windows 19379 are omitted. Additional
+  geometry under 19968/19969 at the other building is not modeled as
+  solid boxes where it actually uses face deletion, repeats or windows.
+  [Source-event and dependency ledger](../visual-source-ledger.md).
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -84,15 +99,15 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
 
 ## Bounded actual tests
 
-Stock nodewerkc validate passes (36 graph nodes, one primary HLSL,
+Stock nodewerkc validate passes (80 graph nodes, one primary HLSL,
 no diagnostics, semantic SHA-256
-fa17a258cdcfffdb98905b783f0b27d1ebe1fbca0908560ccc2150c89b62da43).
+2b4c5d8678cadbca1ef071937e7093df9a5daab14ed19909dd0d02af32d01b5f).
 Ordinary FHD leaf/source admission and actual portable linked
-emission produce CSMain/FilmPrepare/FilmRefit and 8624 B of
+emission produce CSMain/FilmPrepare/FilmRefit and 12,240 B of
 prepared scratch, with closed V3, finite-receiver and selected
 point-caster roles. The FHD leaf also passed ordinary `compile-package` with Linux DXC
 1.8 dev 4662-416fab6b (developer override), followed by `inspect --allow-dev`
-with default integrity checks, 72,823 bytes. This is not a shipping package,
+with default integrity checks, 87,663 bytes. This is not a shipping package,
 executable, physical playback or full profile integration.
 
 At actual FHD CPU pixel centers:
@@ -118,8 +133,15 @@ in the actual camera. Seven rays previously missed; at tick 165000, (136,424)
 now hits 20201 in front of wall 5746_19623. The two brick tones at that pixel
 change only slightly, so its evidence is chiefly depth and ownership. At tick
 235000, (227,74), roof 20195 has depth 4.623968; removing the Y-only gain
-changes depth to 4.038614. See `receipt.json` for all eight sample coordinates,
+changes depth to 4.038918. See `receipt.json` for all eight sample coordinates,
 colors, depths and prior owners. These changes do not assert frame-wide fidelity.
+
+At tick 0, the added occurrence 5742 owns the camera ray at FHD pixel
+(1860,230) through wall 19292 (depth 1.804348); that ray saw sky before.
+Each of the 22 pieces also passes a specific downward world-space
+ownership/depth check against the unchanged scene without the new
+group. These are geometric witness rays, not camera visibility
+assertions for the other 21 pieces. No frame-wide fidelity is claimed.
 
 Run in an exact clean Nodewerk source checkout:
 ```

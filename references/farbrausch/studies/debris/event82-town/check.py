@@ -35,7 +35,7 @@ def run(repo,inputs,frozen):
         return film.FrameOracle(d,r)
     base=test_graph(text,frozen.name)
     D=base.scene.duration_ticks
-    e.need(D==352549 and len(base.scene.objects)==52,'duration or shape count drift')
+    e.need(D==352549 and len(base.scene.objects)==74,'duration or shape count drift')
     # Full phase is an ordinary V3 path. Quantify the exact source
     # integer Buzz vs stock normalized phase; do not claim x87 identity.
     fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
@@ -82,6 +82,33 @@ def run(repo,inputs,frozen):
     # Distinguish the extension from the previous 12-object study on real
     # authored camera rays. These are sample-level checks, not shot parity.
     sc=e.read_param(text,'scene')
+    before_more=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('more_')])
+    without_more=test_graph(set_param(text,'scene',before_more),'without-more01.nwgraph')
+    # This wall enters from the right edge of the genuine selected camera.
+    h,col,z=primary(base,0,1860,230)
+    prior_h,prior_rgb,prior_z=primary(without_more,0,1860,230)
+    e.need(h is not None and h.object_id=='more_19292' and z+.01<prior_z
+           and max(abs(a-b) for a,b in zip(col,prior_rgb))>.01,
+           'the new more01 shell must change the actual frame edge')
+    more_camera=dict(tick=0,pixel=[1860,230],owner=h.object_id,depth=z,color=col,
+                     previous=prior_h.object_id if prior_h else 'miss')
+    # Bind every new rigid occurrence to an exposed world-space face.
+    # This does NOT establish that all those faces are exposed to the camera.
+    more_world=[]
+    for o in sc['objects']:
+        if not o['id'].startswith('more_'):
+            continue
+        x,_,z=o['transform']['position']
+        if o['id']=='more_19287':
+            x-=.4  # exposed lower-roof strip, not under cap 19284
+        ray=(x,8.,z)
+        h=base.renderer.trace(ray,(0,-1,0))
+        prior_h=without_more.renderer.trace(ray,(0,-1,0))
+        e.need(h is not None and h.object_id==o['id']
+               and (prior_h is None or h.distance+.01<prior_h.distance),
+               'the declared more01 roof/wall does not own its world witness')
+        more_world.append(dict(start=ray,owner=h.object_id,distance=h.distance,
+                               previous=prior_h.object_id if prior_h else 'miss'))
     before_stepped=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('stepped_')])
     previous=test_graph(set_param(text,'scene',before_stepped),'without-stepped-facade.nwgraph')
     # One real FHD camera ray per new source piece; all eight are exposed
@@ -188,7 +215,8 @@ def run(repo,inputs,frozen):
     return dict(graph=tag,absolute_source_window=e.RANGE,duration_ticks=D,
                 phase_max_error_tick=largest[0],phase_max_error=largest[1],
                 FHD_cpu=receipt,added_town_camera_samples=added,stepped_building_camera_samples=stepped,
-                stepped_unit_y_negative_depth=unit_depth,wrong_scale_depth=wz,
+                stepped_unit_y_negative_depth=unit_depth,
+                more01_camera_sample=more_camera,more01_world_samples=more_world,wrong_scale_depth=wz,
                 roof_world_ray=dict(start=roof_ray,owner=rh.object_id,without=old_rh.object_id),
                 negative_raw_center=negative_center,negative_fixed_zoom_depth=unzoom_depth,
                 finite_top_test=dict(owner=stra.object_id,UV=stra.uv,y=y),

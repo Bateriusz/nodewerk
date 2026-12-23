@@ -29,6 +29,15 @@ STAIR_MATERIAL={**dict.fromkeys(STAIR_ROOFS,31501),**dict.fromkeys(STAIR_WALLS,1
 PATHS+=((5747,5743,5733,5722,19995,19980,19967,20285,20276),
         (20276,20261,20246,20225),(20276,20262,20247,20226),
         (20246,31501),(20247,12048),(20226,20202,20184))
+# Direct source primitives of o.house.more01 (not its separate overlay
+# and window draw groups). Group filtering is part of the proof.
+MORE_DRAW_ORDER=(19361,19362,19364,19365,19366,19368,19367,19363)
+MORE_MAT={**dict.fromkeys((19254,19255,19256,19257,19258,19259),12269),
+          **dict.fromkeys((19293,19291,19292,19294,19295,19324),12051),
+          **dict.fromkeys((19285,19287,19323,19284),31613),
+          **dict.fromkeys((19289,19290),31580),
+          **dict.fromkeys((19260,19261,19262,19263),12141)}
+PATHS+=((5747,5742,5732,5719,19382,19380),)
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -177,7 +186,36 @@ def authority(b,name):
          'complete stepped roof/wall material groups, all transforms UV-only')
     need(all(ops[k][0][0]==0x81 and ops[k][0][10]==0 and ops[k][3][:4]==(1,1,1,15)
              and fl(k)[7:10]==(0,0,0) for k in STAIR_MATERIAL),'static bottom-Y axis-aligned cubes')
-    ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+    need(child(5742)==[5732] and ops[5742][0][0]==0xc3
+         and fl(5742)==(1,1,1,0,.75,0,-116,0,-72)
+         and child(5732)==[5719] and ops[5732][0][0]==0x88
+         and fl(5732)==(0,1.375,1.375,1.375,0,0,0,0,0,0),
+         'distinct more01 occurrence, -quarter placement and source gain')
+    need(tuple(child(19380))==MORE_DRAW_ORDER+(19359,19379),
+         'more01 material group ordering or exclusion changed')
+    more={}
+    def opaque(i,material=None):
+        op=ops[i][0][0]
+        need(ops[i][0][10]==0,'more01 selected path is animated')
+        kids=child(i)
+        if op==0x92:
+            for k in kids:
+                opaque(k,material)
+        elif op==0x89:
+            need(len(kids)==1 and ops[i][3][-2:]==(5,5),'more01 transform is not UV-only')
+            opaque(kids[0],material)
+        elif op==0x96:
+            need(material is None and len(kids)==2 and ops[kids[1]][0][0]==0xd3,
+                 'more01 material ownership changed')
+            opaque(kids[0],kids[1])
+        else:
+            need(op==0x81 and i not in more and ops[i][3][:4]==(1,1,1,15) and not kids
+                 and fl(i)[7:10] in ((0,0,0),(0,.25,0)),'more01 primitive is not a bottom-Y cuboid')
+            more[i]=material
+    for i in MORE_DRAW_ORDER:
+        opaque(i)
+    need(more==MORE_MAT,'more01 exact 22 opaque primitives and owners')
+    ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
     return data,{i:ops[i][3] for i in ids}
 
 
@@ -204,7 +242,8 @@ def make(repo,picked):
         lamps.append(dict(id=f'point_{i}',type='point',color=rgb(rows[i][8]),range=d[10]/32,
                           intensity=d[9],position=chart((d[3]-24,d[4],d[5]))))
     palette={24162:(.32,.32,.32),12050:(.325,.285,.269),31512:(.351,.328,.315),31580:(.395,.369,.346),
-             31501:(.351,.328,.315),12048:(.325,.285,.269)}
+             31501:(.351,.328,.315),12048:(.325,.285,.269),12269:(.325,.285,.269),
+             12051:(.325,.285,.269),31613:(.351,.328,.315),12141:(.395,.369,.346)}
     ambient=rgb(rows[5380][0])
     materials=[dict(id=f'm_{k}',base_color=[*v,1],roughness=1.,specular=0.,metallic=0.,
                     emission=[a*c for a,c in zip(ambient,v,strict=True)]) for k,v in palette.items()]
@@ -254,6 +293,20 @@ def make(repo,picked):
         half[name]=[v*g/64 for v,g in zip((sx,sy,sz),gains,strict=True)]
         objects.append(dict(id=f'stepped_{i}',geometry=name,material=f'm_{material}',
                             transform=dict(position=chart(center))))
+    # Apply each primitive's box-local yaw followed by the independent
+    # rigid scene yaw. Mesh_Transform scales about the origin. Express the
+    # exact composed chart yaw without fitting axis-aligned world bounds.
+    more_gain=F(rows[5732][1])
+    dx,dy,dz=tuple(map(F,rows[5742][6:9]))
+    for i,material in MORE_MAT.items():
+        sx,sy,sz,_,q,_,x,y,z=tuple(map(F,rows[i][4:]))
+        center=(dx-z*more_gain,dy+(y+sy/2)*more_gain,dz+x*more_gain)
+        name=f'box_{i}'
+        half[name]=[v*more_gain/64 for v in (sx,sy,sz)]
+        transform=dict(position=chart(center))
+        if q==0:
+            transform['rotation']=[0,90,0]
+        objects.append(dict(id=f'more_{i}',geometry=name,material=f'm_{material}',transform=transform))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):
