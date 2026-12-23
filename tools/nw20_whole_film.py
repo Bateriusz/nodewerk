@@ -216,6 +216,9 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
     profile_extent=None if observer or render_extent==(WIDTH,HEIGHT) else render_extent
     film,extent,_=nw13_film.admit_film(child,film_root,composition_extent=profile_extent,portable_scene=portable_scene)
     _,recipes,bounds,scene,settings,particles=film
+
+    from nw20_composition import _refuse_standalone_source_camera
+    _refuse_standalone_source_camera(scene)
     require(extent.extent==render_extent and extent.profile=="production-v1",
             f"composition clip has unsupported output: {clip.label}")
     require(particles is None,f"composition does not admit particle-history clips: {clip.label}")

@@ -4656,6 +4656,25 @@ def _compile_package_work(
         if specialized:
             generated=[replace(shader,hlsl=nw13_film.specialize_common_role(
                 shader.hlsl,scene,shader.entry_point,film_dispatch.extent)) for shader in generated]
+        optics = nw13_film.film_camera_optics
+        standalone_v4 = optics.is_standalone_source_camera_v4(scene.film_camera_optics)
+        try:
+            pristine = (nw13_film.emit(
+                document, film_roots[0], entry_point=sample.entry_point,
+                point_shadow_primary=False, **film_options) if standalone_v4 else None)
+            optics.require_prepared_camera_roles(
+                generated, scene.film_camera_optics, film_dispatch.extent, nw13_film.TEMPLATE.parent,
+                source=pristine, owner=film_roots[0].node_id if standalone_v4 else None)
+        except ValueError as exc:
+            raise CompilerError("prepared camera role admission failed", [
+                _diagnostic("invalid_film", str(exc), node_id=film_roots[0].node_id,
+                            operator_id=film_roots[0].operator_id)
+            ]) from exc
+        if standalone_v4:
+            raise CompilerError("source-clock zoom v4 is source/CPU-only; executable package export is disabled", [
+                _diagnostic("invalid_film", "source-clock zoom v4 requires an independent native pre-dispatch contract",
+                            node_id=film_roots[0].node_id, operator_id=film_roots[0].operator_id)
+            ])
         surface=film_data[3].film_surfaces
         if surface and surface["screen"] is not None:
             from film_surface_screen import ordered_entries

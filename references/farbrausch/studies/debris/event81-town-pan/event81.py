@@ -193,8 +193,8 @@ def make(repo,picked,*,full=False):
     prod=dict(geometry_budget={},rendering=dict(epsilon=.0005,height=1080,width=1920,max_distance=224,
                     max_steps=96,miss_radiance=rgb(rows[5450][2]),reflection_bounces=0,samples=1,
                     shadows=False,work_profile='production-v1'),
-              camera_optics=dict(version=3,mode='layered_zoom',content_aspect=[2,1],phase=[0,1,D],keys=keys,
-                  layers=[dict(mode=35,frequency=zero,amplitude=zero),dict(mode=1,frequency=zero,amplitude=zero)]))
+              camera_optics=dict(version=4,mode='buzz_full_zoom',content_aspect=[2,1],phase=[0,1,D],keys=keys,
+                  source_clock=dict(begin=RANGE[0],end=RANGE[1])))
     if not full:
         # The full source spline has nine knots. Do not discard any in
         # order to fit V3. Make one real exposure at the authored third knot.
@@ -249,6 +249,6 @@ def entry(repo,inputs,*,full=False):
 if __name__=='__main__':
     a=ArgumentParser()
     for arg in ('repo','inputs'):a.add_argument('--'+arg,type=Path,required=True)
-    a.add_argument('--full',action='store_true',help='emit the unchanged nine-key proposal; current stock rejects it')
+    a.add_argument('--full',action='store_true',help='emit the (standalone-only) admitted exact nine-knot camera')
     opt=a.parse_args()
     print(entry(opt.repo,opt.inputs,full=opt.full),end='')

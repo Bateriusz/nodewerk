@@ -172,6 +172,11 @@ def sources_match(document, dependencies):
     return True
 
 
+def _refuse_standalone_source_camera(scene):
+    if nw13_film.film_camera_optics.is_standalone_source_camera_v4(scene.film_camera_optics):
+        raise ValueError("camera_optics: source-clock zoom v4 is standalone only")
+
+
 def _linked_graph(read_peer, name, width, height):
     """Admit one saved, self-contained Studio film. Never import/follow its peers."""
     data = read_peer(name, ".nwgraph")
@@ -207,6 +212,7 @@ def _linked_graph(read_peer, name, width, height):
             raise ValueError("expected a film shader on the presented path")
         film, dispatch, _ = nw13_film.admit_film(child, root)
         _, recipes, _, scene, _, emitter = film
+        _refuse_standalone_source_camera(scene)
         if set(child.nodes) != {present.node_id, render.node_id, root.node_id, *recipes}:
             raise ValueError("clip has nodes outside the presented film and its geometry")
         if dispatch.profile != "production-v1" or dispatch.extent != (width, height):
@@ -250,6 +256,7 @@ def _source_graph(read_peer, name, width, height):
     require(len(roots) == 1 and roots[0].operator_id == nw13_film.OPERATOR,
             f"expected one film root in {name}")
     _, _, _, scene_doc, _, _ = nw13_film.read_film(document, roots[0])
+    _refuse_standalone_source_camera(scene_doc)
     hashes = dict(zip(("production", "geometry", "scene"),
                       (sha256(raw).hexdigest() for raw in (original, geometry, scene)), strict=True))
     return identifier, text, scene_doc.duration_ticks, hashes

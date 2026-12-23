@@ -49,24 +49,52 @@ graph into a 42,891-byte **development** NWP and stock inspect --allow-dev
 verified it. Release-mode inspection correctly rejected that developer
 package. No Windows, RTX, CI or shipping-runtime test was run.
 
-## Unchanged full camera: scalability input, not playable footage
+## Standalone nine-knot camera candidate (V4), not a whole scene
 
-The optional --full emits the same partial geometry with all nine original
-Euler/zoom knots, without splitting, dropping or refitting them. Its
-camera SHA-256 (original spline bytes) is
-615bcd1b012fd633d9a58de563dad86158dceada73680f6226c3a8605e444118.
-Stock package compilation rejects it with invalid_film at
-tools/film_camera_optics.py:76–80: “camera_optics: layered optics requires
-two to eight bounded Hermite keys”. The validate command's parse-level
-success is **not** shader admission: it reports zero specializations and
-a lowering error. compile-package exits 1 without writing an output.
+The standalone V4 graph `noise-81-full-camera.nwgraph` emits the same
+partial geometry with all nine original Euler/zoom knots, without splitting,
+dropping or refitting them. The original source spline SHA-256 is
+`615bcd1b012fd633d9a58de563dad86158dceada73680f6226c3a8605e444118`.
+The historical V3 proposal was refused because V3 admits at most eight
+knots; do not treat parse-level success on that proposal as shader admission.
+The original one-tick control remains unchanged.
 
-The standard opaque-film camera dispatch at film_camera_optics.py:135–140
-exposes only V1 shake (fixed FOV) and V2/V3 layered optics. V2 shares the
-same limit and lacks the zoom lane. V3 requires full normalized phase
-(lines 155–178). Base-shot tracks in nw13_scene.py:155–181,522–558,768–793
-interpolate position/target, not Euler-Hermite rotation and
-continuously varying zoom. No semantically equivalent, unsplit Common
-route was found. This is a concrete #417 scalability candidate: preserve
-all source knots, bounded numeric envelopes and explicit work accounting.
-No admission check is changed or bypassed here. Zero integrated ticks.
+The new private candidate uses the exact Event81 integer Buzz q16 source
+clock on [7286004,7873585), eight segment coefficient rows (1024 B of
+literal data), no Shaker, and one existing FilmPrepare to calculate the
+prepared tangent used by CSMain. It has no new FilmRefit camera role and
+does not alter old optic variants. The full V4 leaf intentionally cannot
+enter a composition at all, even if its declared length fits a clip:
+the saved graph, imported production and direct scene-program routes
+reject it, including an in-range crop from local tick 1. This is not a
+request to lift this restriction or an implied future product activation.
+
+This correction is explicitly **source/CPU-only**. The production compiler
+routes both older and V4 optics through the typed role discriminator and
+verifies every V4 role byte against the pristine source independently
+lowered from the admitted owner and raster. A well-formed V4 still refuses
+all executable package output before DXC or publication. Native tick-range
+qualification is separate; no fallback camera frame is emitted by a supported
+V4 executable, since there is none. The notes/receipt from the superseded
+private DXC experiment are not validity evidence for this corrected arm.
+
+The bounded combined check through the genuine standalone compiler and
+independently authored integration guards uses `check_full_camera.py`.
+It verifies all 27 knot-adjacent samples and runs the integer selector
+through the entire interval, keeps the exclusive final knot inspection
+separate, and refuses negative, coerced, Boolean and exclusive ticks through
+the actual public CPU camera and FrameOracle entry points. Both V3/V4 mix
+directions, a same-marker altered clock and aperture, and a wrong role owner
+are refused. A genuine V3 pair reaches the DXC sentinel unchanged and no DXC
+is invoked. Saved/imported/direct link refusals are checked at the actual
+entry points, including a numerically admissible local-start-1 crop.
+
+Run with an isolated exact checkout containing the source-only compiler and
+linked-guard companions:
+
+    python -B check_full_camera.py --repo "$REPO" --inputs "$K" \
+      --graph noise-81-full-camera.nwgraph
+
+The unique direct-light animation, other geometry, original sky/material
+response and further rendering evidence remain separate. Zero master
+ticks are added by this camera-only increment.

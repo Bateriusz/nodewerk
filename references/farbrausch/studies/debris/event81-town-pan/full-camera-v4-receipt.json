@@ -1,0 +1,384 @@
+{
+  "graph": "e281c6d7bf7b0de9a8261125995136038b55a1ff8640365db499b9412cdae327",
+  "node_count": 18,
+  "source_window": [
+    7286004,
+    7873585
+  ],
+  "coefficient_bytes": 1024,
+  "prepare_work": 1312,
+  "numeric_witnesses": [
+    {
+      "knot": 0,
+      "absolute": 7286003,
+      "accepted": false
+    },
+    {
+      "knot": 0,
+      "absolute": 7286004,
+      "d": 0,
+      "segment": 0,
+      "within": 0,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 0,
+      "absolute": 7286005,
+      "d": 4,
+      "segment": 0,
+      "within": 4,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 1,
+      "absolute": 7359451,
+      "d": 327675,
+      "segment": 0,
+      "within": 327675,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 1,
+      "absolute": 7359452,
+      "d": 327680,
+      "segment": 1,
+      "within": 0,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 1,
+      "absolute": 7359453,
+      "d": 327684,
+      "segment": 1,
+      "within": 4,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 2,
+      "absolute": 7432899,
+      "d": 655355,
+      "segment": 1,
+      "within": 327675,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 2,
+      "absolute": 7432900,
+      "d": 655360,
+      "segment": 2,
+      "within": 0,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 2,
+      "absolute": 7432901,
+      "d": 655364,
+      "segment": 2,
+      "within": 4,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 3,
+      "absolute": 7506346,
+      "d": 983035,
+      "segment": 2,
+      "within": 327675,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 3,
+      "absolute": 7506347,
+      "d": 983040,
+      "segment": 3,
+      "within": 0,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 3,
+      "absolute": 7506348,
+      "d": 983044,
+      "segment": 3,
+      "within": 4,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 4,
+      "absolute": 7579794,
+      "d": 1310715,
+      "segment": 3,
+      "within": 327675,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 4,
+      "absolute": 7579795,
+      "d": 1310720,
+      "segment": 4,
+      "within": 0,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 4,
+      "absolute": 7579796,
+      "d": 1310724,
+      "segment": 4,
+      "within": 4,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 5,
+      "absolute": 7653241,
+      "d": 1638395,
+      "segment": 4,
+      "within": 327675,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 5,
+      "absolute": 7653242,
+      "d": 1638400,
+      "segment": 5,
+      "within": 0,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 5,
+      "absolute": 7653243,
+      "d": 1638404,
+      "segment": 5,
+      "within": 4,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 6,
+      "absolute": 7726689,
+      "d": 1966075,
+      "segment": 5,
+      "within": 327675,
+      "zoom": 1.7499980926513672,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 6,
+      "absolute": 7726690,
+      "d": 1966080,
+      "segment": 6,
+      "within": 0,
+      "zoom": 1.75,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 6,
+      "absolute": 7726691,
+      "d": 1966084,
+      "segment": 6,
+      "within": 4,
+      "zoom": 1.7500015497207642,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 7,
+      "absolute": 7800137,
+      "d": 2293755,
+      "segment": 6,
+      "within": 327675,
+      "zoom": 1.9999752044677734,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 7,
+      "absolute": 7800138,
+      "d": 2293760,
+      "segment": 7,
+      "within": 0,
+      "zoom": 2.0,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 7,
+      "absolute": 7800139,
+      "d": 2293764,
+      "segment": 7,
+      "within": 4,
+      "zoom": 2.0000200271606445,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 8,
+      "absolute": 7873584,
+      "d": 2621435,
+      "segment": 7,
+      "within": 327675,
+      "zoom": 4.9999542236328125,
+      "eye": [
+        1.4356186389923096,
+        0.125,
+        1.753277063369751
+      ]
+    },
+    {
+      "knot": 8,
+      "absolute": 7873585,
+      "accepted": false
+    },
+    {
+      "knot": 8,
+      "absolute": 7873586,
+      "accepted": false
+    }
+  ],
+  "checked_link_controls": [
+    "saved leaf",
+    "imported production",
+    "normal full",
+    "normal crop",
+    "direct full",
+    "direct crop"
+  ],
+  "compile_controls": [
+    "v4-good-source-only",
+    "expected-v4-with-stale-v3-role",
+    "same-marker-wrong-clock",
+    "same-marker-wrong-aperture",
+    "wrong-role-owner",
+    "expected-v3-with-actual-v4-pair",
+    "unchanged-v3-accepted"
+  ],
+  "roles": {
+    "CSMain": {
+      "sha256": "30c48d714872560aa24f6b0e58862fa93f3b6e6456d7bc261efc1d529a096bcb",
+      "bytes": 35811,
+      "owner": "film",
+      "order": 2
+    },
+    "FilmPrepare": {
+      "sha256": "ef677d15ee80734e5e4129b0cbb3090038fddbcce2ed041dc84a19753ae7ddcf",
+      "bytes": 42897,
+      "owner": "film.prepare",
+      "order": 0
+    },
+    "FilmRefit": {
+      "sha256": "a46d0dc4d2aa4bcb571a5fd194d447b6d83f166c4bd6a251aa2b10312809b4e3",
+      "bytes": 35629,
+      "owner": "film.refit",
+      "order": 1
+    }
+  },
+  "cpu_controls": {
+    "in_range": [
+      0,
+      587580
+    ],
+    "invalid_public_paths": 18
+  },
+  "limits": "Source/CPU only. No package or DXIL produced, no hardware, visual parity or activation."
+}
