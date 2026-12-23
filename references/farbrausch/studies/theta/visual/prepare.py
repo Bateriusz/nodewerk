@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import re
 import shutil
@@ -16,6 +17,42 @@ THETA = SAMPLES / "theta"
 MASTER_SHA = "b223bdfa895ce367ce369be623a85a3f76df682c9e65851b0078fa8e9ee37820"
 MARKER_SHA = "e73eea5d7ad38561dbd6f6c98679ec2a5fea5aa1652035bab9f0ba1a0ef7a6a5"
 SILENCE_SHA = "73798d9c083f7b96dd1b14a8892f1e9506bd197c777a84038532355a4320d0aa"
+
+
+GEN9_BASE = "c745acb119a3f9e4269d76ed73453390c20fb01ed429c0ab5c5907dbddf75f44"
+GEN9_GRID = "ec229b6fffecf885cb922cef503242455ea1ec8c762892e7a212f6f5af93f6f5"
+
+
+def gen9_join(city: str, grid: str) -> str:
+    """Stage the established city and the source 956 finite grid as one editable peer."""
+    if hashlib.sha256(city.encode()).hexdigest() != GEN9_BASE or hashlib.sha256(grid.encode()).hexdigest() != GEN9_GRID:
+        raise ValueError("generation9: source changed before the finite grid join")
+    def parameter(graph, key):
+        prefix = "  param " + key + " "
+        line, = (x for x in graph.splitlines() if x.startswith(prefix))
+        return line, json.loads(json.loads(line[len(prefix):]))
+    def update(graph, old, key, value):
+        new = "  param " + key + " " + json.dumps(json.dumps(value, separators=(",", ":"), allow_nan=False, sort_keys=True))
+        return graph.replace(old+"\n", new+"\n", 1)
+    scene_line, scene = parameter(city, "scene")
+    _, donor_scene = parameter(grid, "scene")
+    object_, = donor_scene["objects"]
+    material, = donor_scene["materials"]
+    scene["objects"].append(object_)
+    # In the joined scene a light actually exists. A zero specular term
+    # keeps source mat.White independent of the inherited city headlight.
+    scene["materials"].append(dict(material, specular=0))
+    production_line, product = parameter(city, "production")
+    _, donor_product = parameter(grid, "production")
+    product["finite_patches"] = donor_product["finite_patches"]
+    city = update(update(city, scene_line, "scene", scene), production_line, "production", product)
+    # Copy only the donor enclosure, not its camera, light or present chain.
+    enclosure, = re.findall(r"^node grid_956_enclosure [^\n]+\n  param half_extents [^\n]+\n", grid, flags=re.M)
+    join = ("node joined_grid_city nw.geom.library@1.0.0 frequency=initialization residency=logical\n"
+            "  input a city_library.out\n  input b grid_956_enclosure.out\n")
+    return (city.replace("node film ", enclosure+join+"node film ", 1)
+            .replace("  input geometry city_library.out\n", "  input geometry joined_grid_city.out\n", 1)
+            + "layout grid_956_enclosure 960 1320\nlayout joined_grid_city 1200 1320\n")
 
 
 def prepare(output: Path, *, exact_subtract: bool = True) -> Path:
@@ -45,6 +82,9 @@ def prepare(output: Path, *, exact_subtract: bool = True) -> Path:
         for name in subtract_keys.CUES:
             raw = inputs[name].read_text(encoding="utf-8")
             framed[name] = subtract_keys.apply(name, raw, framed.get(name, raw))
+    framed["generation9.nwgraph"] = gen9_join(
+        inputs["generation9.nwgraph"].read_text(encoding="utf-8"),
+        (HERE/"gen9_white_grid/study/gen9-white-grid.nwgraph").read_text(encoding="utf-8"))
     output.mkdir(parents=True, exist_ok=False)
     for name, path in sorted(inputs.items()):
         if name in framed:

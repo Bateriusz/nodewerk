@@ -281,13 +281,107 @@ class VisualStudy(unittest.TestCase):
                           for n in decoded["notes"]], [(0, 24, 0, 0)])
         self.assertEqual(decoded["automation"], [])
 
+    def test_gen9_finite_grid_with_actual_ordered_overlay(self):
+        from copy import deepcopy
+        import film_finite_patches as patches
+        from film_screen_layers import apply_pixel
+        g = compiler.load_graph(self.study); n = g.nodes["film"]
+        arm = film.FrameOracle(g,n)
+        _,_,cost = film.admit_film(g,n)
+        self.assertEqual((cost["finite_patch_candidate_tests"],cost["finite_patch_faces"],
+                          cost["finite_patch_objects"],cost["finite_patch_construction_bytes"]),(1,1,1,9688))
+        self.assertEqual(cost["screen_layer_frame_work"],1088*1920*1080)
+        self.assertGreater(cost["finite_patch_candidate_work"],0)
+        layers = arm.scene.film_screen_layers
+        self.assertEqual(len(layers),6)
+        for t,x,y,wanted,z,rev in (
+            (600000,840,540,(1,)*3,.6816128557,None),(600000,240,684,(1,)*3,.3579837606,None),
+            (145000,840,540,(.17106172,.18838088,.20742770),.5446075203,None),
+            (505000,1200,612,(.22881286,.25008771,.27467250),.2575697280,None),
+            (600000,1390,655,(.025,)*3,.5388313647,None),(600000,840,925,(0,)*3,.2722154310,None),
+            (650000,840,540,(1,)*3,.4859207238,.8549019608),
+            (650000,240,684,(.1664705882,)*3,.4543808514,.1454171473),
+            (655000,840,540,(1,)*3,.3648288874,.6156862745),
+            (665000,840,956,(0,)*3,.0841130150,.1184159938)):
+            crop = (x,y,x+1,y+1)
+            rgba,depth,_=arm.sample(t,crop)
+            self.assertLess(max(abs(a-b) for a,b in zip(wanted,rgba[:3],strict=True)),1e-6)
+            self.assertAlmostEqual(depth[0],z,7)
+            if rev is not None:
+                ungraded,raw_depth=arm.renderer.render_region(t,crop)
+                self.assertEqual(depth,raw_depth)
+                wrong=apply_pixel(layers[::-1],ungraded[:3],x,y,1920,1080,t)
+                self.assertAlmostEqual(wrong[0],rev,7)
+                if (x,y)==(240,684):
+                    early=apply_pixel(layers,ungraded[:3],x,y,1920,1080,600000)
+                    self.assertAlmostEqual(early[0],.025,7)
+        raw=json.loads(n.params["production"][0])
+        def changed(edit):
+            doc=deepcopy(g);r=deepcopy(raw);edit(r)
+            doc.nodes["film"].params["production"]=[json.dumps(r)]
+            return film.FrameOracle(doc,doc.nodes["film"])
+        face=arm.scene.film_finite_patches.prototypes["grid_956_enclosure"].faces[0]
+        self.assertLess(face.normal[1],0)
+        self.assertEqual(face.points,((-.25,0,-.75),(.25,0,-.75),(.25,0,.75),(-.25,0,.75)))
+        backstop=changed(lambda r:r["finite_patches"]["prototypes"][0]["faces"][0].update(sides="front"))
+        rgba,depth,_=backstop.sample(600000,(840,540,841,541))
+        self.assertAlmostEqual(rgba[0],.025,7);self.assertAlmostEqual(depth[0],.927774835,7)
+        for edit in (lambda r:r["rendering"].update(shadows=True), lambda r:r.update(effects={}),
+                     lambda r:r.update(transport_script={}), lambda r:r["rendering"].update(samples=2),
+                     lambda r:r["rendering"].update(reflection_bounces=1)):
+            with self.assertRaisesRegex(ValueError,"finite_patches:"):
+                changed(edit)
+        # Shared multi-entry source: existing layer helper is compiled for CSMain only.
+        # Non-primary entries retain their original common text, no patch specialization.
+        base=film.emit(g,n,entry_point="CSMain",point_shadow_primary=False)
+        primary=film.specialize_common_role(base,arm.scene,"CSMain",(1920,1080))
+        site="color=nwSLApply(color,pixel.xy,t);"
+        self.assertEqual(primary.count(site),1);self.assertIn(patches.MARKER,primary)
+        # Exact boundary: the pre-patch primary fits, the final combined text
+        # must not escape the same byte ceiling just because layers came first.
+        limit=len(primary.encode("utf-8"))-1
+        self.assertLess(len(base.encode("utf-8")),limit)
+        with patch("nwp_package.MAX_BLOB_BYTES",limit):
+            with self.assertRaisesRegex(ValueError,"finite patch full generated shader source bytes"):
+                film.specialize_common_role(base,arm.scene,"CSMain",(1920,1080))
+        for role in ("FilmPrepare","FilmRefit"):
+            self.assertEqual(film.specialize_common_role(base,arm.scene,role,(1920,1080)),base)
+            start=base.index("void "+role+"(");end=base.index("{",start); level=1
+            for j in range(end+1,len(base)):
+                level += (base[j]=="{")-(base[j]=="}")
+                if not level:break
+            body=base[end:j+1]
+            self.assertNotIn("nwSLApply",body);self.assertNotIn("trace(",body)
+            self.assertNotIn(patches.MARKER,base)
+        with self.assertRaisesRegex(ValueError,"source changed"):
+            prepare.gen9_join(self.study.read_text(encoding="utf-8"),"")
+
     def test_only_declared_scene_and_presentation_fields_changed(self):
         lines, source = scene(self.original)
         other_lines, candidate = scene(self.study)
         strip = lambda seq: [line for line in seq if not line.startswith("  param production ")]
+        # Undo only the independently expected finite declaration/binding for
+        # the historical city-only comparison, never a wildcard node prune.
+        extra = ["node grid_956_enclosure nw.geom.box@1.0.0 frequency=initialization residency=logical",
+                 "  param half_extents 0.4 0.125 0.9",
+                 "node joined_grid_city nw.geom.library@1.0.0 frequency=initialization residency=logical",
+                 "  input a city_library.out","  input b grid_956_enclosure.out",
+                 "layout grid_956_enclosure 960 1320","layout joined_grid_city 1200 1320"]
+        for line in extra:
+            self.assertEqual(other_lines.count(line),1);other_lines.remove(line)
+        edge = "  input geometry joined_grid_city.out"
+        self.assertEqual(other_lines.count(edge),1)
+        other_lines[other_lines.index(edge)] = "  input geometry city_library.out"
         self.assertEqual(strip(other_lines), strip(lines))
+        self.assertEqual(candidate["objects"].pop(),dict(id="grid_956",geometry="grid_956_enclosure",
+            material="mat_white",transform=dict(position=[2,.12549999356269836,-2.5],rotation=[0]*3,scale=[1]*3)))
+        self.assertEqual(candidate["materials"].pop(),dict(id="mat_white",base_color=[0,0,0,1],
+            roughness=1,metallic=0,specular=0,emission=[.975]*3))
         _, oldprod = field(self.original, "production")
         _, prod = field(self.study, "production")
+        self.assertEqual(prod.pop("finite_patches"),dict(version=1,prototypes=[
+            dict(geometry="grid_956_enclosure",faces=[dict(origin=[-.25,0,-.75],u=[.5,0,0],v=[0,0,1.5],
+                 corners=4,corner2=[1,1],sides="both")])]))
         additions = prod["screen_layers"]["layers"][2:]
         self.assertEqual([x["blend"] for x in additions], ["subtract"]*2 + ["multiply"]*2)
         self.assertEqual([x["base_rgb_q16"] for x in additions], [[65280]*3]*2 + [[0]*3]*2)
