@@ -58,6 +58,12 @@ adds a real but partial moving environment at absolute source ticks
 **[8461166,8813715)**. Its eight selected opaque house pieces, 16 source
 posts and two Points follow the original shared linear scene translation;
 the six-key source camera observes them in real stock FHD crop controls.
+The [additional source tower walls](../../references/farbrausch/studies/debris/event115-wooler/TOWER-PANELS.md)
+add 36 original moving panels to that same leaf without changing its local
+clock, camera, lights or placement among the other 27 cuts. The selected
+panels use a matte receiver-only material; their texture and shadow response
+is not presented as original. The changed leaf has separately verified stock
+FHD source roles and positive CPU viewport rays, not a new whole-film link.
 Event 115 has no independent global post. The moving road, source Grid
 pass, original sky, other scene layers and bitmap materials remain omitted.
 No filler or replacement sky is added. Normalized stock phase differs from
@@ -101,10 +107,11 @@ or physical validation.
 [Event 115 stock FHD structural link](event115-master-link-fhd.json)
 records all 28 cues, the unchanged 27 linked source identities and local
 intervals, the new silent clock and the Glare scope. Its exact source
-revision is identified in the receipt. Its README hash is the preceding
-documentation as recorded during the link; this text does not affect the
-scene inputs. The isolated leaf's measured view
-controls are distinct from this source-only master link.
+revision is identified in the receipt. It is historical evidence for the
+former Event115 child `90adb787…`, not a new full-master link of the updated
+child. The [updated leaf's isolated FHD source roles and measured views](../../references/farbrausch/studies/debris/event115-wooler/tower-receipt.json)
+are separate evidence for the current child. Timeline, score, Glare and all
+other child inputs remain unchanged.
 
 ## Retained red and clothing facades
 

@@ -1,0 +1,112 @@
+{
+  "base_leaf_sha256": "90adb787f75b55013fcf49142006c1c2ff70e86259d18f894baf540a8fe8ca94",
+  "camera_positive_vs_old": [
+    {
+      "actual_new_owner": "wooler_panel_13574_1_0_3",
+      "depth": 1.3178690996533604,
+      "pixel": [
+        1919,
+        686
+      ],
+      "previous_depth": null,
+      "tick": 0
+    },
+    {
+      "actual_new_owner": "wooler_panel_13574_0_0_2",
+      "depth": 2.06332179307011,
+      "pixel": [
+        1478,
+        984
+      ],
+      "previous_depth": 5.15753196897208,
+      "tick": 60000
+    },
+    {
+      "actual_new_owner": "wooler_panel_13574_0_0_1",
+      "depth": 2.2860408579062828,
+      "pixel": [
+        1222,
+        1012
+      ],
+      "previous_depth": null,
+      "tick": 100000
+    },
+    {
+      "actual_new_owner": "wooler_panel_13574_0_0_5",
+      "depth": 3.048539627575527,
+      "pixel": [
+        960,
+        992
+      ],
+      "previous_depth": null,
+      "tick": 176274
+    },
+    {
+      "actual_new_owner": "wooler_panel_13574_0_1_0",
+      "depth": 3.396082551800987,
+      "pixel": [
+        868,
+        1010
+      ],
+      "previous_depth": null,
+      "tick": 220000
+    },
+    {
+      "actual_new_owner": "wooler_panel_13574_0_1_0",
+      "depth": 3.8189369375633166,
+      "pixel": [
+        724,
+        992
+      ],
+      "previous_depth": null,
+      "tick": 290000
+    },
+    {
+      "actual_new_owner": "wooler_panel_13574_0_0_5",
+      "depth": 4.081723736175687,
+      "pixel": [
+        593,
+        1002
+      ],
+      "previous_depth": null,
+      "tick": 352548
+    }
+  ],
+  "emitted_source_pieces": 36,
+  "graph_sha256": "c2ae1d306a54b7c5dc9279fc8dc2ff312d11313eb20a5bb53e5cf7c020c41c64",
+  "material_source_owner": 30319,
+  "prepared_bytes": 9936,
+  "roles": [
+    "CSMain",
+    "FilmPrepare",
+    "FilmRefit"
+  ],
+  "scene_occurrence_chain": [
+    2496,
+    2494,
+    2493,
+    2491,
+    2489,
+    2486,
+    2239,
+    2238,
+    2234,
+    2232,
+    2228,
+    2218,
+    2198,
+    2176,
+    13635,
+    13633,
+    13629,
+    13623,
+    13600,
+    13588,
+    13574
+  ],
+  "scope": "selected moving authored tower wall, explicitly matte and receiver-only; no unrelated tower caps, window/detail material, road/grid/sky, parity or master proof",
+  "source_window": [
+    8461166,
+    8813715
+  ]
+}
