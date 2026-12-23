@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.historical = prepare.prepare(Path(temp.name) / "pre-gen6", source_gen6_pose=False)
         cls.original = prepare.THETA / "generation9.nwgraph"
         cls.study = cls.master.parent / "generation9.nwgraph"
 
@@ -93,7 +94,7 @@ class VisualStudy(unittest.TestCase):
         gen9=field(self.study,"production")[1]["screen_layers"]["layers"][-4:]
         self.assertEqual(matte_peers.root_bands(),gen9)
         for stem,tick in t_for.items():
-            name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.master.parent/name
+            name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.historical.parent/name if stem=="orbital_transit" else self.master.parent/name
             with self.subTest(peer=name):
                 lines,prior=field(source,"production"); newlines,changed=field(staged,"production")
                 # Every graph line except the two precisely checked JSON parameters is identical.
@@ -213,7 +214,7 @@ class VisualStudy(unittest.TestCase):
             name = stem + ".nwgraph"
             with self.subTest(peer=name):
                 stock = prepare.THETA / name
-                staged = self.master.parent / name
+                staged = (self.historical if stem == "orbital_transit" else self.master).parent / name
                 _, old = field(stock, "scene")
                 _, updated = field(staged, "scene")
                 oldshots = [s for c in old["cameras"] for s in c["shots"]]
@@ -253,6 +254,36 @@ class VisualStudy(unittest.TestCase):
                 self.assertLess(delta, hi)
                 for arm in (before, after):
                     self.assertEqual(tuple(arm.render_crop(tick, (1200,120,1201,121))), (0.,0.,0.,1.))
+
+    def test_gen6_direct_camera_changes_only_one_staged_pose(self):
+        import hashlib
+        import nw13_scene
+        from gen6 import orbital_camera as gen6
+        files = {path.name for path in self.master.parent.iterdir()}
+        self.assertEqual(files, {path.name for path in self.historical.parent.iterdir()})
+        name = "orbital_transit.nwgraph"
+        self.assertEqual([f for f in files if (self.master.parent/f).read_bytes() !=
+                          (self.historical.parent/f).read_bytes()], [name])
+        old, new = self.historical.parent/name,self.master.parent/name
+        self.assertEqual(hashlib.sha256(old.read_text().encode()).hexdigest(),
+                         "0461957de63397813caab1f2d3e97107d601caaadfa8dd35edd02e5b3bfdeac1")
+        rest0,s0=field(old,"scene");rest1,s1=field(new,"scene")
+        self.assertEqual(rest1,rest0)
+        shot0=s0["cameras"][0]["shots"][0];shot1=s1["cameras"][0]["shots"][0]
+        record=json.loads(gen6.ASSET.read_text())
+        self.assertEqual({k:shot1[k] for k in record},record)
+        for k in record: shot1[k]=shot0[k]
+        self.assertEqual(s0,s1)
+        self.assertEqual(len(record["position_track"]["keys"]),128)
+        self.assertEqual(len(record["target_track"]["keys"]),128)
+        before,after=oracle(old),oracle(new)
+        self.assertEqual(after.timing.at(265000)["action_tick"],265000)
+        state=nw13_scene.camera_state(after.scene,0,action_tick=0)
+        self.assertLess(math.dist(state.position,(-5.957078,1.8367075,1.353189)),1e-5)
+        self.assertLess(math.dist(state.target,(-5.000447,1.8994971,1.0687316)),1e-5)
+        for player,expected in ((before,.40740339),(after,.05007145)):
+            self.assertAlmostEqual(player.render_crop(265000,(960,540,961,541))[0],expected,places=5)
+            self.assertEqual(tuple(player.render_crop(265000,(800,90,801,91))),(0.,0.,0.,1.))
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:
