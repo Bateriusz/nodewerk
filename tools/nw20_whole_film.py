@@ -391,6 +391,7 @@ def _tripod_cue(document, film, raster, extent):
 
 def lower_program(document,film,atlas,render_extent,*,observer=False,observe_budget=None):
     """Lower an ordinary whole film; preserve the all-SDF program literally."""
+    compiler._refuse_reserved_glare_document(document)
     raster = raster_inputs(film)
     tripod = _tripod_cue(document, film, raster, render_extent)
     if raster:
@@ -788,6 +789,7 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
 
 def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,
                   render_extent=(WIDTH,HEIGHT),stats=None,observer=False):
+    compiler._refuse_reserved_glare_document(document)
     if observer:
         _require_observer(film,render_extent)
     else:
@@ -915,6 +917,7 @@ def export(document,output_directory,*,dxc=None,cache_dir=None,optimization="O2"
            allow_unpinned_dxc=False,byte_ceiling=None,observe_source=None,render_profile="1080p",
            generic_assets=False,validate_read=None):
     """Emit one native NWP and its resource build files through ordinary export."""
+    compiler._refuse_reserved_glare_document(document)
     started=time.perf_counter()
     require(isinstance(render_profile,str) and render_profile in RENDER_PROFILES,
             "select a supported whole-film render profile (1080p, 1440p, 2160p)")

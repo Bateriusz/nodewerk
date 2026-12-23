@@ -1244,6 +1244,110 @@ def _tokenize_line(line: str) -> list[str]:
     return tokens
 
 
+
+_GLARE_KEYS=("glare","glare_windows")
+_GLARE_RESERVED="glare_windows is reserved for private source-only validation"
+
+
+def glare_directive_key(text,start,end,*,native_parameters=False):
+    """Match only the completed first two lexical tokens without copying rows."""
+    wanted=("param",)
+    matching=1
+    count=0
+    field=0
+    started=quoted=False
+
+    def append(character):
+        nonlocal matching,count,started
+        started=True
+        for bit,key in enumerate(wanted):
+            if count>=len(key) or character!=key[count]:
+                matching &= ~(1<<bit)
+        count+=1
+        return matching
+
+    def finish():
+        nonlocal field,wanted,matching,count,started
+        result=next((key for bit,key in enumerate(wanted)
+                     if matching&(1<<bit) and count==len(key)),None)
+        if result=="param" and not field:
+            field=1
+            wanted=_GLARE_KEYS
+            matching=3
+            started=False
+            count=0
+        return result
+
+    i=start
+    while i<end:
+        c=text[i]
+        i+=1
+        if quoted:
+            if c=='"':
+                quoted=False
+                if not native_parameters:
+                    result=finish()  # Python emits even an empty closed quote.
+                    if result!="param":
+                        return result
+                continue
+            if c=="\\" and i<end:
+                c=text[i]
+                i+=1
+                hex_escaped=False
+                if native_parameters and c=="x" and i+1<end:
+                    h,l=text[i],text[i+1]
+                    if h in "0123456789abcdefABCDEF" and l in "0123456789abcdefABCDEF":
+                        c=chr(16*int(h,16)+int(l,16))
+                        i+=2
+                        hex_escaped=True
+                if not hex_escaped:
+                    c={"n":"\n","r":"\r","t":"\t"}.get(c,c)
+            elif c=="\\" and i==end and not native_parameters:
+                # The stock Python tokenizer leaves a pending final escape.
+                break
+            if not append(c):
+                return None
+            continue
+        if c=="#":
+            break
+        if c=='"':
+            if not native_parameters and started:
+                result=finish()
+                if result!="param":
+                    return result
+            quoted=True
+            if native_parameters:
+                started=True
+        elif (c in " \t\r\n\v\f" if native_parameters else c.isspace()):
+            if started:
+                result=finish()
+                if result!="param":
+                    return result
+        elif not append(c):
+            return None
+    if started and not (quoted and native_parameters):
+        result=finish()
+        return result if result in _GLARE_KEYS else None
+    return None
+
+
+def _physical_lf_spans(text):
+    start=0
+    while start<=len(text):
+        lf=text.find("\n",start)
+        yield start, len(text) if lf<0 else lf
+        if lf<0:
+            return
+        start=lf+1
+
+
+def _refuse_reserved_glare_document(document):
+    if any("glare_windows" in node.params for node in getattr(document,"nodes",{}).values()):
+        raise CompilerError(_GLARE_RESERVED)
+
+
+
+
 def parse_graph_text(
     text: str,
     *,
@@ -1264,11 +1368,14 @@ def parse_graph_text(
     # Match the native reader's physical LF lines. CR/VT/FF are inline token
     # whitespace, and Unicode separators cannot end a directive or comment.
     # Keep legacy grammar outside the six settings and exact versions above.
-    for line_number, raw_line in enumerate(text.split("\n"), start=1):
-        tokens = _tokenize_line(raw_line)
-        tokens, lexical_error = _nw06_setting_tokens(raw_line, tokens,
-            parameter_label=_NATIVE_PARAMETER_LEXERS.get(
-                (current.operator_id, current.version), "") if current is not None else "")
+    for line_number,(start,end) in enumerate(_physical_lf_spans(text),start=1):
+        parameter_label=(_NATIVE_PARAMETER_LEXERS.get((current.operator_id,current.version),"")
+                         if current is not None else "")
+        if glare_directive_key(text,start,end,native_parameters=bool(parameter_label))=="glare_windows":
+            return None,[_diagnostic("parse_error",_GLARE_RESERVED,line=line_number)]
+        raw_line=text[start:end]
+        tokens, lexical_error = _nw06_setting_tokens(raw_line,_tokenize_line(raw_line),
+                                                     parameter_label=parameter_label)
         if lexical_error:
             diagnostics.append(_diagnostic("parse_error", lexical_error, line=line_number))
             continue

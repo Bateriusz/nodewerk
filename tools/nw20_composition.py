@@ -302,6 +302,7 @@ class Composition:
 
 
 def read(document, *, observe_source=None, observe_budget=None):
+    compiler._refuse_reserved_glare_document(document)
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     require(len(roots) == 1 and all(node.operator_id.startswith(PREFIX) for node in document.nodes.values()),
             "composition requires exactly one root and only typed film composition nodes")
