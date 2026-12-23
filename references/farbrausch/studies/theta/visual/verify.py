@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.pre_gen8 = prepare.prepare(Path(temp.name) / "pre-gen8", source_gen8=False)
         cls.pre_gen7 = prepare.prepare(Path(temp.name) / "pre-gen7", source_gen7_pose=False)
         cls.point_only = prepare.prepare(Path(temp.name) / "gen6-point-only", source_gen6_cylinder=False)
         cls.camera_only = prepare.prepare(Path(temp.name) / "gen6-camera-only", source_gen6_points=False)
@@ -97,7 +98,7 @@ class VisualStudy(unittest.TestCase):
         gen9=field(self.study,"production")[1]["screen_layers"]["layers"][-4:]
         self.assertEqual(matte_peers.root_bands(),gen9)
         for stem,tick in t_for.items():
-            name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.historical.parent/name if stem in ("orbital_transit","long_runway") else self.master.parent/name
+            name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.historical.parent/name if stem in ("orbital_transit","long_runway","highway_lattice") else self.master.parent/name
             with self.subTest(peer=name):
                 lines,prior=field(source,"production"); newlines,changed=field(staged,"production")
                 # Every graph line except the two precisely checked JSON parameters is identical.
@@ -217,7 +218,7 @@ class VisualStudy(unittest.TestCase):
             name = stem + ".nwgraph"
             with self.subTest(peer=name):
                 stock = prepare.THETA / name
-                staged = (self.historical if stem in ("orbital_transit","long_runway") else self.master).parent / name
+                staged = (self.historical if stem in ("orbital_transit","long_runway","highway_lattice") else self.master).parent / name
                 _, old = field(stock, "scene")
                 _, updated = field(staged, "scene")
                 oldshots = [s for c in old["cameras"] for s in c["shots"]]
@@ -336,7 +337,7 @@ class VisualStudy(unittest.TestCase):
 
     def test_gen7_source_camera_changes_only_one_staged_pose(self):
         from gen7 import runway_camera
-        a,b=self.pre_gen7.parent,self.master.parent
+        a,b=self.pre_gen7.parent,self.pre_gen8.parent
         name="long_runway.nwgraph"
         self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
         self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
@@ -362,6 +363,33 @@ class VisualStudy(unittest.TestCase):
                 testfile.write_bytes(d);self.assertEqual(runway_camera.apply((a/name).read_text()),(b/name).read_text())
             testfile.write_bytes(table+b"\n")
             with self.assertRaisesRegex(ValueError,"control digest"):runway_camera.apply((a/name).read_text())
+
+    def test_original_gen8_camera_and_terminal_marker(self):
+        from gen8 import highway
+        import hashlib
+        a,b=self.pre_gen8.parent,self.master.parent
+        name="highway_lattice.nwgraph"
+        self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
+        self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
+        self.assertEqual(hashlib.sha256((a/name).read_bytes()).hexdigest(),highway.PRIOR)
+        self.assertEqual(hashlib.sha256((b/name).read_bytes()).hexdigest(),
+                         "5c8150bb51cb34bf33eafdce50606470ef508bc722cd149266ed5b5bad02cb95")
+        _,old=field(a/name,"scene");_,new=field(b/name,"scene")
+        oldcam,=old.pop("cameras");cam,=new.pop("cameras")
+        shot,=cam["shots"]
+        self.assertEqual((shot["start_tick"],shot["end_tick"]),(0,highway.D))
+        self.assertEqual((len(shot["position_track"]["keys"]),len(shot["target_track"]["keys"])),(1446,3619))
+        self.assertEqual(shot["projection"],oldcam["shots"][0]["projection"])
+        self.assertEqual(new["objects"].pop()["id"],highway.NAME)
+        self.assertEqual(new["materials"].pop()["id"],highway.NAME+"_white")
+        self.assertEqual(new["bounds"]["maximum"][:2],old["bounds"]["maximum"][:2])
+        self.assertGreater(new["bounds"]["maximum"][2],old["bounds"]["maximum"][2])
+        new["bounds"]["maximum"][2]=old["bounds"]["maximum"][2]
+        self.assertEqual(new,old)
+        self.assertEqual(field(a/name,"production")[1],field(b/name,"production")[1])
+        renderer=oracle(b/name);rgba,depth,_=renderer.sample(1230000,(1028,550,1029,551))
+        self.assertEqual(rgba,[1.,1.,1.,1.]);self.assertAlmostEqual(depth[0],1.706931,places=5)
+        rgba,_,_=renderer.sample(600000,(995,25,996,26));self.assertEqual(rgba,[0.,0.,0.,1.])
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:

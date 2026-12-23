@@ -11,6 +11,7 @@ import shutil
 import matte_peers
 import subtract_keys
 from gen7 import runway_camera
+from gen8 import highway
 from gen6 import orbital_camera
 from gen6.lighting import orbital_lights
 from gen6.white_cylinder import cylinder as orbital_cylinder
@@ -61,7 +62,7 @@ def gen9_join(city: str, grid: str) -> str:
 
 def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool = True,
             source_gen6_points: bool = True, source_gen6_cylinder: bool = True,
-            source_gen7_pose: bool | None = None) -> Path:
+            source_gen7_pose: bool | None = None, source_gen8: bool | None = None) -> Path:
     """Materialize editable stock peer inputs; never write into shipping samples."""
     output = output.resolve()
     if output.is_relative_to(SAMPLES) or output.is_relative_to(HERE):
@@ -107,6 +108,11 @@ def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool
     if source_gen7_pose:
         name = "long_runway.nwgraph"
         framed[name] = runway_camera.apply(framed[name])
+    if source_gen8 is None:
+        source_gen8 = source_gen7_pose and source_gen6_pose and source_gen6_points and source_gen6_cylinder and exact_subtract
+    if source_gen8:
+        name = "highway_lattice.nwgraph"
+        framed[name] = highway.authored(framed[name])
     framed["generation9.nwgraph"] = gen9_join(
         inputs["generation9.nwgraph"].read_text(encoding="utf-8"),
         (HERE/"gen9_white_grid/study/gen9-white-grid.nwgraph").read_text(encoding="utf-8"))
@@ -132,8 +138,11 @@ if __name__ == "__main__":
                         help="stage the preceding five-source-point visual corpus without the original 19-sided hull")
     parser.add_argument("--historical-gen7-camera", action="store_true",
                         help="stage the preceding visual corpus with eight historical runway camera shots")
+    parser.add_argument("--historical-gen8-highway", action="store_true",
+                        help="stage the preceding visual corpus without the original highway camera and terminal marker")
     args = parser.parse_args()
     print(prepare(args.output, source_gen6_pose=not args.historical_gen6_camera,
                   source_gen6_points=not args.historical_gen6_lights,
                   source_gen6_cylinder=not args.historical_gen6_no_cylinder,
-                  source_gen7_pose=False if args.historical_gen7_camera else None))
+                  source_gen7_pose=False if args.historical_gen7_camera else None,
+                  source_gen8=False if args.historical_gen8_highway else None))
