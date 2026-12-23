@@ -33,9 +33,9 @@ def run(repo,inputs,frozen):
         e.need(d is not None and not diag,'ordinary type parse failed')
         r,=compiler._reachable_shader_roots(d)
         return film.FrameOracle(d,r)
-    ms02_complete=test_graph(text,frozen.name)
-    D=ms02_complete.scene.duration_ticks
-    e.need(D==352549 and len(ms02_complete.scene.objects)==101,'duration or shape count drift')
+    ms02_centers=test_graph(text,frozen.name)
+    D=ms02_centers.scene.duration_ticks
+    e.need(D==352549 and len(ms02_centers.scene.objects)==109,'duration or shape count drift')
     # Full phase is an ordinary V3 path. Quantify the exact source
     # integer Buzz vs stock normalized phase; do not claim x87 identity.
     fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
@@ -71,10 +71,44 @@ def run(repo,inputs,frozen):
                'actual viewport vs source ray selection')
         return hit,sample[0][:3],q
 
-    all_objects=e.read_param(text,'scene')
+    centered=e.read_param(text,'scene')
+    before_pairs=dict(centered,objects=[o for o in centered['objects']
+                                        if not o['id'].startswith('ms02_pair_')])
+    previous_pair_text=set_param(text,'scene',before_pairs)
+    ms02_complete=test_graph(previous_pair_text,'without-ms02-centered-pairs.nwgraph')
+    # Every pair still comprises two closed volumes. Test both true
+    # centers in the chart, then distinguish a missed X-centering.
+    for oracle in (ms02_centers,ms02_complete):
+        oracle.sample(0,(24,169,25,170))
+    centered_ids={o['id']:o for o in centered['objects']}
+    ms02_center_world=[]
+    for center,_,_,_,_,_,_,step in e.MS02_CENTERED:
+        for i in (0,1):
+            owner=f'ms02_pair_{center}_{i}'
+            x,_,z=centered_ids[owner]['transform']['position']
+            e.need(abs(z-(56+(.5-i)*step)/32)<1e-12,'wrong whole-pair X midpoint in world chart')
+            ray=(x,8.,z)
+            h=ms02_centers.renderer.trace(ray,(0,-1,0))
+            prev=ms02_complete.renderer.trace(ray,(0,-1,0))
+            e.need(h is not None and h.object_id==owner and (prev is None or h.distance+.01<prev.distance),
+                   'a correctly centered source piece lost its world-space ownership')
+            ms02_center_world.append(dict(start=ray,owner=owner,distance=h.distance,
+                                          previous=prev.object_id if prev else 'miss'))
+    ignored_center=e.read_param(text,'scene')
+    strides={f'ms02_pair_{center}_{i}':step for center,_,_,_,_,_,_,step in e.MS02_CENTERED for i in (0,1)}
+    for o in ignored_center['objects']:
+        if o['id'] in strides:
+            o['transform']['position'][2]-=strides[o['id']]/64
+    wrong_centered=test_graph(set_param(text,'scene',ignored_center),'ignored-ms02-center.nwgraph')
+    wrong_centered.sample(0,(24,169,25,170))
+    first=ms02_center_world[0]
+    wrong_hit=wrong_centered.renderer.trace(first['start'],(0,-1,0))
+    e.need(wrong_hit is None or wrong_hit.object_id!=first['owner'],
+           'omitting Mesh_Center did not change the first source pair')
+    all_objects=e.read_param(previous_pair_text,'scene')
     before_ms02=dict(all_objects,objects=[o for o in all_objects['objects']
                                           if not o['id'].startswith('ms02_')])
-    previous_ms02_text=set_param(text,'scene',before_ms02)
+    previous_ms02_text=set_param(previous_pair_text,'scene',before_ms02)
     full_candidate=test_graph(previous_ms02_text,'without-ms02.nwgraph')
     witnessed,color,depth=primary(ms02_complete,0,24,169)
     previous_ms02,previous_color,previous_depth=primary(full_candidate,0,24,169)
@@ -322,6 +356,8 @@ def run(repo,inputs,frozen):
                 ms03_occluded_prior_pixels=historical_now,
                 ms01_ms05_camera_samples=cluster_camera,ms01_ms05_world_samples=cluster_world,
                 ms02_camera_sample=ms02_camera,ms02_world_samples=ms02_world,
+                ms02_centered_pair_world_samples=ms02_center_world,
+                ms02_wrong_no_center=wrong_hit.object_id if wrong_hit else None,
                 ms03_wrong_local_repeat=dict(owner=unwitnessed.object_id if unwitnessed else None,
                                             depth=spin_depth if math.isfinite(spin_depth) else None),wrong_scale_depth=wz,
                 roof_world_ray=dict(start=roof_ray,owner=rh.object_id,without=old_rh.object_id),

@@ -88,7 +88,7 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   border, not the original texture or light response. The separate
   source overlay 19359 and windows 19379 are omitted. Additional
   geometry under 19968/19969 at the other building is not modeled as
-  solid boxes where it actually uses face deletion, repeats or windows.
+  solid boxes where it actually uses source centering, repeats or separate window geometry.
   [Source-event and dependency ledger](../visual-source-ledger.md).
 - The street cluster **5726 → 5720 → 5718 → 5614 → 5610**
   adds the distinct MS03 house at scene transform 5600 and mesh load
@@ -121,11 +121,18 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   is 12256, the roof owner 31512; both use already scoped matte
   translation, not source texture. Their outer scene turn is +¼
   with the exact two source translations 5604 and 5726.
-  TransformEx 18876/18877 remains a UV-only input. The direct
-  source DeleteFaces branches 18853, 18854, 18851 and 18856 and
-  the separate window/trim stores 18902 and 18903 are not represented.
-  In particular, do not seal the open faces with synthetic boxes or
-  count the missing windows as complete.
+  TransformEx 18876/18877 remains a UV-only input.
+  The four other opaque branches 18853, 18854, 18851 and 18856
+  each add their exact two closed boxes. In Farbrausch's
+  [pinned opcode table](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/player_demo/demo_oplist.cpp),
+  **0xA6 is Mesh_Center**; Mesh_DeleteFaces is 0x93. The earlier label
+  was incorrect. The observed (0,1) changes only the X midpoint of
+  the whole two-copy bounds after Repeat (0x95), not face topology.
+  The actual X strides are 12, 36.25, 60.5 and 36.25. Both projects
+  confirm matching secondary overlay geometry with different UV
+  flags; the matte translation does not render this overlay.
+  Window and trim stores 18902/18903 still use distinct source
+  assemblies including Multiply2 and are not represented.
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -137,11 +144,11 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
 
 ## Bounded actual tests
 
-Stock nodewerkc validate passes (118 graph nodes, one primary HLSL,
+Stock nodewerkc validate passes (126 graph nodes, one primary HLSL,
 no diagnostics, semantic SHA-256
-fcb5aff44e0949cbdb058a42a788683f666434535b8d477e33719332659f81cd).
+b97abee0490aed520898015b1073f5f81fac557b17e890f1cd16ea5aec88c72a).
 Ordinary FHD leaf/source admission and actual portable linked
-emission produce CSMain/FilmPrepare/FilmRefit and 16,672 B of
+emission produce CSMain/FilmPrepare/FilmRefit and 17,984 B of
 prepared scratch, with closed V3, finite-receiver and selected
 point-caster roles. The preceding MS03-only leaf (exact graph SHA-256
 `9e1b782a8e49fbcc459ef8ee19750d97617d102994a7d1bbbeaac38b5865092a`)
@@ -200,13 +207,17 @@ no camera visibility is claimed for the other ten pieces. The new
 ownership is in `ms01_ms05_camera_samples` and `ms01_ms05_world_samples`
 in the receipt; older MS03 controls retain their original scope.
 
-In the current MS02 extension, FHD tick 0 pixel (24,169) owns real
+In the preceding three-piece MS02 extension, FHD tick 0 pixel (24,169) owns real
 wall 18855 at depth 3.109518; before it was a miss. All three new
 pieces have independently checked world-space ownership and the other
-two make no camera-visibility claim. Existing scene/camera/timing
+two make no camera-visibility claim. All eight now-restored centering
+placements have separate world-space owners, not new camera witnesses.
+Omitting centering changes the first pair ray from 18853_0 to 18856_0.
+Existing scene/camera/timing
 and independent earlier witness geometry are preserved. The linked
 master leaf is byte-identical to this updated study. Its existing
-27-cut whole-link receipt describes the previous leaf; only ordinary
+27-cut whole-link receipt describes the initial leaf on #412 head
+`61f93211ee14de3c397157049822a303eeb90978`; only ordinary
 current FHD leaf/source lowering was repeated for this increment.
 
 Run in an exact clean Nodewerk source checkout:

@@ -1,5 +1,5 @@
 {
-  "graph": "86df28336706713ac1f1076373fca905d7ba400651affd11f718444437ce90d5",
+  "graph": "af5a3b7806d6e026826c67d2a955926f4786c121a8a7d518833be4c196b8d380",
   "absolute_source_window": [
     7873585,
     8226134
@@ -970,6 +970,89 @@
       "previous": "road_1_1"
     }
   ],
+  "ms02_centered_pair_world_samples": [
+    {
+      "start": [
+        -1.51953125,
+        8.0,
+        1.9375
+      ],
+      "owner": "ms02_pair_18853_0",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.51953125,
+        8.0,
+        1.5625
+      ],
+      "owner": "ms02_pair_18853_1",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.703125,
+        8.0,
+        2.31640625
+      ],
+      "owner": "ms02_pair_18854_0",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.703125,
+        8.0,
+        1.18359375
+      ],
+      "owner": "ms02_pair_18854_1",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.3125,
+        8.0,
+        2.6953125
+      ],
+      "owner": "ms02_pair_18851_0",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.3125,
+        8.0,
+        0.8046875
+      ],
+      "owner": "ms02_pair_18851_1",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.515625,
+        8.0,
+        2.31640625
+      ],
+      "owner": "ms02_pair_18856_0",
+      "distance": 6.8983375,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.515625,
+        8.0,
+        1.18359375
+      ],
+      "owner": "ms02_pair_18856_1",
+      "distance": 6.8983375,
+      "previous": "road_1_1"
+    }
+  ],
+  "ms02_wrong_no_center": "ms02_pair_18856_0",
   "ms03_wrong_local_repeat": {
     "owner": "ms03_18670_0",
     "depth": 3.431214215884463
@@ -999,18 +1082,18 @@
   },
   "role_receipt": {
     "CSMain": {
-      "hlsl_sha256": "620d7cfad05c279ecc404635979f6541a126c1beeead265e3a479fce25ad63ad",
-      "bytes": 66041
+      "hlsl_sha256": "f94b4109c558ec1092d890e756fee4277a6ddadcdf0d9c486397cda0f0fade20",
+      "bytes": 68271
     },
     "FilmPrepare": {
-      "hlsl_sha256": "c2ef85bcebc8010e7645f0ceb227be7ce925744a7d4a8849fd317f972c1e6964",
-      "bytes": 74144
+      "hlsl_sha256": "de7ad2d67033b47bb4a0b2ca4f583b4dc2a69c7ff5e495ae638b4536c4730070",
+      "bytes": 76370
     },
     "FilmRefit": {
-      "hlsl_sha256": "9766f0d78a9bb443c482b079fe8f0f52ccba0d37c60d58a09c37c9d03ea5d3aa",
-      "bytes": 63601
+      "hlsl_sha256": "5d208660650d2f630924b111706573a8aefcfc11e4ca3279bda73ba090e449fa",
+      "bytes": 65827
     }
   },
-  "stock_prepared_bytes": 16672,
+  "stock_prepared_bytes": 17984,
   "frame_operations": 13
 }

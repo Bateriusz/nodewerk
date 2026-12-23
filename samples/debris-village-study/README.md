@@ -41,10 +41,10 @@ the detached montage placement does not retime it. Source phase-cropped Event 72
 Post126 and the remaining animated greetings are not substituted.
 The [Event 82 town study](../../references/farbrausch/studies/debris/event82-town/README.md)
 adds the genuine camera, road, selected houses and source light rig at
-absolute source ticks **[7873585,8226134)**. It includes selected MS01, MS03, MS05 opaque geometry and three genuine
-closed pieces of MS02. It does not include MS02's deleted-face groups
-or separate windows, remaining town layers, original textures, sky
-or clouds. It keeps the original viewport clear
+absolute source ticks **[7873585,8226134)**. It includes selected MS01, MS03, MS05 opaque geometry and all eleven
+MS02 opaque wall/roof pieces, including four source X-centered pairs.
+It does not include MS02's separate window/trim and overlay passes,
+remaining town layers, original textures, sky or clouds. It keeps the original viewport clear
 color instead of inventing a substitute sky. The stock normalized camera
 phase differs from integer source Buzz by at most 2.998393e−6; these
 are exact source window bounds, not a bit-exact optical playback claim.
@@ -75,7 +75,9 @@ section. The missing early source post cannot be replaced with this Glare.
 27-cue schedule, all 26 original child byte receipts, the shifted
 Glare, silent score and 307 linked shader roles; Event 82 owns its
 CSMain, FilmPrepare and FilmRefit, bound to the initial Event82 leaf
-listed in that receipt. After adding MS02's closed geometry, only the
+listed in that receipt at exact Draft head
+`61f93211ee14de3c397157049822a303eeb90978`. After adding MS02's closed
+geometry and centered pairs, only the
 [changed leaf's FHD source roles and witnesses](../../references/farbrausch/studies/debris/event82-town/receipt.json)
 were rechecked. This is source lowering only, not a new DXIL
 package, native executable, QHD/UHD qualification, visible playback

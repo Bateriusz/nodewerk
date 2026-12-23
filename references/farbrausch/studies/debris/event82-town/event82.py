@@ -65,11 +65,23 @@ MS_EXTRA_PATHS=((5610,5603,5594,18292,18273,18244),
                 (18254,18225,18199,18176,18155),
                 (18179,12269),(18180,31501),(18258,12051),(18224,31512),(18225,31501))
 PATHS+=MS_EXTRA_PATHS
-# MS02 can currently contribute only its three actual closed opaque boxes.
-# Do not fill the authored holes or rebuild the separate window geometry.
+# MS02 opaque group: three direct closed boxes and four pairs after
+# Mesh_Center. The source opcode table identifies 0xA6 as Mesh_Center
+# and 0x93 as Mesh_DeleteFaces; the former never deletes faces.
 MS02_MAT={18852:12256,18855:12256,18857:31512}
+# (geometry branch center, multiply, cube, material, overlay center,
+# overlay multiply, overlay cube, original X stride).
+MS02_CENTERED=((18853,18840,18821,12256,18863,18848,18836,12.),
+               (18854,18841,18822,12256,18864,18849,18837,36.25),
+               (18851,18839,18820,12256,18861,18847,18835,60.5),
+               (18856,18842,18823,31512,18866,18850,18838,36.25))
 PATHS+=((5610,5604,5590,18912,18909,18901,18885,18881,18879,18876,18872,18867,18852),
-        (18867,18855),(18879,18877,18873,18868,18857),(18872,12256),(18873,31512))
+        (18867,18855),(18879,18877,18873,18868,18857),(18872,12256),(18873,31512),
+        (18881,18878,18875,18870),(18878,18874,18871))
+PATHS+=tuple((18868 if mat==31512 else 18867,m,mul,k)
+             for m,mul,k,mat,_,_,_,_ in MS02_CENTERED)
+PATHS+=tuple((18871 if mat==31512 else 18870,m,mul,k)
+             for _,_,_,mat,m,mul,k,_ in MS02_CENTERED)
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -284,13 +296,21 @@ def authority(b,name):
     need(ops[5604][0][0]==0xc3 and fl(5604)==(1,1,1,0,.25,0,30,0,0)
          and ops[5590][2]==['o.house.ms02'], 'separate MS02 source placement')
     need(child(18867)==[18853,18852,18854,18851,18855] and child(18868)==[18856,18857]
-         and all(ops[k][0][0]==0xa6 and ops[k][3]==(0,1) for k in (18853,18854,18851,18856)),
-         'keep distinct source-only deleted-face siblings out of the box subset')
+         and child(18870)==[18863,18862,18864,18861,18865] and child(18871)==[18866,18860],
+         'exact MS02 diffuse and separate matte-excluded overlay closure')
     need(all(ops[k][0][0]==0x89 and ops[k][3][-2:]==(5,5) for k in (18876,18877))
          and all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) and fl(k)[7:10]==(0,0,0)
                  for k in MS02_MAT), 'distinct MS02 closed cuboids and UV-only transforms')
+    for center,repeat,cube,_,overlay,orepeat,ocube,step in MS02_CENTERED:
+        need(all(ops[k][0][0]==0xa6 and ops[k][3]==(0,1) for k in (center,overlay))
+             and all(ops[k][0][0]==0x95 and fl(k)[:9]==FIX+(step,0,0)
+                     and ops[k][3][9:]==(2,0,0,0,0,0,0,0) for k in (repeat,orepeat))
+             and ops[cube][0][0]==ops[ocube][0][0]==0x81
+             and ops[cube][3][:4]==(1,1,1,15) and ops[ocube][3][:4]==(1,1,1,5)
+             and ops[cube][3][4:]==ops[ocube][3][4:] and fl(cube)[7:10]==(0,0,0),
+             'Mesh_Center X mask, source repeat/translation and equivalent overlay geometry')
     ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,5726,5600,18711,*MS03_MAT,5603,5602,18197,18176,
-         *(k for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),5604,*MS02_MAT,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+         *(k for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),5604,*MS02_MAT,*(k for _,_,k,_,_,_,_,_ in MS02_CENTERED),*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
     return data,{i:ops[i][3] for i in ids}
 
 
@@ -424,6 +444,19 @@ def make(repo,picked):
         half[name]=[v/64 for v in (sx,sy,sz)]
         objects.append(dict(id=f'ms02_{k}',geometry=name,material=f'm_{material}',
                             transform=dict(position=chart(center),rotation=[0,-90,0])))
+    for center_id,_,k,material,_,_,_,step in MS02_CENTERED:
+        sx,sy,sz,_,_,_,x,y,z=tuple(map(F,rows[k][4:]))
+        # Source box is bottom-Y. Multiply first in mesh X, and then
+        # subtract the X midpoint of the two-copy bounding box, not the
+        # midpoint of each primitive. Preserve Y and Z exactly.
+        midpoint=.5*((x-sx/2)+(x+step+sx/2))
+        name=f'box_{k}'
+        half[name]=[v/64 for v in (sx,sy,sz)]
+        for occurrence in (0,1):
+            cx=x+occurrence*step-midpoint
+            center=(ms02_offset[0]+z,ms02_offset[1]+y+sy/2,ms02_offset[2]-cx)
+            objects.append(dict(id=f'ms02_pair_{center_id}_{occurrence}',geometry=name,material=f'm_{material}',
+                                transform=dict(position=chart(center),rotation=[0,-90,0])))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):
