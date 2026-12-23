@@ -10,6 +10,7 @@ import shutil
 
 import matte_peers
 import subtract_keys
+from gen7 import runway_camera
 from gen6 import orbital_camera
 from gen6.lighting import orbital_lights
 from gen6.white_cylinder import cylinder as orbital_cylinder
@@ -59,7 +60,8 @@ def gen9_join(city: str, grid: str) -> str:
 
 
 def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool = True,
-            source_gen6_points: bool = True, source_gen6_cylinder: bool = True) -> Path:
+            source_gen6_points: bool = True, source_gen6_cylinder: bool = True,
+            source_gen7_pose: bool | None = None) -> Path:
     """Materialize editable stock peer inputs; never write into shipping samples."""
     output = output.resolve()
     if output.is_relative_to(SAMPLES) or output.is_relative_to(HERE):
@@ -97,6 +99,14 @@ def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool
         framed[name] = orbital_lights.apply(framed[name])
         if source_gen6_cylinder:
             framed[name] = orbital_cylinder.authored(framed[name])
+    # Earlier historical switches must continue reproducing their original
+    # whole corpus. An explicit True can select the independent Gen7 pose on
+    # an earlier Gen6 stage if the exact Gen7 receiver is available.
+    if source_gen7_pose is None:
+        source_gen7_pose = exact_subtract and source_gen6_pose and source_gen6_points and source_gen6_cylinder
+    if source_gen7_pose:
+        name = "long_runway.nwgraph"
+        framed[name] = runway_camera.apply(framed[name])
     framed["generation9.nwgraph"] = gen9_join(
         inputs["generation9.nwgraph"].read_text(encoding="utf-8"),
         (HERE/"gen9_white_grid/study/gen9-white-grid.nwgraph").read_text(encoding="utf-8"))
@@ -120,7 +130,10 @@ if __name__ == "__main__":
                         help="stage the preceding visual corpus with its source camera and three proxy lamps")
     parser.add_argument("--historical-gen6-no-cylinder", action="store_true",
                         help="stage the preceding five-source-point visual corpus without the original 19-sided hull")
+    parser.add_argument("--historical-gen7-camera", action="store_true",
+                        help="stage the preceding visual corpus with eight historical runway camera shots")
     args = parser.parse_args()
     print(prepare(args.output, source_gen6_pose=not args.historical_gen6_camera,
                   source_gen6_points=not args.historical_gen6_lights,
-                  source_gen6_cylinder=not args.historical_gen6_no_cylinder))
+                  source_gen6_cylinder=not args.historical_gen6_no_cylinder,
+                  source_gen7_pose=False if args.historical_gen7_camera else None))

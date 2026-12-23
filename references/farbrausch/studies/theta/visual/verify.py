@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.pre_gen7 = prepare.prepare(Path(temp.name) / "pre-gen7", source_gen7_pose=False)
         cls.point_only = prepare.prepare(Path(temp.name) / "gen6-point-only", source_gen6_cylinder=False)
         cls.camera_only = prepare.prepare(Path(temp.name) / "gen6-camera-only", source_gen6_points=False)
         cls.historical = prepare.prepare(Path(temp.name) / "pre-gen6", source_gen6_pose=False)
@@ -96,7 +97,7 @@ class VisualStudy(unittest.TestCase):
         gen9=field(self.study,"production")[1]["screen_layers"]["layers"][-4:]
         self.assertEqual(matte_peers.root_bands(),gen9)
         for stem,tick in t_for.items():
-            name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.historical.parent/name if stem=="orbital_transit" else self.master.parent/name
+            name=stem+".nwgraph"; source=prepare.THETA/name; staged=self.historical.parent/name if stem in ("orbital_transit","long_runway") else self.master.parent/name
             with self.subTest(peer=name):
                 lines,prior=field(source,"production"); newlines,changed=field(staged,"production")
                 # Every graph line except the two precisely checked JSON parameters is identical.
@@ -216,7 +217,7 @@ class VisualStudy(unittest.TestCase):
             name = stem + ".nwgraph"
             with self.subTest(peer=name):
                 stock = prepare.THETA / name
-                staged = (self.historical if stem == "orbital_transit" else self.master).parent / name
+                staged = (self.historical if stem in ("orbital_transit","long_runway") else self.master).parent / name
                 _, old = field(stock, "scene")
                 _, updated = field(staged, "scene")
                 oldshots = [s for c in old["cameras"] for s in c["shots"]]
@@ -264,7 +265,7 @@ class VisualStudy(unittest.TestCase):
         files = {path.name for path in self.master.parent.iterdir()}
         self.assertEqual(files, {path.name for path in self.historical.parent.iterdir()})
         name = "orbital_transit.nwgraph"
-        self.assertEqual([f for f in files if (self.master.parent/f).read_bytes() !=
+        self.assertEqual([f for f in files if (self.pre_gen7.parent/f).read_bytes() !=
                           (self.historical.parent/f).read_bytes()], [name])
         old, new = self.historical.parent/name,self.camera_only.parent/name
         self.assertEqual(hashlib.sha256(old.read_text().encode()).hexdigest(),
@@ -310,7 +311,7 @@ class VisualStudy(unittest.TestCase):
         self.assertEqual(tuple(actual.render_crop(265000,(800,90,801,91))), (0.,0.,0.,1.))
 
     def test_gen6_closed_hull_changes_one_staged_peer(self):
-        old, new = self.point_only.parent, self.master.parent
+        old, new = self.point_only.parent, self.pre_gen7.parent
         name="orbital_transit.nwgraph"
         self.assertEqual({f.name for f in old.iterdir()},{f.name for f in new.iterdir()})
         self.assertEqual([f.name for f in new.iterdir() if f.read_bytes()!=(old/f.name).read_bytes()],[name])
@@ -332,6 +333,35 @@ class VisualStudy(unittest.TestCase):
         self.assertEqual(result,[1.,1.,1.,1.]);self.assertAlmostEqual(depth[0],.72680198,places=6)
         result,depth,_=renderer.sample(880000,(902,449,903,450))
         self.assertAlmostEqual(result[0],.56856389,places=6);self.assertAlmostEqual(depth[0],2.57767022,places=6)
+
+    def test_gen7_source_camera_changes_only_one_staged_pose(self):
+        from gen7 import runway_camera
+        a,b=self.pre_gen7.parent,self.master.parent
+        name="long_runway.nwgraph"
+        self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
+        self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
+        self.assertEqual(hashlib.sha256((a/name).read_bytes()).hexdigest(),runway_camera.PRIOR)
+        self.assertEqual(hashlib.sha256((b/name).read_bytes()).hexdigest(),
+                         "6b6fd85547d33404f158be200fd2003583ce8c0eed19c6ebaa5b9b20efe0f86f")
+        lines0,old=field(a/name,"scene");lines1,new=field(b/name,"scene")
+        self.assertEqual(lines0,lines1)
+        oldcam,=old.pop("cameras");newcam,=new.pop("cameras");self.assertEqual(new,old)
+        self.assertEqual(oldcam["id"],newcam["id"]);self.assertEqual(len(oldcam["shots"]),8)
+        shot,=newcam["shots"]
+        self.assertEqual((shot["start_tick"],shot["end_tick"]),(0,runway_camera.D))
+        self.assertEqual(shot["projection"],oldcam["shots"][0]["projection"])
+        self.assertEqual((len(shot["position_track"]["keys"]),len(shot["target_track"]["keys"])),(10,583))
+        renderer=oracle(b/name);rgba,depth,_=renderer.sample(123456,(880,640,881,641))
+        self.assertAlmostEqual(depth[0],2.126539,places=5)
+        self.assertAlmostEqual(rgba[0],.129994,places=5)
+        # Both legitimate checkouts imply exactly the same published master peer.
+        table=runway_camera.SOURCE.read_bytes();table=table.replace(b"\r\n",b"\n")
+        testfile=b.parent/"gen7-source-checkout.json"
+        with patch.object(runway_camera,"SOURCE",testfile):
+            for d in (table,table[:-1]+b"\r\n"):
+                testfile.write_bytes(d);self.assertEqual(runway_camera.apply((a/name).read_text()),(b/name).read_text())
+            testfile.write_bytes(table+b"\n")
+            with self.assertRaisesRegex(ValueError,"control digest"):runway_camera.apply((a/name).read_text())
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:
