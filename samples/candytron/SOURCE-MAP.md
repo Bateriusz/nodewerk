@@ -575,9 +575,9 @@ the original score and final audiovisual acceptance remain open.
 
 ## Water source schedule
 
-The sibling `water.nwgraph` is the editable product copy of the
-[Water study](../../references/farbrausch/studies/candytron/water-room/README.md).
-The master loads only the sibling. The reference stays outside the delivery.
+The master loads only the sibling `water.nwgraph`. It descends from the
+[Water study](../../references/farbrausch/studies/candytron/water-room/README.md);
+that older reference remains outside the delivery and retains its donor cage.
 The [original graph](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L2510-L2644)
 and [dispatch](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/genthree/data/candytron_final_064.csl#L4314-L4328)
 are from Farbrausch, fr-030 Candytron, adapted under
@@ -589,12 +589,23 @@ The cut uses the first 48 kHz ticks at or beyond beats 216 and 232
 on the source clock, `ceil(beat * 20045 * 160 / 147)`. Local ticks
 [0,349083) span master [4712621,5061704). The fixed view and moving
 parent use the same source clock as the late Spline 63 multiply. The
-editable key-7 cage is adapted from Rotate Josie with Water's local
-transform and one subdivision. Splines 64 and 65 drive rotation and
-translation. The translation-only parent adds Spline 66 at its own knots.
-Room geometry and the ordered RGB8 post follow the study. The pose remains
-fixed, light directions hold their entry values, and the deforming surface
-is absent. The glyph is a procedural approximation. The transport score
+editable key-7 cage uses the original Water compact occurrence and local
+transform, with one subdivision. This replaces the earlier Rotate Josie donor,
+not the existing held-pose policy. The fixed Viewport look-at eye is signed
+Q16 Z −621057, not the previously double-normalized −155264. The RPT path
+normalizes both face positions and the sourced eye exactly once. Original target
+Y −41920 and the original eye give the maintained Q16 Euler pitch 4417; zoom,
+depth limits and source windows are unchanged. Splines 64 and 65 still drive
+rotation and translation; the translation-only parent adds Spline 66 at its
+own knots. Label 38 retains the original common motion, not a second camera.
+Room geometry and ordered RGB8 post remain unchanged. Skeletal motion, the
+deforming Water surface and dynamic lights are still missing. The “030” glyph
+is still a procedural approximation. At original key-seven tick 4,865,856
+a sparse CPU ray sees the recovered actor at depth 1.509581 before the room
+at 18.234985; the old eye missed the actor. This is not a GPU, final-frame or
+whole-master acceptance. Earlier whole-master receipts are historical and do
+not qualify this changed leaf.
+The transport score
 retains the first twenty markers and appends cut_20 at tick 4712621.
 The linked NWAS digest is
 `379ebed05daff4c9987d0a28ac511c538f6d73ed88c760d419d4ad57cf4420c8`.
