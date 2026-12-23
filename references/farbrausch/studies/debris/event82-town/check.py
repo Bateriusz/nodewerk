@@ -33,9 +33,9 @@ def run(repo,inputs,frozen):
         e.need(d is not None and not diag,'ordinary type parse failed')
         r,=compiler._reachable_shader_roots(d)
         return film.FrameOracle(d,r)
-    candidate=test_graph(text,frozen.name)
-    D=candidate.scene.duration_ticks
-    e.need(D==352549 and len(candidate.scene.objects)==83,'duration or shape count drift')
+    full_candidate=test_graph(text,frozen.name)
+    D=full_candidate.scene.duration_ticks
+    e.need(D==352549 and len(full_candidate.scene.objects)==98,'duration or shape count drift')
     # Full phase is an ordinary V3 path. Quantify the exact source
     # integer Buzz vs stock normalized phase; do not claim x87 identity.
     fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
@@ -71,11 +71,40 @@ def run(repo,inputs,frozen):
                'actual viewport vs source ray selection')
         return hit,sample[0][:3],q
 
+    complete=e.read_param(text,'scene')
+    before_cluster=dict(complete,objects=[o for o in complete['objects']
+                                          if not o['id'].startswith('village_')])
+    previous_cluster_text=set_param(text,'scene',before_cluster)
+    candidate=test_graph(previous_cluster_text,'without-ms01-ms05.nwgraph')
+    cluster_camera=[]
+    for tick,x,y,owner,k,instance in ((0,20,295,5603,18132,1),(122500,85,294,5603,18133,1),
+                                     (127500,0,527,5602,18138,0),(132500,93,522,5602,18137,1),
+                                     (140000,113,506,5602,18153,1)):
+        h,col,z=primary(full_candidate,tick,x,y)
+        prev,pc,pz=primary(candidate,tick,x,y)
+        e.need(h is not None and h.object_id==f'village_{owner}_{k}_{instance}' and z+.01<pz,
+               'a distinct MS01/MS05 source box must own and change the observed sample')
+        cluster_camera.append(dict(tick=tick,pixel=[x,y],owner=h.object_id,depth=z,color=col,
+                                   previous=prev.object_id if prev else 'miss',
+                                   max_rgb_delta=max(abs(a-b) for a,b in zip(col,pc))))
+    e.need(max(row['max_rgb_delta'] for row in cluster_camera)>.01,'new cluster samples did not change RGB')
+    cluster_world=[]
+    for o in complete['objects']:
+        if not o['id'].startswith('village_'):
+            continue
+        x,_,z=o['transform']['position']
+        ray=(x,8.,z)
+        h=full_candidate.renderer.trace(ray,(0,-1,0))
+        prev=candidate.renderer.trace(ray,(0,-1,0))
+        e.need(h is not None and h.object_id==o['id'] and (prev is None or h.distance+.01<prev.distance),
+               'the declared MS01/MS05 roof or wall does not own its world probe')
+        cluster_world.append(dict(start=ray,owner=h.object_id,distance=h.distance,
+                                  previous=prev.object_id if prev else 'miss'))
     # Reproduce historical evidence in the identical pre-MS03 scene.
     # Older points can legitimately be occluded by this foreground house.
-    sc=e.read_param(text,'scene')
+    sc=e.read_param(previous_cluster_text,'scene')
     before_ms03=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('ms03_')])
-    legacy_text=set_param(text,'scene',before_ms03)
+    legacy_text=set_param(previous_cluster_text,'scene',before_ms03)
     base=test_graph(legacy_text,'without-ms03.nwgraph')
     historical_now=[]
     wave=[(0,(440,342),'face_19625'),(58758,(20,286),'face_19627'),
@@ -120,7 +149,7 @@ def run(repo,inputs,frozen):
                                previous=prev.object_id if prev else 'miss'))
     # A common incorrect repeat keeps the initial translation and spins
     # only each local box. This must lose the source-authored second wall.
-    local_spin=e.read_param(text,'scene')
+    local_spin=e.read_param(previous_cluster_text,'scene')
     by_id={o['id']:o for o in local_spin['objects']}
     for k in e.MS03_REPEATS:
         by_id[f'ms03_{k}_1']['transform']['position']=by_id[f'ms03_{k}_0']['transform']['position']
@@ -266,6 +295,7 @@ def run(repo,inputs,frozen):
                 more01_camera_sample=more_camera,more01_world_samples=more_world,
                 ms03_camera_samples=ms03_camera,ms03_world_samples=ms03_world,
                 ms03_occluded_prior_pixels=historical_now,
+                ms01_ms05_camera_samples=cluster_camera,ms01_ms05_world_samples=cluster_world,
                 ms03_wrong_local_repeat=dict(owner=unwitnessed.object_id if unwitnessed else None,
                                             depth=spin_depth if math.isfinite(spin_depth) else None),wrong_scale_depth=wz,
                 roof_world_ray=dict(start=roof_ray,owner=rh.object_id,without=old_rh.object_id),

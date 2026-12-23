@@ -8,7 +8,7 @@ direction by theunitedstatesofamerica/fiver2 and Farbrausch).
 raw project, texture, program, music or movie is redistributed.
 
 This standalone study extends the Event 82 graph at PR #412 head
-`9fb0bf813165f4a2500034085a2d3eb0f8a5ba80`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
+`54aa8e9894be7bb5545aea96da6932dbc2914667`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
 runtime operator, CZ4, retained, history, custom material or
 whole-film source verifier changed. The only scene represented is a
 real opaque subset; the sky, remaining town groups, texture/lighting
@@ -100,6 +100,21 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   only the selected texture coordinates. The separate material/overlay
   group 18749, the other three houses and clothes-line root 5717
   are not included. Brick and roof remain matte material adaptations.
+- The same street cluster contributes the full chosen opaque
+  wall/roof branches of two additional houses, MS01 and MS05. MS01
+  follows 5603 → 5594 → 18292 → 18273 → 18244 with three source
+  cuboids and five placements. Repeat 18159 supplies both opposite
+  wall pairs. MS05 follows 5602 → 5593 → 18318 → 18305 → 18294
+  with six cuboids and ten placements. Repeats 18198 and 18174
+  supply separate opposite pairs; the (9,0,−2) displacement at
+  18197 follows the second repeat and the same offset at 18176
+  places its separate roof slab. The original MS05 scene turn is
+  +¼; instead of adding it to a box center, transform each
+  occurrence around its mesh origin and translate by the exact
+  5602 and 5726 placements. These are geometry controls using the
+  actual material identities, not original window/overlay/post
+  passes. MS02 remains unrepresented; it combines true face
+  deletion and independent detail branches.
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -111,16 +126,18 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
 
 ## Bounded actual tests
 
-Stock nodewerkc validate passes (94 graph nodes, one primary HLSL,
+Stock nodewerkc validate passes (112 graph nodes, one primary HLSL,
 no diagnostics, semantic SHA-256
-66b395b886e96de3301ace042b2f1e593952426165c698a7db998c46313f1d15).
+890eb1b2dcbd30c716d7f4c9e6558936e8a21e62a737481cd2c720d665a71586).
 Ordinary FHD leaf/source admission and actual portable linked
-emission produce CSMain/FilmPrepare/FilmRefit and 13,712 B of
+emission produce CSMain/FilmPrepare/FilmRefit and 16,176 B of
 prepared scratch, with closed V3, finite-receiver and selected
-point-caster roles. The FHD leaf also passed ordinary `compile-package` with Linux DXC
-1.8 dev 4662-416fab6b (developer override), followed by `inspect --allow-dev`
-with default integrity checks, 93,391 bytes. This is not a shipping package,
-executable, physical playback or full profile integration.
+point-caster roles. The preceding MS03-only leaf (exact graph SHA-256
+`9e1b782a8e49fbcc459ef8ee19750d97617d102994a7d1bbbeaac38b5865092a`)
+passed ordinary `compile-package` with Linux DXC 1.8 dev 4662-416fab6b
+and `inspect --allow-dev` (93,391 bytes). This is not an output for the
+new MS01/MS05 graph. It is not a shipping package, executable, physical
+playback or full profile integration.
 
 At actual FHD CPU pixel centers before the MS03 foreground insertion:
 - tick 0 (440,342), wall19625 at depth 7.1089735. Removing the
@@ -164,6 +181,13 @@ center presents the wrong wall at depth 3.431214 instead of 2.934130 at
 pixel (313,362), tick 0. Previous controls are still exercised against
 the same scene without only MS03; `receipt.json` records the new
 ownership separately.
+
+Two MS01 walls and three MS05 faces have actual FHD source-camera
+ownership. All five replace rays that previously saw the background.
+All 15 added parts have independent downward world-space probes;
+no camera visibility is claimed for the other ten pieces. The new
+ownership is in `ms01_ms05_camera_samples` and `ms01_ms05_world_samples`
+in the receipt; older MS03 controls retain their original scope.
 
 Run in an exact clean Nodewerk source checkout:
 ```

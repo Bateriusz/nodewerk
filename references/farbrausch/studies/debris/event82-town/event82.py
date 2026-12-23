@@ -48,6 +48,23 @@ PATHS+=((5747,5726,5720,5718,5614,5610,5600,5592,18752,18751,18747),
         (18747,18737,18727,18709,18692,18670),
         (18747,18738,18724,18710),(18747,18739,18725,18711,18694,18671),
         (18747,18740,18726,18712),(18727,12050),(18724,31501),(18725,12050),(18726,12050))
+# Two other authentic 5726 descendants; selected complete opaque groups.
+# Primitive, material, repeat owner (zero means no repeat), inner offset.
+MS01_SHAPE=((18133,12269,18159,0),(18132,12269,18159,0),(18158,31501,0,0))
+MS05_SHAPE=((18154,12051,18198,0),(18153,12051,18198,0),
+            (18138,12051,18174,18197),(18137,12051,18174,18197),
+            (18196,31512,0,0),(18155,31501,0,18176))
+MS_CLUSTERS=((5603,0,MS01_SHAPE),(5602,1,MS05_SHAPE))
+MS_EXTRA_PATHS=((5610,5603,5594,18292,18273,18244),
+                (18244,18210,18179,18159,18144,18133),
+                (18144,18132),(18244,18211,18180,18158),
+                (5610,5602,5593,18318,18305,18294),
+                (18294,18279,18258,18223,18198,18175,18154),(18175,18153),
+                (18223,18197,18174,18152,18138),(18152,18137),
+                (18294,18280,18254,18224,18196),
+                (18254,18225,18199,18176,18155),
+                (18179,12269),(18180,31501),(18258,12051),(18224,31512),(18225,31501))
+PATHS+=MS_EXTRA_PATHS
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -240,7 +257,27 @@ def authority(b,name):
          'each MS03 repeat is two rigid instances; no random, UV-step or extrude')
     need(all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) and fl(k)[7:10]==(0,0,0)
              for k in MS03_MAT),'complete bottom-Y cube set for MS03')
-    ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,5726,5600,18711,*MS03_MAT,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+    need(all(ops[k][0][0]==0xc3 for k in (5603,5602)) and fl(5603)==FIX+(-1,0,16)
+         and fl(5602)==(1,1,1,0,.25,0,-31.375,0,26)
+         and ops[5594][2]==['o.house.ms01'] and ops[5593][2]==['o.house.ms05'],
+         'separate MS01/MS05 occurrence charts')
+    need(child(18244)==[18210,18211] and child(18144)==[18133,18132]
+         and child(18294)==[18279,18280] and child(18223)==[18198,18197]
+         and child(18175)==[18154,18153] and child(18152)==[18138,18137]
+         and child(18254)==[18224,18225],
+         'complete selected MS01/MS05 opaque groups')
+    need(all(ops[k][0][0]==0x89 and ops[k][3][-2:]==(5,5)
+             for k in (18210,18211,18279,18280,18199)),
+         'MS01/MS05 selected texture operations must not alter positions')
+    need(all(ops[k][0][0]==0x95 and ops[k][3][9:]==(2,0,0,0,0,0,0,0)
+             and fl(k)[:9]==(1,1,1,0,.5,0,0,0,0) for k in (18159,18198,18174))
+         and all(ops[k][0][0]==0x88 and fl(k)==(0,1,1,1,0,0,0,9,0,-2) for k in (18197,18176)),
+         'MS01/MS05 retain origin-half-turn pairs and post-repeat offsets')
+    need(all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) and fl(k)[7:10]==(0,0,0)
+             for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),
+         'selected MS01/MS05 complete bottom-Y cubes')
+    ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,5726,5600,18711,*MS03_MAT,5603,5602,18197,18176,
+         *(k for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
     return data,{i:ops[i][3] for i in ids}
 
 
@@ -348,6 +385,24 @@ def make(repo,picked):
                 transform['rotation']=[0,-180,0]
             objects.append(dict(id=f'ms03_{k}_{instance}',geometry=name,material=f'm_{material}',
                                 transform=transform))
+    for owner,quarter,group in MS_CLUSTERS:
+        world_offset=tuple(F(a)+F(b) for a,b in zip(rows[5726][6:9],rows[owner][6:9],strict=True))
+        for k,material,repeat,inner in group:
+            sx,sy,sz,_,_,_,x,y,z=tuple(map(F,rows[k][4:]))
+            ix,iy,iz=tuple(map(F,rows[inner][7:10])) if inner else (0,0,0)
+            name=f'box_{k}'
+            half[name]=[v/64 for v in (sx,sy,sz)]
+            for instance,sign in enumerate((1,-1) if repeat else (1,)):
+                xx,zz=x*sign+ix,z*sign+iz
+                if quarter:
+                    xx,zz=zz,-xx
+                center=(world_offset[0]+xx,world_offset[1]+y+sy/2+iy,world_offset[2]+zz)
+                transform=dict(position=chart(center))
+                yaw=-(quarter+2*instance)*90
+                if yaw:
+                    transform['rotation']=[0,yaw,0]
+                objects.append(dict(id=f'village_{owner}_{k}_{instance}',geometry=name,material=f'm_{material}',
+                                    transform=transform))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):

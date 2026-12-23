@@ -1,5 +1,5 @@
 {
-  "graph": "9e1b782a8e49fbcc459ef8ee19750d97617d102994a7d1bbbeaac38b5865092a",
+  "graph": "6a52cf9a125675664dbfec195cd13a73aeb60f55cdb987a967625ce7e7fab14e",
   "absolute_source_window": [
     7873585,
     8226134
@@ -689,6 +689,240 @@
       "depth": 3.174277017796505
     }
   ],
+  "ms01_ms05_camera_samples": [
+    {
+      "tick": 0,
+      "pixel": [
+        20,
+        295
+      ],
+      "owner": "village_5603_18132_1",
+      "depth": 2.5532323566559225,
+      "color": [
+        0.11878993676077113,
+        0.12357758531919236,
+        0.12240822640445537
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.15261285069664254
+    },
+    {
+      "tick": 122500,
+      "pixel": [
+        85,
+        294
+      ],
+      "owner": "village_5603_18133_1",
+      "depth": 2.584702932424679,
+      "color": [
+        0.11378012681947386,
+        0.11958061840132117,
+        0.11967636117528971
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.15945025169498392
+    },
+    {
+      "tick": 127500,
+      "pixel": [
+        0,
+        527
+      ],
+      "owner": "village_5602_18138_0",
+      "depth": 2.10644814984586,
+      "color": [
+        0.10614634073709242,
+        0.11349016970428272,
+        0.11551363344515417
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.13687721768689107
+    },
+    {
+      "tick": 132500,
+      "pixel": [
+        93,
+        522
+      ],
+      "owner": "village_5602_18137_1",
+      "depth": 1.7405190075556325,
+      "color": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.14102011469025846
+    },
+    {
+      "tick": 140000,
+      "pixel": [
+        113,
+        506
+      ],
+      "owner": "village_5602_18153_1",
+      "depth": 1.9680483616182716,
+      "color": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.1424408608128476
+    }
+  ],
+  "ms01_ms05_world_samples": [
+    {
+      "start": [
+        -0.84375,
+        8.0,
+        2.25
+      ],
+      "owner": "village_5603_18133_0",
+      "distance": 6.7499,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        0.15625,
+        8.0,
+        2.25
+      ],
+      "owner": "village_5603_18133_1",
+      "distance": 6.7499,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        -0.34375,
+        8.0,
+        2.75
+      ],
+      "owner": "village_5603_18132_0",
+      "distance": 6.7499,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.34375,
+        8.0,
+        1.75
+      ],
+      "owner": "village_5603_18132_1",
+      "distance": 6.7499,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.34375,
+        8.0,
+        2.25
+      ],
+      "owner": "village_5603_18158_0",
+      "distance": 6.7733375,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        0.60546875,
+        8.0,
+        2.42578125
+      ],
+      "owner": "village_5602_18154_0",
+      "distance": 7.4374,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        0.60546875,
+        8.0,
+        2.69921875
+      ],
+      "owner": "village_5602_18154_1",
+      "distance": 7.4374,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        0.1640625,
+        8.0,
+        2.5625
+      ],
+      "owner": "village_5602_18153_0",
+      "distance": 7.4374,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        1.046875,
+        8.0,
+        2.5625
+      ],
+      "owner": "village_5602_18153_1",
+      "distance": 7.4374,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        0.66796875,
+        8.0,
+        2.14453125
+      ],
+      "owner": "village_5602_18138_0",
+      "distance": 7.46865,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        0.66796875,
+        8.0,
+        2.41796875
+      ],
+      "owner": "village_5602_18138_1",
+      "distance": 7.46865,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        0.16796875,
+        8.0,
+        2.28125
+      ],
+      "owner": "village_5602_18137_0",
+      "distance": 7.46865,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        1.16796875,
+        8.0,
+        2.28125
+      ],
+      "owner": "village_5602_18137_1",
+      "distance": 7.46865,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        0.60546875,
+        8.0,
+        2.5625
+      ],
+      "owner": "village_5602_18196_0",
+      "distance": 7.453025,
+      "previous": "road_0_1"
+    },
+    {
+      "start": [
+        0.66796875,
+        8.0,
+        2.28125
+      ],
+      "owner": "village_5602_18155_0",
+      "distance": 7.484275,
+      "previous": "road_0_1"
+    }
+  ],
   "ms03_wrong_local_repeat": {
     "owner": "ms03_18670_0",
     "depth": 3.431214215884463
@@ -718,18 +952,18 @@
   },
   "role_receipt": {
     "CSMain": {
-      "hlsl_sha256": "c88fcd2442e42d997a4d13517080f42df689d02f658f7e607ba99b866bf2696e",
-      "bytes": 59336
+      "hlsl_sha256": "80630cda7a19f1ea1963400a66e3c1776e3f2d0cb1661491755b020ed81988f4",
+      "bytes": 64357
     },
     "FilmPrepare": {
-      "hlsl_sha256": "73777b00f83c3f1435cd731311088e943be804a2cf57afd7827fe468f37c289d",
-      "bytes": 67441
+      "hlsl_sha256": "6aa0035b31aae5d83e8944f2f02c11aafecce0687872328813d566d4f2d3bc8c",
+      "bytes": 72462
     },
     "FilmRefit": {
-      "hlsl_sha256": "1d4df2e8df19225bf52ad12eb86741352ac8b7378adf963d51832ad92a8f5f06",
-      "bytes": 56898
+      "hlsl_sha256": "c0ce076ae2aae22696bd2487e91e87f08acdb312505d9801c1f0362eaf9fc12c",
+      "bytes": 61919
     }
   },
-  "stock_prepared_bytes": 13712,
+  "stock_prepared_bytes": 16176,
   "frame_operations": 13
 }
