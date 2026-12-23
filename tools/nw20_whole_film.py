@@ -204,10 +204,15 @@ def param(id_,name,type_,data,phase="initialization"):
 def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,
                   near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False,portable_scene=False,
                   observer=False):
+    from nw20_composition import _refuse_fx9_linked, _refuse_fx9_materialized
+
+    source = clip.graph
+    _refuse_fx9_linked(source)
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
-    child,issues=compiler.parse_graph_text(clip.graph,source_name=clip.target)
+    child,issues=compiler.parse_graph_text(source,source_name=clip.target)
     require(child is not None and not issues,f"unusable linked clip: {clip.label}")
+    _refuse_fx9_materialized(child)
     shader_roots=compiler._reachable_shader_roots(child)
     require(len(shader_roots)==1 and shader_roots[0].operator_id==nw13_film.OPERATOR
             and nw13_film.history.read_feedback(child) is None,
@@ -315,21 +320,107 @@ def linked_overlay(film, extent, reference, *, observer=False):
     return overlay
 
 
-def raster_inputs(film):
-    """Select the closed raster alternative from parsed child operators."""
+def _capture_linked_film(document, film):
+    from nw20_composition import Clip, Composition, _refuse_fx9_linked, _refuse_fx9_materialized
+
+    _refuse_fx9_materialized(document)
+    # The actual composition reader emits exact frozen records. Do not admit
+    # a direct caller's switching property on routes that plan or lower.
+    require(type(film) is Composition, "linked lower requires a captured composition")
+    clips = film.clips
+    require(type(clips) is tuple, "linked lower requires captured composition clips")
+    captured = []
+    for clip in clips:
+        require(type(clip) is Clip, "linked lower requires captured composition clips")
+        source = clip.graph
+        _refuse_fx9_linked(source)
+        captured.append(replace(clip, graph=source))
+    # Own the records downstream; strict source strings themselves are
+    # immutable and need not be copied.
+    return replace(film, clips=tuple(captured))
+
+
+def _raster_rows(clips):
+    return tuple((clip.target, clip.label, clip.graph) for clip in clips)
+
+
+def _read_raster_selection(rows):
     from nw06_export import RENDER_OPERATORS
+    from nw20_composition import _refuse_fx9_materialized
 
     selected = {}
     documents = {}
-    for i, clip in enumerate(film.clips):
-        if clip.graph not in documents:
-            child, issues = compiler.parse_graph_text(clip.graph, source_name=clip.target, _defer_source_admission=True)
-            require(child is not None and not issues, f"unusable linked clip: {clip.label}")
-            documents[clip.graph] = child
-        child = documents[clip.graph]
+    for i, (target, label, source) in enumerate(rows):
+        if source not in documents:
+            child, issues = compiler.parse_graph_text(source, source_name=target, _defer_source_admission=True)
+            require(child is not None and not issues, f"unusable linked clip: {label}")
+            _refuse_fx9_materialized(child)
+            documents[source] = child
+        child = documents[source]
         if any(node.operator_id in RENDER_OPERATORS for node in child.nodes.values()):
             selected[i] = child
     return selected
+
+
+def _raster_operator_rows(child):
+    return tuple((node.node_id, node.operator_id, node.version) for node in child.nodes.values())
+
+
+class _RasterSelection(dict):
+    """External inspection result; its mutable children are never lowered."""
+
+    __slots__ = ("_origins", "_occurrences", "_source_rows")
+
+    def __init__(self, *args, **kwargs):
+        raise ValueError("linked raster selection must come from the source reader")
+
+    def __setattr__(self, name, value):
+        raise AttributeError("linked raster reader provenance is immutable")
+
+    def check(self, rows):
+        require(tuple((target, source) for target, _, source in rows) == self._source_rows,
+                "stale linked raster source")
+        require(len(self) == len(self._occurrences), "changed linked raster selection")
+        for ordinal, child in self._occurrences:
+            require(self.get(ordinal) is child, "changed linked raster selection")
+        for child, source, typed in self._origins:
+            require(child.source_text == source and _raster_operator_rows(child) == typed,
+                    "changed linked raster typed provenance")
+        return tuple(self)
+
+
+def _guard_raster_selection(rows, raster):
+    from nw20_composition import _refuse_fx9_materialized
+
+    if type(raster) in (dict, _RasterSelection):
+        seen = set()
+        for child in raster.values():
+            if id(child) not in seen:
+                _refuse_fx9_materialized(child)
+                seen.add(id(child))
+    require(type(raster) is _RasterSelection and hasattr(raster, "_source_rows"),
+            "missing linked raster reader provenance")
+    return raster.check(rows)
+
+
+def raster_inputs(film):
+    """Inspect raster children for callers; do not expose lowering's children."""
+    from nw20_composition import _refuse_fx9_linked
+
+    rows = _raster_rows(film.clips)
+    for _, _, source in rows:
+        _refuse_fx9_linked(source)
+    selected = _read_raster_selection(rows)
+    result = dict.__new__(_RasterSelection)
+    dict.update(result, selected)
+    origins = {}
+    for child in selected.values():
+        if id(child) not in origins:
+            origins[id(child)] = (child, child.source_text, _raster_operator_rows(child))
+    object.__setattr__(result, "_origins", tuple(origins.values()))
+    object.__setattr__(result, "_occurrences", tuple(selected.items()))
+    object.__setattr__(result, "_source_rows", tuple((target, source) for target, _, source in rows))
+    return result
 
 
 def program_roots(selected):
@@ -386,25 +477,53 @@ def _tripod_cue(document, film, raster, extent):
     return cues[0]
 
 
-def lower_program(document,film,atlas,render_extent,*,observer=False,observe_budget=None):
-    """Lower an ordinary whole film; preserve the all-SDF program literally."""
-    raster = raster_inputs(film)
-    tripod = _tripod_cue(document, film, raster, render_extent)
-    if raster:
-        require(not observer, "stock observer requires one SDF scene")
-        require(render_extent in RENDER_PROFILES.values(),
-                "linked raster films require a supported FHD/QHD/UHD render profile")
-        program = _lower_raster_program(document, film, atlas, render_extent, raster,
-                                        observe_budget=observe_budget, tripod=tripod)
-        if tripod is not None:
-            slots = tuple(i for i, shader in enumerate(program[5], 1)
-                          if shader.entry_point == "RetainedV12ProceduralGeometryTableCS")
-            require(slots == _TRIPOD_SLOTS, "Theta candidate lost mandatory table shaders")
-        return program
-    result = _lower_sdf_program(document,film,atlas,render_extent,observer=observer)
-    _check_linked_parameters(result[1], mixed_glare=False)
-    return result
+def _bind_linked_lowering(render_raster, render_sdf):
+    # Only these guarded entries retain the cores. No module-level callable
+    # accepts an unchecked "already captured" film or externally built map.
+    def lower_program(document,film,atlas,render_extent,*,observer=False,observe_budget=None):
+        """Lower an ordinary whole film; preserve the all-SDF program literally."""
+        film = _capture_linked_film(document, film)
+        raster = _read_raster_selection(_raster_rows(film.clips))
+        tripod = _tripod_cue(document, film, raster, render_extent)
+        if raster:
+            require(not observer, "stock observer requires one SDF scene")
+            require(render_extent in RENDER_PROFILES.values(),
+                    "linked raster films require a supported FHD/QHD/UHD render profile")
+            program = render_raster(film, atlas, render_extent, raster,
+                                             observe_budget=observe_budget, tripod=tripod)
+            if tripod is not None:
+                slots = tuple(i for i, shader in enumerate(program[5], 1)
+                              if shader.entry_point == "RetainedV12ProceduralGeometryTableCS")
+                require(slots == _TRIPOD_SLOTS, "Theta candidate lost mandatory table shaders")
+            return program
+        result = render_sdf(document,film,atlas,render_extent,observer=observer)
+        _check_linked_parameters(result[1], mixed_glare=False)
+        return result
 
+
+    def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None,
+                              _neutral_v12_tables=False, tripod=None):
+        """Direct raster entry: authorize the supplied roster, not its children."""
+        film = _capture_linked_film(document, film)
+        rows = _raster_rows(film.clips)
+        ordinals = _guard_raster_selection(rows, raster)
+        # Values from raster_inputs() escaped to its caller. Never let a mutated
+        # parameter, edge, layout, etc. in one of them into CAT or lower; parse
+        # from the same private clip strings that will drive both.
+        private_raster = _read_raster_selection(rows)
+        require(tuple(private_raster) == ordinals, "changed linked raster route")
+        return render_raster(film, atlas, render_extent, private_raster,
+                                      observe_budget=observe_budget,
+                                      _neutral_v12_tables=_neutral_v12_tables, tripod=tripod)
+
+
+    def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
+        """Direct ordinary SDF entry; hold one selection of clip sources."""
+        return render_sdf(document, _capture_linked_film(document, film),
+                                   atlas, render_extent, observer=observer)
+
+
+    return lower_program, _lower_raster_program, _lower_sdf_program
 
 def _check_linked_parameters(parameters, *, mixed_glare):
     flags = nwp.linked_film_flags(parameters, mixed_glare=mixed_glare)
@@ -481,9 +600,9 @@ def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
     return maximum,selected
 
 
-def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_budget=None,
-                          _neutral_v12_tables=False, tripod=None):
-    """Relocate typed leaf records, with only the clock/output aliases shared."""
+def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None,
+                           _neutral_v12_tables=False,tripod=None):
+    """Relocate leaf records privately owned by one checked invocation."""
     from nw06_export import raster_backend
     import nwp_retained
     import nw06_retained_geometry_recipe as recipe
@@ -724,8 +843,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
     return resources,parameters,init,frame,tuple(roots),generated,maximum
 
 
-def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
-    """Deterministic ordinary scene and frame lowering, without invoking DXC."""
+def _lower_captured_sdf(document,film,atlas,render_extent,*,observer=False):
+    """Deterministic scene/frame lowering of the private checked records."""
     if observer:
         require(atlas==overlay_atlas(film,render_extent,observer=True),"observer requires its empty CFA1 atlas")
     width,height=render_extent
@@ -781,6 +900,11 @@ def _lower_sdf_program(document,film,atlas,render_extent,*,observer=False):
     frame=[insn for index,block in enumerate(blocks) for insn in (*block,*titles[4 if index in glare_cues else 0:])]
 
     return resources,parameters,init,frame,selected,generated,maximum
+
+
+lower_program, _lower_raster_program, _lower_sdf_program = _bind_linked_lowering(
+    _lower_captured_raster, _lower_captured_sdf)
+del _bind_linked_lowering, _lower_captured_raster, _lower_captured_sdf
 
 
 def compile_whole(document,film,atlas,*,dxc,cache_dir,optimization,allow_unpinned_dxc,stage,

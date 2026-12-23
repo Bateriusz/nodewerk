@@ -681,6 +681,13 @@ class GraphEditorSession:
     def open(cls, path: str | os.PathLike[str]) -> "GraphEditorSession":
         return cls.create_nw07_proof(path)
 
+    @classmethod
+    def open_fx9_depth(
+        cls, path: str | os.PathLike[str], *, evidence_directory: str | os.PathLike[str]
+    ) -> "GraphEditorSession":
+        """Open the closed headless study, never the ordinary GraphDocument path."""
+        return _FX9DepthEditorSession(path, evidence_directory)
+
     # -- read-only properties --------------------------------------------
     @property
     def document(self) -> nw03_compiler.GraphDocument:
@@ -1472,6 +1479,136 @@ class GraphEditorSession:
             "draft_diagnostics": self._draft_diagnostics,
             "can_undo": self.can_undo,
             "can_redo": self.can_redo,
+        }
+
+
+@dataclass
+class _FX9EditorView:
+    layout: dict[str, tuple[int, int]]
+
+    @property
+    def nodes(self):
+        from nw08_fx9_depth_study import NODES
+
+        return NODES
+
+
+class _FX9DepthEditorSession(GraphEditorSession):
+    """Reuse NW08 layout, selection and history without any production document."""
+
+    def __init__(self, path, evidence_directory, *, saved_raw_sha=None):
+        import nw08_fx9_depth_study as source
+
+        try:
+            self._source_path, layout, self._capture, self._raw_sha = source.open_source(
+                path, evidence_directory, saved_raw_sha=saved_raw_sha
+            )
+        except source.StudyError as exc:
+            raise EditorError(str(exc)) from exc
+        self._source = source
+        self._last_save = None
+        self._document = _FX9EditorView(layout)
+        # Standard history captures the small layout view, never asset bytes.
+        self._max_undo = 128
+        self._undo = []
+        self._redo = []
+        self._selection = ()
+        self._selection_history = []
+        self._timeline_tick = 0
+        self._draft_diagnostics = []
+        self._snapshot_generation = 0
+        self._digest = source.EDITOR_ID
+        self._digest_provenance = "fx9-closed-authoring-only"
+        self._digest_status = DigestStatus(
+            self._digest, self._digest_provenance, False, "FX9 has no NW-02 identity"
+        )
+
+    @staticmethod
+    def _refuse(*_args, **_kwargs):
+        raise EditorError("FX9 diagnostic permits only source inspection and editor layout")
+
+    @property
+    def document(self):
+        self._refuse()
+
+    # Reject before ordinary document cloning/parsing, caching, or output IO.
+    _clone_document = _commit = set_parameter = set_curve_points = _refuse
+    add_curve_key = remove_curve_key = move_curve_key = curve_points = _refuse
+    connect = disconnect = add_node = remove_node = _refuse
+    parameter_names = parameter = _refuse
+    export = export_report = cache_key_inputs = _refuse
+    set_timeline_tick = scrub = _refuse
+
+    @property
+    def source_text(self):
+        return self._source.encode(self._document.layout).decode("ascii")
+
+    def select(self, *node_ids: str) -> EditResult:
+        if len(node_ids) > len(self._document.nodes):
+            self._refuse()
+        result = super().select(*node_ids)
+        if len(self._selection_history) > self._max_undo:
+            self._selection_history.pop(0)
+        return result
+
+    def set_layout(self, node_id: str, x: int, y: int) -> EditResult:
+        try:
+            self._source.check_xy(x, y)
+        except self._source.StudyError as exc:
+            raise EditorError(str(exc)) from exc
+        result = super().set_layout(node_id, x, y)
+        # The stock layout path takes finite floats; the closed codec stores
+        # only validated, exact bounded integers (including its undo snapshots).
+        self._document.layout[node_id] = (x, y)
+        return result
+
+    def _restore(self, snapshot: _EditorSnapshot) -> EditResult:
+        if not isinstance(snapshot.document, _FX9EditorView) or snapshot.semantic_digest != self._digest:
+            self._refuse()
+        self._document = copy.deepcopy(snapshot.document)
+        self._selection = snapshot.selection
+        return EditResult(
+            valid=True, message="undo/redo applied", semantic_digest=self._digest,
+            previous_semantic_digest=self._digest, snapshot_generation=self._snapshot_generation,
+            editor_metadata_changed=True,
+        )
+
+    def timeline_duration(self) -> int:
+        return self._source.DURATION
+
+    def timeline_state(self) -> TimelineState:
+        return TimelineState(0, 0, self.timeline_duration(), self._source.TICK_RATE)
+
+    def save(self, path: str | os.PathLike[str]) -> Path:
+        try:
+            self._source_path, self._raw_sha = self._source.save_source(
+                path, self._document.layout, protected_directory=REPO_ROOT / "fixtures" / "nw07"
+            )
+        except self._source.StudyError as exc:
+            raise EditorError(str(exc)) from exc
+        self._last_save = self._source_path, self._raw_sha
+        return self._source_path
+
+    def reopen_saved_fx9_depth(self, *, evidence_directory):
+        if self._last_save is None:
+            raise EditorError("FX9 exact reopen requires a completed Save As")
+        path, raw_sha = self._last_save
+        return _FX9DepthEditorSession(path, evidence_directory, saved_raw_sha=raw_sha)
+
+    def inspect_fx9_depth(self):
+        try:
+            return self._source.inspect(self._capture)
+        except self._source.StudyError as exc:
+            raise EditorError(str(exc)) from exc
+
+    def to_report(self) -> dict[str, Any]:
+        return {
+            "format": "nw08-fx9-depth-editor", "classification": "headless-authoring-only",
+            "source_sha256": self._raw_sha, "editor_identity": self._digest,
+            "semantic_digest_canonical": False, "nodes": list(self.node_ids),
+            "connections": list(self.connections()), "layout": self.layout(),
+            "selection": list(self.selection), "timeline": self.timeline_state().to_dict(),
+            "can_undo": self.can_undo, "can_redo": self.can_redo,
         }
 
 

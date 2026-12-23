@@ -826,12 +826,47 @@ def command_gui(args: argparse.Namespace) -> int:
     )
 
 
+def command_diagnostic_fx9(args: argparse.Namespace) -> int:
+    """Open and inspect the explicitly selected closed graph without Preview."""
+    try:
+        session = GraphEditorSession.open_fx9_depth(args.graph, evidence_directory=args.evidence_dir)
+        session.select("inspect")
+        witness = session.inspect_fx9_depth()
+        history = {}
+        if args.move is not None:
+            history["before_move"] = session.layout()
+            session.set_layout("inspect", *args.move)
+            history["after_move"] = session.layout()
+            session.undo()
+            history["after_undo"] = session.layout()
+            session.redo()
+            history["after_redo"] = session.layout()
+        saved = None
+        if args.save_as is not None:
+            session.save(args.save_as)
+            reopened = session.reopen_saved_fx9_depth(evidence_directory=args.evidence_dir)
+            saved = reopened.to_report()
+        _emit({"ok": True, "session": session.to_report(), "history": history,
+               "reopened": saved, "triangle": witness}, stream=sys.stdout)
+        return 0
+    except EditorError as exc:
+        _emit({"ok": False, "error": str(exc)}, stream=sys.stderr)
+        return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nodewerk-studio",
         description="NW-08 Nodewerk Studio authoring editor.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    fx9 = subparsers.add_parser("diagnostic-fx9", help="inspect the closed FX9 CPU authoring graph")
+    fx9.add_argument("--graph", required=True, help="explicit diagnostic source file")
+    fx9.add_argument("--evidence-dir", required=True, help="directory of exact inherited CPU evidence")
+    fx9.add_argument("--move", type=int, nargs=2, metavar=("X", "Y"), help="move/undo/redo the inspect node")
+    fx9.add_argument("--save-as", help="save and explicitly reopen a new .nwfx9 source")
+    fx9.set_defaults(handler=command_diagnostic_fx9)
 
     gui = subparsers.add_parser("gui", help="launch the interactive editor")
     gui.add_argument("--graph", help="graph to open (defaults to NW-07 proof)")
