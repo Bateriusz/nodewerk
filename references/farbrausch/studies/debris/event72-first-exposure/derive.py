@@ -55,11 +55,13 @@ def inspect(b,name):
   sig=struct.pack('<3I',op,l<<16,r<<16);at=b.find(sig);need(at>=0 and b.find(sig,at+1)==-1,'row uniqueness');_,pos=string(b,at+48);_,pos=string(b,pos+36);need(unpack(b,pos,3)==(lo,hi,0),'interval');rows[idx]=(l,r,lo,hi)
  need(ops[7676][3][:4]==(12,12,12,11) and ops[7693][3][0]==35,'cube/shaker')
  return rows,[struct.unpack_from('<I8f',b,hits[0]+64+36*k) for k in range(7)],{i:ops[i][3] for i in (7693,7728,7653,7706,7707,7671,8462,7704)}
-def build(physical,repo):
+def build(physical,repo,*,late_phase=None):
  from film_camera_layered import segments, basis, matrix_product, ZoomLayer, TAU, multiply
  from nw13_scene import transform_point,transform_matrix
  rows,keys,words=physical;chart=lambda p:(-p[0]/32,p[1]/32,p[2]/32);fvals=lambda i:list(map(F,words[i]));rgb=lambda w:[((w>>s)&255)/255 for s in (16,8,0)]
- q=F(rows[72][2]);keys=[(t,-x/32,y/32,z/32,rx,ry,rz,lens) for _,t,x,y,z,rx,ry,rz,lens in keys];seg=next(s for s in segments(keys) if s.first<=q<=s.last);v=seg.at(q)
+ q=F(rows[72][2]) if late_phase is None else late_phase
+ need(type(q) is float and F(rows[72][2])<=q<F(rows[72][3]),'presentation exposure must lie inside the authored crop')
+ keys=[(t,-x/32,y/32,z/32,rx,ry,rz,lens) for _,t,x,y,z,rx,ry,rz,lens in keys];seg=next(s for s in segments(keys) if s.first<=q<=s.last);v=seg.at(q)
  m=matrix_product(basis(ZoomLayer(35,fvals(7693)[4:7],fvals(7693)[10:13]).angles(q)),basis(tuple(multiply(a,TAU) for a in v[3:6])))
  eye=list(v[:3]);up=[-m[1][0],*m[1][1:]];fw=[-m[2][0],*m[2][1:]]
  def mult(v,m):return [sum(a*b for a,b in zip(v,col)) for col in zip(*m)]
@@ -68,13 +70,23 @@ def build(physical,repo):
  def pos(v):
   a=mult(v,local);a[1]+=wave;u=mult(a,yaw);return chart((u[0]-108,u[1]+12,u[2]-144+64*q))
  ctr=pos([0,0,0]);sign=(-1,1,1);axes=tuple(tuple((p-c)*32*sign[j] for p,c in zip(pos([int(k==j) for k in range(3)]),ctr)) for j in range(3));mx=tuple(zip(*axes));ry=math.asin(max(-1,min(1,-mx[2][0])))
- rotation=[math.degrees(x) for x in (math.atan2(mx[2][1],mx[2][2]),ry,math.atan2(mx[1][0],mx[0][0]))];cm=transform_matrix(ctr,rotation,(1,1,1))
+ scale=(1,1,1)
+ if late_phase is not None:
+  # A near-quarter source matrix is only approximately orthonormal. Preserve
+  # its column lengths rather than forcing each to the unit first-tick chart.
+  scale=tuple(math.hypot(*axis) for axis in axes)
+  mx=tuple(tuple(value/length for value,length in zip(row,scale,strict=True)) for row in mx)
+  ry=math.atan2(-mx[2][0],math.hypot(mx[0][0],mx[1][0]))
+ rotation=[math.degrees(x) for x in (math.atan2(mx[2][1],mx[2][2]),ry,math.atan2(mx[1][0],mx[0][0]))];cm=transform_matrix(ctr,rotation,scale)
  for corner in itertools.product((-6,6),repeat=3):need(math.dist(transform_point(cm,chart(corner)),pos(corner))<1e-6,'cube chart')
  lights=[]
  for i in (7653,7706,7707):
   w=words[i];d=fvals(i);lights.append(dict(id=f'point_{i}',type='point',color=rgb(w[8]),range=d[10]/32,intensity=d[9],position=chart(d[3:6]) if i==7653 else pos(d[3:6])))
  color=rgb(words[8462][1]);ambient=rgb(words[7671][0])
  scene=dict(format='nw13.scene',version=1,tick_rate_hz=48000,duration_ticks=1,cuts=[0],bounds={'minimum':[-12,-5,-12],'maximum':[12,8,12]},cameras=[dict(id='camera_7704',shots=[dict(id='source_event72_first_tick',start_tick=0,end_tick=1,position=eye,target=[a+c for a,c in zip(eye,fw)],up=up,projection=dict(aspect=2,far=128,near=.125/32,fov_degrees=math.degrees(2*math.atan(1/(2*v[-1])))))])],lights=lights,materials=[dict(id='diffuse_8462',base_color=color+[1],roughness=1.,specular=0.,metallic=0.,emission=[c*a for c,a in zip(color,ambient)])],objects=[dict(id='cube_7676',geometry='cube_7676_geom',material='diffuse_8462',transform=dict(position=ctr,rotation=rotation))])
+ if late_phase is not None:
+  scene['objects'][0]['transform']['scale']=scale
+  scene['cameras'][0]['shots'][0]['id']='source_event72_last_tick'
  prod=dict(geometry_budget={},rendering=dict(epsilon=.0005,height=1080,width=1920,max_distance=224,max_steps=96,miss_radiance=rgb(words[7704][2]),reflection_bounces=0,samples=1,shadows=False,work_profile='production-v1'),camera_optics=dict(version=1,mode='reverse_sine_squared',content_aspect=[2,1],phase=[0,1,1],amplitude=[0,0,0],frequency=[0,0,0]))
  head=(repo/'references/farbrausch/studies/debris/cube-greetings-parking/cube-greetings-parking.nwgraph').read_text().split('node film ')[0]
  enc=lambda x:json.dumps(json.dumps(x,sort_keys=True,separators=(',',':')))

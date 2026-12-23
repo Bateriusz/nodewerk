@@ -124,11 +124,11 @@ def set_param(text,key,value):
     token=json.dumps(json.dumps(value,sort_keys=True,separators=(',',':'),allow_nan=False))
     return '\n'.join(p+token if v.startswith(p) else v for v in text.split('\n'))
 
-def construct(repo,info):
+def construct(repo,info,*,source_exposure=None):
     leaf=repo/BEG/'event72-first-exposure'/'event72-first.nwgraph'
     raw=leaf.read_bytes()
     need(sha256(raw).hexdigest()==FIRST,'one tick base owner')
-    text=raw.decode()
+    text=raw.decode() if source_exposure is None else source_exposure
     scene,prod=param(text,'scene'),param(text,'production')
     scene['bounds']['maximum'][0]=17
     donor=(repo/BEG/'visuals-02'/'visuals-02.nwgraph').read_text()
