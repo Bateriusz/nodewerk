@@ -324,6 +324,38 @@ class BuzzZoomOptics(ZoomOptics):
         return sample[:3], orientation, sample[6]
 
 
+@dataclass(frozen=True)
+class SampleCropZoomOptics(ZoomOptics):
+    """Existing bounded zoom/Mode35 on one authenticated source crop (CPU)."""
+
+    clock: object
+    thresholds: tuple[int, ...]
+
+    def presentation_tick(self, tick):
+        return self.clock.check_tick(tick)
+
+    def pose_at_phase(self, delta, phase):
+        from bisect import bisect_right
+
+        segment = bisect_right(self.thresholds, delta)-1
+        if not 0 <= segment < len(self.segments):
+            raise ValueError("camera_optics: source crop escaped its finite key range")
+        row = self.segments[segment]
+        sample = row.left if phase == row.first else row.at(phase)
+        turns = sample[3:6]
+        if max(map(abs, turns)) < fp32(1e-6):
+            orientation = ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+        else:
+            orientation = basis(tuple(multiply(t, TAU) for t in turns))
+        if 0. < phase < 1.:
+            orientation = matrix_product(basis(self.layers[0].angles(phase)), orientation)
+        return sample[:3], orientation, sample[6]
+
+    def pose(self, tick):
+        delta, phase = self.clock.sample(tick)
+        return self.pose_at_phase(delta, phase)
+
+
 def shader_data(optics,literal):
     def array(kind,name,values):
         joined=",".join(literal(value) for value in values)

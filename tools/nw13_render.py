@@ -188,8 +188,21 @@ class Renderer:
         self.fracture_tick = None
         self.fracture_ranks = ()
         self.light_gain: Mapping[str, float] = {}
+        self._source_pose_cache = None
+
+    def _source_frame(self, tick):
+        pose = self.scene.film_source_pose
+        if pose is None:
+            return None
+        if (self._source_pose_cache is None or self._source_pose_cache[0] is not pose or
+                self._source_pose_cache[1] != tick):
+            self._source_pose_cache = pose,pose.clock.check_tick(tick),pose.frame(tick)
+        else:
+            pose.clock.check_tick(tick)
+        return self._source_pose_cache[2]
 
     def _objects_at(self, tick: int) -> list[RenderObject]:
+        source_frame = self._source_frame(tick)
         if tick in self.objects_by_tick:
             return self.objects_by_tick[tick]
         objects: list[RenderObject] = []
@@ -200,6 +213,11 @@ class Renderer:
             if node is None:
                 raise RenderError(f"scene object '{obj.id}' references unknown geometry '{obj.geometry}'")
             world = scene_module.world_matrix(self.scene, obj.id, tick)
+            if source_frame is not None:
+                if obj.id == self.scene.film_source_pose.actor:
+                    world = source_frame.matrix()
+                elif obj.id in self.scene.film_source_pose.receivers:
+                    world = source_frame.receiver(world)
             inverse = invert_matrix(world)
             if obj.geometry in self.scene.film_convex_fields:
                 # The CPU retains host source-pose arithmetic. Check its
@@ -493,11 +511,14 @@ class Renderer:
             color = [0.025 + base[0] * 0.04, 0.025 + base[1] * 0.04, 0.025 + base[2] * 0.04]
         source_time = profile.scene_time(self.presentation_tick) if profile is not None else 0.
         policy = self.scene.film_point_shadow_casters
+        source_frame = self._source_frame(self.presentation_tick)
         for light in self.scene.lights.values():
             intensity = light.intensity * self.light_gain.get(light.id, 1.0)
             if intensity == 0.0:
                 continue
             at = light.position_track.value_at(self.presentation_tick) if light.position_track else light.position
+            if source_frame is not None and light.id in self.scene.film_source_pose.points:
+                at = source_frame.point(at)
             if profile is not None and (move:=profile.movement.get(light.id)) is not None:
                 at = move.position(at,source_time)
                 intensity = move.intensity(intensity,source_time)
@@ -594,6 +615,11 @@ class Renderer:
         if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
             raise RenderError("region must be a nonempty rectangle inside the raster")
         region_width, region_height = x1 - x0, y1 - y0
+        if (pose := self.scene.film_source_pose) is not None:
+            pose.clock.check_tick(tick)
+            for choice in (action_tick, camera_tick):
+                if choice is not None and (type(choice) is not int or choice != tick):
+                    raise RenderError("sample-clock CPU pose needs one shared presentation/action/optical tick")
         self.presentation_tick=tick
         self.action_tick = tick if action_tick is None else action_tick
         self.light_gain = light_gain or {}
