@@ -1,0 +1,84 @@
+{
+  "prior_leaf": "a5296e39663e15c9bd5686a2d4e07d9f123c9fa7ea243aeb5b1be25a1a674398",
+  "leaf": "a41590a0e3f996a24517ebfae9990c323032654b7f219ab5d12b671cdb060b64",
+  "selected_objects": 50,
+  "added_closed_pieces": 5,
+  "active_timeline_ticks": 0,
+  "role_source": {
+    "CSMain": "892137e8add11f4faab458e033e166560e9517b28d18bcaf959cb0a2eeb3bc57",
+    "FilmPrepare": "e9a9d968e335ae9992580007a815d872306679198f4908b352dba174605e5339",
+    "FilmRefit": "fbc74a16ab16438ba418579038a0d0565837724f667bc10d2f9b3882a908d7cc"
+  },
+  "scratch": 8304,
+  "actual_fhd_camera_witness": [
+    {
+      "tick": 0,
+      "pixel": [
+        1706,
+        177
+      ],
+      "source_owner": "side_shell_15205_0",
+      "rgba": [
+        0.1244768040784856,
+        0.12078522933652869,
+        0.11426805645146841,
+        1.0
+      ],
+      "view_depth": 2.2679296395103283,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.2168019144128243,
+        0.259601111550503,
+        0.3138269568062526,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 40000,
+      "pixel": [
+        1804,
+        170
+      ],
+      "source_owner": "side_shell_15205_0",
+      "rgba": [
+        0.12453954034549498,
+        0.12083801548175588,
+        0.11430090905657195,
+        1.0
+      ],
+      "view_depth": 2.177835910126103,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.2168145010383565,
+        0.25961873282624814,
+        0.3138546473824235,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 80000,
+      "pixel": [
+        1915,
+        426
+      ],
+      "source_owner": "side_shell_15205_0",
+      "rgba": [
+        0.1457774774790389,
+        0.13870756506285004,
+        0.12542241173950694,
+        1.0
+      ],
+      "view_depth": 2.024313266971925,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.20215863859526492,
+        0.23910052540591992,
+        0.28161175000762206,
+        1.0
+      ],
+      "prior_view_depth": null
+    }
+  ]
+}

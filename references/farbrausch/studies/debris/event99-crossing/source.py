@@ -8,7 +8,9 @@ a.add_argument('--repo', type=Path, required=True)
 a.add_argument('--inputs', type=Path, required=True)
 a.add_argument('--out', type=Path, required=True)
 a.add_argument('--perimeter',action='store_true',help='include the 15 selected closed perimeter walls')
+a.add_argument("--side-shell",action="store_true",help="add selected original side-shell solids to the perimeter study")
 opts=a.parse_args()
+if opts.side_shell and not opts.perimeter:a.error("--side-shell requires --perimeter")
 r=opts.repo
 p=r/'references/farbrausch/studies/debris/event82-town/event82.py'
 # Reuse the pinned independent Event82 binary container reader, not its scene.
@@ -29,6 +31,7 @@ for trio in [(15111,15093,15081),(15110,15094,15082),(15109,15095,15083),(15108,
 routes.extend([(*brown,15208,15184,15163),(*brown,15208,15184,31501),(*brown,15210,15175,15166,15132,15105),(*brown,15210,15175,15166,15132,11956),(*brown,15209,15179,15157,15131,15107,15097,15085),(*brown,15209,15179,15157,15131,15107,15097,11956)])
 need=e['need']; picked=[]
 closed_faces=(15385,15386,15387,15388,15389,15390,15391,15392,15393,15394,15383,15382,15381,15380,15379)
+shell_path=(*root_path,7588,7574,7561,14315,14314,14275,14274,14250,15242,15240)
 perimeter=(*root_path,7585,7575,7562,14405,14404,14401,14394,14376,15403,15402,15401)
 for name in e['NAMES']:
  o,c,s,cam,live=e['authority']((raw/name).read_bytes(),name)
@@ -54,7 +57,13 @@ for name in e['NAMES']:
   extra.append((face,mslot,object_id))
   route=(*perimeter,face,mslot,object_id)
   need(all(b in c(a) for a,b in zip(route,route[1:])),'perimeter used a wrong source parent')
- used=set().union(*routes,{7326,7590,7591,7592,7576,7589,12050,*perimeter},*(set(row) for row in extra));picked.append(({i:o[i][3] for i in used},cam,tuple(extra)))
+ shell_routes=( (15229,15226,15217),(15236,15221,15207),(15237,15222,15205), (15232,15228,15204,15200,15170) )
+ for link in shell_routes:
+  route=(*shell_path,*link)
+  need(all(b in c(a) for a,b in zip(route,route[1:])) and o[link[-1]][0][0]==0x81 and o[link[-1]][3][:4]==(1,1,1,15) and
+       all(o[i][0][0]!=0x89 or o[i][3][-2:]==(5,5) for i in link),'not an exact closed side shell, or mesh-local UV typed differently')
+ need(o[15228][0][0]==0x95 and o[15228][3][:9]==(1065353216,1065353216,1065353216,0,0,0,1111490560,0,0) and o[15228][3][9:]==(2,0,0,0,0,0,0,0), 'wrong axis of repeated original side wall')
+ used=set().union(*routes,{*shell_path,11884},*(set(row) for row in shell_routes),{7326,7590,7591,7592,7576,7589,12050,*perimeter},*(set(row) for row in extra));picked.append(({i:o[i][3] for i in used},cam,tuple(extra)))
 need(picked[0]==picked[1],'actual source-v14 selected values differ')
 w,cam,perimeter_geometry=picked[0];chart=lambda p:(-p[0]/32,p[1]/32,p[2]/32);f=lambda i:tuple(map(F,w[i])); rgb=lambda v:[(v>>s&255)/255 for s in (16,8,0)]; keys=[]
 for i in range(3):
@@ -80,11 +89,24 @@ if opts.perimeter:
   transform=dict(position=position)
   if yaw:transform['rotation']=[0,-90,0]
   objects.append(dict(id=name,geometry=name,material='m_12050',transform=transform))
+if opts.side_shell:
+ shell_origin=tuple(sum(v) for v in zip(*(f(i)[6:9] for i in (7588,7574,14314,14274)),strict=True))
+ need(shell_origin==(122.,.125,-62.),'scene-local source shell translation chain')
+ need(f(14274)[:6]==(1,1,1,0,.25,0),'expected exact shell parent quarter rotation')
+ for k in (15217,15207,15205,15170):
+  sx,sy,sz,*_=f(k)[4:];tx,ty,tz=f(k)[10:13];qy=f(k)[8]
+  need(f(k)[7]==f(k)[9]==0 and qy==.25,'wrong exact side shell box-local quarter')
+  name=f'side_shell_{k}';half[name]=[sx/64,sy/64,sz/64]
+  for copy in range(2 if k==15170 else 1):
+   x_s,y_s,z_s=shell_origin
+   center=chart((x_s+tz,y_s+ty+sy/2,z_s-tx-copy*48))
+   objects.append(dict(id=f'{name}_{copy}',geometry=name,material='m_31501' if k==15217 else 'm_11884',transform=dict(position=center,rotation=[0,-180,0])))
 road=[]
 for i,z in enumerate((-128,128)):
  for j,x in enumerate((-128,128)):
   name=f'crossing_13497_{i}_{j}';objects.append(dict(id=name,geometry='street_top',material='m_24162',transform=dict(position=chart((x,0,z)))));road.append(dict(object=name,axis='y',front=1,uv_min=[99,0],uv_max=[3,96]))
 half['street_top']=[4,.001953125,4]; matmap={11956:(.325,.285,.269),31501:(.351,.328,.315),24162:(.32,.32,.32)}
+if opts.side_shell:matmap[11884]=(.266,.246,.222)
 if opts.perimeter:matmap[12050]=(.325,.285,.269)
 # Preserve both frozen material orders, including the original default graph.
 if opts.perimeter:matmap={12050:matmap.pop(12050),**matmap}
