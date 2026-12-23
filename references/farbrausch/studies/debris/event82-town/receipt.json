@@ -1,5 +1,5 @@
 {
-  "graph": "2a69f602ff81eb450dfcf2a92a470f0afb3512c91598e669e854c1aaad53d6ea",
+  "graph": "444315d7c8636634af6ea95e861d739f8c641fd121ea285887854bbe2f3217d3",
   "absolute_source_window": [
     7873585,
     8226134
@@ -65,6 +65,63 @@
       ]
     }
   ],
+  "added_town_camera_samples": [
+    {
+      "tick": 0,
+      "pixel": [
+        762,
+        378
+      ],
+      "owner": "town_5744_19623",
+      "depth": 5.4908989144491995,
+      "color": [
+        0.10782613491779544,
+        0.1148303566270952,
+        0.11642963053250657
+      ],
+      "without": "miss"
+    },
+    {
+      "tick": 176274,
+      "pixel": [
+        929,
+        408
+      ],
+      "owner": "town_5745_19623",
+      "depth": 4.289386933363291,
+      "color": [
+        0.11167114758797805,
+        0.11789801560450064,
+        0.11852632812033032
+      ],
+      "without": "miss"
+    },
+    {
+      "tick": 176274,
+      "pixel": [
+        463,
+        412
+      ],
+      "owner": "town_5746_19623",
+      "depth": 4.406607213228966,
+      "color": [
+        0.09950621962884292,
+        0.10819249480018069,
+        0.11189275437276791
+      ],
+      "without": "miss"
+    }
+  ],
+  "wrong_scale_depth": 5.572938459206961,
+  "roof_world_ray": {
+    "start": [
+      5.564453125,
+      8,
+      5.078125
+    ],
+    "owner": "town_5741_19627",
+    "without": "road_0_1"
+  },
   "negative_raw_center": {
     "owner": "empty",
     "depth": null
@@ -80,18 +137,18 @@
   },
   "role_receipt": {
     "CSMain": {
-      "hlsl_sha256": "9983c237816466a01f7c745e85c53ce08108a3e63b36a1a269fbec661b6268b7",
-      "bytes": 38582
+      "hlsl_sha256": "65bd0789db56bc95c0b9261c9a192d18c43a6051becafeea1074685b267fe12f",
+      "bytes": 38585
     },
     "FilmPrepare": {
-      "hlsl_sha256": "44b199a27def61e4dcaaf3a68b54482ac25d6c249d37525b7ac51a2b3eb36e4c",
+      "hlsl_sha256": "17832b5370afc81bd552ba95aa2f0e07c32ba68089d0080c6615a0e870d0603e",
       "bytes": 46690
     },
     "FilmRefit": {
-      "hlsl_sha256": "b1e8b71b3b0e2a627387eb1d4d8ac13fb4f3adb2bb2722725495660bab3fbb7c",
+      "hlsl_sha256": "bcd1b2d725d1dc62e467843573bc02fb651f2f878fc337234ee4e7da08f2c21b",
       "bytes": 36147
     }
   },
-  "stock_prepared_bytes": 2064,
+  "stock_prepared_bytes": 7312,
   "frame_operations": 13
 }

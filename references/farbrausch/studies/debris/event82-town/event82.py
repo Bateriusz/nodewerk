@@ -18,6 +18,9 @@ PATHS=((5460,5451,5443),(5451,5442,5423,5748,5747,5740,5730,13497),
        (5451,5442,5410,5388,5361,19724,19717,19707,19691,19678),
        (19678,19665,19651,19632),(19678,19667,19641,19633),
        (19678,19666,19650,19634),(5442,5424,5401,5379),(5401,5385),(5401,5380))
+# (scene transform, source mesh scale, load of the same original house).
+TOWN_INSTANCES=((5741,5731,5721),(5744,5734,5723),(5745,5735,5724),(5746,5736,5725))
+PATHS+=tuple((5747,parent,mesh,load,19724) for parent,mesh,load in TOWN_INSTANCES)
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -149,7 +152,17 @@ def authority(b,name):
     need(ops[5451][3][:2]==(4,3) and fl(5451)[9:11]==(4096,.125),'actual source aperture/range')
     need(ops[5379][3][6]==2 and ops[5385][3][6]==0,
          'only the first closed point owns source shadows')
-    return data,{i:ops[i][3] for i in (5451,5379,5385,5380,*CUBES)}
+    for parent,mesh,load in TOWN_INSTANCES:
+        need(ops[parent][0][0]==0xc3 and child(parent)==[mesh] and ops[mesh][0][0]==0x88
+             and child(mesh)==[load] and child(load)==[19724] and ops[load][2]==['w1dsfef'],
+             'distinct town instance lost its source or static SRT stack')
+        place=fl(parent); scaled=fl(mesh)
+        need(place[:4]==(1,1,1,0) and place[4] in (-.25,.25) and place[5]==0
+             and scaled[:1]==(0,) and scaled[1]==scaled[2]==scaled[3]
+             and scaled[1] in (1.25,1.375) and scaled[4:]==(0,0,0,0,0,0),
+             'only the exact rigid quarter-turn and uniform source scaling are lowered')
+    ids=(5451,5379,5385,5380,*CUBES,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+    return data,{i:ops[i][3] for i in ids}
 
 
 def read_param(text,key):
@@ -195,6 +208,21 @@ def make(repo,picked):
         name=f'box_{i}'
         objects.append(dict(id=f'face_{i}',geometry=name,material=f'm_{k}',transform=dict(position=chart(center))))
         half[name]=[v*1.25/64 for v in (sx,sy,sz)]
+    # The source Repeat is *not* implicit: these are four independent,
+    # selected scene rows. Mesh scale precedes rigid scene rotation/offset.
+    for parent,mesh,_ in TOWN_INSTANCES:
+        d=tuple(map(F,rows[parent]))
+        sign=1 if d[4]>0 else -1
+        dx,dy,dz=d[6:9]
+        gain=F(rows[mesh][1])
+        for i,k in CUBES.items():
+            src=tuple(map(F,rows[i]))
+            x,y,z=src[10:13];sy=src[5]
+            center=(dx+sign*(z-cz)*gain,dy+(y+sy/2)*gain,dz-sign*(x-cx)*gain)
+            # chart reflects X, so the authored signed 90-degree yaw flips.
+            objects.append(dict(id=f'town_{parent}_{i}',geometry=f'box_{i}',material=f'm_{k}',
+                                transform=dict(position=chart(center),rotation=[0,-sign*90,0],
+                                               scale=[gain/1.25]*3)))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):

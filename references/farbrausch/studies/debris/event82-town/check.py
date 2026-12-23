@@ -35,7 +35,7 @@ def run(repo,inputs,frozen):
         return film.FrameOracle(d,r)
     base=test_graph(text,frozen.name)
     D=base.scene.duration_ticks
-    e.need(D==352549 and len(base.scene.objects)==12,'duration or shape count drift')
+    e.need(D==352549 and len(base.scene.objects)==44,'duration or shape count drift')
     # Full phase is an ordinary V3 path. Quantify the exact source
     # integer Buzz vs stock normalized phase; do not claim x87 identity.
     fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
@@ -79,6 +79,43 @@ def run(repo,inputs,frozen):
         e.need(hit is not None and hit.object_id==owner,'source tower or road is not visually selected')
         receipt.append(dict(tick=t,pixel=[x,y],owner=owner,depth=z,color=col))
 
+    # Distinguish the extension from the previous 12-object study on real
+    # authored camera rays. These are sample-level checks, not shot parity.
+    sc=e.read_param(text,'scene')
+    old=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('town_')])
+    prior=test_graph(set_param(text,'scene',old),'without-town-instances.nwgraph')
+    added=[]
+    poses=[(0,762,378,'town_5744_19623'),(176274,929,408,'town_5745_19623'),
+           (176274,463,412,'town_5746_19623')]
+    for tick,x,y,owner in poses:
+        h,col,z=primary(base,tick,x,y)
+        missing,other,old_z=primary(prior,tick,x,y)
+        e.need(h is not None and h.object_id==owner and math.isfinite(z)
+               and missing is None and math.isinf(old_z) and max(abs(a-b) for a,b in zip(col,other))>.01,
+               'new town surface must replace a visible miss')
+        added.append(dict(tick=tick,pixel=[x,y],owner=owner,depth=z,color=col,without='miss'))
+    # The fourth address has no demonstrated camera sample. Cast an
+    # independent world-space ray through its asymmetric positive-Z roof.
+    for oracle in (base,prior):
+        oracle.sample(0,(762,378,763,379))
+    roof_ray=(5.564453125,8,5.078125)
+    rh=base.renderer.trace(roof_ray,(0,-1,0))
+    old_rh=prior.renderer.trace(roof_ray,(0,-1,0))
+    e.need(rh and rh.object_id=='town_5741_19627' and old_rh and old_rh.object_id.startswith('road_')
+           and old_rh.distance-rh.distance>1,'missing or misplaced -quarter-turn roof detail')
+    # Substitute another genuine house gain, but *at the wrong source placement*.
+    for o in sc['objects']:
+        if o['id'].startswith('town_5744_'):
+            tr=o['transform']
+            ratio=1.25/1.375
+            pivot=(-88/32,0,-28/32)
+            tr['position']=[a+(b-a)*ratio for a,b in zip(pivot,tr['position'],strict=True)]
+            tr['scale']=[1.,1.,1.]
+    wrong=test_graph(set_param(text,'scene',sc),'wrong-source-house-scale.nwgraph')
+    moved,col,wz=primary(wrong,0,762,378)
+    e.need(moved and moved.object_id==added[0]['owner'] and abs(wz-added[0]['depth'])>.05
+           and max(abs(a-b) for a,b in zip(col,added[0]['color']))>.0001,
+           'copying the old scale preserved the new surface')
     pr=e.read_param(text,'production')
     pr['camera_optics']['keys']=[[t,eye,angles,1.25] for t,eye,angles,lens in pr['camera_optics']['keys']]
     unzoom=test_graph(set_param(text,'production',pr),'no-authored-zoom.nwgraph')
@@ -121,7 +158,9 @@ def run(repo,inputs,frozen):
     desc={s.entry_point:dict(hlsl_sha256=s.hlsl_sha256,bytes=len(s.hlsl.encode())) for s in generated}
     return dict(graph=tag,absolute_source_window=e.RANGE,duration_ticks=D,
                 phase_max_error_tick=largest[0],phase_max_error=largest[1],
-                FHD_cpu=receipt,negative_raw_center=negative_center,negative_fixed_zoom_depth=unzoom_depth,
+                FHD_cpu=receipt,added_town_camera_samples=added,wrong_scale_depth=wz,
+                roof_world_ray=dict(start=roof_ray,owner=rh.object_id,without=old_rh.object_id),
+                negative_raw_center=negative_center,negative_fixed_zoom_depth=unzoom_depth,
                 finite_top_test=dict(owner=stra.object_id,UV=stra.uv,y=y),
                 role_receipt=desc,stock_prepared_bytes=scratch,frame_operations=len(frame))
 

@@ -7,11 +7,8 @@ direction by theunitedstatesofamerica/fiver2 and Farbrausch).
 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). No original
 raw project, texture, program, music or movie is redistributed.
 
-This is a new detached candidate for #412, not an edit to the current
-master or a trailer of the whole gap. Live baseline H3892a5e4 only
-adds the separately published one-tick road; compiler and donor inputs
-are the same pinned bytes as clean d9b4daa81fe5713ffefe4759a5c9cb787973fc42.
-The file is editable using existing Nodewerk ordinary Common. No
+This standalone study extends the Event 82 graph at PR #412 head
+`c2557167`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
 runtime operator, CZ4, retained, history, custom material or
 whole-film source verifier changed. The only scene represented is a
 real opaque subset; the sky, remaining town groups, texture/lighting
@@ -53,6 +50,18 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   reused copy in another camera is not an allowed transform
   fallback. Source material owners 12050/31512/31580 use explicitly
   scoped matte Common colors rather than original textures.
+- Four additional placements of the same original house shell are visible
+  to the source scene via `5423 → 5748 → 5747`. In placement / uniform
+  mesh scale / mesh load order these are **5741/5731/5721** (−¼ turn,
+  −154,0,168; ×1.375), **5744/5734/5723** (+¼, 88,0,−28; ×1.375),
+  **5745/5735/5724** (+¼, 36,0,136; ×1.25) and **5746/5736/5725**
+  (+¼, 16,0,170; ×1.25). Each load resolves to store 19724 in both
+  original projects. Apply X/Z center to the mesh, scale about its local
+  origin, then rotate and translate. Reflect X in the Nodewerk chart;
+  quarter-turn yaw changes sign. The 32 added placements share the eight
+  editable primitive hulls and their matte material adaptation, but have
+  independent instance IDs and transforms. Other groups, including the
+  other house meshes under 5742 and 5743, are not represented.
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -66,12 +75,14 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
 
 Stock nodewerkc validate passes (20 graph nodes, one primary HLSL,
 no diagnostics, semantic SHA-256
-86fa8f2560ddbf8ae713f61faadaaee6ecdf730c98629d58dbce5794652e6b3a).
+417523bb5398f99108e663efd49408abb9c0611d5806b77e33ae5403705e7300).
 Ordinary FHD leaf/source admission and actual portable linked
-emission produce CSMain/FilmPrepare/FilmRefit and 2064 B of
+emission produce CSMain/FilmPrepare/FilmRefit and 7312 B of
 prepared scratch, with closed V3, finite-receiver and selected
-point-caster roles. This checks software output, not DXIL, EXE, RTX,
-physical playback or full profile integration.
+point-caster roles. The FHD leaf also passed ordinary `compile-package` with Linux DXC
+1.8 dev 4662-416fab6b (developer override), followed by `inspect --allow-dev`
+with default integrity checks, 66,835 bytes. This is not a shipping package,
+executable, physical playback or full profile integration.
 
 At actual FHD CPU pixel centers:
 - tick 0 (440,342), wall19625 at depth 7.1089735. Removing the
@@ -83,6 +94,14 @@ At actual FHD CPU pixel centers:
   verifies exact source road UV and underside/caster exclusion.
   Outer 2:1 matte still black.
 
+The added walls replace three previous misses: at tick 0 (762,378)
+belongs to 5744, and at tick 176274 (929,408) and (463,412)
+belong to 5745 and 5746. All three expose wall 19623. Removing the
+instances changes both color and depth. Substituting ×1.25 for 5744's
+source ×1.375 moves depth at the first pixel from 5.490899 to 5.572938.
+For 5741 a separate downward world-space ray hits asymmetric roof detail
+19627 instead of road; this is **not** evidence of camera visibility.
+
 Run in an exact clean Nodewerk source checkout:
 ```
 python -B event82.py --repo /path/to/clean/nodewerk --inputs /path/to/both/author/k
@@ -92,4 +111,4 @@ python -B /path/to/clean/nodewerk/tools/nodewerkc.py validate noise-82-town.nwgr
 
 No new actual master footage is claimed. Not a substitute for
 blocked earlier cropped shots/direct-light or later master/qualification
-decisions. FHD only; no QHD/UHD repeat or hosted workflow.
+decisions. FHD only; no QHD/UHD package, hardware or hosted workflow.
