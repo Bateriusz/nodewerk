@@ -1,0 +1,42 @@
+{
+  "gate": "stock FHD composition admission + whole source lower, no DXIL or EXE",
+  "original_end": 9401296,
+  "new_end": 9753845,
+  "old_clips": 26,
+  "new_clips": 27,
+  "local_event82": [
+    0,
+    352549
+  ],
+  "new_presentation": [
+    2585356,
+    2937905
+  ],
+  "source_window": [
+    7873585,
+    8226134
+  ],
+  "glare": [
+    9283780,
+    10693974
+  ],
+  "affected": [
+    "tumble_source",
+    "hund_source"
+  ],
+  "score_sha256": "ae5f169031819f7aae44e917ef5205d6089391a71b1a0d5c4cb3bf6ec72a7c4f",
+  "unchanged_peers": 26,
+  "shader_roles": 307,
+  "selected_roles": [
+    "CSMain",
+    "FilmPrepare",
+    "FilmRefit"
+  ],
+  "scratch": 9342976,
+  "resource_count": 132,
+  "param_count": 36,
+  "init_ops": 995,
+  "frame_ops": 791,
+  "leaf_sha256": "6a52cf9a125675664dbfec195cd13a73aeb60f55cdb987a967625ce7e7fab14e",
+  "elapsed_s": 190.769
+}

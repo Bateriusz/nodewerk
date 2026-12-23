@@ -2,10 +2,13 @@
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. This study montage uses
-selected source layers from beats **[0,160)** and **[176,192)**, then cuts
-to the existing village sequence at beat **784**. The unrepresented
-source intervals **[160,176)** and **[192,784)** have no filler. The first 48 beats still cover only one
-concurrent source layer; the following views are partial too.
+selected source layers from beats **[0,160)**, **[176,192)** and
+**[536,560)**, then cuts to the existing village sequence at beat **784**.
+Unrepresented intervals **[160,176)**, **[192,536)** and **[560,784)**
+have no filler. The first 48 beats still cover only one concurrent source
+layer; the following views are partial too. There are now 664 of 1,425
+source-axis beats with linked content (46.60%, up from 44.91%). This is
+a timing measurement, not a percentage of visual fidelity.
 
 | Selected source beats | Master ticks [start,end) | Child local start |
 | --- | --- | ---: |
@@ -15,7 +18,8 @@ concurrent source layer; the following views are partial too.
 | [96,128), Event 57 Sound 07 and Southcentral | [1410195,1880260) | 0 |
 | [128,160), Event 86 direction bridges | [1880260,2350324) | 0 |
 | [176,192), Event 37 parking concrete | [2350324,2585356) | 0 |
-| [784,1248), existing village montage | [2585356,9401296) | unchanged per cut |
+| [536,560), Event 82 selected opaque town layers | [2585356,2937905) | 0 |
+| [784,1248), existing village montage | [2937905,9753845) | unchanged per cut |
 
 The linked [Event 52 study](../../references/farbrausch/studies/debris/visuals-02/README.md)
 adds the road, original camera/zoom, opaque city sections and separately
@@ -34,28 +38,44 @@ are still missing. The [Event 37 study](../../references/farbrausch/studies/debr
 uses the original widening camera, opaque garage and paired columns. Its
 absolute source ticks **[2585357,2820389)** use the complete authored interval [0,1];
 the detached montage placement does not retime it. Source phase-cropped Event 72,
-Post126 and the remaining animated greetings are not substituted. The linked
-score retains only the existing zero-gain clock marker;
+Post126 and the remaining animated greetings are not substituted.
+The [Event 82 town study](../../references/farbrausch/studies/debris/event82-town/README.md)
+adds the genuine camera, road, selected houses and source light rig at
+absolute source ticks **[7873585,8226134)**. It includes the selected MS01,
+MS03 and MS05 opaque geometry, not MS02, the remaining town layers,
+original textures, sky or clouds. It keeps the original viewport clear
+color instead of inventing a substitute sky. The stock normalized camera
+phase differs from integer source Buzz by at most 2.998393e−6; these
+are exact source window bounds, not a bit-exact optical playback claim.
+The linked score retains only the existing zero-gain clock marker;
 no soundtrack is supplied or implied. Keep the master, manifest, linked
 child files and score together. There are no external asset dependencies.
 
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add **2585356** to those presentation times for
-this montage. The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
+with beat 784 at zero. Add **2937905** to those presentation times here.
+The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
 still uses the second half of its [32,64) event and never restarts its
-phase. The Event 37 insertion adds **235032 ticks** (4.8965 seconds) to the
-25-cue cut, raising the montage from 9166264 to **9401296 ticks** across
-26 cues. All old child bytes and child-local phase are unchanged. Output
-time is contiguous because missing source windows are omitted, not filled.
-The last two cuts now play at [8931231,9166263) and [9166263,9401296).
+phase. The earlier Event 37 addition had already raised 25 cuts to 26
+and 9166264 to 9401296 ticks. Event 82 adds exactly **352549 ticks**,
+yielding **27 cuts / 9753845 ticks**. All previous 26 child sources and
+their child-local windows are unchanged. Output time is contiguous
+because missing source windows are omitted, not filled. The last two
+cuts now play at [9283780,9518812) and [9518812,9753845).
 
 Existing Glare owner 10441 keeps its original parameters and remains on
-the same two later shots. Its interval translates by exactly 235032
-ticks to **[8931231,10341425)**, clipped at the study end. It serves
-neither Bridge-under nor the expanded early section. The missing early
-source post cannot be replaced with this Glare.
+the same two later shots. The new interval is **[9283780,10693974)**,
+exactly 352549 ticks after its previous position, and is clipped at
+the study end. It serves neither Bridge-under nor the expanded early
+section. The missing early source post cannot be replaced with this Glare.
+
+[Stock FHD structural link](event82-master-link-fhd.json) verified the
+27-cue schedule, all 26 original child byte receipts, the shifted
+Glare, silent score and 307 linked shader roles; Event 82 owns its
+CSMain, FilmPrepare and FilmRefit. This is source lowering only,
+not a new DXIL package, native executable, QHD/UHD qualification,
+visible playback or physical validation.
 
 ## Retained red and clothing facades
 
@@ -1213,7 +1233,7 @@ does not establish complete visual fidelity or completion of the demo.
 
 ## Remaining source groups and a production route
 
-After selected source layers through beat 160 and the separate Event 37 span [176,192), the village section resumes from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+After selected source layers through beat 160 and the separate Event 37 and 82 spans [176,192) and [536,560), the village section resumes from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
@@ -1228,7 +1248,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [176,192) | Linked selected Event37 garage and columns. Post, animated greeting and remaining graphics open. |
 | [192,272) | Remaining cube, bridge/crossing and train. |
 | [272,464) | Park, wool and pipe passages. |
-| [464,640) | Tower/bridge, noise and wool sequences. |
+| [464,640) | Tower/bridge, noise and wool; Event 82 at [536,560) now links selected opaque town layers. Missing Event 82 sky, clouds and remaining town/material work stay open. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |

@@ -7,8 +7,10 @@ direction by theunitedstatesofamerica/fiver2 and Farbrausch).
 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). No original
 raw project, texture, program, music or movie is redistributed.
 
-This standalone study extends the Event 82 graph at PR #412 head
-`54aa8e9894be7bb5545aea96da6932dbc2914667`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
+The editable Event 82 study uses ordinary Common. The 27-cut montage
+links a [byte-identical sibling](../../../../../samples/debris-village-study/noise-82-town.nwgraph)
+for the selected opaque source interval, not a complete reconstruction.
+No
 runtime operator, CZ4, retained, history, custom material or
 whole-film source verifier changed. The only scene represented is a
 real opaque subset; the sky, remaining town groups, texture/lighting
@@ -196,9 +198,11 @@ python -B check.py --repo /path/to/clean/nodewerk --inputs /path/to/both/author/
 python -B /path/to/clean/nodewerk/tools/nodewerkc.py validate noise-82-town.nwgraph
 ```
 
-No new actual master footage is claimed. Not a substitute for
-blocked earlier cropped shots/direct-light or later master/qualification
-decisions. FHD only; no QHD/UHD package, hardware or hosted workflow.
+The linked master gains only the genuine selected layers of this
+352549-tick interval. No other source gap is filled, and this is not
+a substitute for the earlier cropped shot or later qualification.
+FHD structural checks only; no new QHD/UHD package, hardware or
+hosted workflow proof.
 
 
 ## Exact sky and clouds: separate renderer requirement, not included
