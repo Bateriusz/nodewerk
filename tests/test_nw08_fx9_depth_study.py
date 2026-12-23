@@ -1,5 +1,6 @@
 """Focused authoring-only controls for the closed FX9 Studio entry."""
 from contextlib import ExitStack, redirect_stdout
+import ctypes
 from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
@@ -8,7 +9,7 @@ import json
 import math
 import os
 import stat
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import struct
 import subprocess
 import sys
@@ -26,6 +27,11 @@ import nw08_studio as S
 
 
 EVIDENCE = os.environ.get("NW08_FX9_EVIDENCE")
+LINUX_PROTECTED_CAPTURE = (
+    sys.platform == "linux" and ctypes.sizeof(ctypes.c_long) == 8
+    and all(hasattr(os, name) for name in ("O_PATH", "O_DIRECTORY", "O_NOFOLLOW", "O_CLOEXEC"))
+)
+CAPTURE_REASON = "protected metadata-first 64-bit Linux capture"
 
 
 def _body(raw):
@@ -57,6 +63,27 @@ def _rn(value):
     return _rational(_exact_f32(value))
 
 
+def _malformed_sources():
+    raw = F.encode(F.DEFAULT_LAYOUT)
+    return [
+        raw.replace(b'"version":1', b'"version":true', 1),
+        raw.replace(b'"version":1', b'"version":1,"version":1', 1),
+        raw.replace(b'"3faa9fbe"', b'"3f400c4b"'),
+        raw.replace(b'"root":"inspect"', b'"root":"camera"'),
+        raw.replace(b'"camera":["camera","camera"]', b'"camera":["mesh","geometry"]'),
+        raw.replace(b'"inspect":[0,0]', b'"inspect":[0,4097]'),
+        raw.replace(b'"inspect":[0,0]', b'"inspect":[0.0,0]'),
+        raw.replace(b'"inspect":[0,0]', b'"inspect":[true,0]'),
+        raw.replace(b'1\n', b'2\n', 1),
+        raw.replace(b'nw.study.fx9.depth', b'nw.render.present'),
+        raw.replace(b'"scope":', b'"renderer":"SDF","scope":'),
+        raw.replace(b'"scope":', b'"peer":"../../outside","scope":'),
+        raw.replace(b'"scope":', b'"material":"foreign","scope":'),
+        b" " + raw, raw + b"\xff", raw + bytes(4096),
+        F.HEADER + b"[" * 1500 + b"]" * 1500,
+    ]
+
+
 class RawSourceTests(unittest.TestCase):
     def test_exact_schema_credit_and_layout_excluding_identity(self):
         raw = F.encode(F.DEFAULT_LAYOUT)
@@ -73,28 +100,17 @@ class RawSourceTests(unittest.TestCase):
         self.assertEqual([x["operator"] for x in a["nodes"]],
                          ["nw.study.fx9.mesh", "nw.study.fx9.camera", "nw.study.fx9.depth"])
 
+    def test_malformed_sources_fail_pure_parser(self):
+        for bad in _malformed_sources():
+            with self.subTest(prefix=bad[:30], last=bad[-37:]):
+                with self.assertRaises(F.StudyError):
+                    F.parse(bad)
+
+    @unittest.skipUnless(LINUX_PROTECTED_CAPTURE, CAPTURE_REASON)
     def test_malformed_refuses_before_second_directory_or_evidence(self):
-        raw = F.encode(F.DEFAULT_LAYOUT)
-        cases = [
-            raw.replace(b'"version":1', b'"version":true', 1),
-            raw.replace(b'"version":1', b'"version":1,"version":1', 1),
-            raw.replace(b'"3faa9fbe"', b'"3f400c4b"'),
-            raw.replace(b'"root":"inspect"', b'"root":"camera"'),
-            raw.replace(b'"camera":["camera","camera"]', b'"camera":["mesh","geometry"]'),
-            raw.replace(b'"inspect":[0,0]', b'"inspect":[0,4097]'),
-            raw.replace(b'"inspect":[0,0]', b'"inspect":[0.0,0]'),
-            raw.replace(b'"inspect":[0,0]', b'"inspect":[true,0]'),
-            raw.replace(b'1\n', b'2\n', 1),
-            raw.replace(b'nw.study.fx9.depth', b'nw.render.present'),
-            raw.replace(b'"scope":', b'"renderer":"SDF","scope":'),
-            raw.replace(b'"scope":', b'"peer":"../../outside","scope":'),
-            raw.replace(b'"scope":', b'"material":"foreign","scope":'),
-            b" " + raw, raw + b"\xff", raw + bytes(4096),
-            F.HEADER + b"[" * 1500 + b"]" * 1500,
-        ]
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "bad.nwfx9"
-            for bad in cases:
+            for bad in _malformed_sources():
                 with self.subTest(prefix=bad[:30], last=bad[-37:]):
                     p.write_bytes(bad)
                     real = F._directory
@@ -108,8 +124,7 @@ class RawSourceTests(unittest.TestCase):
                         E.GraphEditorSession.open_fx9_depth(p, evidence_directory=p.parent / "untouchable")
                     self.assertEqual(accessed, [p.parent])
 
-    @unittest.skipUnless(sys.platform == "linux" and hasattr(os, "O_PATH"),
-                         "protected metadata-first Linux capture")
+    @unittest.skipUnless(LINUX_PROTECTED_CAPTURE, CAPTURE_REASON)
     def test_metadata_gate_never_data_opens_unclassified_inert_leaf(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
@@ -148,8 +163,7 @@ class RawSourceTests(unittest.TestCase):
                 self.assertEqual(len(op.call_args_list), 2)
                 self.assertTrue(all(call.args[1] & os.O_PATH for call in op.call_args_list))
 
-    @unittest.skipUnless(sys.platform == "linux" and hasattr(os, "O_PATH"),
-                         "protected metadata-first Linux capture")
+    @unittest.skipUnless(LINUX_PROTECTED_CAPTURE, CAPTURE_REASON)
     def test_name_swap_reopen_cannot_select_new_inode_or_read_after_changed_stamp(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
@@ -179,10 +193,27 @@ class RawSourceTests(unittest.TestCase):
             self.assertEqual(old.read_bytes(), b"foreign-mutation")
 
     def test_unsupported_host_refuses_before_any_file_open(self):
-        with patch.object(F.sys, "platform", "unsupported"), \
+        source = PurePosixPath("/test/source.nwfx9")
+        # Admit a valid path shape independently of the test host's pathlib
+        # flavor, so the real descriptor-platform gate is exercised everywhere.
+        with patch.object(F, "_path_parts", return_value=source), \
+                patch.object(F.sys, "platform", "unsupported"), \
                 patch.object(F.os, "open", side_effect=AssertionError) as op:
             with self.assertRaisesRegex(E.EditorError, "metadata-only capture"):
-                E.GraphEditorSession.open_fx9_depth("/test/source.nwfx9", evidence_directory="/test/evidence")
+                E.GraphEditorSession.open_fx9_depth(str(source), evidence_directory="/test/evidence")
+            op.assert_not_called()
+
+    def test_windows_drive_anchor_refuses_before_directory_or_file_open(self):
+        # Pure path simulation: native Windows anchors fail during shape
+        # admission, not at the later metadata-platform gate.
+        source = PureWindowsPath("C:/test/source.nwfx9")
+        self.assertTrue(source.is_absolute())
+        with patch.object(F, "Path", return_value=SimpleNamespace(absolute=lambda: source)), \
+                patch.object(F, "_directory", side_effect=AssertionError) as directory, \
+                patch.object(F.os, "open", side_effect=AssertionError) as op:
+            with self.assertRaisesRegex(E.EditorError, "path outside bounded local form"):
+                E.GraphEditorSession.open_fx9_depth(str(source), evidence_directory="C:/test/evidence")
+            directory.assert_not_called()
             op.assert_not_called()
 
     def test_private_artifact_refuses_ordinary_open_and_preview_flags(self):
@@ -201,6 +232,7 @@ class RawSourceTests(unittest.TestCase):
 
 
 @unittest.skipUnless(EVIDENCE, "requires independent exact FX9 custody directory")
+@unittest.skipUnless(LINUX_PROTECTED_CAPTURE, CAPTURE_REASON)
 class HeldSourceTests(unittest.TestCase):
     def setUp(self):
         private = tempfile.TemporaryDirectory()
