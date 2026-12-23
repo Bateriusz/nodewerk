@@ -323,3 +323,35 @@ those renderer contracts requires a separately reviewed shared design.
 
 There is no full-film visual match, Windows artifact, physical GPU result,
 audio reconstruction, or production/qualification-route change in this study.
+
+### Ten source-clock subtract transitions in the assembled study
+
+The default staging command at the top now includes the original 8-bit
+subtraction codes, at their actual ticks on the 48 kHz authored clock. Open
+the generated **master** in Studio. In Counterorbit, Grid Cascade and Tripod
+edit the retained renderer’s `screen_layers`; in Red Wells, Interlock and
+Orbital Transit use `film → production → screen_layers`. The latter three
+use ordinary step tracks. The retained reader accepts linear tracks only:
+each constant plateau therefore ends on the sample before its next code;
+no representable integer sample lies inside the single-tick transition.
+Red Wells reproduces the previously separate graph byte-for-byte. The
+existing subtract pass is changed in place; no second pass is appended.
+The silent clock, titles, geometry, material inputs and 13 clip boundaries
+are unchanged. Shipping inputs and shared engine files are not changed.
+
+The [existing ledger](../../../../../samples/theta/timeline.json) identifies the
+ten original event records (17,18,16,15,72,71,75,74,77,76); gate 529 raises
+the stored byte, gate 524 lowers it. The authored clock maps an absolute
+sample to the truncated 16:16 beat counter. The layer uses the original
+two-beat event phase and the byte store, not interpolation between
+rounded sample endpoints. On 417,390 active samples the stock
+screen-layer reader matches the independent binary32/event-record model;
+the prior linear endpoints differed by a byte on 1,392 of those samples.
+This proves an effect channel, not all pixels in those frames.
+
+To replay from the repo root after staging the study:
+
+    python references/farbrausch/studies/theta/visual/verify_subtract_keys.py references/farbrausch/fr_public/werkkzeug3/data/theta/theta_final.k PATH/TO/STAGED/theta.nwgraph
+
+The credit, license and source configuration above apply. See
+[remaining whole-film visual dependencies](THETA-VISUAL-GAPS.md).

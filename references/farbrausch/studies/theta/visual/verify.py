@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import prepare
+import subtract_keys
 import gen5_motion
 import matte_peers
 
@@ -62,11 +63,27 @@ class VisualStudy(unittest.TestCase):
                          set(expected["children"] + expected["titles"] +
                              ["theta.nwgraph", "visual_clock.song.json"]))
         for name in set(expected["children"] + expected["titles"]) - {"generation9.nwgraph"} - matte_peers.PINS.keys():
-            self.assertEqual((self.master.parent / name).read_bytes(), (prepare.THETA / name).read_bytes())
+            if name in subtract_keys.CUES:
+                oldlines, original = field(prepare.THETA / name, "screen_layers")
+                newlines, edited = field(self.master.parent / name, "screen_layers")
+                self.assertEqual(oldlines, newlines)
+                self.check_only_subtract_changed(edited, original)
+            else:
+                self.assertEqual((self.master.parent / name).read_bytes(), (prepare.THETA / name).read_bytes())
         self.assertEqual(self.master.read_text(encoding="utf-8")
                          .replace("visual_clock.song.json", "theta_marker_clock.song.json")
                          .replace(prepare.SILENCE_SHA, prepare.MARKER_SHA),
                          (prepare.THETA / "theta.nwgraph").read_text(encoding="utf-8"))
+
+    def check_only_subtract_changed(self, edited, original):
+        def target(binding):
+            layer, = (r for r in binding["layers"] if r["blend"] == "subtract"
+                      and r["rect_q16"] == [0, 0, 65536, 65536])
+            return layer
+        # Exact byte timing is checked against the pinned source separately.
+        self.assertNotEqual(target(edited)["offset_track"], target(original)["offset_track"])
+        target(edited)["offset_track"] = target(original)["offset_track"]
+        self.assertEqual(edited, original)
 
     def test_six_connected_peer_bands_and_unchanged_sources(self):
         # Actual staged graphs, not an expectation that all original scenes use Common.
@@ -86,7 +103,9 @@ class VisualStudy(unittest.TestCase):
                 self.assertEqual(changed["screen_layers"]["version"],2)
                 del changed["screen_layers"]["layers"][-4:]
                 changed["screen_layers"]["version"]=prior["screen_layers"]["version"]
-                self.assertEqual(changed,prior)  # earlier fades and independent settings remain editable
+                if name in subtract_keys.CUES:
+                    self.check_only_subtract_changed(changed["screen_layers"], prior["screen_layers"])
+                self.assertEqual(changed,prior)  # all settings except the checked subtract track
                 # Isolate the matte from the separately tested focal length: keep the
                 # exact old camera on both arms when asserting the center is unchanged.
                 keep_lens = self.master.parent.parent / ("framed-old-lens-" + name)

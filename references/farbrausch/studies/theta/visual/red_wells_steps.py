@@ -84,7 +84,7 @@ def main():
     # Verify transformation privately before ordinary staging writes any output.
     source = (prepare.THETA / NAME).read_text(encoding="utf-8")
     corrected = apply(prepare.matte_peers.apply(NAME, source))
-    graph = prepare.prepare(args.output)
+    graph = prepare.prepare(args.output, exact_subtract=False)
     peer = graph.parent / NAME
     if sha256(peer.read_bytes()).hexdigest() != PREIMAGE:
         raise ValueError("ordinary staging output differs from the verified preimage")
