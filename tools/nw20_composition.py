@@ -189,7 +189,7 @@ def _open_linked_fd(path, flags):
     return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
 
 
-def _capture_linked(path, name):
+def _capture_linked(path, name, *, _catalog_budget=None, _catalog_score=False):
     """One regular held file; early veto or the one immutable ordinary read."""
     expected = path.stat(follow_symlinks=False)
     require(stat.S_ISREG(expected.st_mode), f"missing or linked composition source: {name}")
@@ -197,6 +197,12 @@ def _capture_linked(path, name):
         opened = os.fstat(stream.fileno())
         stamp = _capture_stamp(opened)
         require(stamp == _capture_stamp(expected), f"changed composition source owner: {name}")
+        if _catalog_score:
+            data = _catalog_budget.read_score(stream, opened.st_size)
+            require(stream.tell() == len(data) == opened.st_size
+                    and _capture_stamp(os.fstat(stream.fileno())) == stamp,
+                    f"unstable composition score capture: {name}")
+            return data
         probe_size = min(_FX9_PROBE_BYTES, opened.st_size)
         prefix = bytearray()
         # Raw FileIO can return fewer requested bytes before EOF. An incomplete
@@ -211,7 +217,8 @@ def _capture_linked(path, name):
         # concatenation or second immutable body. Recheck the actual bytes
         # which will reach both the catalog and the legacy compiler.
         stream.seek(0)
-        data = stream.read()
+        data = (stream.read() if _catalog_budget is None
+                else _catalog_budget.read_graph(stream, opened.st_size))
         require(stream.tell() == len(data) == opened.st_size and data.startswith(probe)
                 and _capture_stamp(os.fstat(stream.fileno())) == stamp,
                 f"unstable composition source capture: {name}")
@@ -219,20 +226,30 @@ def _capture_linked(path, name):
         return data
 
 
-def _file(folder, name, suffix, *, max_bytes=None, _probe_linked=False):
-    # Asset links are ordinary relative peer paths in a source project. Never
-    # follow a junction/symlink or interpret a runtime path from JSON metadata.
-    require(name.endswith(suffix) and len(name) <= 112 and PORTABLE_NAME.fullmatch(name)
+def _require_peer_name(name, suffix):
+    require(type(name) is str and name.endswith(suffix) and len(name) <= 112 and PORTABLE_NAME.fullmatch(name)
             and name.split(".")[0] not in {"con", "prn", "aux", "nul",
             *(f"com{i}" for i in range(1,10)), *(f"lpt{i}" for i in range(1,10))},
             f"unsafe composition source name: {name}")
+
+
+def _file(folder, name, suffix, *, max_bytes=None, _probe_linked=False, _catalog_budget=None):
+    # Asset links are ordinary relative peer paths in a source project. Never
+    # follow a junction/symlink or interpret a runtime path from JSON metadata.
+    _require_peer_name(name, suffix)
     path = folder / name
     require(path.is_file() and not path.is_symlink() and path.resolve().parent == folder,
             f"missing or linked composition source: {name}")
     if _probe_linked:
         require(max_bytes is None and suffix in (".nwgraph", ".production.json"),
                 "unexpected linked capture route")
+        if _catalog_budget is not None:
+            return _capture_linked(path, name, _catalog_budget=_catalog_budget)
         return _capture_linked(path, name)
+    if _catalog_budget is not None:
+        require(suffix == ".song.json" and max_bytes == 64 * 1024,
+                "unexpected CAT score capture route")
+        return _capture_linked(path, name, _catalog_budget=_catalog_budget, _catalog_score=True)
     if max_bytes is None:
         return path.read_bytes()
     require(path.stat().st_size <= max_bytes, f"oversized composition source: {name}")

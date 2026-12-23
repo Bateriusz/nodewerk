@@ -1146,14 +1146,23 @@ _NATIVE_PARAMETER_LEXERS = {
 
 
 def _nw06_setting_tokens(line: str, legacy: list[str], *,
-                        parameter_label: str = "") -> tuple[list[str], str]:
+                        parameter_label: str = "", _catalog_budget=None) -> tuple[list[str], str]:
     """Use native tokens only for NW06 settings and explicit versioned params."""
     tokens: list[str] = []
-    token = ""
+    token = [] if _catalog_budget is not None else ""
     quoted = started = False
     def known(row: list[str]) -> bool:
         return (len(row) >= 2 and row[0] == "setting" and row[1] in NW06_SETTING_BOUNDS
                 or bool(parameter_label) and bool(row) and row[0] == "param")
+
+    def append(value):
+        if _catalog_budget is not None:
+            token.append(value)
+            return token
+        return token + value
+
+    def finish():
+        return "".join(token) if _catalog_budget is not None else token
 
     legacy_known = known(legacy)
     index = 0
@@ -1164,31 +1173,35 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
                 index += 1
                 escaped = line[index]
                 if escaped == "x" and re.fullmatch(r"[0-9a-fA-F]{2}", line[index + 1:index + 3]):
-                    token += chr(int(line[index + 1:index + 3], 16))
+                    token = append(chr(int(line[index + 1:index + 3], 16)))
                     index += 2
                 else:
-                    token += {"n": "\n", "r": "\r", "t": "\t"}.get(escaped, escaped)
+                    token = append({"n": "\n", "r": "\r", "t": "\t"}.get(escaped, escaped))
             elif character == '"':
                 quoted = False
             else:
-                token += character
+                token = append(character)
         elif character == "#":
             break
         elif character == '"':
             quoted = started = True
         elif character in " \t\n\r\v\f":
             if started or token:
-                tokens.append(token)
-                token, started = "", False
+                if _catalog_budget is not None:
+                    _catalog_budget.token(len(tokens))
+                tokens.append(finish())
+                token, started = ([] if _catalog_budget is not None else ""), False
                 if not legacy_known and ((tokens[0] != "setting" and
                         not (parameter_label and tokens[0] == "param")) or
                         tokens[0] == "setting" and len(tokens) == 2 and tokens[1] not in NW06_SETTING_BOUNDS):
                     return legacy, ""
         else:
-            token += character
+            token = append(character)
             started = True
         index += 1
-    candidate = tokens + ([token] if started or token else [])
+    if (started or token) and _catalog_budget is not None:
+        _catalog_budget.token(len(tokens))
+    candidate = tokens + ([finish()] if started or token else [])
     unterminated_key = (quoted and len(candidate) == 2 and candidate[0] == "setting"
                         and any(candidate[1].startswith(name + separator)
                                 for name in NW06_SETTING_BOUNDS for separator in " \t\r\n\v\f"))
@@ -1202,11 +1215,16 @@ def _nw06_setting_tokens(line: str, legacy: list[str], *,
     return candidate, ""
 
 
-def _tokenize_line(line: str) -> list[str]:
+def _tokenize_line(line: str, *, _catalog_budget=None) -> list[str]:
     tokens: list[str] = []
     current: list[str] = []
     quoted = False
     escaped = False
+    def finish():
+        if _catalog_budget is not None:
+            _catalog_budget.token(len(tokens))
+        tokens.append("".join(current))
+
     for character in line:
         if quoted:
             if escaped:
@@ -1220,7 +1238,7 @@ def _tokenize_line(line: str) -> list[str]:
                 escaped = True
             elif character == '"':
                 quoted = False
-                tokens.append("".join(current))
+                finish()
                 current = []
             else:
                 current.append(character)
@@ -1229,27 +1247,48 @@ def _tokenize_line(line: str) -> list[str]:
             break
         if character == '"':
             if current:
-                tokens.append("".join(current))
+                finish()
                 current = []
             quoted = True
             continue
         if character.isspace():
             if current:
-                tokens.append("".join(current))
+                finish()
                 current = []
             continue
         current.append(character)
     if current:
-        tokens.append("".join(current))
+        finish()
     return tokens
 
 
 def parse_graph_text(
-    text: str,
-    *,
-    source_name: str = "<memory>",
-    _defer_source_admission: bool = False,
+    text: str, *, source_name: str = "<memory>", _defer_source_admission: bool = False,
 ) -> tuple[GraphDocument | None, list[dict[str, Any]]]:
+    return _parse_graph_records(text, source_name=source_name,
+                                _defer_source_admission=_defer_source_admission)
+
+
+@dataclass(frozen=True)
+class _CatalogGraphRecords:
+    """Structural input only, not a result of ordinary semantic validation."""
+    graph: GraphDocument | None
+    issues: tuple
+
+
+def _read_catalog_graph(records, *, source_name) -> _CatalogGraphRecords:
+    # Not an ordinary parse/validation option. Recognition owns already
+    # captured bytes and is the only caller of this typed structural entry.
+    from nw06_catalog_recognition import _ParserAccount
+    if type(records) is not _ParserAccount:
+        raise TypeError("CAT graph records require owned parser custody")
+    doc, issues = _parse_graph_records(records.decode(), source_name=source_name,
+                                      _defer_source_admission=True, _catalog_records=records)
+    return _CatalogGraphRecords(doc, tuple(issues))
+
+
+def _parse_graph_records(text, *, source_name, _defer_source_admission, _catalog_records=None):
+    _catalog_budget = _catalog_records
     diagnostics: list[dict[str, Any]] = []
     schema_version = 1
     seen_header = False
@@ -1264,11 +1303,14 @@ def parse_graph_text(
     # Match the native reader's physical LF lines. CR/VT/FF are inline token
     # whitespace, and Unicode separators cannot end a directive or comment.
     # Keep legacy grammar outside the six settings and exact versions above.
-    for line_number, raw_line in enumerate(text.split("\n"), start=1):
-        tokens = _tokenize_line(raw_line)
-        tokens, lexical_error = _nw06_setting_tokens(raw_line, tokens,
+    lines = text.split("\n") if _catalog_budget is None else _catalog_budget.lines(text)
+    for line_number, raw_line in enumerate(lines, start=1):
+        tokens = _tokenize_line(raw_line) if _catalog_budget is None else _tokenize_line(raw_line, _catalog_budget=_catalog_budget)
+        tokens, lexical_error = _nw06_setting_tokens(raw_line, tokens, _catalog_budget=_catalog_budget,
             parameter_label=_NATIVE_PARAMETER_LEXERS.get(
                 (current.operator_id, current.version), "") if current is not None else "")
+        if _catalog_records is not None:
+            _catalog_records.retain_tokens(tokens)
         if lexical_error:
             diagnostics.append(_diagnostic("parse_error", lexical_error, line=line_number))
             continue
@@ -1333,6 +1375,8 @@ def parse_graph_text(
             current = None
             continue
         if keyword == "node":
+            if _catalog_budget is not None:
+                _catalog_budget.node()
             if len(tokens) < 3 or "@" not in tokens[2]:
                 diagnostics.append(
                     _diagnostic(
@@ -1562,7 +1606,8 @@ def parse_graph_text(
         diagnostics.extend(duplicate_inputs)
     if any(item["severity"] == "error" for item in diagnostics):
         return None, diagnostics
-    _apply_clamp01_normalisation(nodes)
+    if _catalog_records is None:
+        _apply_clamp01_normalisation(nodes)
     document = GraphDocument(
         schema_version=schema_version,
         profile_id=profile_id,
@@ -1573,7 +1618,13 @@ def parse_graph_text(
         source_text=text,
         layout=layout,
     )
-    diagnostics.extend(validate_graph_document(document, _defer_source_admission=_defer_source_admission))
+    if _catalog_records is None:
+        diagnostics.extend(validate_graph_document(document, _defer_source_admission=_defer_source_admission))
+    else:
+        with _catalog_records.structural_validation(document):
+            _apply_clamp01_normalisation(nodes)
+            diagnostics.extend(_validate_graph_checks(document, _defer_source_admission=True,
+                                                       _catalog_records=_catalog_records))
     return document, diagnostics
 
 
@@ -2157,7 +2208,7 @@ def _validate_film_composition_params(node: GraphNode) -> list[dict[str, Any]]:
     return diagnostics
 
 
-def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
+def _validate_node_parameters(node: GraphNode, *, _catalog_records=None) -> list[dict[str, Any]]:
     if node.operator_id in _frame_color_source.SPECS:
         try:
             _frame_color_source.values(node)
@@ -2237,7 +2288,8 @@ def _validate_node_parameters(node: GraphNode) -> list[dict[str, Any]]:
                 try:
                     raw=node.params.get(name,[])
                     if len(raw)!=1:raise ValueError("sections requires one quoted JSON table")
-                    section_loft.parse(raw[0])
+                    if _catalog_records is None:
+                        section_loft.parse(raw[0])
                 except ValueError as exc:
                     diagnostics.append(_diagnostic("invalid_parameter_value",str(exc),
                         node_id=node.node_id,operator_id=node.operator_id,port_id=name))
@@ -2525,6 +2577,10 @@ def history_declarations(
 
 
 def validate_graph_document(document: GraphDocument, *, _defer_source_admission=False) -> list[dict[str, Any]]:
+    return _validate_graph_checks(document, _defer_source_admission=_defer_source_admission)
+
+
+def _validate_graph_checks(document, *, _defer_source_admission, _catalog_records=None):
     diagnostics: list[dict[str, Any]] = []
     try:
         normalise_nw06_settings(document.settings)
@@ -2704,7 +2760,7 @@ def validate_graph_document(document: GraphDocument, *, _defer_source_admission=
                 )
             )
         if node.operator_id in SHADER_OPERATORS:
-            if node.operator_id == "nw.shader.expr":
+            if node.operator_id == "nw.shader.expr" and _catalog_records is None:
                 expression_values = node.params.get("expression", [])
                 expression = " ".join(expression_values)
                 try:
@@ -2720,7 +2776,7 @@ def validate_graph_document(document: GraphDocument, *, _defer_source_admission=
                             port_id="expression",
                         )
                     )
-        diagnostics.extend(_validate_node_parameters(node))
+        diagnostics.extend(_validate_node_parameters(node, _catalog_records=_catalog_records))
         input_specs = PORT_SPECS.get(node.operator_id, {}).get("inputs", {})
         if (node.operator_id, node.version) in _raster_contract.VERSIONED_OPERATORS:
             declared = _raster_contract.operator_spec(node)[2]
@@ -2899,8 +2955,11 @@ def validate_graph_document(document: GraphDocument, *, _defer_source_admission=
                     visit(source_node, path + [node_id])
         visited[node_id] = 2
 
-    for node_id in document.nodes:
-        visit(node_id, [])
+    if _catalog_records is None:
+        for node_id in document.nodes:
+            visit(node_id, [])
+    else:
+        _catalog_records.check_topology(document)
     if any(n.operator_id == "nw.mesh.assembly" and n.version == "3.0.0" for n in document.nodes.values()):
         if not any(n.operator_id == "nw.render.retained_passes" and n.version in ("7.0.0", "10.0.0", "12.0.0", "13.0.0", "14.0.0", "15.0.0")
                    for n in document.nodes.values()):
@@ -2959,7 +3018,7 @@ def validate_graph_document(document: GraphDocument, *, _defer_source_admission=
                 except (ValueError,TypeError,KeyError,IndexError,AttributeError,OverflowError) as exc:
                     diagnostics.append(_diagnostic("invalid_geometry_precision",str(exc),node_id=n.node_id,
                                                    operator_id=n.operator_id,port_id="geometry"))
-    if not diagnostics and _frame_color_source.marked(document):
+    if _catalog_records is None and not diagnostics and _frame_color_source.marked(document):
         try:
             _frame_color_source.read(document)
         except ValueError as exc:
