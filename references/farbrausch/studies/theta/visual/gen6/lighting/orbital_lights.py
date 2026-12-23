@@ -89,14 +89,19 @@ def lights(data):
         ks=[dict(tick=t,value=[x,f(y+k),z],interpolation='linear') for t,k in data['y_offset_keys']]
         out.append(dict(id=slot['id'],type='point',color=[b/255 for b in slot['rgb8']],intensity=slot['gain'],range=slot['radius'],position=ks[0]['value'],position_track=dict(keys=ks)))
     return out
+def read_point_asset(raw):
+    # The canonical record has exactly one final LF. Git on Windows may materialize
+    # only that terminator as CRLF; do not strip/replace whitespace or interior bytes.
+    if raw.endswith(b'\r\n'):
+        raw=raw[:-2]+b'\n'
+    need(sha256(raw).hexdigest()=='d091232e2f2e0fd101d3b782f2b24cf59847659be3a1daba0ab72a68730f28b8','reprove point identity and shadow exclusion')
+    return json.loads(raw)
 def apply(text):
     # This projection is for this exact scoped receiver cohort only. Its one shadowed
     # source has no receiver inside its swept sphere; see check_points.py. Extending
     # the scene requires re-proving the bound or enabling real per-point shadows.
     need(sha256(text.encode()).hexdigest()==PRIOR,'different receiver set; do not reuse shadow proof')
-    asset=SOURCE.read_bytes()
-    need(sha256(asset).hexdigest()=='d091232e2f2e0fd101d3b782f2b24cf59847659be3a1daba0ab72a68730f28b8','reprove point identity and shadow exclusion')
-    data=json.loads(asset)
+    data=read_point_asset(SOURCE.read_bytes())
     row,=[r for r in text.splitlines() if r.startswith('  param scene ')]
     scene=json.loads(json.loads(row[14:]));scene['lights']=lights(data)
     new='  param scene '+json.dumps(json.dumps(scene,sort_keys=True,separators=(',',':'),allow_nan=False))

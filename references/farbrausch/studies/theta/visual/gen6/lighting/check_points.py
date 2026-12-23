@@ -4,6 +4,8 @@ import argparse
 import json
 import math
 import tempfile
+from unittest.mock import patch
+import orbital_lights
 import numpy as np
 from orbital_lights import START,DURATION,SOURCE,apply,curves,derive,need,floats,parameters
 import nw13_film as film
@@ -14,7 +16,27 @@ def admission(p):
     return d,root,film.admit_film(d,root)
 def sphere_gap(box,lo,hi):
     return math.sqrt(sum(max(0,a-h,l-b)**2 for a,b,l,h in zip(*box,lo,hi,strict=True)))
+def check_checkout(receiver):
+    # Exercise the actual staged receiver, without a renderer or private originals.
+    raw=SOURCE.read_text(encoding="utf-8").encode("utf-8");need(raw.count(b"\n")==1 and raw.endswith(b"\n"),"wrong canonical record")
+    text=receiver.read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as td:
+        asset=Path(td)/"checkout.json"
+        with patch.object(orbital_lights,"SOURCE",asset):
+            out=[]
+            for record in (raw,raw[:-1]+b"\r\n"):
+                asset.write_bytes(record);out.append(apply(text))
+            need(out[0]==out[1],"Windows checkout changes staged receiver")
+            for bad in (raw[:-1],raw+b"\n",raw[:-1]+b"\r\r\n",raw[:10]+b"\r\n"+raw[10:],raw.replace(b"1.0",b"1.1",1)):
+                asset.write_bytes(bad)
+                try:apply(text)
+                except ValueError:pass
+                else:raise ValueError("altered or mixed record accepted")
+    return "two checkout forms identical, five altered records refused"
+
+
 def check(original,receiver):
+    check_checkout(receiver)
     actual=json.loads(SOURCE.read_bytes());need(actual==derive(original),'detached from actual source')
     raw=original.read_bytes();pt=actual['points'];echo=curves(original)['echo2']
     ticks=np.asarray([r[0] for r in actual['y_offset_keys']]);need(ticks[0]==0 and ticks[-1]==DURATION and min(np.diff(ticks))==1,'key domain')
