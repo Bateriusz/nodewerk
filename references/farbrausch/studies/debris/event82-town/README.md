@@ -115,8 +115,17 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   occurrence around its mesh origin and translate by the exact
   5602 and 5726 placements. These are geometry controls using the
   actual material identities, not original window/overlay/post
-  passes. MS02 remains unrepresented; it combines true face
-  deletion and independent detail branches.
+  passes.
+- MS02 under 5604 → 5590 → 18912 → 18909 now contributes the
+  authentic closed walls 18852/18855 and roof 18857. The brick owner
+  is 12256, the roof owner 31512; both use already scoped matte
+  translation, not source texture. Their outer scene turn is +¼
+  with the exact two source translations 5604 and 5726.
+  TransformEx 18876/18877 remains a UV-only input. The direct
+  source DeleteFaces branches 18853, 18854, 18851 and 18856 and
+  the separate window/trim stores 18902 and 18903 are not represented.
+  In particular, do not seal the open faces with synthetic boxes or
+  count the missing windows as complete.
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -128,11 +137,11 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
 
 ## Bounded actual tests
 
-Stock nodewerkc validate passes (112 graph nodes, one primary HLSL,
+Stock nodewerkc validate passes (118 graph nodes, one primary HLSL,
 no diagnostics, semantic SHA-256
-890eb1b2dcbd30c716d7f4c9e6558936e8a21e62a737481cd2c720d665a71586).
+fcb5aff44e0949cbdb058a42a788683f666434535b8d477e33719332659f81cd).
 Ordinary FHD leaf/source admission and actual portable linked
-emission produce CSMain/FilmPrepare/FilmRefit and 16,176 B of
+emission produce CSMain/FilmPrepare/FilmRefit and 16,672 B of
 prepared scratch, with closed V3, finite-receiver and selected
 point-caster roles. The preceding MS03-only leaf (exact graph SHA-256
 `9e1b782a8e49fbcc459ef8ee19750d97617d102994a7d1bbbeaac38b5865092a`)
@@ -190,6 +199,15 @@ All 15 added parts have independent downward world-space probes;
 no camera visibility is claimed for the other ten pieces. The new
 ownership is in `ms01_ms05_camera_samples` and `ms01_ms05_world_samples`
 in the receipt; older MS03 controls retain their original scope.
+
+In the current MS02 extension, FHD tick 0 pixel (24,169) owns real
+wall 18855 at depth 3.109518; before it was a miss. All three new
+pieces have independently checked world-space ownership and the other
+two make no camera-visibility claim. Existing scene/camera/timing
+and independent earlier witness geometry are preserved. The linked
+master leaf is byte-identical to this updated study. Its existing
+27-cut whole-link receipt describes the previous leaf; only ordinary
+current FHD leaf/source lowering was repeated for this increment.
 
 Run in an exact clean Nodewerk source checkout:
 ```

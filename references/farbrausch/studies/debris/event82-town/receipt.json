@@ -1,5 +1,5 @@
 {
-  "graph": "6a52cf9a125675664dbfec195cd13a73aeb60f55cdb987a967625ce7e7fab14e",
+  "graph": "86df28336706713ac1f1076373fca905d7ba400651affd11f718444437ce90d5",
   "absolute_source_window": [
     7873585,
     8226134
@@ -923,6 +923,53 @@
       "previous": "road_0_1"
     }
   ],
+  "ms02_camera_sample": {
+    "tick": 0,
+    "pixel": [
+      24,
+      169
+    ],
+    "owner": "ms02_18855",
+    "depth": 3.1095178906055967,
+    "color": [
+      0.12035724376263601,
+      0.12482802681497886,
+      0.12326288387689312
+    ],
+    "previous": "miss"
+  },
+  "ms02_world_samples": [
+    {
+      "start": [
+        -1.3359375,
+        8.0,
+        1.75
+      ],
+      "owner": "ms02_18852",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -0.9140625,
+        8.0,
+        1.75
+      ],
+      "owner": "ms02_18855",
+      "distance": 6.8749,
+      "previous": "road_1_1"
+    },
+    {
+      "start": [
+        -1.125,
+        8.0,
+        1.75
+      ],
+      "owner": "ms02_18857",
+      "distance": 6.8983375,
+      "previous": "road_1_1"
+    }
+  ],
   "ms03_wrong_local_repeat": {
     "owner": "ms03_18670_0",
     "depth": 3.431214215884463
@@ -952,18 +999,18 @@
   },
   "role_receipt": {
     "CSMain": {
-      "hlsl_sha256": "80630cda7a19f1ea1963400a66e3c1776e3f2d0cb1661491755b020ed81988f4",
-      "bytes": 64357
+      "hlsl_sha256": "620d7cfad05c279ecc404635979f6541a126c1beeead265e3a479fce25ad63ad",
+      "bytes": 66041
     },
     "FilmPrepare": {
-      "hlsl_sha256": "6aa0035b31aae5d83e8944f2f02c11aafecce0687872328813d566d4f2d3bc8c",
-      "bytes": 72462
+      "hlsl_sha256": "c2ef85bcebc8010e7645f0ceb227be7ce925744a7d4a8849fd317f972c1e6964",
+      "bytes": 74144
     },
     "FilmRefit": {
-      "hlsl_sha256": "c0ce076ae2aae22696bd2487e91e87f08acdb312505d9801c1f0362eaf9fc12c",
-      "bytes": 61919
+      "hlsl_sha256": "9766f0d78a9bb443c482b079fe8f0f52ccba0d37c60d58a09c37c9d03ea5d3aa",
+      "bytes": 63601
     }
   },
-  "stock_prepared_bytes": 16176,
+  "stock_prepared_bytes": 16672,
   "frame_operations": 13
 }

@@ -33,9 +33,9 @@ def run(repo,inputs,frozen):
         e.need(d is not None and not diag,'ordinary type parse failed')
         r,=compiler._reachable_shader_roots(d)
         return film.FrameOracle(d,r)
-    full_candidate=test_graph(text,frozen.name)
-    D=full_candidate.scene.duration_ticks
-    e.need(D==352549 and len(full_candidate.scene.objects)==98,'duration or shape count drift')
+    ms02_complete=test_graph(text,frozen.name)
+    D=ms02_complete.scene.duration_ticks
+    e.need(D==352549 and len(ms02_complete.scene.objects)==101,'duration or shape count drift')
     # Full phase is an ordinary V3 path. Quantify the exact source
     # integer Buzz vs stock normalized phase; do not claim x87 identity.
     fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
@@ -71,10 +71,35 @@ def run(repo,inputs,frozen):
                'actual viewport vs source ray selection')
         return hit,sample[0][:3],q
 
-    complete=e.read_param(text,'scene')
+    all_objects=e.read_param(text,'scene')
+    before_ms02=dict(all_objects,objects=[o for o in all_objects['objects']
+                                          if not o['id'].startswith('ms02_')])
+    previous_ms02_text=set_param(text,'scene',before_ms02)
+    full_candidate=test_graph(previous_ms02_text,'without-ms02.nwgraph')
+    witnessed,color,depth=primary(ms02_complete,0,24,169)
+    previous_ms02,previous_color,previous_depth=primary(full_candidate,0,24,169)
+    e.need(witnessed is not None and witnessed.object_id=='ms02_18855'
+           and depth+.01<previous_depth
+           and max(abs(a-b) for a,b in zip(color,previous_color))>.03,
+           'the authored MS02 side wall does not change the actual frame')
+    ms02_camera=dict(tick=0,pixel=[24,169],owner=witnessed.object_id,depth=depth,color=color,
+                     previous=previous_ms02.object_id if previous_ms02 else 'miss')
+    ms02_world=[]
+    for o in all_objects['objects']:
+        if not o['id'].startswith('ms02_'):
+            continue
+        x,_,z=o['transform']['position']
+        ray=(x,8.,z)
+        h=ms02_complete.renderer.trace(ray,(0,-1,0))
+        prev=full_candidate.renderer.trace(ray,(0,-1,0))
+        e.need(h is not None and h.object_id==o['id'] and (prev is None or h.distance+.01<prev.distance),
+               'the declared MS02 roof or wall does not own its world probe')
+        ms02_world.append(dict(start=ray,owner=h.object_id,distance=h.distance,
+                               previous=prev.object_id if prev else 'miss'))
+    complete=e.read_param(previous_ms02_text,'scene')
     before_cluster=dict(complete,objects=[o for o in complete['objects']
                                           if not o['id'].startswith('village_')])
-    previous_cluster_text=set_param(text,'scene',before_cluster)
+    previous_cluster_text=set_param(previous_ms02_text,'scene',before_cluster)
     candidate=test_graph(previous_cluster_text,'without-ms01-ms05.nwgraph')
     cluster_camera=[]
     for tick,x,y,owner,k,instance in ((0,20,295,5603,18132,1),(122500,85,294,5603,18133,1),
@@ -296,6 +321,7 @@ def run(repo,inputs,frozen):
                 ms03_camera_samples=ms03_camera,ms03_world_samples=ms03_world,
                 ms03_occluded_prior_pixels=historical_now,
                 ms01_ms05_camera_samples=cluster_camera,ms01_ms05_world_samples=cluster_world,
+                ms02_camera_sample=ms02_camera,ms02_world_samples=ms02_world,
                 ms03_wrong_local_repeat=dict(owner=unwitnessed.object_id if unwitnessed else None,
                                             depth=spin_depth if math.isfinite(spin_depth) else None),wrong_scale_depth=wz,
                 roof_world_ray=dict(start=roof_ray,owner=rh.object_id,without=old_rh.object_id),

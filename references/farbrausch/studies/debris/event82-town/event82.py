@@ -65,6 +65,11 @@ MS_EXTRA_PATHS=((5610,5603,5594,18292,18273,18244),
                 (18254,18225,18199,18176,18155),
                 (18179,12269),(18180,31501),(18258,12051),(18224,31512),(18225,31501))
 PATHS+=MS_EXTRA_PATHS
+# MS02 can currently contribute only its three actual closed opaque boxes.
+# Do not fill the authored holes or rebuild the separate window geometry.
+MS02_MAT={18852:12256,18855:12256,18857:31512}
+PATHS+=((5610,5604,5590,18912,18909,18901,18885,18881,18879,18876,18872,18867,18852),
+        (18867,18855),(18879,18877,18873,18868,18857),(18872,12256),(18873,31512))
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -276,8 +281,16 @@ def authority(b,name):
     need(all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) and fl(k)[7:10]==(0,0,0)
              for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),
          'selected MS01/MS05 complete bottom-Y cubes')
+    need(ops[5604][0][0]==0xc3 and fl(5604)==(1,1,1,0,.25,0,30,0,0)
+         and ops[5590][2]==['o.house.ms02'], 'separate MS02 source placement')
+    need(child(18867)==[18853,18852,18854,18851,18855] and child(18868)==[18856,18857]
+         and all(ops[k][0][0]==0xa6 and ops[k][3]==(0,1) for k in (18853,18854,18851,18856)),
+         'keep distinct source-only deleted-face siblings out of the box subset')
+    need(all(ops[k][0][0]==0x89 and ops[k][3][-2:]==(5,5) for k in (18876,18877))
+         and all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) and fl(k)[7:10]==(0,0,0)
+                 for k in MS02_MAT), 'distinct MS02 closed cuboids and UV-only transforms')
     ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,5742,5732,*MORE_MAT,5726,5600,18711,*MS03_MAT,5603,5602,18197,18176,
-         *(k for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+         *(k for k,_,_,_ in MS01_SHAPE+MS05_SHAPE),5604,*MS02_MAT,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
     return data,{i:ops[i][3] for i in ids}
 
 
@@ -305,7 +318,7 @@ def make(repo,picked):
                           intensity=d[9],position=chart((d[3]-24,d[4],d[5]))))
     palette={24162:(.32,.32,.32),12050:(.325,.285,.269),31512:(.351,.328,.315),31580:(.395,.369,.346),
              31501:(.351,.328,.315),12048:(.325,.285,.269),12269:(.325,.285,.269),
-             12051:(.325,.285,.269),31613:(.351,.328,.315),12141:(.395,.369,.346)}
+             12051:(.325,.285,.269),12256:(.325,.285,.269),31613:(.351,.328,.315),12141:(.395,.369,.346)}
     ambient=rgb(rows[5380][0])
     materials=[dict(id=f'm_{k}',base_color=[*v,1],roughness=1.,specular=0.,metallic=0.,
                     emission=[a*c for a,c in zip(ambient,v,strict=True)]) for k,v in palette.items()]
@@ -403,6 +416,14 @@ def make(repo,picked):
                     transform['rotation']=[0,yaw,0]
                 objects.append(dict(id=f'village_{owner}_{k}_{instance}',geometry=name,material=f'm_{material}',
                                     transform=transform))
+    ms02_offset=tuple(F(a)+F(b) for a,b in zip(rows[5726][6:9],rows[5604][6:9],strict=True))
+    for k,material in MS02_MAT.items():
+        sx,sy,sz,_,_,_,x,y,z=tuple(map(F,rows[k][4:]))
+        center=(ms02_offset[0]+z,ms02_offset[1]+y+sy/2,ms02_offset[2]-x)
+        name=f'box_{k}'
+        half[name]=[v/64 for v in (sx,sy,sz)]
+        objects.append(dict(id=f'ms02_{k}',geometry=name,material=f'm_{material}',
+                            transform=dict(position=chart(center),rotation=[0,-90,0])))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):
