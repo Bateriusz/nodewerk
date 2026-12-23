@@ -1,0 +1,176 @@
+{
+  "prior_leaf": "181aeb8f56fd6325c9b3729494608ab9500a56a6164647e2bd0676663fb0ac7a",
+  "leaf": "a5296e39663e15c9bd5686a2d4e07d9f123c9fa7ea243aeb5b1be25a1a674398",
+  "selected_objects": 45,
+  "added_closed_walls": 15,
+  "active_timeline_ticks": 0,
+  "role_source": {
+    "CSMain": "bf8e2d53724edb59fc3bd39e1da653970aee282168c97a8c3ef9d07373a00b5f",
+    "FilmPrepare": "099adcabc795d27f99191e1e2b41b8fd387a15787f534abc0c0f901b0da347e1",
+    "FilmRefit": "b1a51c99f12a62f89ca6fe2999c8eef7e8d1db5202f6013d338c98f1d9c022c2"
+  },
+  "scratch": 7488,
+  "actual_fhd_camera_witness": [
+    {
+      "tick": 0,
+      "pixel": [
+        359,
+        517
+      ],
+      "source_owner": "perimeter_15324",
+      "rgba": [
+        0.12179702716371545,
+        0.11622909087967541,
+        0.12031659693146232,
+        1.0
+      ],
+      "view_depth": 1.8509380835541795,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.19022193272172047,
+        0.22238913718295766,
+        0.2553509970858242,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 40000,
+      "pixel": [
+        38,
+        531
+      ],
+      "source_owner": "perimeter_15323",
+      "rgba": [
+        0.10590629563748194,
+        0.10355101946471844,
+        0.11206396242299668,
+        1.0
+      ],
+      "view_depth": 1.8189029631657396,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.19002439377421368,
+        0.22211258265644818,
+        0.2549164114013093,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 80000,
+      "pixel": [
+        161,
+        596
+      ],
+      "source_owner": "perimeter_15323",
+      "rgba": [
+        0.10572828485523372,
+        0.10340899746867316,
+        0.11197151495309667,
+        1.0
+      ],
+      "view_depth": 1.8991846910331305,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.18996598151808947,
+        0.2220308054978743,
+        0.25478790443783605,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 117516,
+      "pixel": [
+        234,
+        647
+      ],
+      "source_owner": "perimeter_15323",
+      "rgba": [
+        0.10572766908661654,
+        0.10340850619119542,
+        0.11197119516207063,
+        1.0
+      ],
+      "view_depth": 1.9858882733722165,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.18998190280818464,
+        0.22205309530400752,
+        0.25482293127604544,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 145000,
+      "pixel": [
+        205,
+        649
+      ],
+      "source_owner": "perimeter_15323",
+      "rgba": [
+        0.10573244396276887,
+        0.10341231572134556,
+        0.11197367492882292,
+        1.0
+      ],
+      "view_depth": 1.9995761725328391,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.19000337324117772,
+        0.2220831539101978,
+        0.2548701662286302,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 180000,
+      "pixel": [
+        6,
+        673
+      ],
+      "source_owner": "perimeter_15323",
+      "rgba": [
+        0.10579977855556598,
+        0.10346603714850386,
+        0.11200864423046983,
+        1.0
+      ],
+      "view_depth": 1.9605155962227965,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.1899648573818871,
+        0.22202923170719094,
+        0.2547854313381908,
+        1.0
+      ],
+      "prior_view_depth": null
+    },
+    {
+      "tick": 235031,
+      "pixel": [
+        33,
+        747
+      ],
+      "source_owner": "perimeter_15324",
+      "rgba": [
+        0.12179251336226647,
+        0.11622548964224788,
+        0.12031425275029352,
+        1.0
+      ],
+      "view_depth": 1.90106258311755,
+      "prior_owner": null,
+      "prior_rgba": [
+        0.19019250562751364,
+        0.2223479392510681,
+        0.2552862574785692,
+        1.0
+      ],
+      "prior_view_depth": null
+    }
+  ]
+}

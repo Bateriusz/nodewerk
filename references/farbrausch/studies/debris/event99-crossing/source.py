@@ -7,6 +7,7 @@ a=ArgumentParser(description='Rebuild selected original Debris Event99 geometry 
 a.add_argument('--repo', type=Path, required=True)
 a.add_argument('--inputs', type=Path, required=True)
 a.add_argument('--out', type=Path, required=True)
+a.add_argument('--perimeter',action='store_true',help='include the 15 selected closed perimeter walls')
 opts=a.parse_args()
 r=opts.repo
 p=r/'references/farbrausch/studies/debris/event82-town/event82.py'
@@ -27,6 +28,8 @@ for trio in [(15178,15158,15124),(15180,15159,15127),(15181,15160,15128),(15182,
 for trio in [(15111,15093,15081),(15110,15094,15082),(15109,15095,15083),(15108,15096,15084)]:routes.extend([(*brown,15209,15179,15156,15125,*trio),(*brown,15209,15179,15156,15125,*trio[:2],11956)])
 routes.extend([(*brown,15208,15184,15163),(*brown,15208,15184,31501),(*brown,15210,15175,15166,15132,15105),(*brown,15210,15175,15166,15132,11956),(*brown,15209,15179,15157,15131,15107,15097,15085),(*brown,15209,15179,15157,15131,15107,15097,11956)])
 need=e['need']; picked=[]
+closed_faces=(15385,15386,15387,15388,15389,15390,15391,15392,15393,15394,15383,15382,15381,15380,15379)
+perimeter=(*root_path,7585,7575,7562,14405,14404,14401,14394,14376,15403,15402,15401)
 for name in e['NAMES']:
  o,c,s,cam,live=e['authority']((raw/name).read_bytes(),name)
  need([(i,q[0]) for i,(q,_,_) in enumerate(s) if q[0] in live and not q[10] and q[1]<(240<<16) and q[2]>(224<<16)]==[(99,7339),(134,10452)],'actual camera and independent post root ownership')
@@ -40,9 +43,20 @@ for name in e['NAMES']:
  need(c(15212)==[15178,15180,15181,15182,15183] and c(15125)==[15111,15110,15109,15108], 'whole selected opaque groups only')
  need(o[15156][3][9:]==(4,1,1068498944,1059061760,0,0,0,0) and o[15157][3][9:]==(3,0,0,0,0,0,0,0),'four wall/three plate source vertical repeats')
  need(tuple(map(F,o[15156][3][:9]))==(1,1,1,0,0,0,0,9.25,0) and o[15156][3][:9]==o[15157][3][:9],'actual source 9.25 pitch and no spatial UV offset')
- used=set().union(*routes,{7326,7590,7591,7592,7576,7589});picked.append(({i:o[i][3] for i in used},cam))
+ extra=[]
+ if opts.perimeter:
+  need(tuple(c(15401)[:15])==closed_faces,'unexpected closed perimeter occurrence order')
+ for face in (closed_faces if opts.perimeter else ()):
+  mslot,=c(face); object_id,mat=c(mslot)
+  need(o[face][0][0]==0x89 and o[face][3][-2:]==(5,5) and
+       o[mslot][0][0]==0x96 and o[mslot][3]==(0,0) and mat==12050 and
+       o[object_id][0][0]==0x81 and o[object_id][3][:4]==(1,1,1,15),'not an exact original closed perimeter wall')
+  extra.append((face,mslot,object_id))
+  route=(*perimeter,face,mslot,object_id)
+  need(all(b in c(a) for a,b in zip(route,route[1:])),'perimeter used a wrong source parent')
+ used=set().union(*routes,{7326,7590,7591,7592,7576,7589,12050,*perimeter},*(set(row) for row in extra));picked.append(({i:o[i][3] for i in used},cam,tuple(extra)))
 need(picked[0]==picked[1],'actual source-v14 selected values differ')
-w,cam=picked[0];chart=lambda p:(-p[0]/32,p[1]/32,p[2]/32);f=lambda i:tuple(map(F,w[i])); rgb=lambda v:[(v>>s&255)/255 for s in (16,8,0)]; keys=[]
+w,cam,perimeter_geometry=picked[0];chart=lambda p:(-p[0]/32,p[1]/32,p[2]/32);f=lambda i:tuple(map(F,w[i])); rgb=lambda v:[(v>>s&255)/255 for s in (16,8,0)]; keys=[]
 for i in range(3):
  _,t,x,y,z,rx,ry,rz,zoo=struct.unpack_from('<I8f',cam,64+36*i); keys.append([t,chart((x,y,z)),[rx,ry,rz],zoo])
 objects=[];half={}; outer=tuple(sum(v) for v in zip(f(7585)[6:9],f(7575)[6:9],f(14397)[6:9],strict=True)); need(outer==(160.,.125,19.),'actual brown house has three separate source translations')
@@ -55,11 +69,25 @@ for k,material in closed.items():
   center=chart((outer[0]+tx+dx,outer[1]+ty+dy+sy/2+n*9.25,outer[2]+tz+dz));transform=dict(position=center)
   if yaw:transform['rotation']=[0,-90,0]
   objects.append(dict(id=f'brown_{k}_{n}',geometry=f'brown_{k}',material=f'm_{material}',transform=transform))
+if opts.perimeter:
+ wall_origin=tuple(sum(v) for v in zip(f(7585)[6:9],f(7575)[6:9],f(15402)[6:9],strict=True))
+ need(wall_origin==(113.5,.125,30.),'original perimeter chart placement identity')
+ for _,_,k in perimeter_geometry:
+  sx,sy,sz,*_=f(k)[4:];tx,ty,tz=f(k)[10:13];yaw=f(k)[8]
+  need(f(k)[7]==f(k)[9]==0 and yaw in (0.,.25),'unexpected perimeter primitive angle')
+  name=f'perimeter_{k}';half[name]=[sx/64,sy/64,sz/64]
+  position=chart((wall_origin[0]+tx,wall_origin[1]+ty+sy/2,wall_origin[2]+tz))
+  transform=dict(position=position)
+  if yaw:transform['rotation']=[0,-90,0]
+  objects.append(dict(id=name,geometry=name,material='m_12050',transform=transform))
 road=[]
 for i,z in enumerate((-128,128)):
  for j,x in enumerate((-128,128)):
   name=f'crossing_13497_{i}_{j}';objects.append(dict(id=name,geometry='street_top',material='m_24162',transform=dict(position=chart((x,0,z)))));road.append(dict(object=name,axis='y',front=1,uv_min=[99,0],uv_max=[3,96]))
 half['street_top']=[4,.001953125,4]; matmap={11956:(.325,.285,.269),31501:(.351,.328,.315),24162:(.32,.32,.32)}
+if opts.perimeter:matmap[12050]=(.325,.285,.269)
+# Preserve both frozen material orders, including the original default graph.
+if opts.perimeter:matmap={12050:matmap.pop(12050),**matmap}
 ambient=rgb(w[7313][0]); materials=[dict(id=f'm_{k}',base_color=[*clr,1],roughness=1.,specular=0.,metallic=0.,emission=[v*a for v,a in zip(clr,ambient,strict=True)]) for k,clr in matmap.items()]
 lamps=[]
 for k in (7312,7582):
