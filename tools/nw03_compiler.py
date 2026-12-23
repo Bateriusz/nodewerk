@@ -3273,17 +3273,22 @@ def _shader_dependencies(document: GraphDocument, root: GraphNode) -> set[str]:
 
 def _lower_film_shader(document, root, entry_point, target, thread_group, dispatch_groups,
                        image_width, image_height, composition_extent=None, *, portable_scene=False,
-                       point_shadow_primary=True):
+                       point_shadow_primary=True, _catalog_admitted=None):
     import nw13_film
     dependencies = tuple(sorted(_shader_dependencies(document, root)))
     try:
-        hlsl = nw13_film.emit(
-            document, root, entry_point=entry_point, thread_group=thread_group,
-            dispatch_groups=dispatch_groups, width=image_width, height=image_height,
-            composition_extent=composition_extent, portable_scene=portable_scene,
-            point_shadow_primary=point_shadow_primary,
-        )
-        source_settings = nw13_film.parse_production(root.params["production"][0])
+        if _catalog_admitted is None:
+            hlsl = nw13_film.emit(
+                document, root, entry_point=entry_point, thread_group=thread_group,
+                dispatch_groups=dispatch_groups, width=image_width, height=image_height,
+                composition_extent=composition_extent, portable_scene=portable_scene,
+                point_shadow_primary=point_shadow_primary,
+            )
+            source_settings = nw13_film.parse_production(root.params["production"][0])
+        else:
+            hlsl = nw13_film._emit_admitted_film(document, _catalog_admitted, entry_point=entry_point,
+                     point_shadow_primary=point_shadow_primary, portable_scene=portable_scene)
+            source_settings = _catalog_admitted[0][4]
         feature = next((key for key in nw13_film.common_keys(source_settings) if key in source_settings),None)
         if feature is not None:
             nw13_film.film_point_shadow_casters.compile_options(

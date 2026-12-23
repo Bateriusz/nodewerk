@@ -707,11 +707,15 @@ def lower_program(document, extent=None):
     Generation produces shader code and topology/outline metadata, never a
     serialized position, normal, texture pixel or CPU-uploaded recipe bank.
     """
+    return _lower_admitted_raster(document, read(document), extent)
+
+
+def _lower_admitted_raster(document, scene, extent):
+    """Reuse the ordinary typed reader's result within one owned invocation."""
     import nw03_compiler as compiler
     import nw06_raster_shaders as shaders
     import nwp_package as nwp
     from nw06_export import _root_signature
-    scene=read(document)
     from nw06_raster_hierarchy_scene import HierarchyScene
     if isinstance(scene, HierarchyScene):
         from nw06_raster_hierarchy_program import lower

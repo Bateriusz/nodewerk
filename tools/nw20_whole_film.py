@@ -204,14 +204,28 @@ def param(id_,name,type_,data,phase="initialization"):
 def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,HEIGHT),*,
                   near_first=True,height_cache=True,pre_height_cache=True,partition_stack=False,portable_scene=False,
                   observer=False):
+    return _scene_program(clip,ordinal,scene_resource,first_shader,render_extent,
+          near_first=near_first,height_cache=height_cache,pre_height_cache=pre_height_cache,
+          partition_stack=partition_stack,portable_scene=portable_scene,observer=observer)
+
+
+def _scene_program(clip,ordinal,scene_resource,first_shader,render_extent,*,
+                  near_first,height_cache,pre_height_cache,partition_stack,portable_scene,
+                  observer=False,_catalog=None):
     from nw20_composition import _refuse_fx9_linked, _refuse_fx9_materialized
 
     source = clip.graph
     _refuse_fx9_linked(source)
     # Graph edges selected the admitted source below. Its specialized shader
     # entries are components of this frame program, never export targets.
-    child,issues=compiler.parse_graph_text(source,source_name=clip.target)
-    require(child is not None and not issues,f"unusable linked clip: {clip.label}")
+    if _catalog is None:
+        child,issues=compiler.parse_graph_text(source,source_name=clip.target)
+        require(child is not None and not issues,f"unusable linked clip: {clip.label}")
+    else:
+        peer, admitted = _catalog
+        child = peer.graph
+        require(source is child.source_text and clip.target==peer.name,
+                "CAT source film custody changed")
     _refuse_fx9_materialized(child)
     shader_roots=compiler._reachable_shader_roots(child)
     require(len(shader_roots)==1 and shader_roots[0].operator_id==nw13_film.OPERATOR
@@ -219,13 +233,19 @@ def scene_program(clip,ordinal,scene_resource,first_shader,render_extent=(WIDTH,
             f"composition requires an ordinary stateless film input: {clip.label}")
     film_root=shader_roots[0]
     profile_extent=None if observer or render_extent==(WIDTH,HEIGHT) else render_extent
-    film,extent,_=nw13_film.admit_film(child,film_root,composition_extent=profile_extent,portable_scene=portable_scene)
+    film,extent,_=(nw13_film.admit_film(child,film_root,composition_extent=profile_extent,portable_scene=portable_scene)
+                   if _catalog is None else admitted)
     _,recipes,bounds,scene,settings,particles=film
     require(extent.extent==render_extent and extent.profile=="production-v1",
             f"composition clip has unsupported output: {clip.label}")
     require(particles is None,f"composition does not admit particle-history clips: {clip.label}")
-    generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent,
+    if _catalog is None:
+        generated,issues=compiler.lower_to_fused_hlsl(child,composition_extent=profile_extent,
                                                portable_scene=portable_scene,point_shadow_primary=False)
+    else:
+        generated=[compiler._lower_film_shader(child,film_root,compiler.ENTRY_POINT,compiler.SHADER_TARGET,
+            None,None,None,None,portable_scene=True,point_shadow_primary=False,_catalog_admitted=admitted)]
+        issues=[]
     if len(generated)!=1 or issues:
         raise compiler.CompilerError(f"whole-film clip {clip.label} requires one stateless native raster",issues)
     main=generated[0]
@@ -304,6 +324,28 @@ def overlay_shader(render_extent=(WIDTH,HEIGHT), *, observer=False):
                 target="cs_6_0",family=FAMILY,hlsl=source,
                 source_map=(),root_expression="whole-film overlay",root_node_ids=(),thread_group=(8,8,1))
 
+
+
+def _catalog_empty_compositor(film, extent, meter):
+    """Private CAT source path; only the ordinary empty-atlas compositor."""
+    if (extent not in RENDER_PROFILES.values() or film.titles or film.credit is not None
+            or film.glare is not None):
+        raise ValueError("CAT emission requires the ordinary empty compositor")
+    width, height = extent
+    changes = [("titles>100u", "titles>((words-7u)/10u)")]
+    if extent != (WIDTH, HEIGHT):
+        changes.extend((
+            ("id.x>=1920u || id.y>=1080u", f"id.x>={width}u || id.y>={height}u"),
+            ("id.y*1920u+id.x", f"id.y*{width}u+id.x"),
+            ("titleAtlas[5]!=1920u || titleAtlas[6]!=1080u",
+             f"titleAtlas[5]!={width}u || titleAtlas[6]!={height}u"),
+        ))
+    with meter._batch():
+        source = meter._template(ROOT/"shaders/nw13/film_composition.hlsl", changes,
+                                 raw_limit=4096, maximum=64*1024)
+        return compiler.GeneratedShader(specialization_id="film-composition", entry_point="FilmCompose",
+                    target="cs_6_0", family=FAMILY, hlsl=source, source_map=(),
+                    root_expression="whole-film overlay", root_node_ids=(), thread_group=(8,8,1))
 
 def uses_reference_lowering(document):
     return (document.semantic_identity().digest == "sha256:v1:95c78a5332aeaa44b5e5bcf17352b63c48863ec1dc107d41b8ece99174bdf891"
@@ -523,7 +565,123 @@ def _bind_linked_lowering(render_raster, render_sdf):
                                    atlas, render_extent, observer=observer)
 
 
-    return lower_program, _lower_raster_program, _lower_sdf_program
+    def _catalog_retained_link_slice(document, film, atlas):
+        """Private FHD source-only trial under the existing stock catalog."""
+        film = _capture_linked_film(document, film)
+        require(not film.titles and film.credit is None and film.glare is None,
+                "CAT retained slice requires an empty-atlas linked film")
+        raster = _read_raster_selection(_raster_rows(film.clips))
+        require(raster,"CAT retained slice requires linked raster")
+        # No new dedup semantics: the legacy route remains unchanged, and
+        # this private slice rejects ambiguous equal-body/different owners.
+        names = {}
+        for ordinal in raster:
+            clip=film.clips[ordinal]
+            require(names.setdefault(clip.graph,clip.target)==clip.target,
+                    "CAT retained slice ambiguous source owner")
+        rows=[]
+        program=render_raster(film,atlas,(WIDTH,HEIGHT),raster,_metered_rows=rows)
+        return program,tuple(rows)
+
+
+    def _catalog_production_candidate(document):
+        """One private FHD source link from captured peers; never a publication."""
+        from nw06_catalog_recognition import _recognize
+        import nw20_composition as composition
+
+        recognition=_recognize(document)
+        require(recognition.route=="typed-candidate","unsupported private CAT source roster")
+        _require_catalog_emitters(recognition)
+        film=composition._read(document,_catalog=recognition)
+        require(not film.titles and film.credit is None and film.glare is None,
+                "CAT linked mode supports only the ordinary empty-atlas film")
+        peers={peer.name:peer for peer in recognition.peers}
+        typed={ordinal:peers[clip.target] for ordinal,clip in enumerate(film.clips)}
+        raster={ordinal:peer.graph for ordinal,peer in typed.items() if peer.kind.startswith("raster")}
+        _catalog_preflight_owners(film,typed,raster)
+        captured=[]
+        program=render_raster(film,overlay_atlas(film),(WIDTH,HEIGHT),raster,
+                              _metered_rows=[],_typed=typed,observe_budget=captured.append)
+        require(len(captured)==1 and captured[0]["version"]==3,"missing typed CAT link receipt")
+        from nw06_catalog_link_receipt import verify
+        receipt=captured[0]
+        receipt["independent_link_owners"]=verify(program,film,typed,receipt)
+        return program,receipt
+
+
+    return lower_program, _lower_raster_program, _lower_sdf_program, _catalog_retained_link_slice, _catalog_production_candidate
+
+
+def _catalog_preflight_owners(film,typed,raster):
+    names={}
+    for ordinal,peer in typed.items():
+        clip=film.clips[ordinal]
+        require(peer.name==clip.target and clip.graph is peer.graph.source_text,
+                "CAT source bank identity changed")
+        if ordinal in raster:
+            require(names.setdefault(clip.graph,clip.target)==clip.target,
+                    "CAT candidate ambiguous source owner")
+        else:
+            require(clip.graph not in names,
+                    "CAT private roster requires distinct occurrence-specific SDF source")
+            names[clip.graph]=clip.target
+
+
+def _read_catalog_owner(typed, ordinal, rows, extent):
+    from nw20_composition import _admit_linked_graph
+    peer=typed[ordinal]
+    duration,materialized=_admit_linked_graph(peer.graph,*extent,catalog=True)
+    require(all(0<=c.local_start<c.local_start+c.end-c.start<=duration for c in rows),
+            "CAT authored window exceeds one admitted source owner")
+    return peer,materialized
+
+
+class _LinkedParameterLedger(list):
+    """Charge the final retained parameters before transferring each record."""
+    def __init__(self):
+        super().__init__()
+        self.bytes=6
+        self.cage_bytes=0
+
+    def append(self, record):
+        import nwp_raster_cage as cage
+        size=nwp.parameter_section_bytes((record,))-6
+        packed=len(record.value) if record.type in cage.TYPES else 0
+        require(len(self)<nwp.MAX_RECORD_COUNT and size<=nwp.MAX_LINKED_FILM_PARAMETER_BYTES-self.bytes
+                and packed<=cage.MAX_PAYLOAD_BYTES-self.cage_bytes,
+                "CAT linked retained PARM or cage payload exceeds packet bounds")
+        super().append(record)
+        self.bytes+=size
+        self.cage_bytes+=packed
+
+
+def _require_catalog_emitters(recognition):
+    # Fail before the first semantic reader, cage bake or HLSL allocation.
+    # Family and actual connected nodes, never filename, elect producers.
+    import nw06_frame_color_source
+    from nw06_catalog_recognition import _RENDER
+    sdf={"nw.render.present","nw.shader.film","nw.render.film","nw.geom.library",
+         "nw.geom.box","nw.geom.subtract","nw.geom.translate","nw.geom.scale","nw.geom.rotate"}
+    for peer in recognition.peers:
+        child=peer.graph
+        require(not nw06_frame_color_source.marked(child)
+                and all(n.history is None for n in child.nodes.values()),
+                "unsupported private CAT stateful or FrameColor source")
+        if peer.kind=="sdf-candidate":
+            require(all(n.operator_id in sdf and n.version=="1.0.0" for n in child.nodes.values()),
+                    "unsupported private CAT film emitter")
+            root,=(n for n in child.nodes.values() if n.operator_id=="nw.shader.film")
+            # Geometry stays in typed source nodes; the existing Walk FX2
+            # carries 174599 bytes of packed scene/timing inputs. Do not
+            # confuse those with text inserted into HLSL.
+            require(set(root.params)=={"production","scene"} and
+                    all(len(root.params[k])==1 and compiler.generated_source_bytes(root.params[k][0])<=limit
+                        for k,limit in (("production",8*1024),("scene",192*1024))),
+                    "private CAT film source input exceeds bounded emitter roster")
+        else:
+            require(peer.kind.startswith("raster") and peer.kind[6:] in _RENDER,
+                    "unsupported private CAT raster emitter")
+
 
 def _check_linked_parameters(parameters, *, mixed_glare):
     flags = nwp.linked_film_flags(parameters, mixed_glare=mixed_glare)
@@ -600,8 +758,21 @@ def _attach_glare(film,extent,resources,parameters,generated,blocks,maximum,
     return maximum,selected
 
 
+def _accept_selected_retained_roles(source_plan, ordinal, roles, meter, entries, rows):
+    # Independent consumer observes the actual ordinary owned role records
+    # before relocation; source_plan still checks *all* child roles and the
+    # complete linked aggregate. A partial producer never replaces it.
+    selected=tuple(role for role in roles if role.entry_point in entries)
+    actual=sum(compiler.generated_source_bytes(role.hlsl) for role in selected)
+    require(selected and actual==meter.retained,"CAT linked selected source charges differ")
+    prefix=source_plan.actual_bytes
+    source_plan.accept(ordinal,roles)
+    rows.append((ordinal,prefix,len(selected),actual,
+                 source_plan.actual_bytes-prefix,meter.peak_scratch,meter.peak_metadata))
+
+
 def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None,
-                           _neutral_v12_tables=False,tripod=None):
+                           _neutral_v12_tables=False,tripod=None,_metered_rows=None,_typed=None):
     """Relocate leaf records privately owned by one checked invocation."""
     from nw06_export import raster_backend
     import nwp_retained
@@ -610,20 +781,33 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
     import nwp_raster_grouped as grouped
     import nwp_raster_hierarchy as hierarchy
     import nwp_raster_cage as cage
-    from nw06_raster_hierarchy_catalog import make_plan
+    from nw06_raster_hierarchy_catalog import make_plan, _make_plan
 
-    source_plan=make_plan(film,raster,render_extent)
-    if source_plan is not None and observe_budget is not None:
+    source_plan=(make_plan(film,raster,render_extent) if _typed is None
+                 else _make_plan(film,raster,render_extent,_typed=_typed))
+    if _metered_rows is not None:
+        require(source_plan is not None and tripod is None and not _neutral_v12_tables,
+                "CAT retained slice needs the existing ordinary hierarchy plan")
+        from nw06_catalog_emission import _SourceMeter
+        from nw06_raster_hierarchy_catalog import MASTER_SOURCE_LIMIT, is_hierarchy
+        from nw06_raster_hierarchy_program import _lower_image_argument_slice
+        from nw06_raster_hierarchy_scene import read_scene
+    if _typed is not None:
+        from nw06_catalog_link_receipt import (expected_leaf_roots, expected_shared_roots,
+                                               expected_leaf_wiring, expected_shared_frame)
+    if source_plan is not None and observe_budget is not None and _typed is None:
         observe_budget(source_plan.receipt())
     width,height=render_extent
     resources=[gpu_buffer(1,"params","DXGI_FORMAT_R32G32B32A32_FLOAT","cbv",compiler.PARAMETER_BUFFER_BYTES),
                gpu_buffer(OUTPUT,"output","DXGI_FORMAT_R32_UINT","uav",16*width*height),
                gpu_buffer(ATLAS,"input","DXGI_FORMAT_R32_UINT","srv",len(atlas))]
-    parameters=[param(1,"time","uint",bytes(4),"frame"),
-                param(2,"nw05.present.width","uint",struct.pack("<I",width)),
-                param(3,"nw05.present.height","uint",struct.pack("<I",height)),
-                param(4,"nw13.film.duration_ticks","uint",struct.pack("<I",film.end)),
-                param(ATLAS,f"nw.buffer.init.{ATLAS}","film_overlay_v1",atlas)]
+    parameters=[] if _typed is None else _LinkedParameterLedger()
+    for record in (param(1,"time","uint",bytes(4),"frame"),
+                   param(2,"nw05.present.width","uint",struct.pack("<I",width)),
+                   param(3,"nw05.present.height","uint",struct.pack("<I",height)),
+                   param(4,"nw13.film.duration_ticks","uint",struct.pack("<I",film.end)),
+                   param(ATLAS,f"nw.buffer.init.{ATLAS}","film_overlay_v1",atlas)):
+        parameters.append(record)
     roots=[nwp.RootSignatureRecord(1,FAMILY,compiler.ROOT_SIGNATURE_CONVENTION,7,
                                   nwp.make_root_signature_blob(FAMILY,BINDINGS),BINDINGS)]
     generated,blocks,raster_init,legacy_shaders=[],[],[],[]
@@ -635,13 +819,27 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
     for ordinal,clip in enumerate(film.clips):
         if ordinal not in raster:
             resource=16+ordinal
+            if _typed is not None:
+                # The finite plan and all source identities exist before any
+                # semantic work. This occurrence alone retains a scene.
+                owned=_read_catalog_owner(_typed,ordinal,(clip,),render_extent)
             with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
-                data,scratch,shaders,frame=scene_program(
-                    clip,ordinal,resource,len(generated)+1,render_extent,
-                    partition_stack=False,near_first=False,height_cache=False,
-                    pre_height_cache=False,portable_scene=True)
+                options=dict(partition_stack=False,near_first=False,height_cache=False,
+                             pre_height_cache=False,portable_scene=True)
+                if _typed is None:
+                    data,scratch,shaders,frame=scene_program(
+                        clip,ordinal,resource,len(generated)+1,render_extent,**options)
+                else:
+                    data,scratch,shaders,frame=_scene_program(
+                        clip,ordinal,resource,len(generated)+1,render_extent,_catalog=owned,**options)
+            if _typed is not None:
+                del owned
             if source_plan is not None:
                 source_plan.accept(ordinal,shaders)
+            if _typed is not None:
+                entry=source_plan.accepted[source_plan.reservation(ordinal).identity]
+                entry["pipeline_root_receipt"]=expected_shared_roots(roots[0],shaders)
+                entry["typed_wiring"]=expected_shared_frame(frame)
             resources.append(gpu_buffer(resource,"input","DXGI_FORMAT_R32_UINT","srv",len(data)))
             parameters.append(param(resource,f"nw.buffer.init.{resource}","film_scene_v1",data))
             maximum=max(maximum,scratch)
@@ -652,6 +850,13 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
         key=(clip.graph,render_extent)
         if key not in banks:
             child=raster[ordinal]
+            meter=None
+            if _typed is not None:
+                owner_slots=source_plan.reservation(ordinal).occurrences
+                require(source_plan.active is None,"CAT cannot overlap live semantic banks")
+                _,owned=_read_catalog_owner(_typed,ordinal,tuple(film.clips[n] for n in owner_slots),render_extent)
+                if is_hierarchy(child):
+                    source_plan.refine(ordinal,owned.forecast)
             with source_plan.preparing(ordinal) if source_plan is not None else nullcontext():
                 if ordinal == tripod:
                     import nw06_retained
@@ -663,10 +868,28 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
                     import nw06_retained_v12_program
                     leaf=nw06_retained_v12_program._lower_typed_for_neutral(
                         child,nw06_retained.read(child),render_extent)
+                elif _metered_rows is not None and is_hierarchy(child):
+                    # Only the implemented argument and image cohorts
+                    # reserve against remaining actual retained source.
+                    meter=_SourceMeter(retained_limit=MASTER_SOURCE_LIMIT-source_plan.actual_bytes)
+                    if _typed is None:
+                        leaf=_lower_image_argument_slice(read_scene(child),child,render_extent,meter)
+                    else:
+                        leaf=_lower_image_argument_slice(owned,child,render_extent,meter)
+                elif _typed is not None:
+                    import nw06_raster
+                    leaf=nw06_raster._lower_admitted_raster(child,owned,render_extent)
                 else:
                     leaf=raster_backend(child).lower_program(child, extent=render_extent)
+            if _typed is not None:
+                del owned
             if source_plan is not None:
-                source_plan.accept(ordinal,[row.generated for row in leaf.shaders])
+                roles=[row.generated for row in leaf.shaders]
+                if meter is None:
+                    source_plan.accept(ordinal,roles)
+                else:
+                    _accept_selected_retained_roles(source_plan,ordinal,roles,meter,
+                          {"RasterArgumentsCS","RasterImageCS"},_metered_rows)
             require(leaf.parameters and leaf.parameters[0]==parameters[0]
                     and not any(p.name.startswith("nw06.params.") for p in leaf.parameters),
                     "linked raster leaf must use the shared first time parameter without a scalar bank")
@@ -675,6 +898,10 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
                     and local.get(leaf.clock_id)==replace(resources[0],resource_id=leaf.clock_id)
                     and local.get(leaf.output_id)==replace(resources[1],resource_id=leaf.output_id),
                     "linked raster clock/output aliases differ from the master")
+            if _typed is not None:
+                entry=source_plan.accepted[source_plan.reservation(ordinal).identity]
+                entry["pipeline_root_receipt"]=expected_leaf_roots(leaf,len(roots))
+                entry["typed_wiring"]=expected_leaf_wiring(leaf,len(roots),len(generated),next_resource)
             resource_ids={leaf.clock_id:1,leaf.output_id:OUTPUT}
             for record in leaf.resources:
                 if record.resource_id in resource_ids:
@@ -780,6 +1007,8 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
                     and not any(op.opcode=="frame.present" for op in body),
                     "linked raster body must own its local clock and leave Present to the master")
             banks[key]=(body,leaf.duration,leaf.projection_windows)
+            if _typed is not None:
+                del leaf, leaf_parameters_by_id
         if source_plan is not None:
             source_plan.reused(ordinal)
         body,duration,projection_windows=banks[key]
@@ -807,9 +1036,19 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
         resources.insert(2,prepared)
         legacy_resources.insert(2,prepared)
     with source_plan.preparing("compositor") if source_plan is not None else nullcontext():
-        overlay=linked_overlay(film,render_extent,False)
+        if _metered_rows is None:
+            overlay=linked_overlay(film,render_extent,False)
+        else:
+            meter=_SourceMeter(retained_limit=MASTER_SOURCE_LIMIT-source_plan.actual_bytes)
+            overlay=_catalog_empty_compositor(film,render_extent,meter)
     if source_plan is not None:
-        source_plan.accept("compositor",[overlay])
+        if _metered_rows is None:
+            source_plan.accept("compositor",[overlay])
+        else:
+            _accept_selected_retained_roles(source_plan,"compositor",[overlay],meter,{"FilmCompose"},_metered_rows)
+    if _typed is not None:
+        source_plan.accepted[source_plan.reservation("compositor").identity]["pipeline_root_receipt"] = (
+            expected_shared_roots(roots[0],(overlay,)))
     generated.append(overlay)
     legacy_shaders.append(len(generated))
     init=[ins("init.create_resource",("resource_ref",r.resource_id)) for r in legacy_resources]
@@ -838,9 +1077,13 @@ def _lower_captured_raster(film,atlas,render_extent,raster,*,observe_budget=None
     if source_plan is not None:
         receipt=source_plan.finish(dict(RES=len(resources),PARM=len(parameters),INIT=len(init),
                                         FRAM=len(frame),RSIG=len(roots),SHDR=len(generated)))
+        if _typed is not None:
+            require(parameters.bytes==nwp.parameter_section_bytes(parameters),
+                    "CAT retained PARM record ledger differs")
+            receipt.update(actual_parameter_bytes=parameters.bytes,actual_cage_bytes=parameters.cage_bytes)
         if observe_budget is not None:
             observe_budget(receipt)
-    return resources,parameters,init,frame,tuple(roots),generated,maximum
+    return resources,parameters if _typed is None else list(parameters),init,frame,tuple(roots),generated,maximum
 
 
 def _lower_captured_sdf(document,film,atlas,render_extent,*,observer=False):
@@ -902,8 +1145,8 @@ def _lower_captured_sdf(document,film,atlas,render_extent,*,observer=False):
     return resources,parameters,init,frame,selected,generated,maximum
 
 
-lower_program, _lower_raster_program, _lower_sdf_program = _bind_linked_lowering(
-    _lower_captured_raster, _lower_captured_sdf)
+(lower_program, _lower_raster_program, _lower_sdf_program, _catalog_retained_link_slice,
+ _catalog_production_candidate) = _bind_linked_lowering(_lower_captured_raster, _lower_captured_sdf)
 del _bind_linked_lowering, _lower_captured_raster, _lower_captured_sdf
 
 

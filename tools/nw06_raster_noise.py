@@ -57,8 +57,14 @@ def texture_recipe(raw, label):
     return result
 
 
-def source_texture_recipe(raw, label):
+def sine_power_domain(amplitude, fadeoff, octaves):
+    """Exact combined rule for already normalized packed-sine parameters."""
     from fractions import Fraction
+    return (Fraction(amplitude) * sum(Fraction(fadeoff)**i for i in range(octaves)) / 2
+            <= 1 - Fraction(1, 1024))
+
+
+def source_texture_recipe(raw, label):
     from nw06_raster import f32, fail, integer, object_exact
 
     object_exact(raw, ("version", "width", "height", "base", "layers"), label)
@@ -72,7 +78,7 @@ def source_texture_recipe(raw, label):
     gamma = f32(base["gamma"], .5, 4, label + ".gamma")
     fadeoff = f32(base["fadeoff"], 0, .5, label + ".fadeoff")
     octaves = integer(base["octaves"], 1, 3, label + ".octaves")
-    if Fraction(amplitude) * sum(Fraction(fadeoff)**i for i in range(octaves)) / 2 > 1 - Fraction(1, 1024):
+    if not sine_power_domain(amplitude, fadeoff, octaves):
         fail(label, "packed sine noise can leave the admitted power domain")
     gradient = {k: v for k, v in base.items() if k not in ("amplitude", "gamma", "algorithm")}
     result = texture_recipe({**raw, "version": 2, "base": {**gradient, "algorithm": "genthree_cubic_v1"}}, label)
@@ -102,10 +108,20 @@ def absolute_texture_recipe(raw, label):
 
 
 def hlsl(texture):
+    return _emit_hlsl(texture, tables())
+
+
+def _private_hlsl(texture):
+    # The catalog has already reserved the fixed coefficient preparation
+    # footprint. Do not warm, evict or depend on the stock content cache.
+    return _emit_hlsl(texture, tables.__wrapped__())
+
+
+def _emit_hlsl(texture, coefficients):
     from nw06_raster_shaders import array, f, u, v
 
     recipe = texture["gradient_noise2d"]
-    permutation, gradients = tables()
+    permutation, gradients = coefficients
     begin = recipe["frequency"]
     end = begin + recipe["octaves"]
     seed = recipe["seed"]

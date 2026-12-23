@@ -212,7 +212,7 @@ uint Pack(uint4 code){return code.x|(code.y<<8u)|(code.z<<16u)|(code.w<<24u);}
 """
 
 
-def image(scene,index, *, image_slot=7):
+def _image_parts(scene,index, *, image_slot=7, _catalog_private_noise=False):
     tex=scene.textures[index];w,h=tex["width"],tex["height"]
     signed = tex.get("signed_lanes", False)
     lane = "int4" if signed else "uint4"
@@ -280,12 +280,20 @@ def image(scene,index, *, image_slot=7):
         packed = "uint4(color>>7)&255u"
     if "gradient_noise2d" in tex:
         import nw06_raster_noise
-        metadata.insert(0, nw06_raster_noise.hlsl(tex))
+        metadata.insert(0, nw06_raster_noise._private_hlsl(tex) if _catalog_private_noise
+                        else nw06_raster_noise.hlsl(tex))
         base = "GradientNoiseBase(pixel)"
-    return _HEADER+f"RWBuffer<uint> Image : register(u{image_slot+index});\n"+(_SIGNED_FADE if signed else _FADE)+"".join(metadata)+_THREAD+f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
+    return (_HEADER, f"RWBuffer<uint> Image : register(u{image_slot+index});\n",
+            _SIGNED_FADE if signed else _FADE, *metadata, _THREAD,
+            f"""void RasterImageCS(uint3 id:SV_DispatchThreadID){{
     uint i=id.x;if(i>={w*h}u)return;uint2 pixel=uint2(i%{w}u,i/{w}u);
     {lane} color={base};
-    """+"\n    ".join(body)+f"\n    Image[i]=Pack({packed});\n}}\n"
+    """, "\n    ".join(body), f"\n    Image[i]=Pack({packed});\n}}\n")
+
+
+
+def image(scene, index, *, image_slot=7):
+    return "".join(_image_parts(scene, index, image_slot=image_slot))
 
 
 def mip(scene,index,level, *, image_slot=7):

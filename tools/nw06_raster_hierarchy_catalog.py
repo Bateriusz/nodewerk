@@ -123,8 +123,7 @@ class CatalogPlan:
         row = self.reservation(ordinal)
         require(self.active is None and row.identity not in self.accepted
                 and row.identity not in self.constructions, "an owned bank may be prepared only once")
-        require(self.reserved_bytes <= MASTER_SOURCE_LIMIT and self.reserved_roles <= MASTER_ROLE_LIMIT,
-                "the complete reservation must fit before preparation")
+        self._require_preparation(row)
         self.active = row.identity
         prefix = self.actual_bytes
         try:
@@ -134,6 +133,10 @@ class CatalogPlan:
                                                      retained_prefix_bytes=prefix)
         finally:
             self.active = None
+
+    def _require_preparation(self, row):
+        require(self.reserved_bytes <= MASTER_SOURCE_LIMIT and self.reserved_roles <= MASTER_ROLE_LIMIT,
+                "the complete reservation must fit before preparation")
 
     def accept(self, ordinal, roles):
         """Admit every owned final role before its caller appends globally."""
@@ -179,8 +182,50 @@ class CatalogPlan:
                         construction=self.constructions.get(row.identity)) for row in self.rows])
 
 
+class _RollingCatalogPlan(CatalogPlan):
+    """Private typed route: global coarse preflight, then one live source bank."""
+    __slots__=("_coarse", "_refined")
+
+    def initialize(self):
+        self._coarse=(self.reserved_bytes,self.reserved_roles)
+        self._refined=set()
+
+    def refine(self, ordinal, forecast):
+        row=self.reservation(ordinal)
+        require(self.active is None and row.family=="hierarchy_rpt7" and row.identity not in self._refined
+                and row.identity not in self.constructions and 0<forecast["source_bytes"]<=row.source_bytes
+                and 0<forecast["roles"]<=row.roles, "invalid typed active bank forecast")
+        self.rows=tuple(replace(r,source_bytes=forecast["source_bytes"],roles=forecast["roles"])
+                        if i==row.identity else r for i,r in enumerate(self.rows))
+        self._refined.add(row.identity)
+
+    def _require_preparation(self, row):
+        require(self.reserved_roles <= MASTER_ROLE_LIMIT and row.source_bytes <= TRANSIENT_CHILD_LIMIT,
+                "rolling CAT needs finite role and active child reservations")
+        require(self.actual_bytes + row.source_bytes <= MASTER_SOURCE_LIMIT,
+                "rolling CAT bounded next bank exceeds retained headroom")
+
+    def accept(self, ordinal, roles):
+        from nw06_catalog_link_receipt import source_sequence
+        signature=source_sequence(roles)
+        super().accept(ordinal, roles)
+        self.accepted[self.reservation(ordinal).identity]["source_sequence_sha256"]=signature
+
+    def receipt(self, section_counts=None):
+        value = super().receipt(section_counts)
+        value.update(version=3, preflight_bank_ceiling_sum=self.reserved_bytes,
+            coarse_bank_ceiling_sum=self._coarse[0], coarse_role_ceiling_sum=self._coarse[1],
+            reserved_source_bytes=None,
+            retained_prefix_plus_active_source_bound=MASTER_SOURCE_LIMIT+TRANSIENT_CHILD_LIMIT)
+        return value
+
+
 def make_plan(film, raster, extent):
     """Inspect the complete catalog, without refining cages or emitting HLSL."""
+    return _make_plan(film, raster, extent, _typed=None)
+
+
+def _make_plan(film, raster, extent, *, _typed):
     if not any(is_hierarchy(child) for child in raster.values()):
         return None
     from nw06_raster_hierarchy_scene import plan_scene
@@ -206,7 +251,11 @@ def make_plan(film, raster, extent):
         if ordinal not in raster:
             family, (size, count) = "legacy_sdf", LEGACY_SDF_QUOTA
         elif is_hierarchy(raster[ordinal]):
-            forecast = plan_scene(raster[ordinal], extent)
+            # For the private option, each selected bank has the stock maximum
+            # before reading any peer semantically; refine only its active row
+            # with the actual typed forecast already computed by the reader.
+            forecast = (plan_scene(raster[ordinal], extent) if _typed is None
+                        else {"source_bytes": TRANSIENT_CHILD_LIMIT, "roles": 256})
             family, size, count = "hierarchy_rpt7", forecast["source_bytes"], forecast["roles"]
         else:
             family, (size, count) = "legacy_raster", LEGACY_RASTER_QUOTA
@@ -214,17 +263,21 @@ def make_plan(film, raster, extent):
             if (len(roots) == 1 and roots[0].operator_id == "nw.render.raster_passes"
                     and roots[0].version == "1.0.0"):
                 compact.add(identity)
-        source = clip.graph.encode("utf-8") if isinstance(clip.graph, str) else clip.graph
-        rows.append(Reservation(identity, family, sha256(source).hexdigest(),
-                                size, count, (ordinal,)))
+        if _typed is None:
+            source = clip.graph.encode("utf-8") if isinstance(clip.graph, str) else clip.graph
+            digest = sha256(source).hexdigest()
+        else:
+            digest = _typed[ordinal].digest
+        rows.append(Reservation(identity, family, digest, size, count, (ordinal,)))
         require(sum(row.roles for row in rows) <= MASTER_ROLE_LIMIT,
                 "complete prospective role reservation exceeds 4096")
         # A partial catalog can only prove impossibility. Each distinct
         # eligible owner must retain at least one byte, even after sharing.
         if identity not in compact:
             fixed_bytes += size
-        require(fixed_bytes + len(compact) <= MASTER_SOURCE_LIMIT,
-                "complete prospective source reservation exceeds 16 MiB")
+        if _typed is None:
+            require(fixed_bytes + len(compact) <= MASTER_SOURCE_LIMIT,
+                    "complete prospective source reservation exceeds 16 MiB")
     if getattr(film, "glare", None) is not None:
         from nw20_whole_film import glare_source_reservation
 
@@ -237,7 +290,7 @@ def make_plan(film, raster, extent):
     # Preserve all previously admitted budgets. Only the complete catalog
     # (including glare and compositor) can opt into stricter per-bank caps.
     total = sum(row.source_bytes for row in rows)
-    if total > MASTER_SOURCE_LIMIT and compact:
+    if _typed is None and total > MASTER_SOURCE_LIMIT and compact:
         fixed = total - len(compact) * LEGACY_RASTER_QUOTA[0]
         # Preserve the compact plan when it fits. Otherwise divide only the
         # residual among eligible owners, leaving fractional bytes unused.
@@ -245,7 +298,12 @@ def make_plan(film, raster, extent):
         require(share > 0, "complete linked source reservation exceeds 16 MiB")
         for index in compact:
             rows[index] = replace(rows[index], source_bytes=share)
-    plan = CatalogPlan(tuple(extent), tuple(rows), owners)
+    plan = (CatalogPlan if _typed is None else _RollingCatalogPlan)(tuple(extent), tuple(rows), owners)
     require(plan.reserved_roles <= MASTER_ROLE_LIMIT, "complete linked role reservation exceeds 4096")
-    require(plan.reserved_bytes <= MASTER_SOURCE_LIMIT, "complete linked source reservation exceeds 16 MiB")
+    if _typed is None:
+        require(plan.reserved_bytes <= MASTER_SOURCE_LIMIT, "complete linked source reservation exceeds 16 MiB")
+    else:
+        require(all(0 < row.source_bytes <= TRANSIENT_CHILD_LIMIT for row in rows),
+                "rolling CAT requires every owned bank bounded before emission")
+        plan.initialize()
     return plan

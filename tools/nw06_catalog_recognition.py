@@ -225,6 +225,7 @@ class _Recognition:
     raw_bytes: int = 0
     retained_bytes: int = 0
     lexical_peak: int = 0
+    _score_document: dict | None = None
 
 
 def _check_topology(child):
@@ -484,7 +485,11 @@ def _recognize(document, *, _limits=_Limits()):
                    for peer in peers):
                 raise ValueError("CAT typed peer limits")
             _typed_score_limits(form, len(score), depth)
-        del form
+        # Captured score currently has the 4 MiB lexical scope above.
+        # Move that conservative decode/AST charge to the retained ledger
+        # while the elected typed route still owns the parsed document.
+        if typed:
+            budget.retain(4 * _MIB)
     return _Recognition(
         "typed-candidate" if typed else "captured-legacy", names, tuple(peers),
-        score, budget.raw, budget.kept, budget.peak)
+        score, budget.raw, budget.kept, budget.peak, form if typed else None)
