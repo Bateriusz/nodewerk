@@ -35,7 +35,7 @@ def run(repo,inputs,frozen):
         return film.FrameOracle(d,r)
     base=test_graph(text,frozen.name)
     D=base.scene.duration_ticks
-    e.need(D==352549 and len(base.scene.objects)==44,'duration or shape count drift')
+    e.need(D==352549 and len(base.scene.objects)==52,'duration or shape count drift')
     # Full phase is an ordinary V3 path. Quantify the exact source
     # integer Buzz vs stock normalized phase; do not claim x87 identity.
     fp=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
@@ -82,6 +82,35 @@ def run(repo,inputs,frozen):
     # Distinguish the extension from the previous 12-object study on real
     # authored camera rays. These are sample-level checks, not shot parity.
     sc=e.read_param(text,'scene')
+    before_stepped=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('stepped_')])
+    previous=test_graph(set_param(text,'scene',before_stepped),'without-stepped-facade.nwgraph')
+    # One real FHD camera ray per new source piece; all eight are exposed
+    # at some point in the shot. Compare with the actual prior geometry.
+    stepped=[]
+    poses=[(165000,98,217,20198),(165000,136,424,20201),(172000,133,106,20184),
+           (186000,235,66,20197),(193000,296,62,20200),(200000,326,67,20196),
+           (214000,354,76,20199),(235000,227,74,20195)]
+    for tick,x,y,source_id in poses:
+        h,col,z=primary(base,tick,x,y)
+        prev,other,prev_z=primary(previous,tick,x,y)
+        e.need(h is not None and h.object_id==f'stepped_{source_id}' and math.isfinite(z)
+               and z+.001<prev_z,
+               'new source facade must own and change the observed sample')
+        stepped.append(dict(tick=tick,pixel=[x,y],owner=h.object_id,depth=z,color=col,
+                            previous=prev.object_id if prev else 'miss',
+                            max_rgb_delta=max(abs(a-b) for a,b in zip(col,other))))
+    e.need(max(row['max_rgb_delta'] for row in stepped)>.05,'no visible change vs prior study')
+    # In 5733 only the vertical mesh gain differs from one. Removing it
+    # changes the stepped silhouette independently of the town translation.
+    unit_scene=e.read_param(text,'scene')
+    for o in unit_scene['objects']:
+        if o['id'].startswith('stepped_'):
+            o['transform']['position'][1]/=1.125
+            o['transform']['scale']=[1.,1/1.125,1.]
+    unit=test_graph(set_param(text,'scene',unit_scene),'unit-height-5743.nwgraph')
+    _,_,unit_depth=primary(unit,235000,227,74)
+    e.need(math.isfinite(unit_depth) and abs(unit_depth-stepped[-1]['depth'])>.5,
+           'incorrect unit Y scale must change the upper roof witness')
     old=dict(sc,objects=[o for o in sc['objects'] if not o['id'].startswith('town_')])
     prior=test_graph(set_param(text,'scene',old),'without-town-instances.nwgraph')
     added=[]
@@ -158,7 +187,8 @@ def run(repo,inputs,frozen):
     desc={s.entry_point:dict(hlsl_sha256=s.hlsl_sha256,bytes=len(s.hlsl.encode())) for s in generated}
     return dict(graph=tag,absolute_source_window=e.RANGE,duration_ticks=D,
                 phase_max_error_tick=largest[0],phase_max_error=largest[1],
-                FHD_cpu=receipt,added_town_camera_samples=added,wrong_scale_depth=wz,
+                FHD_cpu=receipt,added_town_camera_samples=added,stepped_building_camera_samples=stepped,
+                stepped_unit_y_negative_depth=unit_depth,wrong_scale_depth=wz,
                 roof_world_ray=dict(start=roof_ray,owner=rh.object_id,without=old_rh.object_id),
                 negative_raw_center=negative_center,negative_fixed_zoom_depth=unzoom_depth,
                 finite_top_test=dict(owner=stra.object_id,UV=stra.uv,y=y),

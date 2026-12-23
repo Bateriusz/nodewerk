@@ -1,5 +1,5 @@
 {
-  "graph": "444315d7c8636634af6ea95e861d739f8c641fd121ea285887854bbe2f3217d3",
+  "graph": "919f7577ce27ef4d4ecc4ea3039738bf0c2bc1d1edac360bb876bf4285017a89",
   "absolute_source_window": [
     7873585,
     8226134
@@ -112,6 +112,137 @@
       "without": "miss"
     }
   ],
+  "stepped_building_camera_samples": [
+    {
+      "tick": 165000,
+      "pixel": [
+        98,
+        217
+      ],
+      "owner": "stepped_20198",
+      "depth": 3.762377219070211,
+      "color": [
+        0.10546295121983343,
+        0.12074114310565334,
+        0.12674951174953153
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.160090441053028
+    },
+    {
+      "tick": 165000,
+      "pixel": [
+        136,
+        424
+      ],
+      "owner": "stepped_20201",
+      "depth": 3.8660196239061073,
+      "color": [
+        0.09929890227598238,
+        0.10802709119992562,
+        0.11177970356359176
+      ],
+      "previous": "town_5746_19623",
+      "max_rgb_delta": 1.8894649789866214e-05
+    },
+    {
+      "tick": 172000,
+      "pixel": [
+        133,
+        106
+      ],
+      "owner": "stepped_20184",
+      "depth": 4.178544914678334,
+      "color": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.1883189245497314
+    },
+    {
+      "tick": 186000,
+      "pixel": [
+        235,
+        66
+      ],
+      "owner": "stepped_20197",
+      "depth": 4.781425392070815,
+      "color": [
+        0.10511058823529412,
+        0.12044156862745098,
+        0.12654117647058824
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.18171630345037273
+    },
+    {
+      "tick": 193000,
+      "pixel": [
+        296,
+        62
+      ],
+      "owner": "stepped_20200",
+      "depth": 4.842417745242111,
+      "color": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.19993565310969028
+    },
+    {
+      "tick": 200000,
+      "pixel": [
+        326,
+        67
+      ],
+      "owner": "stepped_20196",
+      "depth": 4.84133454272401,
+      "color": [
+        0.10511058823529412,
+        0.12044156862745098,
+        0.12654117647058824
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.18756949664071546
+    },
+    {
+      "tick": 214000,
+      "pixel": [
+        354,
+        76
+      ],
+      "owner": "stepped_20199",
+      "depth": 4.872807088549207,
+      "color": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.2076874338062971
+    },
+    {
+      "tick": 235000,
+      "pixel": [
+        227,
+        74
+      ],
+      "owner": "stepped_20195",
+      "depth": 4.623967799309775,
+      "color": [
+        0.10511058823529412,
+        0.12044156862745098,
+        0.12654117647058824
+      ],
+      "previous": "miss",
+      "max_rgb_delta": 0.19918754177391948
+    }
+  ],
+  "stepped_unit_y_negative_depth": 4.0389175905847505,
   "wrong_scale_depth": 5.572938459206961,
   "roof_world_ray": {
     "start": [
@@ -137,18 +268,18 @@
   },
   "role_receipt": {
     "CSMain": {
-      "hlsl_sha256": "65bd0789db56bc95c0b9261c9a192d18c43a6051becafeea1074685b267fe12f",
-      "bytes": 38585
+      "hlsl_sha256": "f0450d479a8468d44f3833cdc6d2599045e91709f61c20822c81593cd143fce4",
+      "bytes": 43042
     },
     "FilmPrepare": {
-      "hlsl_sha256": "17832b5370afc81bd552ba95aa2f0e07c32ba68089d0080c6615a0e870d0603e",
-      "bytes": 46690
+      "hlsl_sha256": "120d38b4457048055640ac85cae72f6575e26f7aa2e5c6eab55d3766929258e9",
+      "bytes": 51147
     },
     "FilmRefit": {
-      "hlsl_sha256": "bcd1b2d725d1dc62e467843573bc02fb651f2f878fc337234ee4e7da08f2c21b",
-      "bytes": 36147
+      "hlsl_sha256": "dca5624bd007d37eacf24a9defe09c834ff225c1d6d9117fb4b649b500f44a03",
+      "bytes": 40604
     }
   },
-  "stock_prepared_bytes": 7312,
+  "stock_prepared_bytes": 8624,
   "frame_operations": 13
 }

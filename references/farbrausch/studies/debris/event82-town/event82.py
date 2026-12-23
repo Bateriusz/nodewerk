@@ -21,6 +21,14 @@ PATHS=((5460,5451,5443),(5451,5442,5423,5748,5747,5740,5730,13497),
 # (scene transform, source mesh scale, load of the same original house).
 TOWN_INSTANCES=((5741,5731,5721),(5744,5734,5723),(5745,5735,5724),(5746,5736,5725))
 PATHS+=tuple((5747,parent,mesh,load,19724) for parent,mesh,load in TOWN_INSTANCES)
+# Riser/roof band of a different building: all eight are direct source
+# cuboids. The fourth wall has one extra UV-only transform (20202).
+STAIR_ROOFS=(20195,20196,20197,20198)
+STAIR_WALLS=(20199,20200,20201,20184)
+STAIR_MATERIAL={**dict.fromkeys(STAIR_ROOFS,31501),**dict.fromkeys(STAIR_WALLS,12048)}
+PATHS+=((5747,5743,5733,5722,19995,19980,19967,20285,20276),
+        (20276,20261,20246,20225),(20276,20262,20247,20226),
+        (20246,31501),(20247,12048),(20226,20202,20184))
 ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
 WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
 CUBES={**WALLS,**ROOF}
@@ -161,7 +169,15 @@ def authority(b,name):
              and scaled[:1]==(0,) and scaled[1]==scaled[2]==scaled[3]
              and scaled[1] in (1.25,1.375) and scaled[4:]==(0,0,0,0,0,0),
              'only the exact rigid quarter-turn and uniform source scaling are lowered')
-    ids=(5451,5379,5385,5380,*CUBES,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
+    need(child(5743)==[5733] and ops[5743][0][0]==0xc3 and fl(5743)==FIX+(-72,0,182)
+         and child(5733)==[5722] and ops[5733][0][0]==0x88
+         and fl(5733)==(0,1,1.125,1,0,0,0,0,0,0),'second building placement and mesh scale')
+    need(tuple(child(20225))==STAIR_ROOFS and tuple(child(20226))==STAIR_WALLS[:3]+(20202,)
+         and all(ops[k][0][0]==0x89 and ops[k][3][-2:]==(5,5) for k in (20261,20262,20202)),
+         'complete stepped roof/wall material groups, all transforms UV-only')
+    need(all(ops[k][0][0]==0x81 and ops[k][0][10]==0 and ops[k][3][:4]==(1,1,1,15)
+             and fl(k)[7:10]==(0,0,0) for k in STAIR_MATERIAL),'static bottom-Y axis-aligned cubes')
+    ids=(5451,5379,5385,5380,*CUBES,5743,5733,*STAIR_MATERIAL,*(n for p,m,_ in TOWN_INSTANCES for n in (p,m)))
     return data,{i:ops[i][3] for i in ids}
 
 
@@ -187,7 +203,8 @@ def make(repo,picked):
         d=tuple(map(F,rows[i]))
         lamps.append(dict(id=f'point_{i}',type='point',color=rgb(rows[i][8]),range=d[10]/32,
                           intensity=d[9],position=chart((d[3]-24,d[4],d[5]))))
-    palette={24162:(.32,.32,.32),12050:(.325,.285,.269),31512:(.351,.328,.315),31580:(.395,.369,.346)}
+    palette={24162:(.32,.32,.32),12050:(.325,.285,.269),31512:(.351,.328,.315),31580:(.395,.369,.346),
+             31501:(.351,.328,.315),12048:(.325,.285,.269)}
     ambient=rgb(rows[5380][0])
     materials=[dict(id=f'm_{k}',base_color=[*v,1],roughness=1.,specular=0.,metallic=0.,
                     emission=[a*c for a,c in zip(ambient,v,strict=True)]) for k,v in palette.items()]
@@ -223,6 +240,20 @@ def make(repo,picked):
             objects.append(dict(id=f'town_{parent}_{i}',geometry=f'box_{i}',material=f'm_{k}',
                                 transform=dict(position=chart(center),rotation=[0,-sign*90,0],
                                                scale=[gain/1.25]*3)))
+    # No Mesh_Center in this occurrence. The stepped roof and risers use
+    # their original local coordinates, then the Y-only gain, then the
+    # scene offset. The positive half-size belongs above the bottom-Y anchor.
+    gains=tuple(map(F,rows[5733][1:4]))
+    offset=tuple(map(F,rows[5743][6:9]))
+    for i,material in STAIR_MATERIAL.items():
+        d=tuple(map(F,rows[i]))
+        sx,sy,sz=d[4:7]
+        x,y,z=d[10:13]
+        center=tuple(v*g+off for v,g,off in zip((x,y+sy/2,z),gains,offset,strict=True))
+        name=f'box_{i}'
+        half[name]=[v*g/64 for v,g in zip((sx,sy,sz),gains,strict=True)]
+        objects.append(dict(id=f'stepped_{i}',geometry=name,material=f'm_{material}',
+                            transform=dict(position=chart(center))))
     uv=[]
     for i,x in enumerate((-128,128)):
         for j,z in enumerate((-128,128)):
@@ -249,7 +280,7 @@ def make(repo,picked):
     prefix=sample.read_text().split('node film ')[0]
     param=lambda p:json.dumps(json.dumps(p,sort_keys=True,separators=(',',':'),allow_nan=False))
     graph=prefix+'node film nw.shader.film@1.0.0 frequency=frame residency=logical\n'
-    graph+='  param production '+param(prod)+'\n  param scene '+param(scene)+'\n  input geometry geom_bank_07.out\n'
+    graph+='  param production '+param(prod)+'\n  param scene '+param(scene)+'\n  input geometry geom_bank_%02d.out\n'%(len(half)-2)
     for k,h in half.items():
         graph+=f'node {k} nw.geom.box@1.0.0 frequency=initialization residency=logical\n'
         graph+='  param half_extents '+' '.join(str(v) for v in h)+'\n'

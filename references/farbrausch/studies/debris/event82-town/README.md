@@ -8,7 +8,7 @@ direction by theunitedstatesofamerica/fiver2 and Farbrausch).
 raw project, texture, program, music or movie is redistributed.
 
 This standalone study extends the Event 82 graph at PR #412 head
-`c2557167`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
+`fc10777f10c1c5a086a0bdabbdf1dca77ba04f4a`; it does not change the master montage. The file is editable using existing Nodewerk ordinary Common. No
 runtime operator, CZ4, retained, history, custom material or
 whole-film source verifier changed. The only scene represented is a
 real opaque subset; the sky, remaining town groups, texture/lighting
@@ -60,8 +60,19 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
   origin, then rotate and translate. Reflect X in the Nodewerk chart;
   quarter-turn yaw changes sign. The 32 added placements share the eight
   editable primitive hulls and their matte material adaptation, but have
-  independent instance IDs and transforms. Other groups, including the
-  other house meshes under 5742 and 5743, are not represented.
+  independent instance IDs and transforms.
+- A distinct building occurrence **5743 → 5733 → 5722 → store 19995**
+  now contributes a four-level stepped facade. The selected branch
+  19980 → 19967 → 20285 → 20276 leads to roof material 31501
+  (20195–20198) and wall material 12048 (20199–20201 and 20184).
+  All eight are original bottom-Y cuboids. The three TransEx wrappers
+  20261, 20262 and 20202 use raw channel selectors 5→5 (UV-only) and do not move a wall.
+  There is **no** Mesh_Center in this branch. Apply the mesh's distinct
+  (1, 1.125, 1) scale, then the scene translation (−72, 0, 182), before
+  reflected-X/32 conversion. Brick and roof colors are matte adaptations
+  of the named owners, not recovered source texture samples.
+  The rest of building 5743, the building at 5742 and the sky are still
+  absent. [Source-event and dependency ledger](../visual-source-ledger.md).
 - Actual ground: 5740→5730→13497, with its own −.125 source Y
   and exact four coplanar 256×256 grids (not the Event 72
   moving road). Reuse original UV endpoints (99,0)→(3,96)
@@ -73,15 +84,15 @@ absolute stock normalized phase error 2.998393028974533e−6 at tick
 
 ## Bounded actual tests
 
-Stock nodewerkc validate passes (20 graph nodes, one primary HLSL,
+Stock nodewerkc validate passes (36 graph nodes, one primary HLSL,
 no diagnostics, semantic SHA-256
-417523bb5398f99108e663efd49408abb9c0611d5806b77e33ae5403705e7300).
+fa17a258cdcfffdb98905b783f0b27d1ebe1fbca0908560ccc2150c89b62da43).
 Ordinary FHD leaf/source admission and actual portable linked
-emission produce CSMain/FilmPrepare/FilmRefit and 7312 B of
+emission produce CSMain/FilmPrepare/FilmRefit and 8624 B of
 prepared scratch, with closed V3, finite-receiver and selected
 point-caster roles. The FHD leaf also passed ordinary `compile-package` with Linux DXC
 1.8 dev 4662-416fab6b (developer override), followed by `inspect --allow-dev`
-with default integrity checks, 66,835 bytes. This is not a shipping package,
+with default integrity checks, 72,823 bytes. This is not a shipping package,
 executable, physical playback or full profile integration.
 
 At actual FHD CPU pixel centers:
@@ -101,6 +112,14 @@ instances changes both color and depth. Substituting ×1.25 for 5744's
 source ×1.375 moves depth at the first pixel from 5.490899 to 5.572938.
 For 5741 a separate downward world-space ray hits asymmetric roof detail
 19627 instead of road; this is **not** evidence of camera visibility.
+
+All eight newly added 5743 pieces have a separately identified FHD sample
+in the actual camera. Seven rays previously missed; at tick 165000, (136,424)
+now hits 20201 in front of wall 5746_19623. The two brick tones at that pixel
+change only slightly, so its evidence is chiefly depth and ownership. At tick
+235000, (227,74), roof 20195 has depth 4.623968; removing the Y-only gain
+changes depth to 4.038614. See `receipt.json` for all eight sample coordinates,
+colors, depths and prior owners. These changes do not assert frame-wide fidelity.
 
 Run in an exact clean Nodewerk source checkout:
 ```
