@@ -1,0 +1,396 @@
+{
+  "baseline_commit": "73376a0383dcd416437e2b63507271921c37fe0d",
+  "format": "nodewerk.nw28.reauthoring-evidence.v1",
+  "frame_comparison": {
+    "baseline": [
+      {
+        "ppm_sha256": "ddc65e8f466575d027c52978bab2ab0e5664469e3a1dcd57513f4b7f5c6e17ed",
+        "tick": 3606800
+      },
+      {
+        "ppm_sha256": "01b77407cad9789fadcaa157ac84e33cde340f6232ca6c41795244fb02326498",
+        "tick": 6750000
+      },
+      {
+        "ppm_sha256": "027f498a0cc75cf5c724752cb6ad8f9cacbc98e5981b297ee22378e9a52fcfb0",
+        "tick": 7700000
+      }
+    ],
+    "candidate": [
+      {
+        "ppm_sha256": "6f5a0beb296088dc9fbef38c6cd35fdc33df035cc277e8d45b95df78992d7212",
+        "tick": 3606800
+      },
+      {
+        "ppm_sha256": "548dd6eed80534806065743206c09d9e53cdf4e449789d96c2562677065d1b4c",
+        "tick": 6750000
+      },
+      {
+        "ppm_sha256": "02224c0d8757767fc271050bc215193cd08d10303fa365c002509ccf02eb5cf2",
+        "tick": 7700000
+      }
+    ],
+    "display_scale": 2,
+    "near_edge_candidate_rgb8": {
+      "beneath_band": [
+        167,
+        117,
+        72
+      ],
+      "shadow": [
+        7,
+        7,
+        7
+      ],
+      "thin_disk": [
+        197,
+        153,
+        82
+      ],
+      "upper_band": [
+        212,
+        188,
+        152
+      ]
+    },
+    "raster": [
+      144,
+      81
+    ],
+    "renderer": "stock Nodewerk ordinary film CPU reference, actual reduced raster; not RTX",
+    "ticks": [
+      3606800,
+      6750000,
+      7700000
+    ]
+  },
+  "independent_package_readback": {
+    "cues": [
+      [
+        0,
+        10444800,
+        0
+      ],
+      [
+        10444800,
+        16720800,
+        0
+      ],
+      [
+        16720800,
+        21702113,
+        0
+      ]
+    ],
+    "exact_score": true,
+    "matched_scene_tables": [
+      {
+        "label": "The Bent Horizon",
+        "sha256": "eddfdfdb5a0f4d2d23a8472f52a59089353486df69837e4d56eafe8b53fff6d7",
+        "size": 74528
+      },
+      {
+        "label": "Orbital Rendezvous",
+        "sha256": "dde0d56d306c3b645e848065c09b74850bdc66dcdc1b1aa6ce6325ff71f8efd6",
+        "size": 61364
+      },
+      {
+        "label": "The Last Image",
+        "sha256": "9a78d329b99307b31a6b867a3fb0433a759af0a885fc0624f4c55b4720cd4177",
+        "size": 53000
+      }
+    ]
+  },
+  "native_development_package": {
+    "clip_count": 3,
+    "package_bytes": 6299212,
+    "package_sha256": "79ab10985a90bf7e7c7b9778122675c896589e06148fa378a2bc6652edce71e9",
+    "presentation_end": 21702113,
+    "render_extent": [
+      1920,
+      1080
+    ],
+    "score_end": 21702113,
+    "semantic_digest": "sha256:v1:08ee43e28075a495fa749414c994aaa1f860d1250acd9cdbffbd9513e2df56f9"
+  },
+  "not_verified": [
+    "Windows standalone EXE",
+    "physical RTX playback",
+    "subjective picture fidelity",
+    "actual Kerr optics"
+  ],
+  "score_and_timeline": {
+    "clips": 3,
+    "endurance": [
+      {
+        "controlled_radius_max": 5.780000018464137,
+        "controlled_radius_min": 5.778669767974498,
+        "midpoint_observations": [
+          {
+            "eye_depth": 18.53659829880002,
+            "tick": 540000,
+            "x_ndc": 0.34208620465681666,
+            "y_ndc": 0.15307591966129383
+          },
+          {
+            "eye_depth": 13.620113312299308,
+            "tick": 1719600,
+            "x_ndc": 0.3898739106063477,
+            "y_ndc": 0.3635963028755067
+          },
+          {
+            "eye_depth": 15.073005565727987,
+            "tick": 2982000,
+            "x_ndc": 0.45217571753556096,
+            "y_ndc": 0.004147419882950291
+          },
+          {
+            "eye_depth": 14.372520377183971,
+            "tick": 4171200,
+            "x_ndc": 0.017034933318217937,
+            "y_ndc": 0.32406421383520634
+          },
+          {
+            "eye_depth": 7.931341949011695,
+            "tick": 6730800,
+            "x_ndc": 0.7030260007068947,
+            "y_ndc": 0.03527062822976368
+          },
+          {
+            "eye_depth": 4.855484750265295,
+            "tick": 8106000,
+            "x_ndc": -1.2051582381857463e-05,
+            "y_ndc": 2.0030909487059877e-06
+          },
+          {
+            "eye_depth": 4.5372845662319765,
+            "tick": 9674400,
+            "x_ndc": -0.031036589294367464,
+            "y_ndc": -0.017464096481330488
+          }
+        ],
+        "module_count": 12,
+        "sampled_path_travel": 32.12183867938316
+      },
+      {
+        "controlled_radius_max": 5.780000020193932,
+        "controlled_radius_min": 5.779948968423287,
+        "midpoint_observations": [
+          {
+            "eye_depth": 4.490310732497,
+            "tick": 10869600,
+            "x_ndc": -1.0960111267551855e-05,
+            "y_ndc": -1.3054618033594773e-06
+          },
+          {
+            "eye_depth": 3.5170026245923696,
+            "tick": 11997600,
+            "x_ndc": -0.031113875175954066,
+            "y_ndc": 0.041403898808924
+          },
+          {
+            "eye_depth": 12.38624946817444,
+            "tick": 13243200,
+            "x_ndc": 0.429553402270317,
+            "y_ndc": 0.21140638359523814
+          },
+          {
+            "eye_depth": 5.404841301108121,
+            "tick": 14470800,
+            "x_ndc": -4.837157688388924e-06,
+            "y_ndc": 0.007442994616139515
+          },
+          {
+            "eye_depth": 17.228169936027196,
+            "tick": 15938400,
+            "x_ndc": -0.24069218188639008,
+            "y_ndc": 0.20479507505875436
+          }
+        ],
+        "module_count": 12,
+        "sampled_path_travel": 12.772472522206519
+      },
+      {
+        "controlled_radius_max": 5.779999995917143,
+        "controlled_radius_min": 5.779950663991554,
+        "midpoint_observations": [
+          {
+            "eye_depth": 6.494381576142645,
+            "tick": 17982000,
+            "x_ndc": 1.0146749005800646e-05,
+            "y_ndc": 1.681189047952074e-06
+          },
+          {
+            "eye_depth": 13.063566175558597,
+            "tick": 20472656,
+            "x_ndc": -0.8499399923259509,
+            "y_ndc": 0.10525825129781571
+          }
+        ],
+        "module_count": 12,
+        "sampled_path_travel": 10.150179231888483
+      }
+    ],
+    "final_exclusive_tick": 21702113,
+    "graph": "black-hole-gargantua.nwgraph",
+    "gravitational_lensing": "Art-directed camera-facing CSG approximation; no Kerr solver.",
+    "output": [
+      1920,
+      1080
+    ],
+    "sample_rate": 48000,
+    "score_sha256": "55eecdf5cfba90c80644f193dfde3a5579e6787ba1c6e93104cb6fc93b5b90b8",
+    "shots": [
+      {
+        "authored_camera": "shot-01",
+        "end_exclusive": 1080000,
+        "fov_degrees": 37.0,
+        "name": "The Edge of Night",
+        "start": 0
+      },
+      {
+        "authored_camera": "shot-02",
+        "end_exclusive": 2359200,
+        "fov_degrees": 46.0,
+        "name": "Far Side of the Current",
+        "start": 1080000
+      },
+      {
+        "authored_camera": "shot-03",
+        "end_exclusive": 3604800,
+        "fov_degrees": 40.0,
+        "name": "Beneath the Disk",
+        "start": 2359200
+      },
+      {
+        "authored_camera": "shot-04",
+        "end_exclusive": 4737600,
+        "fov_degrees": 37.0,
+        "name": "The Bent Horizon",
+        "start": 3604800
+      },
+      {
+        "authored_camera": "shot-05",
+        "end_exclusive": 6153600,
+        "fov_degrees": 43.0,
+        "name": "At the Limit",
+        "start": 4737600
+      },
+      {
+        "authored_camera": "shot-06",
+        "end_exclusive": 7308000,
+        "fov_degrees": 42.0,
+        "name": "Endurance Crosses",
+        "start": 6153600
+      },
+      {
+        "authored_camera": "shot-07",
+        "end_exclusive": 8904000,
+        "fov_degrees": 39.0,
+        "name": "Inspection Pass",
+        "start": 7308000
+      },
+      {
+        "authored_camera": "shot-08",
+        "end_exclusive": 10444800,
+        "fov_degrees": 44.0,
+        "name": "Below the Wheel",
+        "start": 8904000
+      },
+      {
+        "authored_camera": "shot-09",
+        "end_exclusive": 11294400,
+        "fov_degrees": 45.0,
+        "name": "Orbital Rendezvous",
+        "start": 10444800
+      },
+      {
+        "authored_camera": "shot-10",
+        "end_exclusive": 12700800,
+        "fov_degrees": 48.0,
+        "name": "The Docking Axis",
+        "start": 11294400
+      },
+      {
+        "authored_camera": "shot-11",
+        "end_exclusive": 13785600,
+        "fov_degrees": 49.0,
+        "name": "The Hot Limb",
+        "start": 12700800
+      },
+      {
+        "authored_camera": "shot-12",
+        "end_exclusive": 15156000,
+        "fov_degrees": 52.0,
+        "name": "On the Night Side",
+        "start": 13785600
+      },
+      {
+        "authored_camera": "shot-13",
+        "end_exclusive": 16720800,
+        "fov_degrees": 35.0,
+        "name": "Periapsis",
+        "start": 15156000
+      },
+      {
+        "authored_camera": "shot-14",
+        "end_exclusive": 19243200,
+        "fov_degrees": 47.0,
+        "name": "Opening the Distance",
+        "start": 16720800
+      },
+      {
+        "authored_camera": "shot-15",
+        "end_exclusive": 21702113,
+        "fov_degrees": 34.0,
+        "name": "The Last Image",
+        "start": 19243200
+      }
+    ],
+    "silent_tail_frames": 0,
+    "structural_profiles": [
+      {
+        "admission_work_units": 153279,
+        "apparent_bands": {
+          "far": 7,
+          "lower": 5
+        },
+        "field_nodes": 90,
+        "frame_objects": 184,
+        "media_count": 2,
+        "media_density_tests": 2152847664,
+        "source": "The Bent Horizon"
+      },
+      {
+        "admission_work_units": 153264,
+        "apparent_bands": {
+          "far": 7,
+          "lower": 5
+        },
+        "field_nodes": 90,
+        "frame_objects": 184,
+        "media_count": 2,
+        "media_density_tests": 2152847664,
+        "source": "Orbital Rendezvous"
+      },
+      {
+        "admission_work_units": 153125,
+        "apparent_bands": {
+          "far": 7,
+          "lower": 5
+        },
+        "field_nodes": 90,
+        "frame_objects": 184,
+        "media_count": 2,
+        "media_density_tests": 2152847664,
+        "source": "The Last Image"
+      }
+    ]
+  },
+  "source_sha256": {
+    "afterlight.nwgraph": "53d0a658953b45cf53dc5eb7d13fbd2a05ccd3f352815bbe3345d24123d42fb2",
+    "black-hole-gargantua.nwgraph": "d3a27f75cf4db1a683c490390d1dd62eaf8441e750cdf560e0f1a940ea01d662",
+    "horizon.nwgraph": "bca4786e77f4c36e205c8f34448f1bcdf16240dd260fac2a68c233c0c6da9c17",
+    "labyrinth.nwgraph": "a0f6528e49c97282a0b3c482098564bbeabbf2d010744eec52a08d91c63783a6"
+  }
+}
