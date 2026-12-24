@@ -76,8 +76,14 @@ clock, camera, lights or placement among the other 27 cuts. The selected
 panels use a matte receiver-only material; their texture and shadow response
 is not presented as original. The changed leaf has separately verified stock
 FHD source roles and positive CPU viewport rays, not a new whole-film link.
-Event 115 has no independent global post. The moving road, source Grid
-pass, original sky, other scene layers and bitmap materials remain omitted.
+The [additional source tower and hidden road study](../../references/farbrausch/studies/debris/event115-wooler/road/README.md)
+restores 96 actual distinct tower panels and four genuine one-sided moving
+road quads under the same X source owner. Eight CPU new tower occluder rays
+and all seven prior tower witnesses unchanged were measured. The hidden
+road contributes genuine editable source surface, not a claimed visible
+improvement. Selected clock, camera and placement are unchanged.
+Event 115 has no independent global post. Source additive Grid/sky, deeper
+scene layers, original texture/material response remain omitted.
 No filler or replacement sky is added. Normalized stock phase differs from
 integer Buzz by at most 2.873131e−6 (three one-tick knot crossings).
 The [Event 87 wool study](../../references/farbrausch/studies/debris/event87-wool/README.md)
@@ -143,8 +149,8 @@ intervals, the new silent clock and the Glare scope. Its exact source
 revision is identified in the receipt. It is historical evidence for the
 former Event115 child `90adb787…`, not a new full-master link of the updated
 child. The [updated leaf's isolated FHD source roles and measured views](../../references/farbrausch/studies/debris/event115-wooler/tower-receipt.json)
-are separate evidence for the current child. Timeline, score, Glare and all
-other child inputs remained unchanged at that revision.
+are separate historical evidence for the then-current child. Timeline,
+score, Glare and all other child inputs remained unchanged at that revision.
 
 [Event 83 stock FHD structural link](event83-master-link-fhd.json)
 records the actual 29-cut mixed composition, all 28 prior child identities
@@ -164,6 +170,11 @@ actual scoped stock source lowering at three output extents, the 31-cut
 connected composition, silent clock, and shifted Glare. Historical whole
 FHD evidence remains for the prior input tuple; no new whole-source link
 was run here.
+
+[Event 115 changed-leaf connected admission](event115-road-towers-admission.json)
+records the exact updated linked source identity and all other 30 unchanged
+children/ranges, unchanged score/Glare and actual scoped selected-cue
+source link. No new master ticks or whole-film source link.
 
 ## Retained red and clothing facades
 

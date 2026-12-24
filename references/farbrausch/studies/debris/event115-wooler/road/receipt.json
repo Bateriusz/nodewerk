@@ -1,0 +1,465 @@
+{
+  "graph": "b78311ccaec536f7e938d45fbbd66e27a46dbff7ac2168aa2bdddfc92a43ea77",
+  "previous_graph": "c2ae1d306a54b7c5dc9279fc8dc2ff312d11313eb20a5bb53e5cf7c020c41c64",
+  "source_window": [
+    8461166,
+    8813715
+  ],
+  "selected_local": [
+    0,
+    352549
+  ],
+  "world_corner_error": 1.897149936107019e-15,
+  "road_center_error": 0.0,
+  "source_phase_error": 2.8731301426887512e-06,
+  "prior_authored_camera_lights_60_objects_unchanged": true,
+  "studio_edit_undo_save_reopen": true,
+  "road_direct_side_caster": [
+    {
+      "tick": 0,
+      "owner": "wooler_road_0_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "wooler_road_0_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "wooler_road_1_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "wooler_road_1_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 88137,
+      "owner": "wooler_road_0_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 88137,
+      "owner": "wooler_road_0_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 88137,
+      "owner": "wooler_road_1_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 88137,
+      "owner": "wooler_road_1_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 176274,
+      "owner": "wooler_road_0_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 176274,
+      "owner": "wooler_road_0_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 176274,
+      "owner": "wooler_road_1_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 176274,
+      "owner": "wooler_road_1_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 264411,
+      "owner": "wooler_road_0_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 264411,
+      "owner": "wooler_road_0_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 264411,
+      "owner": "wooler_road_1_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 264411,
+      "owner": "wooler_road_1_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 352548,
+      "owner": "wooler_road_0_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 352548,
+      "owner": "wooler_road_0_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 352548,
+      "owner": "wooler_road_1_0",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    },
+    {
+      "tick": 352548,
+      "owner": "wooler_road_1_1",
+      "depth": 0.5,
+      "back_miss": true,
+      "noncaster": true,
+      "previous_miss": true
+    }
+  ],
+  "viewport_sampled_hidden_road": [
+    {
+      "tick": 0,
+      "rays": 780,
+      "road_hits": 0
+    },
+    {
+      "tick": 88137,
+      "rays": 780,
+      "road_hits": 0
+    },
+    {
+      "tick": 176274,
+      "rays": 780,
+      "road_hits": 0
+    },
+    {
+      "tick": 264411,
+      "rays": 780,
+      "road_hits": 0
+    },
+    {
+      "tick": 352548,
+      "rays": 780,
+      "road_hits": 0
+    }
+  ],
+  "tower_cpu_samples": [
+    {
+      "tick": 88137,
+      "pixel": [
+        5,
+        565
+      ],
+      "owner": "tower_alt_2222_0_0_5",
+      "depth": 3.948883880464902,
+      "rgb": [
+        0.13477529394017057,
+        0.1408615963406566,
+        0.13173933142354316
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 88137,
+      "pixel": [
+        205,
+        715
+      ],
+      "owner": "tower_alt_2222_1_0_5",
+      "depth": 6.44517881843869,
+      "rgb": [
+        0.09263650771612111,
+        0.10584237817714802,
+        0.10828663663587904
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 88137,
+      "pixel": [
+        1705,
+        715
+      ],
+      "owner": "tower_alt_2223_0_0_5",
+      "depth": 5.436124624478193,
+      "rgb": [
+        0.10995715824413574,
+        0.12924379711175066,
+        0.13172062661450826
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 176274,
+      "pixel": [
+        1755,
+        815
+      ],
+      "owner": "tower_alt_2223_0_1_5",
+      "depth": 4.029321238025657,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 176274,
+      "pixel": [
+        5,
+        915
+      ],
+      "owner": "tower_alt_2222_0_0_5",
+      "depth": 4.503089749796331,
+      "rgb": [
+        0.1448698030169838,
+        0.1492505853764321,
+        0.13735751508813793
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 264411,
+      "pixel": [
+        1655,
+        565
+      ],
+      "owner": "tower_alt_2223_0_2_5",
+      "depth": 3.0940121044089683,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 352548,
+      "pixel": [
+        1605,
+        65
+      ],
+      "owner": "tower_alt_2223_0_3_5",
+      "depth": 2.0940396716927485,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 352548,
+      "pixel": [
+        1905,
+        815
+      ],
+      "owner": "tower_alt_2223_1_1_4",
+      "depth": 3.991609925451238,
+      "rgb": [
+        0.09112502873107142,
+        0.10466967501794394,
+        0.10757313858483011
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    }
+  ],
+  "prior_tower_witnesses_unchanged": [
+    {
+      "tick": 0,
+      "pixel": [
+        1919,
+        686
+      ],
+      "owner": "wooler_panel_13574_1_0_3",
+      "depth": 1.3178690996533604,
+      "rgb": [
+        0.09915590600495525,
+        0.11126486394083257,
+        0.1119220670656825
+      ]
+    },
+    {
+      "tick": 60000,
+      "pixel": [
+        1478,
+        984
+      ],
+      "owner": "wooler_panel_13574_0_0_2",
+      "depth": 2.06332179307011,
+      "rgb": [
+        0.09256709679493227,
+        0.10578469459368839,
+        0.1082480054057122
+      ]
+    },
+    {
+      "tick": 100000,
+      "pixel": [
+        1222,
+        1012
+      ],
+      "owner": "wooler_panel_13574_0_0_1",
+      "depth": 2.2860408579062828,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ]
+    },
+    {
+      "tick": 176274,
+      "pixel": [
+        960,
+        992
+      ],
+      "owner": "wooler_panel_13574_0_0_5",
+      "depth": 3.048539627575527,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ]
+    },
+    {
+      "tick": 220000,
+      "pixel": [
+        868,
+        1010
+      ],
+      "owner": "wooler_panel_13574_0_1_0",
+      "depth": 3.396082551800987,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ]
+    },
+    {
+      "tick": 290000,
+      "pixel": [
+        724,
+        992
+      ],
+      "owner": "wooler_panel_13574_0_1_0",
+      "depth": 3.8189369375633166,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ]
+    },
+    {
+      "tick": 352548,
+      "pixel": [
+        593,
+        1002
+      ],
+      "owner": "wooler_panel_13574_0_0_5",
+      "depth": 4.081723736175687,
+      "rgb": [
+        0.09094901960784314,
+        0.10444,
+        0.10734745098039214
+      ]
+    }
+  ],
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 26336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "e2f6a7d74feaa56e21241322bd81106a5a12faa82eedf5d17d10cee9bb9caa2d",
+        "FilmPrepare": "8c32701e0c369de8174bc8fef4e625d2ab4af4fd9a96eb21d02621604c0dd8de",
+        "FilmRefit": "5d4977926ecbc118aad7bbaa4df883dfa5f897d0fded3dc2e97d4b1d478c0079"
+      }
+    },
+    "2560": {
+      "scratch": 26336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "374d89efa2a6bf9adf1da9a101d3d9df1f6a86c67b5668158b68c36f2daf891a",
+        "FilmPrepare": "28e888af67534c3d638c9b765af1970ff51555a915bbe22fdd0fece904180c4b",
+        "FilmRefit": "75513474810c5a5b7b9e666aea8132c028e65b0c64e677d439f7eaf7c92254ad"
+      }
+    },
+    "3840": {
+      "scratch": 26336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "83a8180306bf82bb183e15bba44e9bd9080e1772a7fc19092bde73d273a7982b",
+        "FilmPrepare": "f6caaeabea7ead98221466aabc7ff11cce8804a697bf31f2e8c35b15958912c2",
+        "FilmRefit": "7ab760af1efb29033c4eacacc4f3cce2e6a8d87492fc13d525fdc35bd2e409f0"
+      }
+    }
+  }
+}
