@@ -3,7 +3,7 @@ from dataclasses import replace
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
-import argparse,sys,unittest
+import argparse,sys,unittest,os,shutil,subprocess,tempfile,json
 import source_seal as s
 PROJECT=None
 
@@ -54,8 +54,54 @@ class SourceSeal(unittest.TestCase):
    for mode in ('compiled','export','runtime','public-execution','history'):self.reject(request=mode)
 
  def test_unpinned_stock_source_refused_before_rebuild(self):
-  with patch.object(s,'preimages',return_value=(('foreign','0'*64),)),patch.object(s,'build',side_effect=AssertionError('unpinned stock reached rebuild')):
+  with patch.object(s,'preimages',return_value=(('foreign','wrong.py','0'*64),)),patch.object(s,'build',side_effect=AssertionError('unpinned stock reached rebuild')):
    self.reject()
+  import floor_torus
+  with patch.object(floor_torus,'__file__',str(s.REPO/'references/farbrausch/studies/theta/visual/gen5/source_inputs.py')):
+   self.reject()
+
+ def test_real_loaded_helper_and_nonprefix_byte_mutation_in_disposable_checkout(self):
+  pins=s.pinned_preimages();byname={n:(p,h) for n,p,h in pins};self.assertIn('floor_torus',byname);self.assertIn('film_screen_layers_hlsl',byname)
+  # Only independent private source files are copied; never mutate checkout
+  # preimages or approved prior receipts. Each child is a fresh Python process.
+  with tempfile.TemporaryDirectory(prefix='theta-private-pin-') as name:
+   root=Path(name)
+   paths={p for _,p,_ in pins}|{str((s.HERE/'source_seal.py').relative_to(s.REPO))}
+   for p in paths:
+    out=root/p;out.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(s.REPO/p,out)
+   stale=replace(self.seal,packets=(*self.seal.packets[:2],replace(self.seal.packets[2],data=s.pose.payload(self.changed_pose,10,170))))
+   fixture=dict(scope=stale.scope,source=stale.source.hex(),ids=stale.ids,controls=stale.controls.hex(),preimages=stale.preimages,packets=[dict(role=x.role,resource=x.resource,kind=x.kind,data=x.data.hex()) for x in stale.packets],roles=[s.asdict(x) for x in stale.roles],receipt=s.receipt(stale))
+   (root/'stale-diagnostic.json').write_text(json.dumps(fixture))
+   rel='references/farbrausch/studies/theta/visual';env=dict(os.environ,PYTHONDONTWRITEBYTECODE='1',PYTHONPATH=os.pathsep.join(str(root/x) for x in ('tools',rel,rel+'/late',rel+'/gen8',rel+'/gen10/producer_seal')))
+   code="""import sys,json,source_seal as s
+from pathlib import Path
+from unittest.mock import patch
+import floor_torus,film_screen_layers_hlsl
+for m in (floor_torus,film_screen_layers_hlsl):
+ if not Path(m.__file__).resolve().is_relative_to(Path.cwd()):raise RuntimeError('not disposable helper')
+try:s.require(False,'private independent predicate')
+except ValueError:pass
+else:raise RuntimeError('delegated no-op authority')
+if sys.argv[1]=='baseline':
+ if len(s.pinned_preimages())!=217:raise RuntimeError('baseline closure')
+else:
+ if sys.argv[1]=='noop' and floor_torus.require(False,'test') is not None:raise RuntimeError('actual loaded no-op not reached')
+ f=json.loads(Path('stale-diagnostic.json').read_text());packets=tuple(s.Packet(x['role'],x['resource'],x['kind'],bytes.fromhex(x['data'])) for x in f['packets']);roles=tuple(s.Role(x['ordinal'],x['name'],x['entry'],x['group'],x['groups'],x['live'],tuple(x['bindings']),x['source']) for x in f['roles']);candidate=s.Seal(f['scope'],bytes.fromhex(f['source']),tuple(f['ids']),bytes.fromhex(f['controls']),tuple(tuple(x) for x in f['preimages']),packets,roles)
+ if s.pose.decode(candidate.packets[2].data)[2].positions[0].keys!=((0.,61.),(1.,61.)) or 'return asfloat(0x42780000u);' not in candidate.roles[-1].source or s.receipt(candidate)!=f['receipt']:raise RuntimeError('missing real forged X61/old X62 witness')
+ with patch.object(s.d,'authentic',side_effect=AssertionError('unpinned helper reached source authority')),patch.object(s,'build',side_effect=AssertionError('unpinned helper reached stock generation')),patch.object(s,'_consume',side_effect=AssertionError('unpinned helper reached terminal')):
+  try:s.verify(Path('not-needed.k'),candidate,json.loads(candidate.source),f['receipt'])
+  except ValueError as ex:
+   if 'unpinned repo-local' not in str(ex):raise
+  else:raise RuntimeError('changed actual helper accepted')
+print('PASS '+sys.argv[1])"""
+   def run(mode):
+    p=subprocess.run([sys.executable,'-O','-c',code,mode],cwd=root,env=env,text=True,capture_output=True,timeout=90)
+    self.assertEqual(p.returncode,0,p.stdout+p.stderr);self.assertIn('PASS '+mode,p.stdout)
+   run('baseline')
+   helper=root/byname['floor_torus'][0];original=helper.read_bytes()
+   helper.write_bytes(original+b'\n# changed loaded helper comment\n');run('comment')
+   helper.write_bytes(original+b'\ndef require(condition,reason): return None\n');run('noop');helper.write_bytes(original)
+   nonprefix=root/byname['film_screen_layers_hlsl'][0];raw=nonprefix.read_bytes();nonprefix.write_bytes(raw+b'\n# changed loaded nonprefix module\n');run('nonprefix')
 
  def test_detached_result(self):
   supplied=deepcopy(self.receipt);data=deepcopy(self.data);actual=s.verify(PROJECT,self.seal,data,supplied);before=s.canonical(actual)

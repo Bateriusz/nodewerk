@@ -4,8 +4,14 @@ from copy import deepcopy
 from pathlib import Path
 from hashlib import sha256
 import argparse,ast,json,math,struct,sys
+from importlib.machinery import PathFinder
+from importlib.util import resolve_name
 
 HERE=Path(__file__).resolve().parent
+REPO=HERE.parents[6]
+# Explicit repository root makes namespace-package imports deterministic for
+# direct-script and import-module entrypoints without shadowing direct tools.
+if not any(Path(x or '.').resolve()==REPO for x in sys.path):sys.path.append(str(REPO))
 sys.path.insert(0,str(HERE.parent/'direct_owner'))
 import source_direct as d
 import nw06_retained_pose_bank as pose
@@ -19,10 +25,11 @@ LOCAL=(10,150,160,172,170) # owner, geometry recipe, image recipe, pose recipe, 
 RELOCATED=(20,250,260,272,270)
 DURATION=1335653
 LIMIT=1<<20
-STOCK_PREIMAGES='538c84e4cf652518b5ef2d849ff01b318e7f8a143c5ce055e9796a8d225bbea1'
-HELPER_PINS={'source_direct.py':'ce91ad3a1774a64e3bf9cfd858618b94588d991ed3925f40029126a2d4296de6','source_manifest.py':'c754458e97fc29c525e7e6893ee2a2361f115b58c7dfee6192ed89f7c08d0e43','source_group.py':'270ed9b70e0b4f1a901db167661b02e6f6075f0e89ce8550cdfd594bf33a8fff','source_inputs.py':'171c674b3e7e99d6b2a0a30945a045a66b25bdcd984d3879e8a00658c8490c20'}
-require=d.require
-canonical=d.m.canonical
+PINNED_CLOSURE='25d1cfe0831f57e17fb9015198df38ded78bab304c88194599c9e06e9d680bb2'
+ROOTS=('source_direct','source_manifest','source_group','source_inputs','floor_torus','nw06_retained_pose_bank','nw06_retained_image_program','nw06_static_group_shader','nw06_static_group','nw06_retained_geometry_recipe','nwp_retained_geometry_recipe')
+def require(condition,reason):
+ if not condition:raise ValueError(reason)
+def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
 
 def H(raw):return sha256(raw).hexdigest()
 
@@ -106,31 +113,76 @@ def fixed_controls(bank,view,points):
  return dict(pose_row_corner_residual=row_error,depth_range=[min(depths),max(depths)],corner_residual=residual,ticks=[0,1,DURATION//2,DURATION-1,DURATION],camera_position=list(view.position))
 
 
+def _relative_repo(path):
+ if not path or path in ('built-in','frozen'):return None
+ try:return Path(path).resolve().relative_to(REPO).as_posix()
+ except (ValueError,OSError):return None
+
+
+def _spec(name):
+ # Resolve with the actual current import search path without loading modules.
+ # Descend only repo-local packages; external/stdlib code is not inspected.
+ path=sys.path;spec=None;prefix=[]
+ for part in name.split('.'):
+  prefix.append(part);spec=PathFinder.find_spec('.'.join(prefix),path)
+  if spec is None:return None
+  path=spec.submodule_search_locations
+  if len(prefix)<len(name.split('.')) and (path is None or not any(_relative_repo(x) for x in path)):return None
+ return spec
+
+
+def _local_spec(name):
+ spec=_spec(name);resolved=_relative_repo(spec.origin) if spec else None
+ module=sys.modules.get(name);actual=_relative_repo(getattr(module,'__file__',None)) if module else None
+ if module and (resolved or actual):require(resolved==actual and actual is not None,'repo module loaded/resolved path mismatch: '+name)
+ if resolved is None:return None
+ require(resolved.endswith('.py'),'unexpected repo module kind: '+name)
+ return resolved,spec
+
+
 def preimages():
- # Conservative transitive static local imports of the actual stock generators,
- # including function-local imports. This fingerprints source, not a compiler.
- root=Path(pose.__file__).resolve().parent;todo=['nw06_retained_pose_bank','nw06_retained_image_program','nw06_static_group_shader','nw06_static_group','nw06_retained_geometry_recipe','nwp_retained_geometry_recipe'];seen={}
+ # Conservative transitive static imports of every actual source/helper and
+ # stock generator/reader root, with *no* name prefix filter. Path identity is
+ # part of the seal. Local imports under inactive branches are included too.
+ todo=list(ROOTS);seen={}
  while todo:
   name=todo.pop()
   if name in seen:continue
-  path=root/(name+'.py')
-  if not path.is_file():continue
-  raw=path.read_bytes();seen[name]=H(raw)
+  found=_local_spec(name)
+  if found is None:
+   require(name not in ROOTS,'missing repo source/proof root: '+name);continue
+  rel,spec=found;raw=(REPO/rel).read_bytes();seen[name]=(rel,H(raw))
+  package=name if spec.submodule_search_locations is not None else name.rpartition('.')[0]
   for node in ast.walk(ast.parse(raw)):
-   names=[x.name for x in node.names] if isinstance(node,ast.Import) else [node.module] if isinstance(node,ast.ImportFrom) else []
-   todo.extend(x for x in names if x and x.startswith(('nw','nwp')) and '.' not in x and x not in seen)
+   if isinstance(node,ast.Import):todo.extend(x.name for x in node.names)
+   elif isinstance(node,ast.ImportFrom):
+    imported=node.module or ''
+    if node.level:
+     require(bool(package),'relative import without package: '+name);imported=resolve_name('.'*node.level+imported,package)
+    if imported:
+     todo.append(imported);child=_spec(imported)
+     if child and child.submodule_search_locations is not None and any(_relative_repo(x) for x in child.submodule_search_locations):
+      todo.extend(imported+'.'+x.name for x in node.names if x.name!='*')
   require(len(seen)<512,'transitive Python source fingerprint bound')
- return tuple(sorted(seen.items()))
+ return tuple(sorted((name,rel,digest) for name,(rel,digest) in seen.items()))
+
+
+def loaded_guard(rows):
+ # Enforce actual loaded path membership, including dynamic imports actually
+ # reached by the private replay. Exclude only the proof and its own test
+ # entrypoint, whose exact source is reviewed on the Git commit (no self-pin).
+ byname={name:rel for name,rel,_ in rows};exempt={str((HERE/'source_seal.py').relative_to(REPO)),str((HERE/'test_source_seal.py').relative_to(REPO))}
+ for name,module in tuple(sys.modules.items()):
+  if name=='__main__':continue # launcher script, not a dependency
+  rel=_relative_repo(getattr(module,'__file__',None))
+  if rel and rel not in exempt:require(byname.get(name)==rel,'unsealed loaded repo module: '+name+' '+rel)
 
 
 def pinned_preimages():
- stock=preimages();require(H(canonical(stock))==STOCK_PREIMAGES,'unpinned stock generator/reader preimages')
- helpers={Path(x.__file__).name:H(Path(x.__file__).read_bytes()) for x in (d,d.m,d.g,d.m.source)}
- require(helpers==HELPER_PINS,'unpinned previously approved source helpers')
- return tuple(sorted((*stock,*helpers.items())))
+ rows=preimages();require(H(canonical(rows))==PINNED_CLOSURE,'unpinned repo-local source/helper/generator/reader closure');loaded_guard(rows);return rows
 
 def authored(project):
- auth=d.authentic(project);plan=d.build(auth);d._validate(plan,plan,'private-proof')
+ pinned_preimages();auth=d.authentic(project);plan=d.build(auth);d._validate(plan,plan,'private-proof')
  prior=d.load_pin(HERE.parent/'direct_owner'/'source.receipt.json',PREVIOUS)
  require(prior['source_plan_sha256']==d.m.digest(asdict(plan)),'prior direct owner identity')
  data=auth[0];wall=deepcopy(data['wall']);wall['version']=3
@@ -191,7 +243,7 @@ def build(project,ids=LOCAL):
  require(same(program,decoded_program) and same(bank,decoded_bank),'decoded controls differ from actual authored source')
  contract(plan,decoded_bank,decoded_program,points)
  original=roles(bank,program);rebuilt=roles(decoded_bank,decoded_program)
- require(same(original,rebuilt),'source vs packet-derived specialization bytes')
+ require(same(original,rebuilt),'source vs packet-derived specialization bytes');loaded_guard(pins)
  controls=canonical(dict(view=asdict(plan.view),material=asdict(plan.material),light=asdict(plan.light),clock=bank.clock,projection=bank.projection))
  return Seal('private-uncompiled-stock-specialization',canonical(data),ids,controls,pins,p,rebuilt)
 
