@@ -201,9 +201,12 @@ def preflight(candidate,expected,*,complete=False):
  require(candidate.local_parameter_fields==expected.local_parameter_fields,'unknown local metadata')
  parm=add(6,40,candidate.image_recipe_bytes,*(len(v.encode('utf-8')) for v in candidate.local_parameter_fields));require(parm<=nwp.MAX_SECTION_BYTES and 1<=nwp.MAX_RECORD_COUNT,'known inert local record bound')
  require(same_typed(candidate,expected) and canonical(asdict(candidate))==canonical(asdict(expected)),'stale or changed prospective source plan / noncanonical type or bytes')
+ # Return a detached snapshot of authenticated expected facts; never expose
+ # mutable nested ownership from the caller or expected plan.
+ candidate=expected
  require(candidate.unknown_obligations,'missing unresolved production obligations')
  if complete:raise ValueError('FULL_PHASE_REFUSED: '+ '; '.join(candidate.unknown_obligations))
- return dict(scope=SCOPE,private_isolated_preflight=True,full_phase_admitted=False,geometry_quads=26,geometry_triangles=52,geometry_corners=104,geometry_placements=1,submitted_triangles_upper=156,source_material_submissions=['ambient_depth_test_write','one_unshadowed_additive_equal_depth_light','texture_postlight_mul2_equal_depth'],generated_source_shadow_phase_no_submission=True,checker_packet_bytes=candidate.image_recipe_bytes,checker_image_stage_count=15,checker_pixel_visits=candidate.image_pixel_visits,checker_glow_evaluations_upper=mul(candidate.image_glow_count,1024,1024),known_resources={r.identity:r.bytes() for r in candidate.resources},known_resource_peak_bytes=peak,known_resource_liveness=ledger,inert_local_parameter_record_bytes=parm,known_wire_cap_context=[nwp.MAX_SECTION_BYTES,nwp.MAX_LINKED_FILM_PARAMETER_BYTES],unknown_obligations=list(candidate.unknown_obligations),tube_witness=candidate.tube_demand_witness,manifest_sha256=digest(asdict(candidate)))
+ return dict(scope=SCOPE,private_isolated_preflight=True,full_phase_admitted=False,geometry_quads=26,geometry_triangles=52,geometry_corners=104,geometry_placements=1,submitted_triangles_upper=156,source_material_submissions=['ambient_depth_test_write','one_unshadowed_additive_equal_depth_light','texture_postlight_mul2_equal_depth'],generated_source_shadow_phase_no_submission=True,checker_packet_bytes=candidate.image_recipe_bytes,checker_image_stage_count=15,checker_pixel_visits=candidate.image_pixel_visits,checker_glow_evaluations_upper=mul(candidate.image_glow_count,1024,1024),known_resources={r.identity:r.bytes() for r in candidate.resources},known_resource_peak_bytes=peak,known_resource_liveness=ledger,inert_local_parameter_record_bytes=parm,known_wire_cap_context=[nwp.MAX_SECTION_BYTES,nwp.MAX_LINKED_FILM_PARAMETER_BYTES],unknown_obligations=list(candidate.unknown_obligations),tube_witness=deepcopy(candidate.tube_demand_witness),manifest_sha256=digest(asdict(candidate)))
 
 
 def verify_known(plan,data,receipt,project):
@@ -212,7 +215,7 @@ def verify_known(plan,data,receipt,project):
  # capable of widening a bound or substituting another data owner.
  expected_data=source_data(project)
  require(same_typed(data,expected_data) and canonical(data)==canonical(expected_data),'changed or noncanonical materialization source data')
- expected=build(expected_data,load_tube_witness());fresh=preflight(plan,expected)
+ expected=build(expected_data,load_tube_witness());preflight(plan,expected);fresh=preflight(expected,expected)
  require(same_typed(receipt,fresh) and canonical(receipt)==canonical(fresh) and fresh['manifest_sha256']==digest(asdict(plan)),'stale or changed preflight receipt')
  # Use the fresh receipt and authenticated input, not mutable caller objects.
  plan=expected;data=expected_data;receipt=fresh

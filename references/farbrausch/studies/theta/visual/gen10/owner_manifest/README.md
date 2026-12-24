@@ -71,7 +71,10 @@ At the stock entrypoint the original pinned source is re-read, the exact
 expected typed plan rebuilt and the supplied data and preflight receipt
 validated by type and canonical bytes including the fresh manifest digest.
 Use the freshly authenticated plan/data/receipt rather than caller-supplied
-mutable state or a stale receipt as stock-consumer authority.
+mutable state or a stale receipt as stock-consumer authority. Each returned
+receipt is a detached snapshot of expected facts, including nested tube
+witness data: mutations to the caller/expected plan or its supplied raw
+receipt cannot retroactively change the verified returned source facts.
 Only after the scoped check may the proof call existing pure stock assembly,
 mesh, camera, image-recipe reader/packet and parameter-cost functions. The
 stock readback matches 52 triangles, 104 corners, 156 indices, UV0 pre-scene
@@ -109,7 +112,7 @@ duplicate owners, wrong view, alias, early/late retirement, wrong layout,
 operation reorder, uninitialized resource, incomplete mip, overflow,
 wrong cost/metadata, noncanonical numerics including Boolean mip/ordinal
 and float clock/retirement, stale plan/receipt and modified source controls,
-missing obligations, full phase refusal
+detached nested mutable witness snapshots, missing obligations, full phase refusal
 and post-preflight exact stock readback. Test guards ensure that neither
 materialization nor shader generation occurs before preflight. Existing
 whole-master linked duration and historical target proof are unmodified.

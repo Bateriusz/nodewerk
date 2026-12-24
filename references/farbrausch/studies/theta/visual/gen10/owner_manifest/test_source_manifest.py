@@ -93,6 +93,25 @@ class Preflight(unittest.TestCase):
    for bad in (stale,changed_cost):
     with self.assertRaisesRegex(ValueError,'stale or changed preflight receipt'):m.verify_known(p,self.data,bad,PROJECT)
 
+ def test_detached_preflight_and_verified_receipt_snapshots(self):
+  p=deepcopy(self.expected);expected=deepcopy(self.expected);r=m.preflight(p,expected);verified=m.verify_known(p,self.data,r,PROJECT)
+  r_before=m.canonical(r);v_before=m.canonical(verified)
+  # Caller and external expected plan mutations cannot alter previously
+  # returned source facts under the old manifest digest.
+  p.tube_demand_witness['unconditional_triangle_upper']=1
+  expected.tube_demand_witness['conditional_triangle_upper']=1
+  self.assertEqual(m.canonical(r),r_before);self.assertEqual(m.canonical(verified),v_before)
+  self.assertEqual(r['tube_witness']['unconditional_triangle_upper'],14028)
+  self.assertEqual(verified['tube_witness']['unconditional_triangle_upper'],14028)
+  with patch.object(m.mesh,'assembly_faces',side_effect=AssertionError('premature geometry materialization')),patch.object(m.texture,'payload',side_effect=AssertionError('premature wire write')):
+   with self.assertRaises(ValueError):m.verify_known(p,self.data,r,PROJECT)
+  # A mutation of the supplied raw receipt after verified readback likewise
+  # cannot change the returned verified snapshot or source plan.
+  r['tube_witness']['unconditional_triangle_upper']=2
+  self.assertEqual(m.canonical(verified),v_before)
+  self.assertEqual(self.expected.tube_demand_witness['unconditional_triangle_upper'],14028)
+  self.assertEqual(verified['manifest_sha256'],'aa3a26acb43a03dc992b74d782675548e3d48c6cf751a8394dbe76c8196bd21d')
+
  def test_post_preflight_known_stock_readback(self):
   with patch.object(m.texture,'stages',side_effect=AssertionError('no HLSL generation')):
    r=m.verify_known(self.expected,self.data,m.preflight(self.expected,self.expected),PROJECT)
