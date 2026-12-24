@@ -10,6 +10,7 @@
     "noise-82-town.nwgraph",
     "noise-83.nwgraph",
     "wooler-115.nwgraph",
+    "wool-87.nwgraph",
     "breakout-wall.nwgraph",
     "breakout.nwgraph",
     "facade.nwgraph",
@@ -43,10 +44,11 @@
     "tumble-hund-source-map.json",
     "event82-master-link-fhd.json",
     "event115-master-link-fhd.json",
-    "event83-master-link-fhd.json"
+    "event83-master-link-fhd.json",
+    "event87-master-admission.json"
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "c6a0eb12e4f280d5b010b9865fb0ff2a6c974aea11b208b9d4aa6acadc863f38"
+    "sha256": "0cf2c37be565b8c20e5a2a15c48c6601c76e53b4c9ee10531f41e31253c3c6a4"
   }
 }

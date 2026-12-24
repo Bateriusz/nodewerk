@@ -55,7 +55,10 @@ The separate tilted highway/bridge assembly 1910, alternate scene
 1867, moving particle path 1871, road and other source textures and
 materials remain unimplemented; no source-scale or original pixel
 fidelity claim. There is no independent global post in this source
-window. The source is not yet selected in the master.
+window. The bounded source crop is selected in the experiment master at presentation
+[3525486,3819276). Separate actual connected composition and scoped link
+evidence is recorded in its master-admission receipt. No new full-film
+whole-source link or visible playback claim is made by this insertion.
 
 Reproduce with the two authorized visual author projects held locally:
 ```sh

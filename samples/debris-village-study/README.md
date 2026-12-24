@@ -3,12 +3,12 @@
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. This study montage uses
 selected source layers from beats **[0,160)**, **[176,192)** and
-**[536,600)**, then cuts to the existing village sequence
+**[536,620)**, then cuts to the existing village sequence
 at beat **784**. Unrepresented intervals **[160,176)**, **[192,536)**,
-**[600,784)** have no filler. The first 48 beats still cover
+**[620,784)** have no filler. The first 48 beats still cover
 only one concurrent source layer; the following views are partial too.
-There are now 704 of 1,425 source-axis beats with linked content (49.40%,
-up from 48.28%). This is
+There are now 724 of 1,425 source-axis beats with linked content (50.81%,
+up from 49.40%). This is
 a timing measurement, not a percentage of visual fidelity.
 
 | Selected source beats | Master ticks [start,end) | Child local start |
@@ -22,7 +22,8 @@ a timing measurement, not a percentage of visual fidelity.
 | [536,560), Event 82 selected opaque town layers | [2585356,2937905) | 0 |
 | [560,576), Event 83 selected opaque layers / half-phase camera | [2937905,3172937) | 0 |
 | [576,600), Event 115 selected moving opaque layer | [3172937,3525486) | 0 |
-| [784,1248), existing village montage | [3525486,10341426) | unchanged per cut |
+| [600,620), Event 87 selected rotating/rising wool layer | [3525486,3819276) | 32643 |
+| [784,1248), existing village montage | [3819276,10635216) | unchanged per cut |
 
 The linked [Event 52 study](../../references/farbrausch/studies/debris/visuals-02/README.md)
 adds the road, original camera/zoom, opaque city sections and separately
@@ -78,6 +79,15 @@ Event 115 has no independent global post. The moving road, source Grid
 pass, original sky, other scene layers and bitmap materials remain omitted.
 No filler or replacement sky is added. Normalized stock phase differs from
 integer Buzz by at most 2.873131e−6 (three one-tick knot crossings).
+The [Event 87 wool study](../../references/farbrausch/studies/debris/event87-wool/README.md)
+adds the distinct original 24 selected rotating/rising opaque house/post
+placements and two moving source lights at [8813715,9107505) absolute
+source ticks. Six original camera keys with Mode35 shake are carried
+through local [32643,326433) rather than reset. The original source
+phase 0.1→1 is approximated with bounded stock timing and transform
+tracks. The unrepresented bridge, alternate scene, particles, road,
+source textures and material effects remain omitted. No independent
+global post in this source window; no visual parity claim.
 The linked score retains only the existing zero-gain clock marker;
 no soundtrack is supplied or implied. Keep the master, manifest, linked
 child files and score together. There are no external asset dependencies.
@@ -85,21 +95,22 @@ child files and score together. There are no external asset dependencies.
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add **3525486** to those presentation times here.
+with beat 784 at zero. Add **3819276** to those presentation times here.
 The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
 still uses the second half of its [32,64) event and never restarts its
 phase. The earlier Event 37 addition had already raised 25 cuts to 26
 and 9166264 to 9401296 ticks. Event 82 added **352549 ticks**, yielding
 **27 cuts / 9753845 ticks**. Event 115 adds another **352549 ticks** to reach
 **28 cuts / 10106394 ticks**. Event 83 then adds **235032 ticks**,
-reaching **29 cuts / 10341426 ticks**. All previous 28 child sources,
+reaching **29 cuts / 10341426 ticks**. Event 87 then adds **293790 ticks**,
+reaching **30 cuts / 10635216 ticks**. All previous 29 child sources,
 order and child-local windows are unchanged. Output time is contiguous because
 missing source windows are omitted, not filled. The last two cuts now
-play at [9871361,10106393) and [10106393,10341426).
+play at [10165151,10400183) and [10400183,10635216).
 
 Existing Glare owner 10441 keeps its original parameters and remains on
-the same two later shots. The new interval is **[9871361,11281555)**,
-exactly 235032 ticks after its previous position, and is clipped at
+the same two later shots. The new interval is **[10165151,11575345)**,
+exactly 293790 ticks after its previous position, and is clipped at
 the study end. It serves neither Bridge-under nor the expanded early
 section. The missing early source post cannot be replaced with this Glare.
 
@@ -129,6 +140,12 @@ records the actual 29-cut mixed composition, all 28 prior child identities
 and local ranges, shifted later presentation intervals and Glare scope,
 augmented silent clock and the exact selected first-half child. This is
 portable source lowering, not executable, native playback or RTX acceptance.
+That actual whole-source receipt remains historical for the 29-cut inputs.
+[Event 87 connected master admission](event87-master-admission.json) verifies
+all 29 exact prior child identities and ranges, the new cropped scene through
+actual stock source lowering at the three output extents, the 30-cut connected
+composition, silent clock, and shifted Glare. No new whole-source link
+was run here; full current whole-film lowering/packaging stays separate.
 
 ## Retained red and clothing facades
 

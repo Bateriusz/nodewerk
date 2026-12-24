@@ -3,10 +3,10 @@
 ## What the master actually contains
 
 The editable [master study](../../../../samples/debris-village-study/README.md)
-contains 29 silent cuts (10,341,426 presentation ticks). Selected visual
-layers cover 704 of 1,425 source beats: **[0,160), [176,192), [536,600),
+contains 30 silent cuts (10,635,216 presentation ticks). Selected visual
+layers cover 724 of 1,425 source beats: **[0,160), [176,192), [536,620),
 [784,1248)**. This measures time on the original timeline, not picture
-fidelity. It is not a full demo. The previous 28 cuts remain unchanged
+fidelity. It is not a full demo. The previous 29 cuts remain unchanged
 apart from the later presentation-time shift. Omitted ranges are cut out,
 not padded. Beat 1424–1425 has no selected event in the schedule below;
 do not fabricate or silently extend a shot there.
@@ -23,7 +23,8 @@ do not fabricate or silently extend a shot there.
 | 536–560 | Event82: original six-key camera, finite road, selected houses, eight stepped-facade pieces at 5743, 22 opaque walls/roofs/border pieces at 5742, and 35 opaque MS01/MS02/MS03/MS05 placements in the cluster at 5726. Linked selected opaque source layers; MS02 exact closed opaque group with four X-centered pairs; the earlier wall camera witness remains scoped to the prior leaf. MS02 windows are not linked. No replacement sky. | Finish remaining town and material response. [Actual sky inputs and separate renderer requirement](event82-town/README.md#exact-sky-and-clouds-separate-renderer-requirement-not-included); then check in-context montage. No engine change for this step. |
 | 560–576 | Event83 linked original seven-key first-half camera, 47 selected opaque and finite road placements. | Distinct outer source cluster placement; remaining town, sunflare, sky, noise and original material response still unrepresented. |
 | 576–600 | Event115 linked moving house, 16 posts and 36 tower panels, two source lights. | Dynamic road, Grid, sky and source materials remain. |
-| 600–640 | Two wool camera events remain unlinked. | Preserve source cropped clocks. |
+| 600–620 | Event87 linked six-key Mode35 camera, 24 original rotating/rising opaque objects and two moving source lights. | Original carrier crop phase 0.1→1; bridge, alternate scene, particles, road/material response unimplemented. |
+| 620–640 | Event88 remains unlinked. | Preserve original cropped clock. |
 | 640–784 | Paired mover roots and gray/stripes, tower Event27 with concurrent 132, then LA particles and post. Event27's two towers alone do not qualify it for insertion. | Independent script/IPP and particle ownership required. |
 | 784–1248 | Linked village, breakout, greetings, parking, fade, Hund, retained facade and two bridge cuts. Continue unrepresented materials and original camera/post layers. | See master README's cut-level proof; actual connected footage is not visual acceptance. |
 | 1248–1425 | Sunset in [1248,1312), long descent/effects through 1408, fade until 1424, tail to verify. | Reuse joint #317/#333 source recovery; no second geometry implementation. |
