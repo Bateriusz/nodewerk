@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.pre_gen7_lights = prepare.prepare(Path(temp.name) / "pre-gen7-lights", source_gen7_lights=False)
         cls.pre_gen8_arc = prepare.prepare(Path(temp.name) / "pre-gen8-arc", source_gen8_arc=False)
         cls.pre_gen8_plates = prepare.prepare(Path(temp.name) / "pre-gen8-plates", source_gen8_plates=False)
         cls.pre_gen8_light = prepare.prepare(Path(temp.name) / "pre-gen8-light", source_gen8_light=False)
@@ -499,9 +500,35 @@ class VisualStudy(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unexpected source-light Highway peer"):
             white_plates.apply((a/name).read_text()+"\n")
 
+    def test_gen7_seven_source_lights_replace_only_proxy_lamps(self):
+        from gen7 import runway_points
+        a,b=self.pre_gen7_lights.parent,self.master.parent
+        name="long_runway.nwgraph"
+        self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
+        self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
+        self.assertEqual(hashlib.sha256((a/name).read_bytes()).hexdigest(),runway_points.PRIOR)
+        p0,old=field(a/name,"scene");p1,new=field(b/name,"scene")
+        self.assertEqual(p0,p1)
+        self.assertEqual([l['id'] for l in old.pop('lights')],['overhead','ground_line','forward'])
+        lights=new.pop('lights');self.assertEqual(new,old)
+        self.assertEqual(len(lights),7)
+        self.assertEqual([l['range']*16 for l in lights],[6.25,57.625,4.125,4.375,4.375,4.375,4.375])
+        self.assertEqual(lights[2]['color'],[71/255,0,0])
+        base,after=oracle(a/name),oracle(b/name)
+        for t,x,y,wanted in ((123456,880,640,.05756841),(220000,960,750,.02936),
+                             (123456,960,540,None),(80000,100,10,None)):
+            x0,z0,_=base.sample(t,(x,y,x+1,y+1));x1,z1,_=after.sample(t,(x,y,x+1,y+1))
+            self.assertEqual(z0,z1)
+            if wanted is None:self.assertEqual(x0,x1)
+            else:
+                self.assertAlmostEqual(x1[0],wanted,places=6)
+                self.assertGreater(max(abs(i-j) for i,j in zip(x0,x1)),.025)
+        with self.assertRaisesRegex(ValueError,'exact qualified receivers'):
+            runway_points.apply((a/name).read_text()+'\n')
+
     def test_original_gen8_black_arc(self):
         from gen8 import black_arc
-        a,b=self.pre_gen8_arc.parent,self.master.parent
+        a,b=self.pre_gen8_arc.parent,self.pre_gen7_lights.parent
         name="highway_lattice.nwgraph"
         self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
         self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])

@@ -10,7 +10,7 @@ import shutil
 
 import matte_peers
 import subtract_keys
-from gen7 import runway_camera
+from gen7 import runway_camera, runway_points
 from gen8 import highway, highway_light, white_plates, black_arc
 from gen6 import orbital_camera
 from gen6.lighting import orbital_lights
@@ -65,7 +65,7 @@ def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool
             source_gen7_pose: bool | None = None, source_gen8: bool | None = None,
             source_gen8_light: bool | None = None,
             source_gen8_plates: bool | None = None,
-            source_gen8_arc: bool | None = None) -> Path:
+            source_gen8_arc: bool | None = None, source_gen7_lights: bool | None = None) -> Path:
     """Materialize editable stock peer inputs; never write into shipping samples."""
     output = output.resolve()
     if output.is_relative_to(SAMPLES) or output.is_relative_to(HERE):
@@ -137,6 +137,14 @@ def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool
             raise ValueError("Gen8 source arc requires the source plate peer")
         name = "highway_lattice.nwgraph"
         framed[name] = black_arc.apply(framed[name])
+    # New lighting is appended to the ordinary full visual staging profile.
+    # An explicit historical switch must keep its entire archived corpus.
+    if source_gen7_lights is None:
+        source_gen7_lights = all((source_gen8_arc, source_gen8_plates, source_gen8_light, source_gen8,
+                                  source_gen7_pose, source_gen6_pose, source_gen6_points, source_gen6_cylinder, exact_subtract))
+    if source_gen7_lights:
+        name = "long_runway.nwgraph"
+        framed[name] = runway_points.apply(framed[name])
     framed["generation9.nwgraph"] = gen9_join(
         inputs["generation9.nwgraph"].read_text(encoding="utf-8"),
         (HERE/"gen9_white_grid/study/gen9-white-grid.nwgraph").read_text(encoding="utf-8"))
@@ -170,6 +178,7 @@ if __name__ == "__main__":
                         help="retain preceding source-camera, marker and light peer without the plates")
     parser.add_argument("--historical-gen8-arc", action="store_true",
                         help="retain preceding source-camera, marker, light and plates without the black arc")
+    parser.add_argument("--historical-gen7-lights", action="store_true", help="retain the prior three Long Runway lamps")
     args = parser.parse_args()
     print(prepare(args.output, source_gen6_pose=not args.historical_gen6_camera,
                   source_gen6_points=not args.historical_gen6_lights,
@@ -178,4 +187,5 @@ if __name__ == "__main__":
                   source_gen8=False if args.historical_gen8_highway else None,
                   source_gen8_light=False if args.historical_gen8_light else None,
                   source_gen8_plates=False if args.historical_gen8_plates else None,
-                  source_gen8_arc=False if args.historical_gen8_arc else None))
+                  source_gen8_arc=False if args.historical_gen8_arc else None,
+                  source_gen7_lights=False if args.historical_gen7_lights else None))
