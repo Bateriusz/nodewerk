@@ -129,11 +129,17 @@ See the [source ledger](SOURCE-MAP.md#bday-room).
 
 ## Zusammenbruch, beats 245.375–248
 
-Clip 23 starts at tick 5,353,516 with a 748 Hz marker. Open
-`zusammenbruch.nwgraph` to edit the inward room, its distinct parent
-transform, the fixed camera and two material passes. The room holds its
-entry pose. The actor and post effects are still missing. Six intervals
-remain unlinked. See the [source ledger](SOURCE-MAP.md#zusammenbruch-room).
+Clip 23 keeps its original half-open window [5,353,516, 5,410,787).
+Open `zusammenbruch.nwgraph` to edit the inward room, its Spline 48 turn,
+the fixed camera, four ordered source lights and the two room material passes.
+The direct 9/16-texel blur seed feeds two stored diamond passes, then the
+source subtract-tint and additive merge. As in the
+[reviewed isolated study](../../references/farbrausch/studies/candytron/zusammenbruch1/README.md),
+the actor is not recreated, the material and `030` outline are approximations,
+and the post chain sees only the room. This improves the existing linked cut;
+six later intervals are still unlinked. The parent composition and its
+development marker score are unchanged; the visual experiment uses separate
+silent timing metadata, not this marker score. See the [source ledger](SOURCE-MAP.md#zusammenbruch-room).
 
 ## Paired blue room, beats 184–216
 

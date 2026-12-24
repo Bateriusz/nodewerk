@@ -162,7 +162,7 @@ def plan_scene(document, extent):
     return read_scene(document, _plan_only=True, _extent=extent)
 
 
-def read_scene(document, *, _plan_only=False, _extent=None):
+def read_scene(document, *, _plan_only=False, _extent=None, _catalog_once=False):
     nodes = document.nodes
     presents = [node for node in nodes.values() if node.operator_id == "nw.render.present"]
     if len(presents) != 1:
@@ -215,6 +215,7 @@ def read_scene(document, *, _plan_only=False, _extent=None):
         fail(render.node_id, "every prototype must have a group owner")
 
     recipes, versions, prospective_bytes = [], [], 0
+    catalog_cages = []
     for port in mesh_ports:
         bridge = source(render, port, "nw.residency.generate_mesh", "1.0.0")
         node = source(bridge, "mesh", cage.OPERATOR)
@@ -226,6 +227,8 @@ def read_scene(document, *, _plan_only=False, _extent=None):
         corners = len(parsed.topology.corners)
         prospective_bytes += 32*corners*4**parsed.passes + 24*corners*4**(parsed.passes-1)
         recipes.append(recipe); versions.append(version)
+        if _catalog_once:
+            catalog_cages.append(parsed)
     if sum(len(row.encode("utf-8")) for row in recipes) > 2*MIB or prospective_bytes > 8*MIB:
         fail(render.node_id, "prospective cage recipe/payload budget exceeded")
     # The common parsed prefix carries only prototype identities. Complete
@@ -345,7 +348,8 @@ def read_scene(document, *, _plan_only=False, _extent=None):
     scene = replace(scene, forecast=forecast(scene))
     if _plan_only:
         return scene.forecast
-    prototypes = tuple(cage.bake(recipe, version=version) for recipe, version in zip(recipes, versions, strict=True))
+    prototypes = (tuple(map(cage._bake_read_cage, catalog_cages)) if _catalog_once else
+                  tuple(cage.bake(recipe, version=version) for recipe, version in zip(recipes, versions, strict=True)))
     if sum(len(p.vertex_bytes)+len(p.index_bytes) for p in prototypes) > 8*MIB or any(
             p.vertices > 65536 or p.index_count > 98304 for p in prototypes):
         fail(render.node_id, "baked cage exceeds hierarchy geometry capacity")

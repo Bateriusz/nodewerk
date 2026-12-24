@@ -393,7 +393,11 @@ def _position_upper_fixed(value):
 
 @lru_cache(maxsize=4)
 def bake(text, *, version=1):
-    cage = read(text, version=version)
+    return _bake_read_cage(read(text, version=version))
+
+
+def _bake_read_cage(cage):
+    """Private caller may consume its one already checked cage; no global cache fill."""
     for _ in range(cage.passes):
         cage = _subdivide(cage)
     topology = cage.topology

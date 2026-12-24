@@ -11,8 +11,10 @@ import base64
 from dataclasses import dataclass
 from hashlib import sha256
 import math
+import os
 from pathlib import Path
 import re
+import stat
 from film_glare_wire import Glare, parse as parse_glare
 import zlib
 
@@ -122,16 +124,132 @@ def _param(node, name, default=None):
     return values[0]
 
 
-def _file(folder, name, suffix, *, max_bytes=None):
-    # Asset links are ordinary relative peer paths in a source project. Never
-    # follow a junction/symlink or interpret a runtime path from JSON metadata.
-    require(name.endswith(suffix) and len(name) <= 112 and PORTABLE_NAME.fullmatch(name)
+_FX9_PROBE_BYTES = 64
+_FX9_HEADER = "nwfx9-depth-study"
+_FX9_OPERATOR_PREFIX = "nw.study.fx9."
+_FX9_SCOPE = "nw413.candytron.fx9.depth-study"
+
+
+class _Fx9LinkedRefusal(ValueError):
+    """Private family is authoring-only, with an optional bounded raw receipt."""
+
+    def __init__(self, *, probe=None, capture=None):
+        super().__init__("FX9 depth study is authoring-only; linked film lowering is not supported")
+        self.probe = probe
+        self.capture = capture
+
+
+def _refuse_fx9_linked(source, *, capture=None):
+    """Only a negative classification, from the exact selected header bytes.
+
+    Do not strip or encode all of a successful ordinary source. The optional
+    BOM/ASCII whitespace probe identifies malformed private headers too,
+    without treating them as a valid form or scanning their body.
+    """
+    binary = type(source) is bytes
+    require(binary or type(source) is str, "linked source must be immutable bytes or text")
+    bom = b"\xef\xbb\xbf" if binary else "\ufeff"
+    space = b" \t\n\r\v\f" if binary else " \t\n\r\v\f"
+    tag = _FX9_HEADER.encode("ascii") if binary else _FX9_HEADER
+    at, limit = 0, min(len(source), _FX9_PROBE_BYTES)
+    while at < limit and source[at] in space:
+        at += 1
+    if source.startswith(bom, at, limit):
+        at += len(bom)
+        if not binary:
+            limit = min(limit, _FX9_PROBE_BYTES - 2)  # UTF-8 BOM has three bytes
+        while at < limit and source[at] in space:
+            at += 1
+    if source.startswith(tag, at, limit):
+        # Raw stream probes already have an exact byte boundary. For caller
+        # text, only encode the recognized prefix (ASCII plus optional BOM).
+        probe = source[:limit] if binary else source[:at+len(tag)].encode("utf-8")
+        raise _Fx9LinkedRefusal(probe=probe, capture=capture)
+
+
+def _refuse_fx9_materialized(document):
+    """A typed object cannot be made ordinary by changing a name or digest."""
+    if document is None:
+        return
+    source = getattr(document, "source_text", None)
+    if source is not None:
+        _refuse_fx9_linked(source)
+    if getattr(document, "scope", None) == _FX9_SCOPE or any(
+            node.operator_id.startswith(_FX9_OPERATOR_PREFIX)
+            for node in getattr(document, "nodes", {}).values()):
+        raise _Fx9LinkedRefusal()
+
+
+def _capture_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _open_linked_fd(path, flags):
+    return os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def _capture_linked(path, name, *, _catalog_budget=None, _catalog_score=False):
+    """One regular held file; early veto or the one immutable ordinary read."""
+    expected = path.stat(follow_symlinks=False)
+    require(stat.S_ISREG(expected.st_mode), f"missing or linked composition source: {name}")
+    with open(path, "rb", buffering=0, opener=_open_linked_fd) as stream:
+        opened = os.fstat(stream.fileno())
+        stamp = _capture_stamp(opened)
+        require(stamp == _capture_stamp(expected), f"changed composition source owner: {name}")
+        if _catalog_score:
+            data = _catalog_budget.read_score(stream, opened.st_size)
+            require(stream.tell() == len(data) == opened.st_size
+                    and _capture_stamp(os.fstat(stream.fileno())) == stamp,
+                    f"unstable composition score capture: {name}")
+            return data
+        probe_size = min(_FX9_PROBE_BYTES, opened.st_size)
+        prefix = bytearray()
+        # Raw FileIO can return fewer requested bytes before EOF. An incomplete
+        # prefix is never authority for a whole ordinary-source read.
+        while len(prefix) < probe_size:
+            chunk = stream.read(probe_size - len(prefix))
+            require(chunk, f"incomplete composition source prefix: {name}")
+            prefix.extend(chunk)
+        probe = bytes(prefix)
+        _refuse_fx9_linked(probe, capture=stamp)
+        # Rewind this same handle, not the pathname. No prefix+body full
+        # concatenation or second immutable body. Recheck the actual bytes
+        # which will reach both the catalog and the legacy compiler.
+        stream.seek(0)
+        data = (stream.read() if _catalog_budget is None
+                else _catalog_budget.read_graph(stream, opened.st_size))
+        require(stream.tell() == len(data) == opened.st_size and data.startswith(probe)
+                and _capture_stamp(os.fstat(stream.fileno())) == stamp,
+                f"unstable composition source capture: {name}")
+        _refuse_fx9_linked(data, capture=stamp)
+        return data
+
+
+def _require_peer_name(name, suffix):
+    require(type(name) is str and name.endswith(suffix) and len(name) <= 112 and PORTABLE_NAME.fullmatch(name)
             and name.split(".")[0] not in {"con", "prn", "aux", "nul",
             *(f"com{i}" for i in range(1,10)), *(f"lpt{i}" for i in range(1,10))},
             f"unsafe composition source name: {name}")
+
+
+def _file(folder, name, suffix, *, max_bytes=None, _probe_linked=False, _catalog_budget=None):
+    # Asset links are ordinary relative peer paths in a source project. Never
+    # follow a junction/symlink or interpret a runtime path from JSON metadata.
+    _require_peer_name(name, suffix)
     path = folder / name
     require(path.is_file() and not path.is_symlink() and path.resolve().parent == folder,
             f"missing or linked composition source: {name}")
+    if _probe_linked:
+        require(max_bytes is None and suffix in (".nwgraph", ".production.json"),
+                "unexpected linked capture route")
+        if _catalog_budget is not None:
+            return _capture_linked(path, name, _catalog_budget=_catalog_budget)
+        return _capture_linked(path, name)
+    if _catalog_budget is not None:
+        require(suffix == ".song.json" and max_bytes == 64 * 1024,
+                "unexpected CAT score capture route")
+        return _capture_linked(path, name, _catalog_budget=_catalog_budget, _catalog_score=True)
     if max_bytes is None:
         return path.read_bytes()
     require(path.stat().st_size <= max_bytes, f"oversized composition source: {name}")
@@ -175,53 +293,70 @@ def sources_match(document, dependencies):
 def _linked_graph(read_peer, name, width, height):
     """Admit one saved, self-contained Studio film. Never import/follow its peers."""
     data = read_peer(name, ".nwgraph")
+    _refuse_fx9_linked(data)
     try:
         text = data.decode("utf-8")
         child, diagnostics = compiler.parse_graph_text(text, source_name=name)
         if child is None or diagnostics:
             reason = diagnostics[0]["message"] if diagnostics else "invalid document"
             raise ValueError(reason)
-        import nw06_frame_color_source
-        nw06_frame_color_source.refuse_consumer(child, ValueError)
-        # Compositions are not leaf clips. In particular a self or mutual
-        # composition link is rejected before resolving another filename.
-        if is_composition(child):
-            raise ValueError("nested film compositions are not supported as clips")
-        presents = [n for n in child.nodes.values() if n.operator_id == "nw.render.present"]
-        if len(presents) != 1:
-            raise ValueError("expected one Present output")
-        present = presents[0]
-        render = child.nodes[present.inputs["image"][0]]
-        import nw06_export
-        if render.operator_id in nw06_export.RENDER_OPERATORS:
-            # This is the same closed, stateless typed leaf admitted by
-            # ordinary NW06 export. It has no peer reader or child player.
-            scene = nw06_export.raster_backend(child).read(child)
-            require((scene.width, scene.height) == (width, height),
-                    "raster clip must use the composition's authored canvas")
-            return name, text, scene.duration, {"graph": sha256(data).hexdigest()}
-        if render.operator_id != "nw.render.film":
-            raise ValueError("Present must be fed by a stateless film render")
-        root = child.nodes[render.inputs["shader"][0]]
-        if root.operator_id != nw13_film.OPERATOR:
-            raise ValueError("expected a film shader on the presented path")
-        film, dispatch, _ = nw13_film.admit_film(child, root)
-        _, recipes, _, scene, _, emitter = film
-        if set(child.nodes) != {present.node_id, render.node_id, root.node_id, *recipes}:
-            raise ValueError("clip has nodes outside the presented film and its geometry")
-        if dispatch.profile != "production-v1" or dispatch.extent != (width, height):
-            raise ValueError("clip must use production-v1 at the composition's authored canvas")
-        if emitter is not None:
-            raise ValueError("particle history is not supported in composition clips")
+        duration, _ = _admit_linked_graph(child, width, height)
     except (ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
         raise ValueError(f"invalid linked film graph {name}: {exc}") from exc
-    return name, text, scene.duration_ticks, {"graph": sha256(data).hexdigest()}
+    return name, text, duration, {"graph": sha256(data).hexdigest()}
+
+
+def _admit_linked_graph(child, width, height, *, catalog=False):
+    import nw06_frame_color_source
+    nw06_frame_color_source.refuse_consumer(child, ValueError)
+    # Compositions are not leaf clips. In particular a self or mutual
+    # composition link is rejected before resolving another filename.
+    if is_composition(child):
+        raise ValueError("nested film compositions are not supported as clips")
+    presents = [n for n in child.nodes.values() if n.operator_id == "nw.render.present"]
+    if len(presents) != 1:
+        raise ValueError("expected one Present output")
+    present = presents[0]
+    render = child.nodes[present.inputs["image"][0]]
+    import nw06_export
+    if render.operator_id in nw06_export.RENDER_OPERATORS:
+        # This is the same closed, stateless typed leaf admitted by
+        # ordinary NW06 export. It has no peer reader or child player.
+        if catalog and any(n.operator_key == "nw.render.raster_passes@11.0.0" for n in child.nodes.values()):
+            from nw06_raster_hierarchy_scene import read_scene
+            scene = read_scene(child, _catalog_once=True)
+        else:
+            scene = nw06_export.raster_backend(child).read(child)
+        require((scene.width, scene.height) == (width, height),
+                "raster clip must use the composition's authored canvas")
+        return scene.duration, scene
+    if render.operator_id != "nw.render.film":
+        raise ValueError("Present must be fed by a stateless film render")
+    root = child.nodes[render.inputs["shader"][0]]
+    if root.operator_id != nw13_film.OPERATOR:
+        raise ValueError("expected a film shader on the presented path")
+    if catalog:
+        inputs=nw13_film.section_scene_inputs(child,root,_catalog_preflight=True)
+        admitted=nw13_film._admit_film_inputs(child,root,inputs,portable_scene=True)
+    else:
+        admitted=nw13_film.admit_film(child,root)
+    film, dispatch, _ = admitted
+    _, recipes, _, scene, _, emitter = film
+    if set(child.nodes) != {present.node_id, render.node_id, root.node_id, *recipes}:
+        raise ValueError("clip has nodes outside the presented film and its geometry")
+    if dispatch.profile != "production-v1" or dispatch.extent != (width, height):
+        raise ValueError("clip must use production-v1 at the composition's authored canvas")
+    if emitter is not None:
+        raise ValueError("particle history is not supported in composition clips")
+    return scene.duration_ticks, admitted
+
 
 
 def _source_graph(read_peer, name, width, height):
     if name.endswith(".nwgraph"):
         return _linked_graph(read_peer, name, width, height)
     original = read_peer(name, ".production.json")
+    _refuse_fx9_linked(original)
     spec = _json(original)
     if nw13_film.film_quad_fracture.KEY in spec:
         spec = nw13_film.parse_production(original.decode("utf-8"))
@@ -244,6 +379,7 @@ def _source_graph(read_peer, name, width, height):
     geometry, scene = (read_peer(filenames[k], "." + k + ".json") for k in ("geometry", "scene"))
     # Do not import clip-local audio. The composition's score alone owns sound.
     text = nw13_film.import_graph(_json(geometry), _json(scene), spec, source_name=graph_name)
+    _refuse_fx9_linked(text)
     document, diagnostics = compiler.parse_graph_text(text, source_name=graph_name)
     require(document is not None and not diagnostics, f"invalid clip graph: {name}")
     roots = compiler._reachable_shader_roots(document)
@@ -295,6 +431,11 @@ class Composition:
 
 
 def read(document, *, observe_source=None, observe_budget=None):
+    return _read(document, observe_source=observe_source, observe_budget=observe_budget)
+
+
+def _read(document, *, observe_source=None, observe_budget=None, _catalog=None):
+    _refuse_fx9_materialized(document)
     roots = [node for node in document.ordered_nodes() if node.operator_id == PREFIX+"compose"]
     require(len(roots) == 1 and all(node.operator_id.startswith(PREFIX) for node in document.nodes.values()),
             "composition requires exactly one root and only typed film composition nodes")
@@ -308,8 +449,7 @@ def read(document, *, observe_source=None, observe_budget=None):
 
     def inspect_peer(name, suffix):
         key = name, suffix
-        if key not in inspected_sources:
-            inspected_sources[key] = _file(folder, name, suffix)
+        require(key in inspected_sources, "source catalog requested a peer outside the captured roster")
         return inspected_sources[key]
 
     def read_peer(name, suffix, *, max_bytes=None):
@@ -350,25 +490,45 @@ def read(document, *, observe_source=None, observe_budget=None):
     require(rate == RATE and (width, height) == CANVAS,
             "composition requires Common 48 kHz and Full HD")
     clip_nodes = tuple(lane(root, "clips", "clip"))
-    glare = parse_glare(_param(root, "glare")) if "glare" in root.params else None
-    # This boundary precedes _source_graph -> _linked_graph -> raster.read,
-    # which can already refine meshes during ordinary composition admission.
-    # The scan never calls a raster reader, imports a production scene or emits
-    # HLSL. Non-RPT7 catalogs receive no new source quota.
-    from nw06_raster_hierarchy_catalog import scan_sources
-    source_plan = scan_sources((_param(node, "production") for node in clip_nodes),
-                               inspect_peer, (width, height), glare=glare)
+    names = tuple(_param(node, "production") for node in clip_nodes)
+    if _catalog is None:
+        # Complete the raw negative preflight for every unique selected peer:
+        # even A/B/A must not start the catalog on A until B is classified.
+        for name in dict.fromkeys(names):
+            suffix = ".nwgraph" if name.endswith(".nwgraph") else ".production.json"
+            inspected_sources[name, suffix] = _file(folder, name, suffix, _probe_linked=True)
+        glare = parse_glare(_param(root, "glare")) if "glare" in root.params else None
+        # This boundary precedes _source_graph -> _linked_graph -> raster.read,
+        # which can already refine meshes during ordinary composition admission.
+        # The scan never calls a raster reader, imports a production scene or emits
+        # HLSL. Non-RPT7 catalogs receive no new source quota.
+        from nw06_raster_hierarchy_catalog import scan_sources
+        source_plan = scan_sources(names, inspect_peer, (width, height), glare=glare)
+    else:
+        recognition = _catalog
+        require(recognition.names == names and "glare" not in root.params, "CAT captured roster changed")
+        glare = None
+        captured = {peer.name: peer for peer in recognition.peers}
+        source_plan = None  # the option's rolling plan is authorized before lowering
     if source_plan is not None and observe_budget is not None:
         observe_budget(source_plan.receipt())
     clips, cursor, subgraphs = [], 0, {}
     labels = set()
-    for node in clip_nodes:
-        label, name = (_param(node,k) for k in ("label","production"))
+    for node, name in zip(clip_nodes, names, strict=True):
+        require(_param(node, "production") == name, "composition source changed after raw preflight")
+        label = _param(node, "label")
         require(label not in labels and 1 <= len(label) <= 96 and label.isascii()
                 and all(0x20 <= ord(c) <= 0x7E for c in label), f"invalid or repeated clip label: {label}")
         labels.add(label)
         if name not in subgraphs:
-            subgraphs[name] = _source_graph(read_peer, name, width, height)
+            if _catalog is None:
+                subgraphs[name] = _source_graph(read_peer, name, width, height)
+            else:
+                peer = captured[name]
+                # This private layout carries authored cuts, not admitted
+                # child duration. The active bank verifies every own cut
+                # against the one stock semantic read before emission.
+                subgraphs[name] = name, peer.graph.source_text, END_MAX, {"graph": peer.digest}
         target, text, source_end, hashes = subgraphs[name]
         length, offset = (int(_param(node,k)) for k in ("duration","local_start"))
         require(0 <= offset < offset+length <= source_end and cursor+length <= END_MAX,
@@ -404,7 +564,8 @@ def read(document, *, observe_source=None, observe_budget=None):
                 f"{node.node_id}: title interval or fade is out of range")
         titles.append(Title(node.node_id,start,end,fi,fo,entries[source][layer]))
     audio = take(input_of(root, "score"), "score")
-    song = _json(read_peer(_param(audio, "source"), ".song.json"))
+    song = (_json(read_peer(_param(audio, "source"), ".song.json"))
+            if _catalog is None else recognition._score_document)
     require(song.get("tick_rate_hz") == rate and song.get("duration_ticks") == cursor,
             "score duration must match the final visual cut exactly")
     if song.get("format") == audio_trajectory.MANIFEST:

@@ -258,9 +258,21 @@ def parse_production(raw):
     return film_projected_surface.authored_production(raw,settings,key=film_finite_patches.KEY)
 
 
-def section_scene_inputs(document,root):
-    tree,recipes=graph_geometry(document,root)
-    settings=parse_production(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
+def section_scene_inputs(document,root, *, _catalog_preflight=False):
+    if _catalog_preflight:
+        # The protected FHD candidate is not the general SDF emitter. Make
+        # this finite decision before expanding recipes or compiling a scene.
+        settings=parse_production(root.params["production"][0])
+        scene_doc=json.loads(root.params["scene"][0])
+        objs=scene_doc.get("objects") if type(scene_doc) is dict else None
+        if (type(settings) is not dict or set(settings)-{"geometry_budget","rendering","screen_layers"}
+                or type(objs) is not list or not 1<=len(objs)<=24
+                or sum(n.operator_id.startswith("nw.geom.") for n in document.nodes.values())>24):
+            raise ValueError("unsupported private CAT film settings or prospective workload")
+        tree,recipes=graph_geometry(document,root)
+    else:
+        tree,recipes=graph_geometry(document,root)
+        settings=parse_production(root.params["production"][0]);scene_doc=json.loads(root.params["scene"][0])
     if any(v["operator"]==geometry.section_loft.OP for v in recipes.values()):
         geometry.section_loft.prepare_scene(recipes,scene_doc,float(settings["rendering"]["epsilon"]),
                                             float(settings["rendering"]["max_distance"]),
@@ -269,7 +281,12 @@ def section_scene_inputs(document,root):
 
 
 def admit_film(document, root, *, portable_scene=False, **dispatch_options):
-    tree,recipes,settings,scene_doc=section_scene_inputs(document,root)
+    return _admit_film_inputs(document, root, section_scene_inputs(document,root),
+                              portable_scene=portable_scene, **dispatch_options)
+
+
+def _admit_film_inputs(document, root, inputs, *, portable_scene=False, **dispatch_options):
+    tree,recipes,settings,scene_doc=inputs
     budget = settings.get("geometry_budget", {})
     expanded_nodes = 0
 
@@ -887,10 +904,16 @@ def _film_profile_source(template, *, production):
 
 def emit(document, root, *, entry_point, thread_group=None, dispatch_groups=None, width=None, height=None,
          composition_extent=None, portable_scene=False, point_shadow_primary=True):
-    (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admit_film(
+    admitted = admit_film(
         document, root, thread_group=thread_group, dispatch_groups=dispatch_groups, width=width, height=height,
         composition_extent=composition_extent, portable_scene=portable_scene,
     )
+    return _emit_admitted_film(document, admitted, entry_point=entry_point,
+                               point_shadow_primary=point_shadow_primary, portable_scene=portable_scene)
+
+
+def _emit_admitted_film(document, admitted, *, entry_point, point_shadow_primary, portable_scene=False):
+    (_, recipes, bounds, scene, settings, emitter), dispatch, usage = admitted
     feedback = history.read_feedback(document)
     shared = dispatch.profile != "verification-v1"
     production = dispatch.profile == "production-v1"
