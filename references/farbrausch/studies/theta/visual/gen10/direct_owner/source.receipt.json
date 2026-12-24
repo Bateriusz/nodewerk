@@ -1,0 +1,166 @@
+{
+  "authority_refusals": {
+    "complete-phase": "REFUSED_COMPLETE-PHASE: full-phase writer feedback panel and prior/current source target contents; complete seven actual tube geometry/attributes and material bindings (only source triangle bound known); actual whole view and direct-branch geometry/light/pose/filter closure; historical target configuration, seed and presentation cadence; typed whole-view geometry/pose/material/camera parameter wire and actual metadata; actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations; aggregate existing and candidate whole-film retained resources and pre-emission cap proof; actual source-view historical alpha/target format and copy behavior; actual full light/attenuation/sampler/fog/culling and D3D9/D3D12 raster equivalence; new direct-view public wire/owner/actual descriptor/root metadata and source-emission budget",
+    "history": "REFUSED_HISTORY: full-phase writer feedback panel and prior/current source target contents; complete seven actual tube geometry/attributes and material bindings (only source triangle bound known); actual whole view and direct-branch geometry/light/pose/filter closure; historical target configuration, seed and presentation cadence; typed whole-view geometry/pose/material/camera parameter wire and actual metadata; actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations; aggregate existing and candidate whole-film retained resources and pre-emission cap proof; actual source-view historical alpha/target format and copy behavior; actual full light/attenuation/sampler/fog/culling and D3D9/D3D12 raster equivalence; new direct-view public wire/owner/actual descriptor/root metadata and source-emission budget",
+    "public-emission": "REFUSED_PUBLIC-EMISSION: full-phase writer feedback panel and prior/current source target contents; complete seven actual tube geometry/attributes and material bindings (only source triangle bound known); actual whole view and direct-branch geometry/light/pose/filter closure; historical target configuration, seed and presentation cadence; typed whole-view geometry/pose/material/camera parameter wire and actual metadata; actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations; aggregate existing and candidate whole-film retained resources and pre-emission cap proof; actual source-view historical alpha/target format and copy behavior; actual full light/attenuation/sampler/fog/culling and D3D9/D3D12 raster equivalence; new direct-view public wire/owner/actual descriptor/root metadata and source-emission budget"
+  },
+  "full_phase_admitted": false,
+  "historical_target_alpha": "unknown actual target format/copy/blend alpha; no RGB output or historical alpha claim",
+  "history_admitted": false,
+  "known_component_sum_not_liveness": 22511008,
+  "known_sizes": {
+    "RGR1 local geometry packet": 3424,
+    "RPI1 local image packet": 524,
+    "known image scratch plus mips": 22369620,
+    "old-layout argument shape": 60,
+    "old-layout attenuation shape": 131072,
+    "old-layout index shape": 624,
+    "old-layout inert table shape": 692,
+    "old-layout vertex shape": 4992
+  },
+  "local_association": {
+    "geometry_resource": 150,
+    "geometry_sha256": "e9329350361ffd3bb8a5542146a641c0e18f48f5e4897964679ab9b3e0ed5870",
+    "image_original_sha256": "10acd61b774d378b8fb1461ca4b0b7df0c688751b53410aae4588ef6cc9f5581",
+    "image_reassociated_sha256": "529378172e3f402fc5be7898c910afad9bfba7d077a2169dae8504710f268c34",
+    "image_resource": 160,
+    "ordinal": 0,
+    "owner": 10,
+    "relocated_geometry_sha256": "424ee5605752953cca905564812988fef3e45721a981c8f11fcc9abc91805b49",
+    "relocated_image_sha256": "b5216a07cc2a2967180fed28e9c7a3dfe84c71f9d337c6ff057084a41f48ce7b",
+    "relocation_pairs": [
+      [
+        10,
+        20
+      ],
+      [
+        150,
+        250
+      ],
+      [
+        160,
+        260
+      ]
+    ]
+  },
+  "old_inert_roles": [
+    2,
+    3,
+    4
+  ],
+  "old_inert_shape_header": [
+    944522322,
+    8,
+    173,
+    10,
+    3,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    0,
+    0,
+    52,
+    1,
+    52,
+    156,
+    32,
+    44,
+    52,
+    68,
+    76,
+    77,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "old_shape_words": 173,
+  "private_proof_allowed": true,
+  "public_emission_admitted": false,
+  "source_alpha_operands": [
+    "ZERO",
+    "ZERO",
+    "HALF"
+  ],
+  "source_draw_triangle_upper": 156,
+  "source_geometry_corners": 104,
+  "source_geometry_triangles": 52,
+  "source_plan_sha256": "736e6c7b893abc88c473989938d45bcb65d0ea4a90cd39466d0a51a5c91cc3da",
+  "source_projection": {
+    "actual_source_corners": 104,
+    "apertures": [
+      [
+        1024,
+        512
+      ],
+      [
+        640,
+        480
+      ]
+    ],
+    "d3d12_pixel_offset_residual": 1.0668220511433901e-06,
+    "independent_max_clip_residual": 1.9073486328125e-06,
+    "projection_negatives": {
+      "finite_depth": 0.000240325927734375,
+      "omitted_d3d12_pixel_shift": 0.016666650772094727,
+      "omitted_source_shift": 0.002083301544189453,
+      "viewport_ratio_as_source_aspect": 1.2693333625793457
+    },
+    "source_forward_depth_range": [
+      34.0,
+      66.0
+    ],
+    "synthetic_depth_controls": [
+      {
+        "clip_depth": -0.0625,
+        "clip_w": 0.0625,
+        "view_depth": 0.0625
+      },
+      {
+        "clip_depth": 0.0,
+        "clip_w": 0.125,
+        "view_depth": 0.125
+      },
+      {
+        "clip_depth": 0.875,
+        "clip_w": 1.0,
+        "view_depth": 1.0
+      },
+      {
+        "clip_depth": 2047.875,
+        "clip_w": 2048.0,
+        "view_depth": 2048.0
+      },
+      {
+        "clip_depth": 4095.875,
+        "clip_w": 4096.0,
+        "view_depth": 4096.0
+      },
+      {
+        "clip_depth": -1.125,
+        "clip_w": -1.0,
+        "view_depth": -1.0
+      }
+    ]
+  },
+  "unresolved": [
+    "full-phase writer feedback panel and prior/current source target contents",
+    "complete seven actual tube geometry/attributes and material bindings (only source triangle bound known)",
+    "actual whole view and direct-branch geometry/light/pose/filter closure",
+    "historical target configuration, seed and presentation cadence",
+    "typed whole-view geometry/pose/material/camera parameter wire and actual metadata",
+    "actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations",
+    "aggregate existing and candidate whole-film retained resources and pre-emission cap proof",
+    "actual source-view historical alpha/target format and copy behavior",
+    "actual full light/attenuation/sampler/fog/culling and D3D9/D3D12 raster equivalence",
+    "new direct-view public wire/owner/actual descriptor/root metadata and source-emission budget"
+  ]
+}
