@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.pre_gen8_arc = prepare.prepare(Path(temp.name) / "pre-gen8-arc", source_gen8_arc=False)
         cls.pre_gen8_plates = prepare.prepare(Path(temp.name) / "pre-gen8-plates", source_gen8_plates=False)
         cls.pre_gen8_light = prepare.prepare(Path(temp.name) / "pre-gen8-light", source_gen8_light=False)
         cls.pre_gen8 = prepare.prepare(Path(temp.name) / "pre-gen8", source_gen8=False)
@@ -425,7 +426,7 @@ class VisualStudy(unittest.TestCase):
 
     def test_original_gen8_white_plates(self):
         from gen8 import white_plates
-        a,b=self.pre_gen8_plates.parent,self.master.parent
+        a,b=self.pre_gen8_plates.parent,self.pre_gen8_arc.parent
         name="highway_lattice.nwgraph"
         self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
         self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
@@ -497,6 +498,74 @@ class VisualStudy(unittest.TestCase):
             self.assertEqual(actual.sample(t,(x,y,x+1,y+1))[:2],baseline.sample(t,(x,y,x+1,y+1))[:2])
         with self.assertRaisesRegex(ValueError,"unexpected source-light Highway peer"):
             white_plates.apply((a/name).read_text()+"\n")
+
+    def test_original_gen8_black_arc(self):
+        from gen8 import black_arc
+        a,b=self.pre_gen8_arc.parent,self.master.parent
+        name="highway_lattice.nwgraph"
+        self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
+        self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
+        self.assertEqual(hashlib.sha256((a/name).read_bytes()).hexdigest(),black_arc.PRIOR)
+        self.assertEqual(hashlib.sha256((b/name).read_bytes()).hexdigest(),
+                         "e055d6125d6a103be98f09550726d3a3db4eb465a445c6717e777efc176a38d6")
+        _,old=field(a/name,"scene");_,new=field(b/name,"scene")
+        owners=new["objects"][-6:]; del new["objects"][-6:];material=new["materials"].pop();self.assertEqual(new,old)
+        self.assertEqual(material['base_color'],[0,0,0,1]);self.assertEqual(material['emission'],[0]*3)
+        _,old=field(a/name,"production");_,new=field(b/name,"production")
+        patch=new["finite_patches"]["prototypes"].pop();self.assertEqual(new,old)
+        self.assertEqual({o['geometry'] for o in owners},{patch['geometry']})
+        self.assertEqual({o['material'] for o in owners},{material['id']})
+        self.assertEqual(len(patch['faces']),36)
+        # Independent mathematical source geometry: five 4-point rings, four
+        # extrusions and both caps, with the two SRTs simplified explicitly.
+        points=[];inner=.22300000488758087
+        for i in range(5):
+            for j in range(4):
+                phi=math.tau*(j+.5)/4;angle=math.pi*i/4;r=math.sin(phi)*inner-1
+                x=r*math.cos(angle);y=inner*(1-math.cos(phi));z=-r*math.sin(angle)
+                points.append((14*x/16,(192*z-2.875)/16,(32*y-17.625)/16))
+        faces=[(i*4+j,(i+1)*4+j,(i+1)*4+(j+1)%4,i*4+(j+1)%4) for i in range(4) for j in range(4)]+[(0,1,2,3),(16,17,18,19)]
+        def dist(p,q):return math.dist(p,q)
+        for n,o in enumerate(owners):
+            pos=o['transform']['position'];expected=[(x,y,z+n*121.67900085449219/16) for x,y,z in points]
+            for face in patch['faces']:
+                self.assertEqual((face['corners'],face['sides']),(3,'front'))
+                for i,j in ((0,0),(1,0),(0,1)):
+                    p=[v+i*u+j*w+t for v,u,w,t in zip(face['origin'],face['u'],face['v'],pos)]
+                    self.assertLess(min(dist(p,q) for q in expected),2e-6)
+            # Every original vertex has a represented corner, including caps.
+            for q in expected:
+                self.assertLess(min(dist(q,[v+i*u+j*w+t for v,u,w,t in zip(face['origin'],face['u'],face['v'],pos)])
+                         for face in patch['faces'] for i,j in ((0,0),(1,0),(0,1))),2e-6)
+        baseline,actual=oracle(a/name),oracle(b/name)
+        from nw13_render import _cross,_dot,_normalize
+        sub=lambda a,b:tuple(x-y for x,y in zip(a,b))
+        def triangle(o,r,p,q,s):
+            e1,e2=sub(q,p),sub(s,p);h=_cross(r,e2);det=_dot(e1,h)
+            if abs(det)<1e-12:return math.inf
+            v=sub(o,p);u=_dot(v,h)/det;k=_cross(v,e1);w=_dot(r,k)/det;t=_dot(e2,k)/det
+            return t if t>0 and u>=0 and w>=0 and u+w<=1 else math.inf
+        def depth(t,x,y):
+            camera=actual.renderer.depth_camera(t);f=_normalize(camera.forward);r=_normalize(_cross(f,camera.up));u=_normalize(_cross(r,f))
+            tangent=math.tan(math.radians(camera.fov_degrees/2));nx=(2*(x+.5)/1920-1)*tangent*camera.aspect;ny=(1-2*(y+.5)/1080)*tangent
+            ray=[a+b*nx+c*ny for a,b,c in zip(f,r,u)];times=[]
+            for n in range(6):
+                p=[(x,y,z+n*121.67900085449219/16) for x,y,z in points]
+                for i,j,k,l in faces:
+                    for tri in ((i,j,k),(i,k,l)):times.append(triangle(camera.position,ray,*(p[i] for i in tri)))
+            return min(times)
+        for x,y in ((1021,259),(949,273),(931,345),(1047,556),(995,305)):
+            old,od,_=baseline.sample(100000,(x,y,x+1,y+1));new,nd,_=actual.sample(100000,(x,y,x+1,y+1))
+            self.assertTrue(math.isinf(od[0]));self.assertAlmostEqual(nd[0],depth(100000,x,y),places=5)
+            self.assertEqual(new,[.025,.025,.025,1.]);self.assertNotEqual(old,new)
+        for t,x,y in ((100000,960,540),(1230000,1028,550)):
+            self.assertTrue(math.isinf(depth(t,x,y)))
+            self.assertEqual(actual.sample(t,(x,y,x+1,y+1))[:2],baseline.sample(t,(x,y,x+1,y+1))[:2])
+        # Source arc reaches this matte row; black masking must still win.
+        new,nd,_=actual.sample(100000,(995,25,996,26))
+        self.assertEqual(new,[0.,0.,0.,1.]);self.assertAlmostEqual(nd[0],depth(100000,995,25),places=5)
+        with self.assertRaisesRegex(ValueError,"unexpected source-plate peer"):
+            black_arc.apply((a/name).read_text()+"\n")
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:

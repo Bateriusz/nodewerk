@@ -11,7 +11,7 @@ import shutil
 import matte_peers
 import subtract_keys
 from gen7 import runway_camera
-from gen8 import highway, highway_light, white_plates
+from gen8 import highway, highway_light, white_plates, black_arc
 from gen6 import orbital_camera
 from gen6.lighting import orbital_lights
 from gen6.white_cylinder import cylinder as orbital_cylinder
@@ -64,7 +64,8 @@ def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool
             source_gen6_points: bool = True, source_gen6_cylinder: bool = True,
             source_gen7_pose: bool | None = None, source_gen8: bool | None = None,
             source_gen8_light: bool | None = None,
-            source_gen8_plates: bool | None = None) -> Path:
+            source_gen8_plates: bool | None = None,
+            source_gen8_arc: bool | None = None) -> Path:
     """Materialize editable stock peer inputs; never write into shipping samples."""
     output = output.resolve()
     if output.is_relative_to(SAMPLES) or output.is_relative_to(HERE):
@@ -129,6 +130,13 @@ def prepare(output: Path, *, exact_subtract: bool = True, source_gen6_pose: bool
             raise ValueError("Gen8 source plates require the source viewport light")
         name = "highway_lattice.nwgraph"
         framed[name] = white_plates.apply(framed[name])
+    if source_gen8_arc is None:
+        source_gen8_arc = source_gen8_plates and source_gen8_light and source_gen8 and source_gen7_pose and source_gen6_pose and source_gen6_points and source_gen6_cylinder and exact_subtract
+    if source_gen8_arc:
+        if not source_gen8_plates:
+            raise ValueError("Gen8 source arc requires the source plate peer")
+        name = "highway_lattice.nwgraph"
+        framed[name] = black_arc.apply(framed[name])
     framed["generation9.nwgraph"] = gen9_join(
         inputs["generation9.nwgraph"].read_text(encoding="utf-8"),
         (HERE/"gen9_white_grid/study/gen9-white-grid.nwgraph").read_text(encoding="utf-8"))
@@ -160,6 +168,8 @@ if __name__ == "__main__":
                         help="retain preceding source-camera and marker peer with proxy lights")
     parser.add_argument("--historical-gen8-plates", action="store_true",
                         help="retain preceding source-camera, marker and light peer without the plates")
+    parser.add_argument("--historical-gen8-arc", action="store_true",
+                        help="retain preceding source-camera, marker, light and plates without the black arc")
     args = parser.parse_args()
     print(prepare(args.output, source_gen6_pose=not args.historical_gen6_camera,
                   source_gen6_points=not args.historical_gen6_lights,
@@ -167,4 +177,5 @@ if __name__ == "__main__":
                   source_gen7_pose=False if args.historical_gen7_camera else None,
                   source_gen8=False if args.historical_gen8_highway else None,
                   source_gen8_light=False if args.historical_gen8_light else None,
-                  source_gen8_plates=False if args.historical_gen8_plates else None))
+                  source_gen8_plates=False if args.historical_gen8_plates else None,
+                  source_gen8_arc=False if args.historical_gen8_arc else None))

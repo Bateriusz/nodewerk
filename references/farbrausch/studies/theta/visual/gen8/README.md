@@ -66,3 +66,33 @@ only the padded enclosure and must remain unchanged, as do the matte and
 terminal-marker controls. No torus, sampled BWRect, photo, particle or
 unrelated mesh is substituted here. All other staged peers, timeline, source
 light and camera stay unchanged. No native/pixel fidelity claim.
+
+## Six black capped half-torus arches (separate source increment)
+
+The original `mesh.highway1` is 111276 (4 by 4, outer radius 1,
+inner .22300000488758087, phase .5, arc .5, flags 2) → smooth angle 111432
+→ Transform 111588 → named Store 111780. Load 111852 → Mat.Black 112264
+→ Transform 112672 → UV-only 113404 → Add 114776 → multiply 115660 →
+scene Add 115960. The source [Mesh_Torus](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L3729-L3842)
+keeps both caps for a non-closed arc and uses a bottom origin for flag 2.
+Five original 4-point rings (20 vertices) supply sixteen side quads and
+two cap quads; their finite triangles share a single prototype across all
+six actual owners at the original cumulative step. The two source SRTs
+are applied before the reflected-X 1/16 Common conversion. No proxy
+full torus, omitted caps, widened enclosure or texture is substituted.
+`Mat.Black` has no texture input and color0 black; the ordinary Common
+material still yields its .025 ambient pedestal rather than original
+unlit pixel-exact black. It retains actual authored black material,
+geometry and occlusion rather than inventing a replacement texture.
+
+Source and geometry checks: `PYTHONPATH=tools python references/farbrausch/studies/theta/visual/gen8/black_arc.py ORIGINAL.k`, and the focused visual
+study checks. The independent mathematical source geometry and direct
+ray/triangle comparisons check all vertices, all six owners and actual
+FHD pixels. Local tick 100000: (1021,259) sky→source arc at depth 6.7868633,
+(949,273) depth 7.0825064, (931,345) depth 6.5601773, and second-copy
+(995,305) depth 14.7412038; all return stock RGB .025, not a measured
+original frame. Matte retains black at row 25 despite the newly occluding
+arc; unrelated sky and terminal marker controls remain unchanged.
+The prior plate stage is retained precisely with `--historical-gen8-arc`.
+No peer, shipping source or original timing change, native claim or extra
+linked duration follows from this increment.
