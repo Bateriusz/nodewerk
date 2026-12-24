@@ -1,0 +1,288 @@
+{
+  "checker_glow_evaluations_upper": 10485760,
+  "checker_image_stage_count": 15,
+  "checker_packet_bytes": 524,
+  "checker_packet_sha256": "10acd61b774d378b8fb1461ca4b0b7df0c688751b53410aae4588ef6cc9f5581",
+  "checker_pixel_visits": 5592405,
+  "full_phase_admitted": false,
+  "full_phase_refusal": "FULL_PHASE_REFUSED: full-phase writer feedback panel and prior/current source target contents; complete seven actual tube geometry/attributes and material bindings (only source triangle bound known); actual whole view and direct-branch geometry/light/pose/filter closure; historical target configuration, seed and presentation cadence; typed whole-view geometry/pose/material/camera parameter wire and actual metadata; actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations; aggregate existing and candidate whole-film retained resources and pre-emission cap proof",
+  "generated_source_shadow_phase_no_submission": true,
+  "geometry_corners": 104,
+  "geometry_placements": 1,
+  "geometry_quads": 26,
+  "geometry_triangles": 52,
+  "inert_local_parameter_record_bytes": 622,
+  "known_resource_liveness": [
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 0
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 1
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 2
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 3
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 4
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 5
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 6
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 7
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 8
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 9
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 10
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 11
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 12
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 13
+    },
+    {
+      "known_bytes": 22369620,
+      "live": [
+        "A",
+        "B",
+        "image"
+      ],
+      "operation": 14
+    },
+    {
+      "known_bytes": 5592404,
+      "live": [
+        "image"
+      ],
+      "operation": 15
+    },
+    {
+      "known_bytes": 5592404,
+      "live": [
+        "image"
+      ],
+      "operation": 16
+    },
+    {
+      "known_bytes": 5592404,
+      "live": [
+        "image"
+      ],
+      "operation": 17
+    }
+  ],
+  "known_resource_peak_bytes": 22369620,
+  "known_resources": {
+    "A": 8388608,
+    "B": 8388608,
+    "image": 5592404
+  },
+  "known_wire_cap_context": [
+    16777216,
+    25165824
+  ],
+  "manifest_sha256": "aa3a26acb43a03dc992b74d782675548e3d48c6cf751a8394dbe76c8196bd21d",
+  "private_isolated_preflight": true,
+  "scope": "isolated-checker-wall-only",
+  "source_material_submissions": [
+    "ambient_depth_test_write",
+    "one_unshadowed_additive_equal_depth_light",
+    "texture_postlight_mul2_equal_depth"
+  ],
+  "stock_geometry_range": {
+    "first_index": 0,
+    "first_vertex": 0,
+    "index_count": 156,
+    "material": 433,
+    "source_pass": 0,
+    "vertex_count": 156
+  },
+  "stock_image_local_owner": 1,
+  "stock_image_roles": [
+    [
+      "RetainedImageProgramGlowCS",
+      1048576
+    ],
+    [
+      "RetainedImageProgramSeedCS",
+      1048576
+    ],
+    [
+      "RetainedImageProgramCopyCS",
+      1048576
+    ],
+    [
+      "RetainedImageProgramCopyCS",
+      1048576
+    ],
+    [
+      "RetainedImageProgramStoreCS",
+      1048576
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      262144
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      65536
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      16384
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      4096
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      1024
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      256
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      64
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      16
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      4
+    ],
+    [
+      "RetainedImageProgramMipCS",
+      1
+    ]
+  ],
+  "stock_materialization_bounds": [
+    -3.9999999999999996,
+    28.0,
+    -1.0000000000000009,
+    2.6645352591003757e-15,
+    -2.0,
+    2.0
+  ],
+  "stock_uv_max_residual": 0.0,
+  "submitted_triangles_upper": 156,
+  "tube_witness": {
+    "conditional_on": "x86 signed seed wrap, original face index order and 200..804 aliased vertex-record range; no exact geometry or full route",
+    "conditional_triangle_upper": 9122,
+    "not_reserved_in_isolated_slice": true,
+    "receipt_sha256": "e8bbb2e50bb775d9dcebb19251ede4edeaa81b569142b361a0204795f07b23d5",
+    "unconditional_triangle_upper": 14028
+  },
+  "unknown_obligations": [
+    "full-phase writer feedback panel and prior/current source target contents",
+    "complete seven actual tube geometry/attributes and material bindings (only source triangle bound known)",
+    "actual whole view and direct-branch geometry/light/pose/filter closure",
+    "historical target configuration, seed and presentation cadence",
+    "typed whole-view geometry/pose/material/camera parameter wire and actual metadata",
+    "actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations",
+    "aggregate existing and candidate whole-film retained resources and pre-emission cap proof"
+  ]
+}
