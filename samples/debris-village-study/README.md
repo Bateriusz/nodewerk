@@ -3,12 +3,12 @@
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. This study montage uses
 selected source layers from beats **[0,192)**, **[208,240)** and
-**[536,640)**, then cuts to the existing village sequence
-at beat **784**. Unrepresented intervals **[192,208)**, **[240,536)**,
+**[336,360)**, **[536,640)**, then cuts to the existing village sequence
+at beat **784**. Unrepresented intervals **[192,208)**, **[240,336)**, **[360,536)**,
 **[640,784)** have no filler. The first 48 beats still cover
 only one concurrent source layer; the following views are partial too.
-There are now 792 of 1,425 source-axis beats with linked content (55.58%,
-up from 54.46%). This is
+There are now 816 of 1,425 source-axis beats with linked content (57.26%,
+up from 55.58%). This is
 a timing measurement, not a percentage of visual fidelity.
 
 | Selected source beats | Master ticks [start,end) | Child local start |
@@ -22,12 +22,13 @@ a timing measurement, not a percentage of visual fidelity.
 | [176,192), Event 37 parking concrete | [2585357,2820389) | 0 |
 | [208,224), Event 31 partial opaque bridge and road | [2820389,3055422) | 0 |
 | [224,240), Event 99 partial Brown House/perimeter/side-shell and road | [3055422,3290454) | 0 |
-| [536,560), Event 82 selected opaque town layers | [3290454,3643003) | 0 |
-| [560,576), Event 83 selected opaque layers / half-phase camera | [3643003,3878035) | 0 |
-| [576,600), Event 115 selected moving opaque layer | [3878035,4230584) | 0 |
-| [600,620), Event 87 selected rotating/rising wool layer | [4230584,4524374) | 32643 |
-| [620,640), Event 88 selected moving road and static bridge | [4524374,4818165) | 0 |
-| [784,1248), existing village montage | [4818165,11634105) | unchanged per cut |
+| [336,360), Event 156 selected original bridge decks and houses | [3290454,3643003) | 0 |
+| [536,560), Event 82 selected opaque town layers | [3643003,3995552) | 0 |
+| [560,576), Event 83 selected opaque layers / half-phase camera | [3995552,4230584) | 0 |
+| [576,600), Event 115 selected moving opaque layer | [4230584,4583133) | 0 |
+| [600,620), Event 87 selected rotating/rising wool layer | [4583133,4876923) | 32643 |
+| [620,640), Event 88 selected moving road and static bridge | [4876923,5170714) | 0 |
+| [784,1248), existing village montage | [5170714,11986654) | unchanged per cut |
 
 The linked [Event 52 study](../../references/farbrausch/studies/debris/visuals-02/README.md)
 adds the road, original camera/zoom, opaque city sections and separately
@@ -161,7 +162,7 @@ child files and score together. There are no external asset dependencies.
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add **4818165** to those presentation times here.
+with beat 784 at zero. Add **5170714** to those presentation times here.
 The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
 still uses the second half of its [32,64) event and never restarts its
 phase. The earlier Event 37 addition had already raised 25 cuts to 26
@@ -174,14 +175,15 @@ reaching **31 cuts / 10929007 ticks**. Event 72 inserts **235033 ticks** at
 beat 160, reaching **32 cuts / 11164040 ticks**. Event31 inserts another
 **235033 ticks** at source beat208, reaching **33 cuts / 11399073 ticks**.
 Event99 inserts **235032 ticks**, reaching **34 cuts / 11634105 ticks**.
-All previous 33 child sources,
+Event156 inserts **352549 ticks**, reaching **35 cuts / 11986654 ticks**.
+All previous 34 child sources,
 order and child-local windows are unchanged. Output time is contiguous because
 missing source windows are omitted, not filled. The last two cuts now
-play at [11164040,11399072) and [11399072,11634105).
+play at [11516589,11751621) and [11751621,11986654).
 
 Existing Glare owner 10441 keeps its original parameters and remains on
-the same two later shots. The new interval is **[11164040,12574234)**,
-exactly 235032 ticks after its previous position, and is clipped at
+the same two later shots. The new interval is **[11516589,12926783)**,
+exactly 352549 ticks after its previous position, and is clipped at
 the study end. It serves neither Bridge-under nor the expanded early
 section. The missing early source post cannot be replaced with this Glare.
 
@@ -1410,7 +1412,7 @@ source-driven groups, not a cut-only sequence or an implied missing shot:
 | [160,176) | Event 72: exact nonzero source phase, moving cube and other layers still open. |
 | [176,192) | Linked selected Event37 garage and columns. Post, animated greeting and remaining graphics open. |
 | [192,272) | Remaining cube, bridge/crossing and train. |
-| [272,464) | Park, wool and pipe passages. |
+| [272,464) | Park, wool and pipe passages. Event156 [336,360) links selected original opaque bridge/house/road geometry and source camera/light; independent Post157 and Stripes160, other bridge/city, particles, original materials remain omitted. |
 | [464,640) | Tower/bridge, noise and wool; Event 82 at [536,560) now links selected opaque town layers. Missing Event 82 sky, clouds and remaining town/material work stay open. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |

@@ -3,10 +3,10 @@
 ## What the master actually contains
 
 The editable [master study](../../../../samples/debris-village-study/README.md)
-contains 34 silent cuts (11,634,105 presentation ticks). Selected visual
-layers cover 792 of 1,425 source beats: **[0,192), [208,240), [536,640),
+contains 35 silent cuts (11,986,654 presentation ticks). Selected visual
+layers cover 816 of 1,425 source beats: **[0,192), [208,240), [336,360), [536,640),
 [784,1248)**. This measures time on the original timeline, not picture
-fidelity. It is not a full demo. The previous 33 cuts remain unchanged
+fidelity. It is not a full demo. The previous 34 cuts remain unchanged
 apart from the later presentation-time shift. Omitted ranges are cut out,
 not padded. Beat 1424–1425 has no selected event in the schedule below;
 do not fabricate or silently extend a shot there.
@@ -17,7 +17,7 @@ do not fabricate or silently extend a shot there.
 | 160–176 | Event72 has first/last and exact CZ4 CPU controls plus a distinct ordinary-stock full source-window candidate with measured normalized-phase residual and actual moving cube/roads/lights. Linked selected progressive stock visual range; exact historical source/CPU controls remain unchanged. | See [actual stock candidate](event72-stock/README.md); source UV/material/sky/Post126 and exact original integer phase remain separate from this progressive stock representation. |
 | 176–192 | Event37 garage/columns integrated; greeting, remaining geometry and post unresolved. | Source overlay 126 remains independent. |
 | 192–272 | Cube, bridge-particle/stripes, crossing, then train wreck and swarm. Establish which independently scheduled effects own each frame. | Event31 [208,224) links actual partial opaque deck/road/camera, 20 exact closed metal joint owners and three actual supports. Event99 [224,240) links the previously approved 50-object Brown House/perimeter/side-shell/road source leaf. Entire [192,208) remains absent; central 1,500 configured true mesh-instance actor, rails, Stripes117, Post127 and the separate Event99 Post134 remain major independent omissions. Historical detached Post134 evidence stays intact, not approximated by late Glare. |
-| 272–464 | Parkicles, stripes, wool and pipe passages; require per-event geometry, motion, camera and post. | Gray/normal post and script roots have their own time ranges. |
+| 272–464 | Parkicles, stripes, wool and pipe passages; Event156 [336,360) links independently reviewed selected opaque original bridge decks, houses, finite road and source camera/light. Post157 and Stripes160, remaining bridge/city, particles, original materials/sky are omitted. Other events require per-event geometry, motion, camera and post. | Gray/normal post and script roots have their own time ranges. |
 | 464–496 | Tower/bridge with independent early post. | Distinct camera and concurrent owner 10474. |
 | 496–536 | Event81: one authentic town exposure; continuous camera and full scene not integrated. | Preserve original nine knots and animated direct lighting; coordinate the tracked affine-gain/shared-reader work with #252. |
 | 536–560 | Event82: original six-key camera, finite road, selected houses, eight stepped-facade pieces at 5743, 22 opaque walls/roofs/border pieces at 5742, and 35 opaque MS01/MS02/MS03/MS05 placements in the cluster at 5726. Linked selected opaque source layers; MS02 exact closed opaque group with four X-centered pairs; the earlier wall camera witness remains scoped to the prior leaf. MS02 windows are not linked. No replacement sky. | Finish remaining town and material response. [Actual sky inputs and separate renderer requirement](event82-town/README.md#exact-sky-and-clouds-separate-renderer-requirement-not-included); then check in-context montage. No engine change for this step. |

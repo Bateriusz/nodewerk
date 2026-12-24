@@ -10,6 +10,7 @@
     "cube-greetings-parking.nwgraph",
     "event31-supports.nwgraph",
     "event99-side-shell.nwgraph",
+    "new-camera-bridges.nwgraph",
     "noise-82-town.nwgraph",
     "noise-83.nwgraph",
     "wooler-115.nwgraph",
@@ -62,6 +63,6 @@
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "46d14cf73d0badec8ecc8d66b44d9c2f3d1766337f857d251f1c645ec3483ddf"
+    "sha256": "138c98c01c4b1b94c53f14646ef664a84496e580e076a404a725f7928d8aa001"
   }
 }
