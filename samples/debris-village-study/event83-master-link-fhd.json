@@ -1,0 +1,479 @@
+{
+  "gate": "actual stock FHD whole source lowering, no DXIL or executable",
+  "source_parent": "fb9f5003137556c6b0e70f57b773bf8800e0c08c",
+  "original_master": "8800b42466939679dc737f707f9b52c12401f9f967707d7b2db00126e930ef1a",
+  "current_master": "335bedbb9d9e8abab3465d44ffdbcd8f36981081acf5f003399d06a567d929bd",
+  "original_end": 10106394,
+  "new_end": 10341426,
+  "old_clips": 28,
+  "new_clips": 29,
+  "original_score": "91cb38833e017f9a84533262e4b0f118192e04f8391a5d1fdf3b3dc7fbdb25df",
+  "current_score": "c6a0eb12e4f280d5b010b9865fb0ff2a6c974aea11b208b9d4aa6acadc863f38",
+  "source_window": [
+    8226134,
+    8461166
+  ],
+  "local_event83": [
+    0,
+    235032
+  ],
+  "new_presentation": [
+    2937905,
+    3172937
+  ],
+  "linked_child_sha256": "a682dd8b347c61ed9d8f98793271d22e35a87df37161bd6eaec400d54da2e378",
+  "existing_clips": [
+    {
+      "cue": "Opening beats 0-48: clothes lines (three cameras)",
+      "old": [
+        0,
+        705098
+      ],
+      "new": [
+        0,
+        705098
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "92174ff5dd80b24fa347581ea74136f009985f0ffd0eff41bcb3ed48dc025540"
+      }
+    },
+    {
+      "cue": "Source credits camera at beats 48-64 (Event 55)",
+      "old": [
+        705098,
+        940130
+      ],
+      "new": [
+        705098,
+        940130
+      ],
+      "local": 235033,
+      "sources": {
+        "graph": "da01af9630607a544175f4cfb0d6c55a3a782fb99c1e9131dee25f3ede9b955d"
+      }
+    },
+    {
+      "cue": "Source visuals beats 64-96 (Event 52, selected layers)",
+      "old": [
+        940130,
+        1410195
+      ],
+      "new": [
+        940130,
+        1410195
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "5043c28466e45e8bcdbbff44a0ced005bad233560e2414aafcd955fbe6ae8a60"
+      }
+    },
+    {
+      "cue": "Source Sound 07 beats 96-128 (Event 57, selected layers)",
+      "old": [
+        1410195,
+        1880260
+      ],
+      "new": [
+        1410195,
+        1880260
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "1d64b867faa063553549ee2c7412069537a163c5c24a53a32ce7f2f1321793eb"
+      }
+    },
+    {
+      "cue": "Source Direction bridges beats 128-160 (Event 86, selected layers)",
+      "old": [
+        1880260,
+        2350324
+      ],
+      "new": [
+        1880260,
+        2350324
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "f11c223642e55d20bcd1630b8e1ac22dc30153138f9f87c6517213c4bd7d8d5c"
+      }
+    },
+    {
+      "cue": "Source Cube 01n: parking concrete and paired columns (Event 37, selected layers)",
+      "old": [
+        2350324,
+        2585356
+      ],
+      "new": [
+        2350324,
+        2585356
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "11b3f1c19bb794b06a1fc3da9aad40bc163a70f2241e17b9c8373f9b9826791d"
+      }
+    },
+    {
+      "cue": "Source town camera beats 536-560 (Event 82, selected opaque layers)",
+      "old": [
+        2585356,
+        2937905
+      ],
+      "new": [
+        2585356,
+        2937905
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "eba6dd41fc321d8d9d620ecf8ba28658951947d71d8e151d21616fa7334148fb"
+      }
+    },
+    {
+      "cue": "Wooler beats 576-600 (Event 115, selected moving opaque layer)",
+      "old": [
+        2937905,
+        3290454
+      ],
+      "new": [
+        3172937,
+        3525486
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "c2ae1d306a54b7c5dc9279fc8dc2ff312d11313eb20a5bb53e5cf7c020c41c64"
+      }
+    },
+    {
+      "cue": "Study cut to village at beat 784 (beats 560-784 omitted)",
+      "old": [
+        3290454,
+        3525487
+      ],
+      "new": [
+        3525486,
+        3760519
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "c6a9631bdd991999108f6f94b19e960108189a725e0e2b0ed8bdf1bc0d118cf1"
+      }
+    },
+    {
+      "cue": "Full stair approach",
+      "old": [
+        3525487,
+        3760519
+      ],
+      "new": [
+        3760519,
+        3995551
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e7adda4968cf2d57c4341430b3199a420d9247e22a9f6e019771f5f874499e99"
+      }
+    },
+    {
+      "cue": "Lower village rising view",
+      "old": [
+        3760519,
+        3995552
+      ],
+      "new": [
+        3995551,
+        4230584
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "2df24948a3bbf3e7aa9a217dee6a3743635d7b71503947fbb6f408a4b76adbe2"
+      }
+    },
+    {
+      "cue": "Breakout approach",
+      "old": [
+        3995552,
+        4230584
+      ],
+      "new": [
+        4230584,
+        4465616
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "2732ef722ef573c6f419a7bfc6605283e914f52f2ca256023eee535e172c2ae6"
+      }
+    },
+    {
+      "cue": "Breakout release",
+      "old": [
+        4230584,
+        4700649
+      ],
+      "new": [
+        4465616,
+        4935681
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "25caff4cdaaa4ae2a99ff0d3995161ab9e1813f52aa83bacfaf010fd7afac4e3"
+      }
+    },
+    {
+      "cue": "Greetings: clothes lines",
+      "old": [
+        4700649,
+        4935681
+      ],
+      "new": [
+        4935681,
+        5170713
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "5e4c3bc5c2ac53572e3f85153edfe236460698fed8b9a46923d60134c2a255f6"
+      }
+    },
+    {
+      "cue": "Greetings: industrial rise",
+      "old": [
+        4935681,
+        5170714
+      ],
+      "new": [
+        5170713,
+        5405746
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "a766b871f69f258e12bdb106ded2151ab07559dbc99cffd473f25a31116a5311"
+      }
+    },
+    {
+      "cue": "Greetings: Rorschach corridor",
+      "old": [
+        5170714,
+        5405746
+      ],
+      "new": [
+        5405746,
+        5640778
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e4dfc96f998d9386f743489009ffb8ace2f1a51bc79f70c3d14ea3489071cdbe"
+      }
+    },
+    {
+      "cue": "Parking hall",
+      "old": [
+        5405746,
+        5640778
+      ],
+      "new": [
+        5640778,
+        5875810
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "c1efb5f52d9118deb4847578292d73cab1f05ddc4d646645aa52eedbbc799841"
+      }
+    },
+    {
+      "cue": "Greetings: Smash Designs and Equinox",
+      "old": [
+        5640778,
+        5993327
+      ],
+      "new": [
+        5875810,
+        6228359
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "ce72da51a26ab94b336c3fd3a144cda4c70be816ad8a53eebe2e81c17fd161f9"
+      }
+    },
+    {
+      "cue": "Greetings: Traction, Neuro and MFX",
+      "old": [
+        5993327,
+        6547333
+      ],
+      "new": [
+        6228359,
+        6782365
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "de688f9d7aacf425794cdb41c05415f50d1e891db0961210ddac65c7376fd4aa"
+      }
+    },
+    {
+      "cue": "Greetings: saturated black transition",
+      "old": [
+        6547333,
+        6757182
+      ],
+      "new": [
+        6782365,
+        6992214
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e7e5639a931ff11c07c81450842b7aea70df5edf3c91e9522566d5c1cbbe12c7"
+      }
+    },
+    {
+      "cue": "Hund: street wordmark",
+      "old": [
+        6757182,
+        6992214
+      ],
+      "new": [
+        6992214,
+        7227246
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "0f8b3bc9868f0af4947ec1a661f722895279909591a048cf83363ed161061263"
+      }
+    },
+    {
+      "cue": "Hund: fixed rail lookout",
+      "old": [
+        6992214,
+        7286005
+      ],
+      "new": [
+        7227246,
+        7521037
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "fbf06f2072bdb16963c0763e0c9eef29799322862738b13ba12caa10dffca03e"
+      }
+    },
+    {
+      "cue": "Hund: directional ground breakup",
+      "old": [
+        7286005,
+        7756070
+      ],
+      "new": [
+        7521037,
+        7991102
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "26dc14e25f82372ab218acf24e41d282931333dedf005f51c1bc168a5def671b"
+      }
+    },
+    {
+      "cue": "Breakout: radial prison wall",
+      "old": [
+        7756070,
+        8461167
+      ],
+      "new": [
+        7991102,
+        8696199
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "9c60257cb6fa7104bca919835abcae416fbfdf77305dd5beb647bcc10fc145ad"
+      }
+    },
+    {
+      "cue": "Render-to-texture: red house fragments (authored slice)",
+      "old": [
+        8461167,
+        9166264
+      ],
+      "new": [
+        8696199,
+        9401296
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "ee7ed98b9ca9380f4521d93b0c86eb8059bd7c1a68a5869b019276eb6096f288"
+      }
+    },
+    {
+      "cue": "Bridge underpass: flat street and breaking deck",
+      "old": [
+        9166264,
+        9636329
+      ],
+      "new": [
+        9401296,
+        9871361
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "869f904a8f63b60fed6def3d7688e706f95dbfde9eb680412496c1eab6623f25"
+      }
+    },
+    {
+      "cue": "Tumble: source bridge and city",
+      "old": [
+        9636329,
+        9871361
+      ],
+      "new": [
+        9871361,
+        10106393
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "aa6e9a12a2b9e5e44c8bc8b90ad361f1769610dbaa19af01fea9dd11a5c1baa8"
+      }
+    },
+    {
+      "cue": "Hund return: source street and sky",
+      "old": [
+        9871361,
+        10106394
+      ],
+      "new": [
+        10106393,
+        10341426
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "cf92c961154bc7aecb17284920370adf8dafeecf5c63bf8ff10b03653341858c"
+      }
+    }
+  ],
+  "glare_labels": [
+    "Tumble: source bridge and city",
+    "Hund return: source street and sky"
+  ],
+  "source_axis": {
+    "previous": 688,
+    "current": 704,
+    "total": 1425
+  },
+  "total_roles": 313,
+  "role_utf8_bytes": 17919262,
+  "prepare_bytes": 9342976,
+  "section_records": {
+    "RES": 134,
+    "PARM": 38,
+    "INIT": 1005,
+    "FRAM": 833
+  },
+  "seconds": {
+    "old_new_admission": 140.83538973999998,
+    "new_only_FHD_source_lower": 213.1117314380001
+  },
+  "separate_actual_event83_scene_program": {
+    "select_cue": [
+      2937905,
+      3172937,
+      0
+    ],
+    "carrier_ticks": 470064,
+    "roles": 3,
+    "scratch": 7776
+  }
+}

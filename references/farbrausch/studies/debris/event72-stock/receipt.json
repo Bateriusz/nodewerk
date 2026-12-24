@@ -1,0 +1,209 @@
+{
+  "graph": "20bc32ec1dfdecc4ff3b57ec5214bac5a47e2686493e345423946f356637f8c1",
+  "historical_cpu_graph": "2e015b491dffe83609163de414b9165e6dc73cde7f2ab2c927196a3433fcd2c8",
+  "source_window": [
+    2350324,
+    2585357
+  ],
+  "carrier": 254090,
+  "selected_local": [
+    19057,
+    254090
+  ],
+  "clock_ticks": 235033,
+  "pose_samples": 129,
+  "source_reference_residual": {
+    "q": 5.35843709813244e-06,
+    "cube": 1.7534274609125988e-05,
+    "light": 1.6872585417209914e-05,
+    "road": 8.054376188226797e-06,
+    "eye": 4.76837158203125e-07,
+    "forward": 7.981048135896299e-06,
+    "up": 6.577990351302678e-06,
+    "fov": 0.00046146631674304217
+  },
+  "actual_viewport_grids": [
+    {
+      "tick": 0,
+      "selected_local": 19057,
+      "matched_owner_rays": 780,
+      "max_depth_delta": 5.034682240401267e-05,
+      "representative_hits": {
+        "cube_7676": [
+          455,
+          115,
+          "cube_7676",
+          1.3731955035256187,
+          1.373196116263145
+        ],
+        "event72_street_13497_1_0": [
+          5,
+          515,
+          "event72_street_13497_1_0",
+          1.6194991436787334,
+          1.6194569913202588
+        ]
+      }
+    },
+    {
+      "tick": 58758,
+      "selected_local": 77815,
+      "matched_owner_rays": 780,
+      "max_depth_delta": 0.001009816030459021,
+      "representative_hits": {
+        "cube_7676": [
+          855,
+          215,
+          "cube_7676",
+          1.3797158889464858,
+          1.3797167313829255
+        ],
+        "event72_street_13497_1_0": [
+          655,
+          765,
+          "event72_street_13497_1_0",
+          6.225119331507741,
+          6.225707010166517
+        ],
+        "event72_street_13497_0_0": [
+          955,
+          765,
+          "event72_street_13497_0_0",
+          6.585337932374142,
+          6.585999542399748
+        ]
+      }
+    },
+    {
+      "tick": 117516,
+      "selected_local": 136573,
+      "matched_owner_rays": 780,
+      "max_depth_delta": 4.856021990629067e-05,
+      "representative_hits": {
+        "cube_7676": [
+          1005,
+          115,
+          "cube_7676",
+          1.201169780786555,
+          1.2011687076601725
+        ],
+        "event72_street_13497_1_0": [
+          5,
+          915,
+          "event72_street_13497_1_0",
+          2.862755066561956,
+          2.8627542765180616
+        ]
+      }
+    },
+    {
+      "tick": 176274,
+      "selected_local": 195331,
+      "matched_owner_rays": 780,
+      "max_depth_delta": 0.000683098807007454,
+      "representative_hits": {
+        "cube_7676": [
+          1055,
+          65,
+          "cube_7676",
+          1.1477358615273139,
+          1.147736291168791
+        ],
+        "event72_street_13497_1_0": [
+          5,
+          915,
+          "event72_street_13497_1_0",
+          3.640072950978979,
+          3.6407560497859865
+        ]
+      }
+    },
+    {
+      "tick": 235032,
+      "selected_local": 254089,
+      "matched_owner_rays": 780,
+      "max_depth_delta": 0.002177880766494056,
+      "representative_hits": {
+        "event72_street_13497_0_0": [
+          1155,
+          965,
+          "event72_street_13497_0_0",
+          12.737618761528951,
+          12.735611903722704
+        ],
+        "event72_street_13497_1_0": [
+          5,
+          1015,
+          "event72_street_13497_1_0",
+          1.1393096557496203,
+          1.1392907443091846
+        ]
+      }
+    }
+  ],
+  "stock_source_road_seam": [
+    {
+      "tick": 0,
+      "owner": "event72_street_13497_1_1",
+      "backface_miss": true,
+      "point_occlusion_miss": true,
+      "legacy_uv": [
+        51.0,
+        10.19999885559082
+      ],
+      "stock_uv": null
+    },
+    {
+      "tick": 117516,
+      "owner": "event72_street_13497_1_0",
+      "backface_miss": true,
+      "point_occlusion_miss": true,
+      "legacy_uv": [
+        51.0,
+        95.09999942779541
+      ],
+      "stock_uv": null
+    },
+    {
+      "tick": 235032,
+      "owner": "event72_street_13497_1_0",
+      "backface_miss": true,
+      "point_occlusion_miss": true,
+      "legacy_uv": [
+        51.0,
+        84.00010585784912
+      ],
+      "stock_uv": null
+    }
+  ],
+  "studio_edit_undo_save_reopen": true,
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 960,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "b7afa4140b705edb7e269e6eb8d30a71c15602e99627c115f2d39e85ae8e8bab",
+        "FilmPrepare": "515c40ca30cd03212a08ade3f7cd77d165e8e7fbb7c54cc1b054d7f9694aa3ec",
+        "FilmRefit": "0dffe4df644b74f42ce826ef91f3a1dd43f478f7ee2bfba8c263d015aa8a24e9"
+      }
+    },
+    "2560": {
+      "scratch": 960,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "8d51dc6ac0cbe8fe3bf1d44f862c28ca6903a6443c930d574913f7c3a3e52112",
+        "FilmPrepare": "cc105fdceb74c42d5a232f971d449217730338e604a1436b65479bc99cfb875a",
+        "FilmRefit": "59b9d0cb14a28190728a94c73aba66e6d197d0678da5b43a14529b5e25fd0814"
+      }
+    },
+    "3840": {
+      "scratch": 960,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "62c8b8bb96b8abbabd25f12e27f852006b7e3132fcc64d75dbacfdc273d054d1",
+        "FilmPrepare": "5f74e1b180412d749a2cb0376466fcdb3a13ecbdf0d163fc33e16ebee4aad4f9",
+        "FilmRefit": "82bee0d34fc11970fb233b7ebd3ed64fc6570b8e1bfebeb32cdb5a75ec4c2603"
+      }
+    }
+  }
+}

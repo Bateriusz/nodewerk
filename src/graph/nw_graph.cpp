@@ -3573,6 +3573,61 @@ struct TokenizeResult {
     std::string error;
 };
 
+// Narrow non-allocating lookahead using the existing native line grammar.
+// A mismatching prefix cannot be repaired by concatenating more token bytes.
+bool ReservedGlareWindowParam(std::string_view line) {
+    constexpr std::string_view directive = "param", field = "glare_windows";
+    std::string_view wanted = directive;
+    std::size_t matched = 0u;
+    bool started = false, in_quotes = false;
+    auto append = [&](char c) {
+        started = true;
+        if (matched >= wanted.size() || c != wanted[matched]) return false;
+        ++matched;
+        return true;
+    };
+    auto hex_value = [](char c) -> unsigned {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        return c - 'A' + 10;
+    };
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        char c = line[i];
+        if (in_quotes) {
+            if (c == '\\' && i + 1u < line.size()) {
+                c = line[++i];
+                if (c == 'x' && i + 2u < line.size() &&
+                    IsHexDigit(line[i + 1u]) && IsHexDigit(line[i + 2u])) {
+                    c = static_cast<char>((hex_value(line[i + 1u]) << 4u) | hex_value(line[i + 2u]));
+                    i += 2u;
+                } else {
+                    if (c == 'n') c = '\n';
+                    else if (c == 'r') c = '\r';
+                    else if (c == 't') c = '\t';
+                }
+            } else if (c == '"') {
+                in_quotes = false;
+                started = true;
+                continue;
+            }
+            if (!append(c)) return false;
+            continue;
+        }
+        if (c == '#') break;
+        if (c == '"') {
+            in_quotes = started = true;
+        } else if (std::isspace(static_cast<unsigned char>(c))) {
+            if (!started) continue;
+            if (matched != wanted.size()) return false;
+            if (wanted == field) return true;
+            wanted = field;
+            matched = 0u;
+            started = false;
+        } else if (!append(c)) return false;
+    }
+    return !in_quotes && started && wanted == field && matched == field.size();
+}
+
 TokenizeResult TokenizeLine(std::string_view line) {
     TokenizeResult result;
     std::string token;
@@ -4393,6 +4448,14 @@ ParseResult ParseGraphText(std::string_view text,
         ++line_number;
         line_start = end + 1u;
 
+        if (ReservedGlareWindowParam(line)) {
+            DiagnosticSource source;
+            source.line = line_number;
+            source.column = 1;
+            result.diagnostics.push_back(MakeDiagnostic(
+                DiagnosticCode::ParseError, "glare_windows is reserved for private source-only validation", source));
+            return result;
+        }
         TokenizeResult tokenized = TokenizeLine(line);
         if (!tokenized.ok) {
             DiagnosticSource source;

@@ -289,6 +289,7 @@ class Scene:
     film_finite_patches: Any | None = None
     film_camera_optics: Any | None = None
     film_source_point_lights: Any | None = None
+    film_source_pose: Any | None = None
     film_ordered_ribbons: Any | None = None
     film_unlit_uv: Any | None = None
     film_ordered_planar: Any | None = None
@@ -806,6 +807,8 @@ def camera_state(scene: Scene, tick: float, *, action_tick: float | None = None)
     ``action_tick`` is deliberately independent: a camera may move around
     frozen action, and the returned camera state never rewrites animation time.
     """
+    if scene.film_source_pose is not None and action_tick is not None and (type(action_tick) is not int or action_tick != tick):
+        raise ValueError("sample-clock CPU camera needs one shared presentation/action tick")
     def resolved(state):
         if scene.film_camera_optics is not None:
             from film_camera_optics import camera_at

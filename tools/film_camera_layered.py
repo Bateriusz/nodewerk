@@ -275,6 +275,87 @@ class ZoomOptics(LayeredOptics):
         return ZoomCameraState(**vars(state), vertical_tangent=tangent)
 
 
+# Closed Event81 source-clock domain. The largest admitted numerator even
+# at the inspection endpoint is below 2**31; every delta is exact FP32.
+BUZZ_BEGIN = 7286004
+BUZZ_END = 7873585
+BUZZ_DURATION = BUZZ_END - BUZZ_BEGIN
+BUZZ_Q16_ORIGIN = 496 << 16
+BUZZ_Q16_SPAN = 40 << 16
+BUZZ_Q16_STRIDE = BUZZ_Q16_SPAN // 8
+
+
+@dataclass(frozen=True)
+class BuzzZoomOptics(ZoomOptics):
+    """Standalone-only exact Event81 integer transport without Shaker."""
+
+    @property
+    def prepare_work(self):
+        return super().prepare_work + 32
+
+    def presentation_tick(self, tick):
+        if type(tick) is not int or not 0 <= tick < self.duration:
+            raise ValueError("camera_optics: Buzz playback requires an in-range integer tick")
+        return tick
+
+    def phase_address(self, tick):
+        tick = self.presentation_tick(tick)
+        sample = (147 * (BUZZ_BEGIN + tick)) // 160
+        beats, remainder = divmod(sample, 13496)
+        delta = (beats << 16) + ((remainder << 16) // 13496) - BUZZ_Q16_ORIGIN
+        segment, within = divmod(delta, BUZZ_Q16_STRIDE)
+        if not 0 <= segment < len(self.segments):
+            raise ValueError("camera_optics: Buzz phase escaped its authored segment range")
+        return delta, segment, within
+
+    def terminal_knot(self):
+        """Inspection only; the exclusive playback tick never selects it."""
+        return self.segments[-1].right
+
+    def pose(self, tick):
+        delta, segment, within = self.phase_address(tick)
+        row = self.segments[segment]
+        sample = row.left if not within else row.at(divide(delta, BUZZ_Q16_SPAN))
+        turns = sample[3:6]
+        if max(map(abs, turns)) < fp32(1e-6):
+            orientation = ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+        else:
+            orientation = basis(tuple(multiply(t, TAU) for t in turns))
+        return sample[:3], orientation, sample[6]
+
+
+@dataclass(frozen=True)
+class SampleCropZoomOptics(ZoomOptics):
+    """Existing bounded zoom/Mode35 on one authenticated source crop (CPU)."""
+
+    clock: object
+    thresholds: tuple[int, ...]
+
+    def presentation_tick(self, tick):
+        return self.clock.check_tick(tick)
+
+    def pose_at_phase(self, delta, phase):
+        from bisect import bisect_right
+
+        segment = bisect_right(self.thresholds, delta)-1
+        if not 0 <= segment < len(self.segments):
+            raise ValueError("camera_optics: source crop escaped its finite key range")
+        row = self.segments[segment]
+        sample = row.left if phase == row.first else row.at(phase)
+        turns = sample[3:6]
+        if max(map(abs, turns)) < fp32(1e-6):
+            orientation = ((1., 0., 0.), (0., 1., 0.), (0., 0., 1.))
+        else:
+            orientation = basis(tuple(multiply(t, TAU) for t in turns))
+        if 0. < phase < 1.:
+            orientation = matrix_product(basis(self.layers[0].angles(phase)), orientation)
+        return sample[:3], orientation, sample[6]
+
+    def pose(self, tick):
+        delta, phase = self.clock.sample(tick)
+        return self.pose_at_phase(delta, phase)
+
+
 def shader_data(optics,literal):
     def array(kind,name,values):
         joined=",".join(literal(value) for value in values)
@@ -289,9 +370,10 @@ def shader_data(optics,literal):
         output+=array("float3","nwOpticsAngles"+attribute.title(),[item[3:6] for item in values])
         if isinstance(optics, ZoomOptics):
             output+=array("float","nwOpticsZoom"+attribute.title(),[item[6] for item in values])
-    output+=array("uint","nwOpticsModes",[row.mode for row in optics.layers])
-    output+=array("float3","nwOpticsAmplitude",[row.amplitude for row in optics.layers])
-    output+=array("float3","nwOpticsFrequency",[row.frequency for row in optics.layers])
-    output+=array("uint","nwOpticsPerm",PERMUTATION)
-    output+=array("float3","nwOpticsGrad",GRADIENTS)
+    if not isinstance(optics, BuzzZoomOptics):
+        output+=array("uint","nwOpticsModes",[row.mode for row in optics.layers])
+        output+=array("float3","nwOpticsAmplitude",[row.amplitude for row in optics.layers])
+        output+=array("float3","nwOpticsFrequency",[row.frequency for row in optics.layers])
+        output+=array("uint","nwOpticsPerm",PERMUTATION)
+        output+=array("float3","nwOpticsGrad",GRADIENTS)
     return output

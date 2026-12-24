@@ -156,9 +156,11 @@ def enclose(keys, rows):
     return tuple(boxes), tuple(spread)
 
 
-def _angles(layers, spread):
+def _angles(layers, spread, *, allow_no_shaker=False, allow_single_mode35=False):
     """Bound CPU-to-shader angle differences, separately from conditioning."""
-    if tuple(item.mode for item in layers) not in ((35, 1), (32, 3)):
+    modes = tuple(item.mode for item in layers)
+    if (not (allow_no_shaker and not layers) and not (allow_single_mode35 and modes == (35,))
+            and modes not in ((35, 1), (32, 3))):
         raise ValueError("camera_optics: unresolved layer order")
     tau = Q(TAU)
     reverse = PHASE + 2*BASIC + 2*FLUSH
@@ -239,7 +241,7 @@ def _projection(shot, minimum, reach):
     return _lower(low), _upper(high)
 
 
-def certify(keys, rows, layers, shot, reach):
+def certify(keys, rows, layers, shot, reach, *, allow_no_shaker=False, allow_single_mode35=False):
     bounds, spread = enclose(keys, rows)
     for (low, high), limit in zip(bounds[:6], (128, 128, 128, 4, 4, 4), strict=True):
         if max(abs(low), abs(high)) > limit:
@@ -247,7 +249,8 @@ def certify(keys, rows, layers, shot, reach):
     minimum, maximum = bounds[6]
     if not .5 <= minimum <= maximum <= 16:
         raise ValueError("camera_optics: continuous zoom must stay within [0.5, 16]")
-    layer_spread, orientation = _angles(layers, spread)
+    layer_spread, orientation = _angles(layers, spread, allow_no_shaker=allow_no_shaker,
+                                        allow_single_mode35=allow_single_mode35)
     row_spread = orientation + 2*_conditioning()
     return Certificate(bounds, tuple(map(_upper, spread)),
                        tuple(tuple(map(_upper, axes)) for axes in layer_spread),

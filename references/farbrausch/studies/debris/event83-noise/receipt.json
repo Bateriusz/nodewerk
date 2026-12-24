@@ -1,0 +1,93 @@
+{
+  "graph": "eec1c8c931352f0c7afd3511fc2299fa247951fc9287aff57ecf49ef4e0f84fc",
+  "source_window": [
+    8226134,
+    8461166
+  ],
+  "selected_local": [
+    0,
+    235032
+  ],
+  "carrier_duration": 470064,
+  "phase_error": 2.175569534301758e-06,
+  "phase_error_tick": 234383,
+  "cpu_samples": [
+    {
+      "tick": 0,
+      "pixel": [
+        960,
+        600
+      ],
+      "owner": "house_19625",
+      "depth": 6.349128236729058,
+      "rgb": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "negative_owner": null,
+      "negative_depth": null
+    },
+    {
+      "tick": 117516,
+      "pixel": [
+        1280,
+        600
+      ],
+      "owner": "house_19625",
+      "depth": 6.325492378981045,
+      "rgb": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "negative_owner": null,
+      "negative_depth": null
+    },
+    {
+      "tick": 235031,
+      "pixel": [
+        960,
+        700
+      ],
+      "owner": "road_1_1",
+      "depth": 12.849278909714403,
+      "rgb": [
+        0.09803529411764705,
+        0.11811372549019608,
+        0.12815294117647058
+      ],
+      "negative_owner": "road_1_1",
+      "negative_depth": 12.849278909714403
+    }
+  ],
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 2032,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "0612944f65556de6aa0dc0ac27cd59786a42a0509a717acaa60d8e293aa08631",
+        "FilmPrepare": "8622185df5132eaa19fb0b14f85156bbc2964ea41a3df334b3fd62742bb1154d",
+        "FilmRefit": "7573e16a60c6e09ff0e5ce226e56e51ee71267734111a2eed4572c4b4010b275"
+      }
+    },
+    "2560": {
+      "scratch": 2032,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "1687c97870e81331fa0b5590c07047ca0d53503b42a945fc86a9eae59b7c8f37",
+        "FilmPrepare": "50305b6fbe79d91fcf6728a4e081adb7d82ecdbbbdf12897cbb4ec3508d0143b",
+        "FilmRefit": "2cbf370265ffae91c67a43067438f1df5191a1fa3aaa8cf46e996ad730b53bb4"
+      }
+    },
+    "3840": {
+      "scratch": 2032,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "16866e72e0809f915fdc461317a88704be2aa69db814da727556d825b89e8e67",
+        "FilmPrepare": "53aceae479ba87a7fe66af4a56b783395accab3f6b7c02bd0ffd2bc032310285",
+        "FilmRefit": "d018b05050f368d293c67f33115f882495860dd9a31b477c9695acdbce1a9d8c"
+      }
+    }
+  }
+}

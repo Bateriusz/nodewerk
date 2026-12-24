@@ -1,0 +1,529 @@
+{
+  "gate": "private prospective connected composition only; production master remains unmodified; no whole link or time credit",
+  "source_parent": "83825cc3e03baf53642650c29e8b63865e069cdf",
+  "prior_master": "1c694652b8cf84346b111f8a6947cdbc0af9bb00dd9f28b91549bfef84564921",
+  "prospective_master": "797e51466c3534e7650e5f524ecb739e16b7e123ae25a908dc1538100505db0b",
+  "prior_score": "4d660accdd9d8fb14824c95b97325cf544d9498ad63898fb52104bd85c558a86",
+  "prospective_score": "83f219c45223d3541a9219137c427f0f49dda68838363d88546f11e4ba2be3a5",
+  "source_window": [
+    2350324,
+    2585357
+  ],
+  "proposed_local": [
+    19057,
+    254090
+  ],
+  "proposed_presentation": [
+    2350324,
+    2585357
+  ],
+  "prior_clips": 31,
+  "prospective_clips": 32,
+  "prior_source_axis": 744,
+  "prospective_source_axis": 760,
+  "prior_end": 10929007,
+  "prospective_end": 11164040,
+  "linked_child_sha256": "20bc32ec1dfdecc4ff3b57ec5214bac5a47e2686493e345423946f356637f8c1",
+  "other_children_unchanged": 31,
+  "existing_clips": [
+    {
+      "cue": "intro_clothes_01",
+      "old": [
+        0,
+        705098
+      ],
+      "new": [
+        0,
+        705098
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "92174ff5dd80b24fa347581ea74136f009985f0ffd0eff41bcb3ed48dc025540"
+      }
+    },
+    {
+      "cue": "event55",
+      "old": [
+        705098,
+        940130
+      ],
+      "new": [
+        705098,
+        940130
+      ],
+      "local": 235033,
+      "sources": {
+        "graph": "da01af9630607a544175f4cfb0d6c55a3a782fb99c1e9131dee25f3ede9b955d"
+      }
+    },
+    {
+      "cue": "event52",
+      "old": [
+        940130,
+        1410195
+      ],
+      "new": [
+        940130,
+        1410195
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "5043c28466e45e8bcdbbff44a0ced005bad233560e2414aafcd955fbe6ae8a60"
+      }
+    },
+    {
+      "cue": "event57",
+      "old": [
+        1410195,
+        1880260
+      ],
+      "new": [
+        1410195,
+        1880260
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "1d64b867faa063553549ee2c7412069537a163c5c24a53a32ce7f2f1321793eb"
+      }
+    },
+    {
+      "cue": "event86",
+      "old": [
+        1880260,
+        2350324
+      ],
+      "new": [
+        1880260,
+        2350324
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "f11c223642e55d20bcd1630b8e1ac22dc30153138f9f87c6517213c4bd7d8d5c"
+      }
+    },
+    {
+      "cue": "event37",
+      "old": [
+        2350324,
+        2585356
+      ],
+      "new": [
+        2585357,
+        2820389
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "11b3f1c19bb794b06a1fc3da9aad40bc163a70f2241e17b9c8373f9b9826791d"
+      }
+    },
+    {
+      "cue": "event82",
+      "old": [
+        2585356,
+        2937905
+      ],
+      "new": [
+        2820389,
+        3172938
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "eba6dd41fc321d8d9d620ecf8ba28658951947d71d8e151d21616fa7334148fb"
+      }
+    },
+    {
+      "cue": "event83",
+      "old": [
+        2937905,
+        3172937
+      ],
+      "new": [
+        3172938,
+        3407970
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "a682dd8b347c61ed9d8f98793271d22e35a87df37161bd6eaec400d54da2e378"
+      }
+    },
+    {
+      "cue": "event115",
+      "old": [
+        3172937,
+        3525486
+      ],
+      "new": [
+        3407970,
+        3760519
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "b78311ccaec536f7e938d45fbbd66e27a46dbff7ac2168aa2bdddfc92a43ea77"
+      }
+    },
+    {
+      "cue": "event87",
+      "old": [
+        3525486,
+        3819276
+      ],
+      "new": [
+        3760519,
+        4054309
+      ],
+      "local": 32643,
+      "sources": {
+        "graph": "eb82aeb157b94274b09fd97398b46c2af53c74619c1f107b3c87299e1d8b7e5b"
+      }
+    },
+    {
+      "cue": "event88",
+      "old": [
+        3819276,
+        4113067
+      ],
+      "new": [
+        4054309,
+        4348100
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "94f8fd0584327cf5623a6ca43d5ef02bd9e7386f075441fa481d2c02dcc7a1ab"
+      }
+    },
+    {
+      "cue": "shot",
+      "old": [
+        4113067,
+        4348100
+      ],
+      "new": [
+        4348100,
+        4583133
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "c6a9631bdd991999108f6f94b19e960108189a725e0e2b0ed8bdf1bc0d118cf1"
+      }
+    },
+    {
+      "cue": "stairs",
+      "old": [
+        4348100,
+        4583132
+      ],
+      "new": [
+        4583133,
+        4818165
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e7adda4968cf2d57c4341430b3199a420d9247e22a9f6e019771f5f874499e99"
+      }
+    },
+    {
+      "cue": "rise",
+      "old": [
+        4583132,
+        4818165
+      ],
+      "new": [
+        4818165,
+        5053198
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "2df24948a3bbf3e7aa9a217dee6a3743635d7b71503947fbb6f408a4b76adbe2"
+      }
+    },
+    {
+      "cue": "breakout",
+      "old": [
+        4818165,
+        5053197
+      ],
+      "new": [
+        5053198,
+        5288230
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "2732ef722ef573c6f419a7bfc6605283e914f52f2ca256023eee535e172c2ae6"
+      }
+    },
+    {
+      "cue": "release",
+      "old": [
+        5053197,
+        5523262
+      ],
+      "new": [
+        5288230,
+        5758295
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "25caff4cdaaa4ae2a99ff0d3995161ab9e1813f52aa83bacfaf010fd7afac4e3"
+      }
+    },
+    {
+      "cue": "greet_06",
+      "old": [
+        5523262,
+        5758294
+      ],
+      "new": [
+        5758295,
+        5993327
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "5e4c3bc5c2ac53572e3f85153edfe236460698fed8b9a46923d60134c2a255f6"
+      }
+    },
+    {
+      "cue": "greet_02",
+      "old": [
+        5758294,
+        5993327
+      ],
+      "new": [
+        5993327,
+        6228360
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "a766b871f69f258e12bdb106ded2151ab07559dbc99cffd473f25a31116a5311"
+      }
+    },
+    {
+      "cue": "greet_03",
+      "old": [
+        5993327,
+        6228359
+      ],
+      "new": [
+        6228360,
+        6463392
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e4dfc96f998d9386f743489009ffb8ace2f1a51bc79f70c3d14ea3489071cdbe"
+      }
+    },
+    {
+      "cue": "parking_01",
+      "old": [
+        6228359,
+        6463391
+      ],
+      "new": [
+        6463392,
+        6698424
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "c1efb5f52d9118deb4847578292d73cab1f05ddc4d646645aa52eedbbc799841"
+      }
+    },
+    {
+      "cue": "greet_04",
+      "old": [
+        6463391,
+        6815940
+      ],
+      "new": [
+        6698424,
+        7050973
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "ce72da51a26ab94b336c3fd3a144cda4c70be816ad8a53eebe2e81c17fd161f9"
+      }
+    },
+    {
+      "cue": "greet_lines_04",
+      "old": [
+        6815940,
+        7369946
+      ],
+      "new": [
+        7050973,
+        7604979
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "de688f9d7aacf425794cdb41c05415f50d1e891db0961210ddac65c7376fd4aa"
+      }
+    },
+    {
+      "cue": "fade_black",
+      "old": [
+        7369946,
+        7579795
+      ],
+      "new": [
+        7604979,
+        7814828
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "e7e5639a931ff11c07c81450842b7aea70df5edf3c91e9522566d5c1cbbe12c7"
+      }
+    },
+    {
+      "cue": "hund_street",
+      "old": [
+        7579795,
+        7814827
+      ],
+      "new": [
+        7814828,
+        8049860
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "0f8b3bc9868f0af4947ec1a661f722895279909591a048cf83363ed161061263"
+      }
+    },
+    {
+      "cue": "hund_lookout",
+      "old": [
+        7814827,
+        8108618
+      ],
+      "new": [
+        8049860,
+        8343651
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "fbf06f2072bdb16963c0763e0c9eef29799322862738b13ba12caa10dffca03e"
+      }
+    },
+    {
+      "cue": "hund_breakout",
+      "old": [
+        8108618,
+        8578683
+      ],
+      "new": [
+        8343651,
+        8813716
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "26dc14e25f82372ab218acf24e41d282931333dedf005f51c1bc168a5def671b"
+      }
+    },
+    {
+      "cue": "breakout_wall",
+      "old": [
+        8578683,
+        9283780
+      ],
+      "new": [
+        8813716,
+        9518813
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "9c60257cb6fa7104bca919835abcae416fbfdf77305dd5beb647bcc10fc145ad"
+      }
+    },
+    {
+      "cue": "red_house_fragments",
+      "old": [
+        9283780,
+        9988877
+      ],
+      "new": [
+        9518813,
+        10223910
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "ee7ed98b9ca9380f4521d93b0c86eb8059bd7c1a68a5869b019276eb6096f288"
+      }
+    },
+    {
+      "cue": "bridge_under",
+      "old": [
+        9988877,
+        10458942
+      ],
+      "new": [
+        10223910,
+        10693975
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "869f904a8f63b60fed6def3d7688e706f95dbfde9eb680412496c1eab6623f25"
+      }
+    },
+    {
+      "cue": "tumble_source",
+      "old": [
+        10458942,
+        10693974
+      ],
+      "new": [
+        10693975,
+        10929007
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "aa6e9a12a2b9e5e44c8bc8b90ad361f1769610dbaa19af01fea9dd11a5c1baa8"
+      }
+    },
+    {
+      "cue": "hund_source",
+      "old": [
+        10693974,
+        10929007
+      ],
+      "new": [
+        10929007,
+        11164040
+      ],
+      "local": 0,
+      "sources": {
+        "graph": "cf92c961154bc7aecb17284920370adf8dafeecf5c63bf8ff10b03653341858c"
+      }
+    }
+  ],
+  "glare_labels": [
+    "Tumble: source bridge and city",
+    "Hund return: source street and sky"
+  ],
+  "linked_profiles": {
+    "1920": {
+      "scratch": 960,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "b7afa4140b705edb7e269e6eb8d30a71c15602e99627c115f2d39e85ae8e8bab",
+        "FilmPrepare": "515c40ca30cd03212a08ade3f7cd77d165e8e7fbb7c54cc1b054d7f9694aa3ec",
+        "FilmRefit": "0dffe4df644b74f42ce826ef91f3a1dd43f478f7ee2bfba8c263d015aa8a24e9"
+      }
+    },
+    "2560": {
+      "scratch": 960,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "8d51dc6ac0cbe8fe3bf1d44f862c28ca6903a6443c930d574913f7c3a3e52112",
+        "FilmPrepare": "cc105fdceb74c42d5a232f971d449217730338e604a1436b65479bc99cfb875a",
+        "FilmRefit": "59b9d0cb14a28190728a94c73aba66e6d197d0678da5b43a14529b5e25fd0814"
+      }
+    },
+    "3840": {
+      "scratch": 960,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "62c8b8bb96b8abbabd25f12e27f852006b7e3132fcc64d75dbacfdc273d054d1",
+        "FilmPrepare": "5f74e1b180412d749a2cb0376466fcdb3a13ecbdf0d163fc33e16ebee4aad4f9",
+        "FilmRefit": "82bee0d34fc11970fb233b7ebd3ed64fc6570b8e1bfebeb32cdb5a75ec4c2603"
+      }
+    }
+  },
+  "seconds": 65.26506544899985
+}

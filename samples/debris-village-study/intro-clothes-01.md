@@ -52,8 +52,54 @@ The zoom-1 framing uses a centered 2:1 crop within the 16:9 canvas.
 The 336 static capsules and adapted rope material are taken from the shared
 line branch in greet-04. They approximate the camera-facing ribbons. The
 black background isolates these passes. Buildings, the simultaneous title
-camera 1158, scripts 80/111/110, spline.test 21687, noise, fade,
+camera 1158, scripts 80/111/110, spline.test 21687, noise, remaining fades,
 compositing and audio are outside this component. In [32,48), the missing
 concurrent roots are cam.code.05 (1155), e.script00 (80), e.scr.0.03 (112)
 and e.ipp.01nn (10474). Event 113 e.ipp.01 (10452) is disabled.
 No whole-intro or visual parity claim.
+
+## First-beat blackout (source event 80)
+
+The opening camera and its geometry run from tick zero, **under** a final
+black layer. Enabled event 80 on lane 11 calls `fadeout` (store 663) over
+the half-open beat interval [0,1). Its event interval is [1,1], so its
+local output time remains one throughout; this is a hold, not a gradual fade.
+The independent later greeting fade, event 133 on lane 7, uses that same
+store with different times. In Demo 664 the 53rd and last operand is 663.
+The source chain 663 → Layer2D 610 → Viewport 609 / MatHack 608 uses
+material 584. The full-screen layer selects black for RGB, and the animated
+alpha register is fully opaque at event time one. See the
+[material, blending and execution-order analysis](README.md#source-fade-event-663-display-rgb-overlap-and-saturated-black-plateau).
+
+The existing editable `screen_layers` display multiply holds black on
+[0,14690), then uses the identity factor. Beat one begins at source sample
+8 × 1687 = 13496, so the first eligible 48 kHz tick is
+ceil(13496 × 48000 / 44100) = 14690. Tick 14689 is still black; at
+14690 the underlying camera is already at its own tick 14690, not
+restarted. This adds no clip, timing offset, shader contract or audio;
+it does not recreate the missing background, typography or the later cuts.
+
+## The two-to-one picture on a 16:9 output
+
+The original [player](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/mainplayer.cpp#L203-L222)
+centers a 2:1 master viewport, assigns it to the overlay and render-target
+managers and clears the *whole display* black before executing the demo
+([setup and clear](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/mainplayer.cpp#L489-L543)).
+The [overlay display target](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L636-L651)
+uses that master rectangle. The existing camera lens preserves the interior
+rays, but did not stop the ropes being painted outside the picture.
+
+Two editable, constant black display-multiply bands now restrict only this
+child’s **color** to the source aperture. They do not crop or rescale the
+image, change camera motion, clip depth or extend the opening. The graph's
+first-beat hold is unchanged. The production has no title on this interval;
+the bands are in this child, not applied as a global overlay on later cues.
+At all three supplied profiles the first picture row and first bottom-bar
+row are respectively **60 / 1020**, **80 / 1360**, **120 / 2040**. The bounds
+are half-open: row 60 is picture at FHD; row 1020 is black.
+
+[Run the portable check](../../references/farbrausch/studies/debris/check-opening-aperture.py)
+to compare both sides of those boundaries, using the same real rope hits with
+and without the bands at the cuts for each camera. This tests the editable
+master’s first child and the three production shader profiles, not an original
+frame capture or a Windows player run.

@@ -30,6 +30,42 @@ node bridge_under nw.film.clip@1.0.0 frequency=initialization residency=logical
   input previous red_house_fragments.out
 node clips nw.film.clip_begin@1.0.0 frequency=initialization residency=logical
 node clock nw.film.clock@1.0.0 frequency=initialization residency=logical
+node event55 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Source credits camera at beats 48-64 (Event 55)"
+  param local_start 235033
+  param production credits-street.nwgraph
+  input previous intro_clothes_01.out
+node event52 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 470065
+  param label "Source visuals beats 64-96 (Event 52, selected layers)"
+  param local_start 0
+  param production visuals-02.nwgraph
+  input previous event55.out
+node event57 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 470065
+  param label "Source Sound 07 beats 96-128 (Event 57, selected layers)"
+  param local_start 0
+  param production sound-07.nwgraph
+  input previous event52.out
+node event86 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 470064
+  param label "Source Direction bridges beats 128-160 (Event 86, selected layers)"
+  param local_start 0
+  param production direction-deck-scale.nwgraph
+  input previous event57.out
+node event72_stock nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235033
+  param label "Source Cube 01 [160,176), selected stock crop"
+  param local_start 19057
+  param production event72-stock.nwgraph
+  input previous event86.out
+node event37 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Source Cube 01n: parking concrete and paired columns (Event 37, selected layers)"
+  param local_start 0
+  param production cube-greetings-parking.nwgraph
+  input previous event72_stock.out
 node fade_black nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 209849
   param label "Greetings: saturated black transition"
@@ -121,20 +157,68 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 8bac0df3d91575a3b615bf45d671fe75e2a36517c07ad3ae59e34684ba09e34c
+  param sha256 138c98c01c4b1b94c53f14646ef664a84496e580e076a404a725f7928d8aa001
   param source silent-clock.song.json
 node sequence nw.film.compose@2.0.0 frequency=initialization residency=logical
-  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[7050973,8461167],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
+  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[11516589,12926783],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
   input clips hund_source.out
   input clock clock.out
   input score score.out
   input titles titles.out
+node event31_supports nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235033
+  param label "Source Bridge Particles 01n [208,224), partial opaque bridge and road"
+  param local_start 0
+  param production event31-supports.nwgraph
+  input previous event37.out
+node event99_side_shell nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Source Crossing 01 [224,240), partial Brown House and road"
+  param local_start 0
+  param production event99-side-shell.nwgraph
+  input previous event31_supports.out
+node event156 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 352549
+  param label "New camera beats 336-360 (Event 156, selected original opaque layers)"
+  param local_start 0
+  param production new-camera-bridges.nwgraph
+  input previous event99_side_shell.out
+node event82 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 352549
+  param label "Source town camera beats 536-560 (Event 82, selected opaque layers)"
+  param local_start 0
+  param production noise-82-town.nwgraph
+  input previous event156.out
+node event83 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Source town camera beats 560-576 (Event 83, selected opaque layers, first half)"
+  param local_start 0
+  param production noise-83.nwgraph
+  input previous event82.out
+node event115 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 352549
+  param label "Wooler beats 576-600 (Event 115, selected moving opaque layer)"
+  param local_start 0
+  param production wooler-115.nwgraph
+  input previous event83.out
+node event87 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 293790
+  param label "Source wool camera beats 600-620 (Event 87, selected moving opaque layer, phase 0.1-1)"
+  param local_start 32643
+  param production wool-87.nwgraph
+  input previous event115.out
+node event88 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 293791
+  param label "Source wool camera beats 620-640 (Event 88, moving road and static bridge, phase 0-0.675)"
+  param local_start 0
+  param production wool-88.nwgraph
+  input previous event87.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
-  param label "Study cut to village at beat 784 (beats 48-784 omitted)"
+  param label "Study cut to village at beat 784 (beats 640-784 omitted)"
   param local_start 0
   param production facade.nwgraph
-  input previous intro_clothes_01.out
+  input previous event88.out
 node stairs nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Full stair approach"

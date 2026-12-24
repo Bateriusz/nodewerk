@@ -19,6 +19,8 @@ import film_solid_surface
 import film_point_shadow_casters
 import film_camera_optics
 import film_source_point_lights
+import film_source_pose
+import film_source_sample_phase
 import film_ordered_ribbons
 import film_unlit_uv
 import film_ordered_planar
@@ -220,7 +222,8 @@ def graph_geometry(document, root) -> tuple[dict, dict]:
 COMMON_SOURCE_KEYS = (film_point_shadow_casters.KEY, film_finite_receivers.KEY, film_camera_optics.KEY,
                       film_source_point_lights.KEY, film_ordered_ribbons.KEY,
                       film_unlit_uv.KEY, film_ordered_planar.KEY, film_finite_patches.KEY)
-STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY)
+STRICT_SOURCE_KEYS = (*COMMON_SOURCE_KEYS, film_convex_fields.KEY, film_quad_fracture.KEY,
+                      film_source_sample_phase.KEY, film_source_pose.KEY)
 
 
 def is_radial_grid(settings):
@@ -268,8 +271,16 @@ def section_scene_inputs(document,root):
     return tree,recipes,settings,scene_doc
 
 
-def admit_film(document, root, *, portable_scene=False, **dispatch_options):
+def admit_film(document, root, *, portable_scene=False, _source_cpu=False, **dispatch_options):
     tree,recipes,settings,scene_doc=section_scene_inputs(document,root)
+    authored_opts = settings.get(film_camera_optics.KEY)
+    sample_optics = type(authored_opts) is dict and authored_opts.get("version") == 5
+    source_keys = (film_source_sample_phase.KEY in settings, film_source_pose.KEY in settings, sample_optics)
+    source_cpu = any(source_keys)
+    if source_cpu and not _source_cpu:
+        raise ValueError("sample-clock crop is source/CPU-only; executable or linked lowering is disabled")
+    if source_cpu and (not all(source_keys) or portable_scene or dispatch_options.get("composition_extent") is not None):
+        raise ValueError("sample-clock source/CPU admission requires one complete independent leaf")
     budget = settings.get("geometry_budget", {})
     expanded_nodes = 0
 
@@ -372,7 +383,14 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
             film_point_shadow_casters.common_profile(document.profile_id, document.requirements_digest, feature=key)
     scene.film_finite_receivers = film_finite_receivers.admit(
         settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
-    scene.film_camera_optics = film_camera_optics.admit(settings,scene,dispatch,feedback,emitter,document.settings)
+    sample_clock = None
+    if source_cpu:
+        if dispatch.profile != "production-v1" or feedback is not None or emitter is not None:
+            raise ValueError("sample-clock source/CPU admission requires ordinary stateless Common")
+        sample_clock = film_source_sample_phase.admit(settings, scene.duration_ticks)
+        scene.film_source_pose = film_source_pose.admit(settings, scene, sample_clock, recipes)
+    scene.film_camera_optics = film_camera_optics.admit(settings,scene,dispatch,feedback,emitter,document.settings,
+                                                       sample_clock=sample_clock)
     scene.film_source_point_lights = film_source_point_lights.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_ordered_ribbons = film_ordered_ribbons.admit(settings,scene,dispatch,feedback,emitter,document.settings)
     scene.film_unlit_uv = film_unlit_uv.admit(settings,scene,dispatch,feedback,emitter,recipes,bounds,document.settings)
@@ -434,6 +452,10 @@ def admit_film(document, root, *, portable_scene=False, **dispatch_options):
             swept=tuple(_swept_candidate_bounds(scene,bounds,epsilon))
             film_finite_receivers.certify(scene.film_finite_receivers,scene,packed,swept)
             if scene.film_camera_optics:
+                if source_cpu:
+                    envelopes = film_source_pose.certify(scene,bounds,epsilon)
+                    swept = tuple(envelopes.get(o,static) for o,static in zip(scene.objects,swept,strict=True))
+                    workload["source_cpu_swept_owner_count"] = len(envelopes)
                 film_camera_optics.certify(scene,swept,ray_length)
         if scene.film_convex_fields:
             import film_convex_numeric
@@ -1153,7 +1175,7 @@ class FrameOracle:
     def __init__(self, document, root, *, width=None, height=None):
         import nw13_render
 
-        data, dispatch, _ = admit_film(document, root, width=width, height=height)
+        data, dispatch, _ = admit_film(document, root, width=width, height=height, _source_cpu=True)
         prepared, _, _, self.scene, self.settings, self.emitter = data
         self.width, self.height = dispatch.extent
         self.timing, self.onsets = film_timing(self.scene, self.settings)

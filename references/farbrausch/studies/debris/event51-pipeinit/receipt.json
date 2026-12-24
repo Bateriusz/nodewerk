@@ -1,0 +1,137 @@
+{
+  "graph": "2d9ca5fd4f6a6b7c54553c6c5863991963e1d07038e33b210aef1227d976aecc",
+  "source_window": [
+    5640778,
+    5993326
+  ],
+  "selected_local": [
+    0,
+    352548
+  ],
+  "carrier": 470064,
+  "phase_error": 2.1457672119140625e-06,
+  "world_center_error_sampled": 3.3306690738754696e-16,
+  "studio_edit_undo_save_reopen": true,
+  "cpu_samples": [
+    {
+      "tick": 0,
+      "pixel": [
+        1860,
+        570
+      ],
+      "owner": "brown_8727_15105_0",
+      "depth": 1.4647903217691105,
+      "rgb": [
+        0.11239174332459571,
+        0.13273081089189404,
+        0.1260224794646368
+      ],
+      "without_brown_owner": null
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        1910,
+        670
+      ],
+      "owner": "brown_8727_15081_3",
+      "depth": 1.3127967444280497,
+      "rgb": [
+        0.13248060568148906,
+        0.14820559789477877,
+        0.13645535591520322
+      ],
+      "without_brown_owner": null
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        1810,
+        770
+      ],
+      "owner": "brown_8727_15083_3",
+      "depth": 1.3552709270167913,
+      "rgb": [
+        0.06858823529411766,
+        0.09898823529411764,
+        0.10327372549019607
+      ],
+      "without_brown_owner": null
+    },
+    {
+      "tick": 352547,
+      "pixel": [
+        10,
+        720
+      ],
+      "owner": "brown_8730_15105_0",
+      "depth": 3.4532294780054293,
+      "rgb": [
+        0.06858823529411766,
+        0.09898823529411764,
+        0.10327372549019607
+      ],
+      "without_brown_owner": null
+    },
+    {
+      "tick": 352547,
+      "pixel": [
+        10,
+        820
+      ],
+      "owner": "brown_8730_15081_3",
+      "depth": 3.320434864194898,
+      "rgb": [
+        0.06858823529411766,
+        0.09898823529411764,
+        0.10327372549019607
+      ],
+      "without_brown_owner": null
+    },
+    {
+      "tick": 352547,
+      "pixel": [
+        10,
+        920
+      ],
+      "owner": "brown_8730_15081_2",
+      "depth": 3.2208632704138624,
+      "rgb": [
+        0.06858823529411766,
+        0.09898823529411764,
+        0.10327372549019607
+      ],
+      "without_brown_owner": null
+    }
+  ],
+  "midpoint_center": "miss (crawler and deeper geometry omitted)",
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 9248,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "155aaae28126a0d737a4207b023ee65195778e85da2a351b7e85663d47593f2e",
+        "FilmPrepare": "0977df30725d38d109b473a496923d0a5da2cd4de31b9f81ff290417243d5c30",
+        "FilmRefit": "0152ae37174315f35d1d9f39c53ec4ee1e8cccda40c11b62c11344af72ca1e17"
+      }
+    },
+    "2560": {
+      "scratch": 9248,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "b9413dff609aaae4a02d1f82b1e655a4c4265f5960ae231eb6159a54994f0b5c",
+        "FilmPrepare": "657c176fd2c0c4d7377149ad0cf397e84d7dbba2fb4822b55a1bfaf9ff8159bd",
+        "FilmRefit": "31f37fa5e6e6fe2f2b43f1a5b0568070ca7e8753c43fc8844f4a3bda7e96573c"
+      }
+    },
+    "3840": {
+      "scratch": 9248,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "5e2c8989d61251f4ae71f599165ef69fb9e455ff6f5e92a94fe44f8d8a32f4f8",
+        "FilmPrepare": "217a20114694b0a0bea6beeacfdd276c4660799971bcb7b58df45d2198fde295",
+        "FilmRefit": "0f7df5a2708446b8e5539e790f4794adba713493ce6b56d1456108a0ae9edb71"
+      }
+    }
+  }
+}

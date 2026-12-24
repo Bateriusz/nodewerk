@@ -2,6 +2,20 @@
   "version": 2,
   "children": [
     "intro-clothes-01.nwgraph",
+    "credits-street.nwgraph",
+    "visuals-02.nwgraph",
+    "sound-07.nwgraph",
+    "direction-deck-scale.nwgraph",
+    "event72-stock.nwgraph",
+    "cube-greetings-parking.nwgraph",
+    "event31-supports.nwgraph",
+    "event99-side-shell.nwgraph",
+    "new-camera-bridges.nwgraph",
+    "noise-82-town.nwgraph",
+    "noise-83.nwgraph",
+    "wooler-115.nwgraph",
+    "wool-87.nwgraph",
+    "wool-88.nwgraph",
     "breakout-wall.nwgraph",
     "breakout.nwgraph",
     "facade.nwgraph",
@@ -32,10 +46,23 @@
     "build.ps1"
   ],
   "evidence": [
-    "tumble-hund-source-map.json"
+    "tumble-hund-source-map.json",
+    "event82-master-link-fhd.json",
+    "event115-master-link-fhd.json",
+    "event83-master-link-fhd.json",
+    "event87-master-admission.json",
+    "event88-master-admission.json",
+    "event115-road-towers-admission.json",
+    "event87-road-bridge-admission.json",
+    "event88-towers-admission.json",
+    "event88-houses-admission.json",
+    "event88-sheared-houses-admission.json",
+    "event72-master-admission.json",
+    "event31-master-admission.json",
+    "event99-master-admission.json"
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "8bac0df3d91575a3b615bf45d671fe75e2a36517c07ad3ae59e34684ba09e34c"
+    "sha256": "138c98c01c4b1b94c53f14646ef664a84496e580e076a404a725f7928d8aa001"
   }
 }

@@ -1,0 +1,254 @@
+"""One source-linked, editable opaque study of Debris Event 81."""
+from argparse import ArgumentParser
+from collections import defaultdict
+from hashlib import sha1,sha256
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+
+NAMES={'debris_9241.k':('c325456c7fd64acc471aae210107ad9aaa168f01',1),
+       'debris_9241_c.k':('8d1b57b9aa7469464fd70a02102df126871fd39a',0)}
+BEG='references/farbrausch/studies/debris'
+RANGE=(7286004,7873585)
+SPLINE='615bcd1b012fd633d9a58de563dad86158dceada73680f6226c3a8605e444118'
+PATHS=((5459,5450,5406),
+       (5450,5441,5411,5389,5362,19724,19717,19707,19691,19678),
+       (19678,19665,19651,19632),(19678,19667,19641,19633),
+       (19678,19666,19650,19634),(5441,5422,5400,5377),(5400,5378))
+ROOF={19632:31512,19627:31580,19628:31580,19629:31580}
+WALLS={19623:12050,19624:12050,19625:12050,19626:12050}
+CUBES={**WALLS,**ROOF}
+F=lambda x:struct.unpack('<f',struct.pack('<I',x))[0]
+
+
+def need(value,message):
+    if not value:
+        raise ValueError(message)
+
+
+def authority(b,name):
+    oid,buzz=NAMES[name]
+    need(sha1(f'blob {len(b)}\0'.encode()+b).hexdigest()==oid,'source blob')
+    pos=24
+    def read(n):
+        nonlocal pos
+        value=struct.unpack_from('<'+'I'*n,b,pos)
+        pos+=4*n
+        return value
+    def text():
+        nonlocal pos
+        n,=read(1)
+        need(n<=16384 and pos+n<=len(b),'invalid author string')
+        value=b[pos:pos+n].decode('latin1')
+        pos+=((n+3)//4)*4
+        return value
+    ec,pc,oc,_=read(4)
+    read(4)
+    for _ in range(pc):
+        read(8)
+        text();text();text()
+    ops=[]
+    by=defaultdict(list)
+    names=defaultdict(list)
+    for i in range(oc):
+        h=read(13)
+        n=text()
+        v=h[6]
+        links=[text() for _ in range(v>>12&15)]
+        raw=read(v&255)
+        for _ in range(h[9]+(v>>20&7)):
+            text()
+        for _ in range(h[10]):
+            a=read(8)
+            k=a[5]
+            if k==4:text()
+            else:read({0:0,1:4,2:1,3:1,5:0,6:2,7:2}[k])
+        ops.append((h,n,links,raw))
+        if not h[11]:
+            by[h[5],h[7],h[3]].append(i)
+            if n:names[n].append(i)
+    rows=[]
+    for _ in range(ec):
+        row=read(12);a=text();read(9);text();end=read(3)
+        rows.append((row,a,end))
+    for _ in range(pc):
+        for _ in range(read(1)[0]):
+            _,n,_,_=read(4)
+            text()
+            for _ in range(n):
+                k,_=read(2);read(k*2)
+    need(read(1)==(0xdeadbeef,),'section payload start')
+    for i,(h,*_) in enumerate(ops):
+        if i==5406:data=b[pos:pos+h[12]]
+        pos+=4*((h[12]+3)//4)
+    need(read(1)==(0xdeadbeef,),'section payload end')
+    md=read(16)
+    need(F(md[4])==196 and md[9]==buzz,'v14 SoundBPM and BuzzTiming')
+    def child(i):
+        h,n,l,r=ops[i]
+        out=[]
+        for j in by[h[5],h[7],h[3]-1]:
+            o=ops[j][0]
+            if o[2]>=h[2]+h[4] or o[2]+o[4]<=h[2]:continue
+            if o[8]:
+                c=child(j)
+                if not c:continue
+                j=c[0]
+            out.append(j)
+        return sorted(out,key=lambda j:ops[j][0][2])+[j for x in l if x for j in names[x]]
+    live=set();walk=[666]
+    while walk:
+        x=walk.pop()
+        if x not in live:
+            live.add(x)
+            walk.extend(child(x))
+    active=[(i,r[0]) for i,(r,_,_) in enumerate(rows)
+            if r[0] in live and not r[10] and r[1]<(536<<16) and r[2]>(496<<16)]
+    r,n,e=rows[81]
+    need(active==[(81,5459)] and n=='cam.noise.01' and r[:3]==(5459,496<<16,536<<16)
+         and e==(0,0x3f800000,0),'actual Event81 sole selected viewport and closed full phase')
+    for route in PATHS:
+        for i,j in zip(route,route[1:]):
+            need(j in child(i),'actual path '+str((i,j)))
+    need(child(5450)==[5441,5406] and ops[5406][0][0]==0x18,
+         'no Shaker or alternate driver')
+    need(child(19633)==[19623,19624,19625,19626] and
+         child(19634)==[19627,19629,19628],'literal opaque coverage')
+    for node,material in ((19651,31512),(19641,12050),(19650,31580)):
+        need(material in child(node),'actual material owner')
+    need(all(ops[k][0][10]==0 for k in set().union(*PATHS,CUBES.keys())-{5377}),
+         'selected static geometry, ambient and camera closure')
+    fl=lambda i:tuple(map(F,ops[i][3]))
+    need(fl(5411)==(1,1,1,0,.25,0,-56,0,-132) and fl(5389)==(0,1.375,1.375,1.375,0,0,0,0,0,0)
+         and ops[19707][3]==(0,5),'actual X/Z Mesh_Center and parent house transform')
+    # The full Center input includes a secondary textured pass, not a
+    # shape omitted from the bounds. All eight overlay copies are exact
+    # in geometry (their difference is only the UV option).
+    need(child(19691)==[19678,19679,19677] and child(19679)[0]==19663
+         and child(19677)[0]==19664 and
+         set(child(19664))=={19645,19646,19647,19648,19642,19644,19643},
+         'complete actual Center shape cohort')
+    twins={19632:19663,19623:19645,19624:19646,19625:19647,19626:19648,
+           19627:19642,19628:19643,19629:19644}
+    need(all(ops[k][3][4:]==ops[v][3][4:] and ops[v][3][:4]==(1,1,1,5)
+             for k,v in twins.items()),'secondary geometry changes centered bounds')
+    need(all(ops[n][3][-2:]==(5,5) for n in (19665,19667,19666)),
+         'UV-only operations are not world transforms')
+    need(sha256(data).hexdigest()==SPLINE and struct.unpack_from('<4I',data)==(9,3,1,0),
+         'exact nine active Euler/zoom keys')
+    need(ops[5450][3][:2]==(4,3) and fl(5450)[9:11]==(4096,.125),'actual source aperture/range')
+    need(ops[5377][3][6]==2 and ops[5377][0][10]>0,
+         'animated original direct-light owner is intentionally not sampled')
+    return data,{i:ops[i][3] for i in (5450,5377,5378,5411,5389,*CUBES)}
+
+
+def read_param(text,key):
+    p='  param '+key+' '
+    return json.loads(json.loads(next(v[len(p):] for v in text.splitlines() if v.startswith(p))))
+
+
+def make(repo,picked,*,full=False):
+    data,rows=picked
+    chart=lambda p:(-p[0]/32,p[1]/32,p[2]/32)
+    rgb=lambda w:[((w>>s)&255)/255 for s in (16,8,0)]
+    keys=[]
+    for i in range(9):
+        _,t,x,y,z,rx,ry,rz,lens=struct.unpack_from('<I8f',data,64+36*i)
+        keys.append([t,chart((x,y,z)),[rx,ry,rz],lens])
+    clock=lambda beat:-(-(beat*8*1687*48000)//44100)
+    need(tuple(map(clock,(496,536)))==RANGE,'absolute principal Buzz transport')
+    D=RANGE[1]-RANGE[0]
+    position=keys[0][1]
+    palette={12050:(.325,.285,.269),31512:(.351,.328,.315),31580:(.395,.369,.346)}
+    ambient=rgb(rows[5378][0])
+    materials=[dict(id=f'm_{k}',base_color=[*v,1],roughness=1.,specular=0.,metallic=0.,
+                    emission=[a*c for a,c in zip(ambient,v,strict=True)]) for k,v in palette.items()]
+    objects=[]
+    half={}
+    raw_bounds=[tuple(map(F,rows[i])) for i in CUBES]
+    cx=.5*(min(d[10]-.5*d[4] for d in raw_bounds)+max(d[10]+.5*d[4] for d in raw_bounds))
+    cz=.5*(min(d[12]-.5*d[6] for d in raw_bounds)+max(d[12]+.5*d[6] for d in raw_bounds))
+    need((cx,cz)==(-50.,-39.),'whole author shape XZ midpoint')
+    for i,k in CUBES.items():
+        w=rows[i];d=tuple(map(F,w))
+        need(w[:4]==(1,1,1,15) and d[7:10]==(0,0,0),'original centered-XZ, ground-Y source box flags')
+        sx,sy,sz=d[4:7]
+        x,y,z=d[10:13]
+        # Bit4 gives bottom-Y. Center opcode uses the full shape X/Z
+        # midpoint before the actual scaled outer placement at its origin.
+        gain=F(rows[5389][1]); dx,dy,dz=map(F,rows[5411][6:9])
+        center=((z-cz)*gain+dx,(y+.5*sy)*gain+dy,-(x-cx)*gain+dz)
+        name=f'box_{i}'
+        objects.append(dict(id=f'face_{i}',geometry=name,material=f'm_{k}',transform=dict(position=chart(center),rotation=[0,-90,0])))
+        half[name]=[v*gain/64 for v in (sx,sy,sz)]
+    scene=dict(format='nw13.scene',version=1,tick_rate_hz=48000,duration_ticks=D,cuts=[0],
+               bounds=dict(minimum=[-9,-1,-9],maximum=[9,4,9]),objects=objects,
+               lights=[],materials=materials,cameras=[dict(id='camera_5406',shots=[dict(
+                   id='noise_81_camera',start_tick=0,end_tick=D,position=position,
+                   target=[position[0],position[1],position[2]+1],up=[0,1,0],
+                   projection=dict(aspect=2,far=128,near=.125/32,fov_degrees=math.degrees(2*math.atan(.5))))])])
+    zero=[0,0,0]
+    prod=dict(geometry_budget={},rendering=dict(epsilon=.0005,height=1080,width=1920,max_distance=224,
+                    max_steps=96,miss_radiance=rgb(rows[5450][2]),reflection_bounces=0,samples=1,
+                    shadows=False,work_profile='production-v1'),
+              camera_optics=dict(version=4,mode='buzz_full_zoom',content_aspect=[2,1],phase=[0,1,D],keys=keys,
+                  source_clock=dict(begin=RANGE[0],end=RANGE[1])))
+    if not full:
+        # The full source spline has nine knots. Do not discard any in
+        # order to fit V3. Make one real exposure at the authored third knot.
+        sys.path.insert(0,str(repo/'tools'))
+        from film_camera_layered import basis, TAU, multiply
+        t=clock(506)
+        beat=(t*147//160)*65536//13496
+        need(beat==506<<16 and keys[2][0]==.25,'source key and integer exposure differ')
+        _,eye,angles,zoom=keys[2]
+        orient=basis(tuple(multiply(a,TAU) for a in angles))
+        up,fw=([-x,y,z] for x,y,z in orient[1:])
+        cam=scene['cameras'][0]['shots'][0]
+        cam.update(start_tick=0,end_tick=1,id='source_event81_beat506',position=eye,
+                   target=[a+b for a,b in zip(eye,fw,strict=True)],up=up)
+        cam['projection']['fov_degrees']=math.degrees(2*math.atan(1/(2*zoom)))
+        scene['duration_ticks']=1
+        prod['camera_optics']=dict(version=1,mode='reverse_sine_squared',content_aspect=[2,1],
+                                   phase=[0,1,1],amplitude=zero,frequency=zero)
+    sample=repo/BEG/'bridge-opnv'/'bridge-opnv.nwgraph'
+    prefix=sample.read_text().split('node film ')[0]
+    param=lambda p:json.dumps(json.dumps(p,sort_keys=True,separators=(',',':'),allow_nan=False))
+    graph=prefix+'node film nw.shader.film@1.0.0 frequency=frame residency=logical\n'
+    graph+='  param production '+param(prod)+'\n  param scene '+param(scene)+'\n  input geometry geom_bank_06.out\n'
+    for k,h in half.items():
+        graph+=f'node {k} nw.geom.box@1.0.0 frequency=initialization residency=logical\n'
+        graph+='  param half_extents '+' '.join(str(v) for v in h)+'\n'
+    owners=list(half)
+    for i,k in enumerate(owners[1:]):
+        left=owners[0] if not i else f'geom_bank_{i-1:02d}'
+        graph+=f'node geom_bank_{i:02d} nw.geom.library@1.0.0 frequency=initialization residency=logical\n'
+        graph+=f'  input a {left}.out\n  input b {k}.out\n'
+    graph+='''node image nw.render.film@1.0.0 frequency=frame residency=gpu
+  input shader film.out
+node present nw.render.present@1.0.0 frequency=frame residency=gpu
+  input image image.image
+layout film 490 170
+layout image 680 170
+layout present 890 170
+'''
+    for i,name in enumerate(owners):
+        graph+=f'layout {name} 20 {120+i*105}\n'
+    graph+=''.join(f'layout geom_bank_{i:02d} {180+i*28} {130+i*77}\n' for i in range(len(owners)-1))
+    return graph
+
+
+def entry(repo,inputs,*,full=False):
+    result=[authority((inputs/name).read_bytes(),name) for name in NAMES]
+    need(result[0]==result[1],'author twins disagree on selected active structure')
+    return make(repo,result[0],full=full)
+
+
+if __name__=='__main__':
+    a=ArgumentParser()
+    for arg in ('repo','inputs'):a.add_argument('--'+arg,type=Path,required=True)
+    a.add_argument('--full',action='store_true',help='emit the (standalone-only) admitted exact nine-knot camera')
+    opt=a.parse_args()
+    print(entry(opt.repo,opt.inputs,full=opt.full),end='')

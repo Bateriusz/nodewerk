@@ -1,0 +1,215 @@
+{
+  "graph": "2e015b491dffe83609163de414b9165e6dc73cde7f2ab2c927196a3433fcd2c8",
+  "absolute_window": [
+    2350324,
+    2585357
+  ],
+  "ticks_audited": 235033,
+  "exact_thresholds": [
+    0,
+    198380,
+    340079,
+    481779,
+    765178,
+    906877,
+    1048576
+  ],
+  "frame_controls": [
+    {
+      "tick": 0,
+      "absolute": 2350324,
+      "phase": 0.07500000298023224,
+      "fov_degrees": 52.2667032041665,
+      "forward": [
+        0.9112432334069278,
+        -0.0510099781343201,
+        -0.40869762869488685
+      ],
+      "corners_max_delta": 8.569111698939849e-07,
+      "lights": {
+        "point_7706": [
+          2.8473433223612767,
+          0.2460728082662492,
+          -4.307618030070349
+        ],
+        "point_7707": [
+          3.2020005642195932,
+          0.9565422645481056,
+          -4.0725472429024565
+        ]
+      },
+      "receivers": {
+        "event72_street_13497_0_0": [
+          12.125,
+          0.0,
+          -3.8499999046325684
+        ],
+        "event72_street_13497_1_0": [
+          4.125,
+          0.0,
+          -3.8499999046325684
+        ],
+        "event72_street_13497_0_1": [
+          12.125,
+          0.0,
+          4.150000095367432
+        ],
+        "event72_street_13497_1_1": [
+          4.125,
+          0.0,
+          4.150000095367432
+        ]
+      },
+      "world_seam": {
+        "owner": "event72_street_13497_1_1",
+        "uv": [
+          51.0,
+          10.19999885559082
+        ]
+      },
+      "fhd_pixel": [
+        959,
+        995
+      ],
+      "fhd_depth": 0.0832761416712415
+    },
+    {
+      "tick": 117516,
+      "absolute": 2467840,
+      "phase": 0.5375000238418579,
+      "fov_degrees": 34.205459138002844,
+      "forward": [
+        0.9386127912171015,
+        0.21436262678983997,
+        -0.27028631559774113
+      ],
+      "corners_max_delta": 6.842313613408277e-07,
+      "lights": {
+        "point_7706": [
+          3.0085673292595834,
+          0.08116881850160917,
+          -3.7349006090723584
+        ],
+        "point_7707": [
+          3.093074659939753,
+          0.8964533798427309,
+          -3.6166879282759483
+        ]
+      },
+      "receivers": {
+        "event72_street_13497_0_0": [
+          12.125,
+          0.0,
+          -2.924999952316284
+        ],
+        "event72_street_13497_1_0": [
+          4.125,
+          0.0,
+          -2.924999952316284
+        ],
+        "event72_street_13497_0_1": [
+          12.125,
+          0.0,
+          5.074999809265137
+        ],
+        "event72_street_13497_1_1": [
+          4.125,
+          0.0,
+          5.074999809265137
+        ]
+      },
+      "world_seam": {
+        "owner": "event72_street_13497_1_0",
+        "uv": [
+          51.0,
+          95.09999942779541
+        ]
+      },
+      "fhd_pixel": [
+        959,
+        995
+      ],
+      "fhd_depth": 0.606723472002464
+    },
+    {
+      "tick": 235032,
+      "absolute": 2585356,
+      "phase": 0.9999955892562866,
+      "fov_degrees": 34.205459138002844,
+      "forward": [
+        0.9126246766691154,
+        0.25946250409501137,
+        -0.31590411283067993
+      ],
+      "corners_max_delta": 1.9891690837133667e-07,
+      "lights": {
+        "point_7706": [
+          3.2920381230224227,
+          0.16796717030964872,
+          -3.0238076794002975
+        ],
+        "point_7707": [
+          2.998148844586722,
+          0.8281231392764463,
+          -2.6193039845261987
+        ]
+      },
+      "receivers": {
+        "event72_street_13497_0_0": [
+          12.125,
+          0.0,
+          -2.0000088214874268
+        ],
+        "event72_street_13497_1_0": [
+          4.125,
+          0.0,
+          -2.0000088214874268
+        ],
+        "event72_street_13497_0_1": [
+          12.125,
+          0.0,
+          5.999991416931152
+        ],
+        "event72_street_13497_1_1": [
+          4.125,
+          0.0,
+          5.999991416931152
+        ]
+      },
+      "world_seam": {
+        "owner": "event72_street_13497_1_0",
+        "uv": [
+          51.0,
+          84.00010585784912
+        ]
+      },
+      "fhd_pixel": [
+        959,
+        995
+      ],
+      "fhd_depth": 1.907743774587482
+    }
+  ],
+  "typed_invalid_inputs": [
+    "shifted absolute source clock",
+    "detached phase",
+    "wrong role type",
+    "duplicate point ownership",
+    "unbound moving receiver",
+    "second Shaker",
+    "alternate legacy light motion",
+    "actor descendant",
+    "receiver descendant"
+  ],
+  "invalid_tick_paths": 18,
+  "refused_consumers": [
+    "ordinary admission",
+    "emit",
+    "direct specialization",
+    "saved link",
+    "imported link",
+    "direct scene program",
+    "compile-package before DXC"
+  ],
+  "scope": "actual source/CPU-only; no package, CI, linked time, native or visual acceptance"
+}

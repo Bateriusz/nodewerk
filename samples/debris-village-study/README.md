@@ -1,31 +1,246 @@
 # NW-42 village study and retained facades
 
 **Prototype, not the fr-041 remake or a release candidate.** Open
-`debris-village-study.nwgraph` in Nodewerk Studio. This **study montage** starts with the [opening clothes-line passes](intro-clothes-01.md)
-at source beats [0,48). It cuts directly to [784,1248) at presentation tick
-705098. Beats [48,784) are omitted. No silent filler or pause represents them.
-The first 48 beats cover one concurrent layer only. In particular, title,
-fade and script passes are missing. The linked scene documents
-`intro-clothes-01.nwgraph`,
-`facade.nwgraph`, `stairs.nwgraph`, `rise.nwgraph`, `breakout.nwgraph`,
-`release.nwgraph`, `greet-06.nwgraph`, `greet-02.nwgraph`,
-`greet-03.nwgraph`, `parking-01.nwgraph`, `greet-04.nwgraph`,
-`greet-lines-04.nwgraph`, `fade-black.nwgraph`, `hund-street.nwgraph` and
-`hund-lookout.nwgraph`, `hund-breakout.nwgraph`, `breakout-wall.nwgraph`,
-`retained-facades.nwgraph`, `bridge-under.nwgraph`, `tumble-source.nwgraph`
-and `hund-source.nwgraph` are ordinary editable Common
-film graphs: editable solid/placement controls, materials, lights, sampled
-cameras and viewport. Keep the master, linked scenes and score together. There are no external asset
-dependencies, runtime forks, optional vendor feature, or media files.
+`debris-village-study.nwgraph` in Nodewerk Studio. This study montage uses
+selected source layers from beats **[0,192)**, **[208,240)** and
+**[336,360)**, **[536,640)**, then cuts to the existing village sequence
+at beat **784**. Unrepresented intervals **[192,208)**, **[240,336)**, **[360,536)**,
+**[640,784)** have no filler. The first 48 beats still cover
+only one concurrent source layer; the following views are partial too.
+There are now 816 of 1,425 source-axis beats with linked content (57.26%,
+up from 55.58%). This is
+a timing measurement, not a percentage of visual fidelity.
+
+| Selected source beats | Master ticks [start,end) | Child local start |
+| --- | --- | ---: |
+| [0,48), opening clothes lines | [0,705098) | 0 |
+| [48,64), Event 55 credits camera | [705098,940130) | 235033 |
+| [64,96), Event 52 street and facades | [940130,1410195) | 0 |
+| [96,128), Event 57 Sound 07 and Southcentral | [1410195,1880260) | 0 |
+| [128,160), Event 86 direction bridges | [1880260,2350324) | 0 |
+| [160,176), Event 72 progressive stock cropped cube/road | [2350324,2585357) | 19057 |
+| [176,192), Event 37 parking concrete | [2585357,2820389) | 0 |
+| [208,224), Event 31 partial opaque bridge and road | [2820389,3055422) | 0 |
+| [224,240), Event 99 partial Brown House/perimeter/side-shell and road | [3055422,3290454) | 0 |
+| [336,360), Event 156 selected original bridge decks and houses | [3290454,3643003) | 0 |
+| [536,560), Event 82 selected opaque town layers | [3643003,3995552) | 0 |
+| [560,576), Event 83 selected opaque layers / half-phase camera | [3995552,4230584) | 0 |
+| [576,600), Event 115 selected moving opaque layer | [4230584,4583133) | 0 |
+| [600,620), Event 87 selected rotating/rising wool layer | [4583133,4876923) | 32643 |
+| [620,640), Event 88 selected moving road and static bridge | [4876923,5170714) | 0 |
+| [784,1248), existing village montage | [5170714,11986654) | unchanged per cut |
+
+The linked [Event 52 study](../../references/farbrausch/studies/debris/visuals-02/README.md)
+adds the road, original camera/zoom, opaque city sections and separately
+driven clothing facades. Its moving Explode cube, world credit cards,
+clothing ropes, original textures and original post are still missing.
+The [full Event 57 study](../../references/farbrausch/studies/debris/sound-07-tail/README.md)
+uses its distinct road, both selected Southcentral buildings, light rig
+and original Shaker camera through all 470065 ticks. The second building
+is present from the start of the same shot; there is no cut or clock reset
+at beat 112. Its independent credits and moving Explode 1307 remain absent.
+Sound 07 is the original scene name, not an audio track. The linked
+[Event 86 study](../../references/farbrausch/studies/debris/direction-deck-scale/README.md)
+uses its separate source camera, opaque moving city, selected road/deck
+geometry and light rig. Early post 10474 and unrepresented draw layers
+are still missing. The [Event 72 ordinary-stock study](../../references/farbrausch/studies/debris/event72-stock/README.md)
+adds the actual cropped source camera and moving cube/roads/lights on its
+full original [160,176) event. Its stock normalized phase is explicitly a
+measured approximation, not the historical exact CZ4 clock. Actual 3900/3900
+FHD source owner/miss samples agree with that historical CPU graph, and
+actual stock UV is absent; texture/sky/Post126 and original material response
+remain omitted. The [connected receipt](event72-master-admission.json)
+binds the exact previously measured prospective composition and confirms
+the actual current connected composition read and selected three-profile
+roles (63.769 s), graph/score/child bytes and all 31 previous sources.
+No new whole-film or native playback claim.
+The [Event 37 study](../../references/farbrausch/studies/debris/cube-greetings-parking/README.md)
+uses the original widening camera, opaque garage and paired columns. Its
+absolute source ticks **[2585357,2820389)** use the complete authored interval [0,1];
+the detached montage placement does not retime it. Post126 and the remaining animated greetings are not substituted.
+The [Event 31 opaque bridge source](../../references/farbrausch/studies/debris/bridge-opnv/supports/README.md)
+adds selected actual closed deck/joint/support geometry and finite road via
+the original panning camera over [208,224). The original central 1,500
+configured mesh-instance particles, bent rails, concurrent Stripes117 and
+Post127, city/sky and original material response remain major omissions.
+This is a progressive source geometry cut, not the complete particle scene;
+[192,208) remains unrepresented. The [connected receipt](event31-master-admission.json)
+binds the actual current selected cut to its approved prospective source proof.
+Actual connected composition read and selected three-profile link passed
+58.946 s with identical prospective role hashes and all32 prior child
+labels/local ranges/hashes preserved; no new whole-film or native playback.
+The [Event 99 approved existing side-shell source reuse](../../references/farbrausch/studies/debris/event99-crossing/PROSPECTIVE-REUSE.md)
+adds the exact existing 50-object source leaf with Brown House, perimeter,
+side-shell, finite road, original camera and two points on [224,240).
+The original independently scheduled disjoint Post134 is explicitly omitted,
+not approximated by broadening existing late Glare. Its historical one-cue
+effect receipt remains byte-identical. Other buildings/curves/particles/sky
+and source bitmap/UV/material response remain significant omissions. The
+[connected receipt](event99-master-admission.json) binds the current
+partial source cut to the independently reviewed prospective source proof.
+Actual connected composition read and selected three-profile links passed
+70.450 s with identical prospective role hashes and all33 prior child
+labels/local ranges/hashes preserved; no new whole-film or native playback.
+The [Event 82 town study](../../references/farbrausch/studies/debris/event82-town/README.md)
+adds the genuine camera, road, selected houses and source light rig at
+absolute source ticks **[7873585,8226134)**. It includes selected MS01, MS03, MS05 opaque geometry and all eleven
+MS02 opaque wall/roof pieces, including four source X-centered pairs,
+plus eleven original closed size01 annex pieces under the separate 19969
+source path, including two Z-centered pairs. At tick 180000 of the child,
+FHD pixel (0,353) now belongs to an annex wall, not clear color.
+It does not include MS02's separate window/trim and overlay passes,
+remaining town layers, original textures, sky or clouds. It keeps the original viewport clear
+color instead of inventing a substitute sky. The stock normalized camera
+phase differs from integer source Buzz by at most 2.998393e−6; these
+are exact source window bounds, not a bit-exact optical playback claim.
+The [Event 83 study](../../references/farbrausch/studies/debris/event83-noise/README.md)
+adds the distinct first-half camera and 47 selected original opaque/road
+placements at absolute source ticks **[8226134,8461166)**. Its seven
+keys retain the full camera carrier, but only local [0,235032) is
+selected; the unused remainder is not part of this event. There is no
+concurrent global post in this window. Other town branches, sunflare,
+source sky, noise and texture/material response remain omitted, rather
+than filled with substitutes. This is actual linked timeline coverage,
+not visual parity.
+The [Event 115 wooler study](../../references/farbrausch/studies/debris/event115-wooler/README.md)
+adds a real but partial moving environment at absolute source ticks
+**[8461166,8813715)**. Its eight selected opaque house pieces, 16 source
+posts and two Points follow the original shared linear scene translation;
+the six-key source camera observes them in real stock FHD crop controls.
+The [additional source tower walls](../../references/farbrausch/studies/debris/event115-wooler/TOWER-PANELS.md)
+add 36 original moving panels to that same leaf without changing its local
+clock, camera, lights or placement among the other 27 cuts. The selected
+panels use a matte receiver-only material; their texture and shadow response
+is not presented as original. The changed leaf has separately verified stock
+FHD source roles and positive CPU viewport rays, not a new whole-film link.
+The [additional source tower and hidden road study](../../references/farbrausch/studies/debris/event115-wooler/road/README.md)
+restores 96 actual distinct tower panels and four genuine one-sided moving
+road quads under the same X source owner. Eight CPU new tower occluder rays
+and all seven prior tower witnesses unchanged were measured. The hidden
+road contributes genuine editable source surface, not a claimed visible
+improvement. Selected clock, camera and placement are unchanged.
+Event 115 has no independent global post. Source additive Grid/sky, deeper
+scene layers, original texture/material response remain omitted.
+No filler or replacement sky is added. Normalized stock phase differs from
+integer Buzz by at most 2.873131e−6 (three one-tick knot crossings).
+The [Event 87 wool study](../../references/farbrausch/studies/debris/event87-wool/README.md)
+adds the distinct original 24 selected rotating/rising opaque house/post
+placements and two moving source lights at [8813715,9107505) absolute
+source ticks. Six original camera keys with Mode35 shake are carried
+through local [32643,326433) rather than reset. The original source
+phase 0.1→1 is approximated with bounded stock timing and transform
+tracks. The [additional source road and tilted highway study](../../references/farbrausch/studies/debris/event87-wool/road-bridge/README.md)
+restores four authentic moving one-sided road patches and thirty-nine
+actual opaque static bridge components, original three source repeats and
+fixed tilt. Eleven new CPU viewport rays and four unchanged previous
+witnesses were measured. Original alternate scene, particle path, rails/
+glass, bent shapes, source texture/material response remain omitted.
+No independent global post in this source window; no visual parity claim.
+The [Event 88 wool/bridge study](../../references/farbrausch/studies/debris/event88-wool/bridge/README.md)
+adds four genuine original one-sided animated road quads with named cubic
+translation, two genuine moving source lights and thirteen original static
+closed opaque bridge components. The cropped two-key Mode35 camera selects
+[0,293791) of a 435246-tick full carrier, absolute original [9107505,9401296).
+The [additional actual rotating tower study](../../references/farbrausch/studies/debris/event88-wool/towers/README.md)
+restores thirty original tower panels under the same animated road-world
+owner. Nine new nearer CPU rays at five times; nine previous bridge/road
+witnesses remain identical, two actually gain authentic nearer towers.
+The [additional actual low-house geometry study](../../references/farbrausch/studies/debris/event88-wool/houses/README.md)
+restores fifty-two genuine closed components in thirteen source occurrences.
+Ten new nearer FHD CPU rays, nineteen earlier witnesses unchanged and one
+legitimately source-occluded; source R2T texture/material response remains
+omitted. The [actual second anisotropic house study](../../references/farbrausch/studies/debris/event88-wool/sheared-houses/README.md)
+restores another 48 genuine nonorthogonal closed components through stock
+nested rotate and positive scale, not fitted boxes. Ten new nearer FHD
+witnesses and all 30 earlier witnesses unchanged. Other rails/glass, bent bridge and R2T response remain omitted.
+The existing stock finite-patch route retains actual motion without a new
+engine operator or proxy solids. No original-frame parity claim.
+The linked score retains only the existing zero-gain clock marker;
+no soundtrack is supplied or implied. Keep the master, manifest, linked
+child files and score together. There are no external asset dependencies.
 
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add 705098 to those presentation times for this
-montage. Child-local times, including retained passes and the fade, stay
-unchanged. The final two cuts play at [7050973,7286005) and
-[7286005,7521038). Global glare now owns [7050973,8461167), clipped by
-the end of the study. No glare is active in the opening.
+with beat 784 at zero. Add **5170714** to those presentation times here.
+The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
+still uses the second half of its [32,64) event and never restarts its
+phase. The earlier Event 37 addition had already raised 25 cuts to 26
+and 9166264 to 9401296 ticks. Event 82 added **352549 ticks**, yielding
+**27 cuts / 9753845 ticks**. Event 115 adds another **352549 ticks** to reach
+**28 cuts / 10106394 ticks**. Event 83 then adds **235032 ticks**,
+reaching **29 cuts / 10341426 ticks**. Event 87 then adds **293790 ticks**,
+reaching **30 cuts / 10635216 ticks**. Event 88 adds **293791 ticks**,
+reaching **31 cuts / 10929007 ticks**. Event 72 inserts **235033 ticks** at
+beat 160, reaching **32 cuts / 11164040 ticks**. Event31 inserts another
+**235033 ticks** at source beat208, reaching **33 cuts / 11399073 ticks**.
+Event99 inserts **235032 ticks**, reaching **34 cuts / 11634105 ticks**.
+Event156 inserts **352549 ticks**, reaching **35 cuts / 11986654 ticks**.
+All previous 34 child sources,
+order and child-local windows are unchanged. Output time is contiguous because
+missing source windows are omitted, not filled. The last two cuts now
+play at [11516589,11751621) and [11751621,11986654).
+
+Existing Glare owner 10441 keeps its original parameters and remains on
+the same two later shots. The new interval is **[11516589,12926783)**,
+exactly 352549 ticks after its previous position, and is clipped at
+the study end. It serves neither Bridge-under nor the expanded early
+section. The missing early source post cannot be replaced with this Glare.
+
+[Stock FHD structural link](event82-master-link-fhd.json) verified the
+27-cue schedule, all 26 original child byte receipts, the shifted
+Glare, silent score and 307 linked shader roles; Event 82 owns its
+CSMain, FilmPrepare and FilmRefit, bound to the initial Event82 leaf
+listed in that receipt at exact Draft head
+`61f93211ee14de3c397157049822a303eeb90978`. After adding MS02's closed
+geometry, its centered pairs and the size01 annex, only the
+[changed leaf's FHD source roles and witnesses](../../references/farbrausch/studies/debris/event82-town/receipt.json)
+were rechecked. This is source lowering only, not a new DXIL
+package, native executable, QHD/UHD qualification, visible playback
+or physical validation.
+
+[Event 115 stock FHD structural link](event115-master-link-fhd.json)
+records all 28 cues, the unchanged 27 linked source identities and local
+intervals, the new silent clock and the Glare scope. Its exact source
+revision is identified in the receipt. It is historical evidence for the
+former Event115 child `90adb787…`, not a new full-master link of the updated
+child. The [updated leaf's isolated FHD source roles and measured views](../../references/farbrausch/studies/debris/event115-wooler/tower-receipt.json)
+are separate historical evidence for the then-current child. Timeline,
+score, Glare and all other child inputs remained unchanged at that revision.
+
+[Event 83 stock FHD structural link](event83-master-link-fhd.json)
+records the actual 29-cut mixed composition, all 28 prior child identities
+and local ranges, shifted later presentation intervals and Glare scope,
+augmented silent clock and the exact selected first-half child. This is
+portable source lowering, not executable, native playback or RTX acceptance.
+That actual whole-source receipt remains historical for the 29-cut inputs.
+[Event 87 connected master admission](event87-master-admission.json) verifies
+all 29 exact prior child identities and ranges, the new cropped scene through
+actual stock source lowering at the three output extents, the 30-cut connected
+composition, silent clock, and shifted Glare. No new whole-source link
+was run here; full current whole-film lowering/packaging stays separate.
+
+[Event 88 connected master admission](event88-master-admission.json) verifies
+all 30 exact prior child identities and ranges, new cropped scene through
+actual scoped stock source lowering at three output extents, the 31-cut
+connected composition, silent clock, and shifted Glare. Historical whole
+FHD evidence remains for the prior input tuple; no new whole-source link
+was run here.
+
+[Event 115 changed-leaf connected admission](event115-road-towers-admission.json)
+records the exact updated linked source identity and all other 30 unchanged
+children/ranges, unchanged score/Glare and actual scoped selected-cue
+source link. No new master ticks or whole-film source link.
+
+[Event 87 changed-leaf connected admission](event87-road-bridge-admission.json)
+records updated linked source identity and all other 30 unchanged children,
+unchanged score/Glare and actual scoped selected-cue source link. Same
+master file, no new timeline credit or whole-film source link.
+
+[Event 88 changed-leaf connected admission](event88-towers-admission.json)
+records updated linked source identity and all other 30 unchanged children,
+unchanged score/Glare and actual scoped selected-cue source link. Same
+master file, no new timeline credit or whole-film source link.
 
 ## Retained red and clothing facades
 
@@ -1183,17 +1398,22 @@ does not establish complete visual fidelity or completion of the demo.
 
 ## Remaining source groups and a production route
 
-Following the isolated opening pass, the village section runs from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
+After selected source layers through beat 160 and the separate Event 37 and 82 spans [176,192) and [536,560), the village section resumes from beat 784 through Hund return at beat 1248, including the explicit fade plateau and the retained-house slice at [1136,1184). The connected study also realizes the saturated portion of the independent fade through beat 1020; the independent fade's partial interval attenuates the stock greeting study in the display domain. This is not a percentage of complete fidelity. Treat the
 remaining cameras and independently scheduled effect/runtime roots as
 source-driven groups, not a cut-only sequence or an implied missing shot:
 
 | Remaining source span | Observed families to inventory and author |
 | --- | --- |
 | [0,48) | Three clothes-line passes linked. Remaining title, scripts, environment, fade and composition open. |
-| [48,160) | Further credits and Rorschach camera layers. |
-| [160,272) | Cube, bridge/crossing and train. |
-| [272,464) | Park, wool and pipe passages. |
-| [464,640) | Tower/bridge, noise and wool sequences. |
+| [48,64) | Linked Event 55 camera, city, street and moving cube. Credits cards, scripts, sky and early post remain open. |
+| [64,96) | Linked Event 52 street, camera and opaque city layers. The moving Explode cube, ropes, credits cards, other materials and early post remain open. |
+| [96,128) | Linked one continuous Event 57 shot with both selected Southcentral structures. Credits, the sound cube and early post remain open. |
+| [128,160) | Linked Event 86 with its separate camera, corrected bridge decks and opaque city layers. Early post, world credit cards and other draws remain open. |
+| [160,176) | Event 72: exact nonzero source phase, moving cube and other layers still open. |
+| [176,192) | Linked selected Event37 garage and columns. Post, animated greeting and remaining graphics open. |
+| [192,272) | Remaining cube, bridge/crossing and train. |
+| [272,464) | Park, wool and pipe passages. Event156 [336,360) links selected original opaque bridge/house/road geometry and source camera/light; independent Post157 and Stripes160, other bridge/city, particles, original materials remain omitted. |
+| [464,640) | Tower/bridge, noise and wool; Event 82 at [536,560) now links selected opaque town layers. Missing Event 82 sky, clouds and remaining town/material work stay open. |
 | [640,784) | Mover, towers and LA particles with independent script/IPP. |
 | [944,968) | Base-camera and authored solid greeting increment added; exact post/visibility comparison pending. |
 | [968,1020) | Base camera 9423 added to 1008 with approximate glare; fade 663 uses display-domain attenuation followed by the black plateau through 1020. Native legacy glare, sunflare and capture proof remain outstanding. |
@@ -1215,10 +1435,10 @@ The draft is now enrolled under the [version 2 editable film delivery contract](
 introduced by [PR #126](https://github.com/Bateriusz/nodewerk/pull/126)
 ([issue #125](https://github.com/Bateriusz/nodewerk/issues/125)).
 The canonical master basename follows the sample slug, and `delivery.json`
-declares all twenty-one linked graphs and the silent 48 kHz score.
-The declared NWAS SHA-256 is the same as the master's score node:
-`bce113779eded1f37df0f069bf29ec7a6bdc40ab1ac3eef318f8d1c8a226a861`.
-The connected clip duration and source score endpoint are both **7,050,973 ticks** (146.895271 seconds). The Tumble/Hund addition preserves the preceding eighteen child graph blobs and cue clocks, including the 705,097-tick retained-house slice. It extends the silent score and updates both declared compiled identities. Earlier Hund and fade edits remain historical partial-study evidence.
+declares all twenty-five linked graphs and the silent 48 kHz score.
+The compiled NWAS SHA-256 is the same as the master's score node:
+`3cbc452691eea34d63499141c0f86357d3a253e820a7bb1a2c68a8b52fc2830d`.
+The connected clip duration and score endpoint are both **9,166,264 ticks** (190.963833 seconds). The Event 57 peer uses the complete reviewed opaque study instead of the earlier trimmed one. Event 86 adds its own peer. The earlier Event 55 and Event 52 and all village child graph blobs and local cue clocks are unchanged, including the 705,097-tick retained-house slice. The silent score's voices and notes are unchanged. Earlier Tumble/Hund, Hund and fade edits remain historical partial-study evidence.
 The migration itself preserved the then-existing camera/scene/audio/master bytes; the subsequent two-shot increment appended two children. The earlier fade increment shortened only the selected camera window at saturation and appended the plateau. The following Hund cameras were appended at their real cut boundaries; each later addition retains preceding linked child blobs, including the shaped fade. After a sample edit the ordinary Windows producer and independent Linux archive
 verifier must establish exact-head compilation and qualification.
 A technically qualified partial study is not the final soundtrack, the
