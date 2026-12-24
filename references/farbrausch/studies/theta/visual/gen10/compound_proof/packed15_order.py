@@ -101,7 +101,7 @@ def execute(programs,plan,poison):
     total=sum((1<<k)**2 for k in range(10,-1,-1))
     out=np.empty((total,4),dtype=np.uint8)
     check_banks(a,b,out)
-    trace=[];offset=0;branch_alpha=[];branch_hashes=[];packed15_levels=[]
+    trace=[];offset=0;glow_strand_alpha=[];branch_alpha=[];branch_hashes=[];packed15_levels=[]
     for step in plan:
         name,i,src,dst,w=step
         if name=='glow':
@@ -109,16 +109,17 @@ def execute(programs,plan,poison):
             if axis==0:a[:]=line[None,:,:]
             else:a[:]=line[:,None,:]
             # Actual four source lanes including independent alpha, prior to merge.
-            branch_alpha.append([int(line[:,3].min()),int(line[:,3].max())])
+            glow_strand_alpha.append([int(line[:,3].min()),int(line[:,3].max())])
         elif name in ('affine','affine_add'):
-            coeff=fixed_affine(programs[i].final_affine,N);branch_hash=sha256()
+            coeff=fixed_affine(programs[i].final_affine,N);branch_hash=sha256();alpha_min,alpha_max=32767,0
             for y in range(N):
                 row=affine_row(a,y,coeff);branch_hash.update(row.astype('<u2',copy=False).tobytes())
+                alpha_min=min(alpha_min,int(row[:,3].min()));alpha_max=max(alpha_max,int(row[:,3].max()))
                 b[y]=row if name=='affine' else np.minimum(row.astype(np.uint32)+b[y],32767)
-            branch_hashes.append(branch_hash.hexdigest())
+            branch_hashes.append(branch_hash.hexdigest());branch_alpha.append([alpha_min,alpha_max])
         elif name=='add':
             # No extra interpolation/identity affine in this actual branch.
-            branch_hashes.append(digest(a))
+            branch_hashes.append(digest(a));branch_alpha.append([int(a[:,:,3].min()),int(a[:,:,3].max())])
             for y in range(N):b[y]=np.minimum(a[y].astype(np.uint32)+b[y],32767)
         elif name=='store':
             # Initial destination is only the combined source, once.
@@ -135,7 +136,7 @@ def execute(programs,plan,poison):
         else:raise ValueError('unknown private stage')
         trace.append(step)
     need(offset==total and tuple(trace)==plan,'partial order/output')
-    return out,dict(trace=trace,branch_alpha=branch_alpha,logical_bank_bytes=[a.nbytes,b.nbytes],destination_bytes=out.nbytes,branch_hashes=branch_hashes,packed15_level_hashes=packed15_levels,pixels=sum(s[-1]**2 for s in trace))
+    return out,dict(trace=trace,glow_strand_alpha=glow_strand_alpha,branch_alpha=branch_alpha,logical_bank_bytes=[a.nbytes,b.nbytes],destination_bytes=out.nbytes,branch_hashes=branch_hashes,packed15_level_hashes=packed15_levels,pixels=sum(s[-1]**2 for s in trace))
 
 
 def scalar_stripe(program,axis):
@@ -194,9 +195,13 @@ def proof(asset):
     # Exact source branch order and independent stock branch reads first.
     prove_source(asset);programs=tuple(read(x) for x in asset['branches']);plan=itinerary()
     actual,receipt=execute(programs,plan,poison=13)
-    alternate,_=execute(programs,plan,poison=32767)
+    alternate,alternate_receipt=execute(programs,plan,poison=32767)
     reference,branches,levels=independent_reference(programs)
     need(receipt['branch_hashes']==[digest(b) for b in branches] and receipt['packed15_level_hashes']==levels,'all packed15 branch/mip lanes differ before quantization')
+    need(receipt==alternate_receipt,'stale B changed packed15 branch/mip or stage receipt')
+    need(receipt['branch_alpha']==[[int(b[:,:,3].min()),int(b[:,:,3].max())] for b in branches], 'actual post-affine branch alpha extrema differ from materialized reference')
+    need(receipt['glow_strand_alpha']==[[32764,32767]]*3 and receipt['branch_alpha']==[[32764,32767],[32763,32767],[32764,32767]],'source alpha-stage distinction changed')
+    alpha_witness=branches[1][0,581].tolist();need(alpha_witness==[3876,3876,3876,32763],'actual branch1 post-affine alpha discriminator changed')
     need(np.array_equal(actual,reference) and np.array_equal(actual,alternate),'ordered two-bank and materialized reference differ or stale B leaked')
     # Order is a separate structural obligation, not just commutative final ADD equality.
     mutations=(plan[:2]+plan[4:6]+plan[2:4]+plan[6:],plan[:4]+plan[6:],plan[:6]+plan[7:],plan[:7]+plan[8:9]+plan[7:8]+plan[9:],
@@ -229,7 +234,7 @@ def proof(asset):
     # Alpha is independently computed by both paths, not copied from RGB or forced opaque.
     need(all(np.any(b[:,:,3]!=b[:,:,0]) for b in branches) and all(lo<hi for lo,hi in receipt['branch_alpha']),'source branch alpha controls absent')
     need(receipt['logical_bank_bytes']==[8388608,8388608] and receipt['destination_bytes']==5592404 and receipt['pixels']==7689557 and len(receipt['trace'])==17,'logical reservation/work derivation changed')
-    receipt.update(operand_controls=source_controls,early_mip_rgb=[int(true>>7),int(wrong>>7)],output_sha256=sha256(actual.tobytes()).hexdigest(),all_rgba_bytes=actual.nbytes,negative_order_cases=len(mutations),negative_bank_cases=4,scope='private neutral CPU source-operand witness, no captured image')
+    receipt.update(operand_controls=source_controls,branch1_alpha_min_witness=dict(pixel=[581,0],packed15=alpha_witness),early_mip_rgb=[int(true>>7),int(wrong>>7)],output_sha256=sha256(actual.tobytes()).hexdigest(),all_rgba_bytes=actual.nbytes,negative_order_cases=len(mutations),negative_bank_cases=4,scope='private neutral CPU source-operand witness, no captured image')
     return receipt
 
 if __name__=='__main__':

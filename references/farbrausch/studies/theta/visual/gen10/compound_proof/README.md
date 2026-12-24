@@ -52,10 +52,13 @@ independent reference computes source stripe colors using explicit scalar
 packed15 GammaCode and source interpolation, materializes three separate
 branches, combines them before quantization and mip, then compares every
 packed15 branch and every packed15 mip hash plus **every** RGBA8 byte
-across 1,398,101 texels. All four lanes are separately computed. The three
-branch alpha ranges are 32764–32767, independent of RGB, not copied from
-RGB or forcibly filled as opaque. Final alpha is 255 because the actual
-source branches saturate it. Source no-output scalar controls include:
+across 1,398,101 texels. All four lanes are separately computed. The three pre-affine Glow strand alpha ranges are 32764–32767; the actual
+post-affine branch alpha ranges are respectively 32764–32767, 32763–32767,
+and 32764–32767, independently matched against the materialized reference.
+Actual post-affine branch1 pixel (581,0) is RGBA15 (3876,3876,3876,32763).
+Alpha is not copied from RGB or forcibly filled as opaque. Final alpha is
+255 because the actual source branches saturate it. Both poisoned-bank
+executions also match all packed15 branch and mip hashes before quantization. Source no-output scalar controls include:
 
 | Actual source coordinate | Three RGB15 operands | Combined RGB8 |
 | --- | --- | --- |
