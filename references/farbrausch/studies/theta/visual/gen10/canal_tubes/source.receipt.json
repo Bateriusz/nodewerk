@@ -1,0 +1,237 @@
+{
+  "all_selected_extra_side_quads": 804,
+  "base_face_corners": 804,
+  "base_faces": 204,
+  "base_topological_edges": 402,
+  "base_topological_vertices": 200,
+  "base_triangles": 396,
+  "conditional_selection_bound": [
+    {
+      "conditional_max_triangles": 1288,
+      "conditional_x86_seed_wrap": true,
+      "maximum_selected_face_count": 114,
+      "maximum_side_faces": 446,
+      "possible_alias_record_counts": [
+        200,
+        804
+      ],
+      "seed": 0,
+      "witness_alias_count": 333
+    },
+    {
+      "conditional_max_triangles": 1242,
+      "conditional_x86_seed_wrap": true,
+      "maximum_selected_face_count": 107,
+      "maximum_side_faces": 423,
+      "possible_alias_record_counts": [
+        200,
+        804
+      ],
+      "seed": 1,
+      "witness_alias_count": 567
+    },
+    {
+      "conditional_max_triangles": 1290,
+      "conditional_x86_seed_wrap": true,
+      "maximum_selected_face_count": 114,
+      "maximum_side_faces": 447,
+      "possible_alias_record_counts": [
+        200,
+        804
+      ],
+      "seed": 2,
+      "witness_alias_count": 639
+    },
+    {
+      "conditional_max_triangles": 1276,
+      "conditional_x86_seed_wrap": true,
+      "maximum_selected_face_count": 112,
+      "maximum_side_faces": 440,
+      "possible_alias_record_counts": [
+        200,
+        804
+      ],
+      "seed": 3,
+      "witness_alias_count": 475
+    },
+    {
+      "conditional_max_triangles": 1342,
+      "conditional_x86_seed_wrap": true,
+      "maximum_selected_face_count": 121,
+      "maximum_side_faces": 473,
+      "possible_alias_record_counts": [
+        200,
+        804
+      ],
+      "seed": 4,
+      "witness_alias_count": 455
+    }
+  ],
+  "conditional_seven_total": 9122,
+  "max_triangles_all_seven": 14028,
+  "max_triangles_per_owner": 2004,
+  "proof": "topological triangle cardinality bound, not actual PRNG roster or stock scene admission",
+  "tube_roles": [
+    {
+      "editor_x": 25,
+      "offsets": [
+        155876,
+        156812,
+        157596,
+        158988,
+        159856,
+        161248
+      ],
+      "placement": [
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.25,
+        -12.0,
+        8.625,
+        -0.875
+      ],
+      "seed": 0
+    },
+    {
+      "editor_x": 29,
+      "offsets": [
+        155800,
+        156908,
+        157884,
+        159420,
+        160096,
+        161632
+      ],
+      "placement": [
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.25,
+        -12.0,
+        8.625,
+        0.0
+      ],
+      "seed": 1
+    },
+    {
+      "editor_x": 33,
+      "offsets": [
+        155724,
+        156716,
+        157812,
+        159312,
+        160036,
+        161536
+      ],
+      "placement": [
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.25,
+        -12.0,
+        8.625,
+        1.0
+      ],
+      "seed": 2
+    },
+    {
+      "editor_x": 37,
+      "offsets": [
+        155648,
+        156620,
+        157668,
+        159096,
+        159916,
+        161344
+      ],
+      "placement": [
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.25,
+        -12.0,
+        8.625,
+        2.0
+      ],
+      "seed": 3
+    },
+    {
+      "editor_x": 41,
+      "offsets": [
+        155572,
+        156524,
+        157740,
+        159204,
+        159976,
+        161440
+      ],
+      "placement": [
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.25,
+        -12.0,
+        8.625,
+        3.125
+      ],
+      "seed": 4
+    },
+    {
+      "editor_x": 45,
+      "offsets": [
+        155496,
+        156428,
+        157524,
+        158880,
+        159796,
+        161152
+      ],
+      "placement": [
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.25,
+        -12.0,
+        8.625,
+        4.0
+      ],
+      "seed": 4
+    },
+    {
+      "editor_x": 49,
+      "offsets": [
+        155420,
+        156332,
+        157452,
+        158772,
+        159736,
+        161056
+      ],
+      "placement": [
+        1.0,
+        1.0,
+        1.0,
+        0.0,
+        0.0,
+        0.25,
+        -12.0,
+        8.625,
+        -2.25
+      ],
+      "seed": 4
+    }
+  ]
+}
