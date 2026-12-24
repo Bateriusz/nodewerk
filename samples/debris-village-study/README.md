@@ -92,9 +92,13 @@ placements and two moving source lights at [8813715,9107505) absolute
 source ticks. Six original camera keys with Mode35 shake are carried
 through local [32643,326433) rather than reset. The original source
 phase 0.1→1 is approximated with bounded stock timing and transform
-tracks. The unrepresented bridge, alternate scene, particles, road,
-source textures and material effects remain omitted. No independent
-global post in this source window; no visual parity claim.
+tracks. The [additional source road and tilted highway study](../../references/farbrausch/studies/debris/event87-wool/road-bridge/README.md)
+restores four authentic moving one-sided road patches and thirty-nine
+actual opaque static bridge components, original three source repeats and
+fixed tilt. Eleven new CPU viewport rays and four unchanged previous
+witnesses were measured. Original alternate scene, particle path, rails/
+glass, bent shapes, source texture/material response remain omitted.
+No independent global post in this source window; no visual parity claim.
 The [Event 88 wool/bridge study](../../references/farbrausch/studies/debris/event88-wool/bridge/README.md)
 adds four genuine original one-sided animated road quads with named cubic
 translation, two genuine moving source lights and thirteen original static
@@ -175,6 +179,11 @@ was run here.
 records the exact updated linked source identity and all other 30 unchanged
 children/ranges, unchanged score/Glare and actual scoped selected-cue
 source link. No new master ticks or whole-film source link.
+
+[Event 87 changed-leaf connected admission](event87-road-bridge-admission.json)
+records updated linked source identity and all other 30 unchanged children,
+unchanged score/Glare and actual scoped selected-cue source link. Same
+master file, no new timeline credit or whole-film source link.
 
 ## Retained red and clothing facades
 
