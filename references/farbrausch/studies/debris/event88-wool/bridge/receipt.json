@@ -1,0 +1,219 @@
+{
+  "graph": "5b7becfe78c702266f7b1fe3cf1dfbc4f72a330b9a639b4d04a80cd1a65c791a",
+  "previous_graph": "bf558f69fb5ffe42a6d0304b7eda48dc83e95cea6409871b9f81fc8fee07a20c",
+  "source_window": [
+    9107505,
+    9401296
+  ],
+  "selected_local": [
+    0,
+    293791
+  ],
+  "carrier": 435246,
+  "world_corner_error": 1.1443916996305594e-16,
+  "actual_previous_roads_lights_camera_unchanged": true,
+  "studio_edit_undo_save_reopen": true,
+  "bridge_cpu_samples": [
+    {
+      "tick": 0,
+      "pixel": [
+        1845,
+        725
+      ],
+      "owner": "bridge_32823_0_0",
+      "depth": 0.22143052496839596,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ],
+      "prior_owner": "road_0_1",
+      "prior_depth": 4.908039480788775
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        345,
+        785
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.18812653571023422,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ],
+      "prior_owner": "road_1_0",
+      "prior_depth": 4.527454341727465
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        365,
+        865
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.19076834414299332,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ],
+      "prior_owner": "road_1_0",
+      "prior_depth": 4.103218725617062
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        485,
+        845
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.19529597495566187,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        505,
+        925
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.19352178558568134,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1845,
+        925
+      ],
+      "owner": "bridge_32823_0_0",
+      "depth": 0.19740640486023858,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ],
+      "prior_owner": "road_0_1",
+      "prior_depth": 2.5677414086167576
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        525,
+        885
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.1955855664021955,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        545,
+        965
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.1972274604959149,
+      "rgb": [
+        0.07663971175198062,
+        0.09917049972516048,
+        0.1180274972748251
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    }
+  ],
+  "unchanged_road_cpu": [
+    {
+      "tick": 0,
+      "pixel": [
+        825,
+        865
+      ],
+      "owner": "road_0_0",
+      "rgb": [
+        0.09803529411764705,
+        0.11811372549019608,
+        0.1381921568627451
+      ],
+      "depth": 4.103219106128696
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1745,
+        925
+      ],
+      "owner": "road_0_0",
+      "rgb": [
+        0.09803529411764705,
+        0.11811372549019608,
+        0.1381921568627451
+      ],
+      "depth": 2.7813392099944716
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        1065,
+        65
+      ],
+      "owner": "road_1_1",
+      "rgb": [
+        0.09803529411764705,
+        0.11811372549019608,
+        0.1381921568627451
+      ],
+      "depth": 28.691278996953997
+    }
+  ],
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 2896,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "2d7ffe28427dcaede8f3afd6a59126f282975b580e87f6c16354b4819d03606e",
+        "FilmPrepare": "a2a987193da73719fb7bc6da215f88743d8c77db8a4a5bc16d156996128cf782",
+        "FilmRefit": "0e292d5adafd51bb59118cbd125c7e9deb6351a12617e8f85615314a1763b969"
+      }
+    },
+    "2560": {
+      "scratch": 2896,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "de733d79a3c101a105e8395ca1a074094ab9907c161a4786594f7124bc661f02",
+        "FilmPrepare": "0ad3ebdcd2854a681b598c000803147f111d8d24bc979dc7b5e86a52f79f0980",
+        "FilmRefit": "2f2adbf797c911d5dd6fc25108dc4ed14cc48caaa09e2a30c50b19f8c40b1e5f"
+      }
+    },
+    "3840": {
+      "scratch": 2896,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "d6b954b7391025fd87884eea42745c98aeb6c0dd066c96f7da31949ff4a66763",
+        "FilmPrepare": "5bb352ea31e2f4f948c03341b6abb60cb198c2233bd5fd14de10723a2d3ced02",
+        "FilmRefit": "f3de9756e37c09524eaee66b64110149213fcda2559cd8616fe9e836ebd2b049"
+      }
+    }
+  }
+}
