@@ -1,7 +1,8 @@
 # Debris Event 83 — authentic selected static opaque layer and cropped camera
 
-A **detached** source increment for #412. No shipping master or engine changes;
-no source timeline coverage or fidelity promotion. Source: both pinned v14
+A source increment for #412. The initial detached receipts remain scoped;
+the current 47-object source is selected in the 29-cut experiment master
+for local [0,235032). No engine change or fidelity promotion. Source: both pinned v14
 author project files at [farbrausch/fr_public](https://github.com/farbrausch/fr_public/tree/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/data/debris),
 under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Visuals and
 direction by theunitedstatesofamerica/fiver2 and Farbrausch. Neither source
@@ -37,8 +38,8 @@ full-phase endpoint camera direction is distinct, and letterbox negative
 control passes. Portable linked cropped source lowering emits CSMain,
 FilmPrepare and FilmRefit at each FHD/QHD/UHD extent, 2032 B prepared scratch
 and 13 frame operations. No DXIL, native/RTX, full-film link, Studio lifecycle,
-final review, or delivery claim. Do not select this carrier as master until
-coordinator review and all outstanding source/scene gates are resolved.
+final review, or delivery claim. Never select the unneeded remainder in the master. The first detached receipt
+is historical; the separate whole-master source link binds only the selected half.
 
 Reproduce with the two original authorized visual source projects held locally:
 ```sh
@@ -63,7 +64,8 @@ with `--original`; the new candidate adds 35 actual closed opaque occurrences
 (47 total) with its own ambient/matte treatment. Neither previous geometry,
 camera, clock nor source-production controls change. Source geometry only,
 no texture or source transparency claim. Remaining 5777 group, sunflare, sky,
-noise and material response remain unimplemented; no master insertion.
+noise and material response remain unimplemented. This is incomplete visual
+fidelity, not a blocker to the bounded authentic cut under stock admission.
 
 The applicable stock CLI now validates 66 nodes. Six actual FHD frame-oracle
 rays across the selected interval hit the added cluster (depth range

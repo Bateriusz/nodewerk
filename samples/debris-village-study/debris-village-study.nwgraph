@@ -151,10 +151,10 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 91cb38833e017f9a84533262e4b0f118192e04f8391a5d1fdf3b3dc7fbdb25df
+  param sha256 c6a0eb12e4f280d5b010b9865fb0ff2a6c974aea11b208b9d4aa6acadc863f38
   param source silent-clock.song.json
 node sequence nw.film.compose@2.0.0 frequency=initialization residency=logical
-  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[9636329,11046523],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
+  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[9871361,11281555],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
   input clips hund_source.out
   input clock clock.out
   input score score.out
@@ -165,15 +165,21 @@ node event82 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 0
   param production noise-82-town.nwgraph
   input previous event37.out
+node event83 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 235032
+  param label "Source town camera beats 560-576 (Event 83, selected opaque layers, first half)"
+  param local_start 0
+  param production noise-83.nwgraph
+  input previous event82.out
 node event115 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 352549
   param label "Wooler beats 576-600 (Event 115, selected moving opaque layer)"
   param local_start 0
   param production wooler-115.nwgraph
-  input previous event82.out
+  input previous event83.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
-  param label "Study cut to village at beat 784 (beats 560-784 omitted)"
+  param label "Study cut to village at beat 784 (beats 600-784 omitted)"
   param local_start 0
   param production facade.nwgraph
   input previous event115.out

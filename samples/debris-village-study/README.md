@@ -3,12 +3,12 @@
 **Prototype, not the fr-041 remake or a release candidate.** Open
 `debris-village-study.nwgraph` in Nodewerk Studio. This study montage uses
 selected source layers from beats **[0,160)**, **[176,192)** and
-**[536,560)** and **[576,600)**, then cuts to the existing village sequence
+**[536,600)**, then cuts to the existing village sequence
 at beat **784**. Unrepresented intervals **[160,176)**, **[192,536)**,
-**[560,576)** and **[600,784)** have no filler. The first 48 beats still cover
+**[600,784)** have no filler. The first 48 beats still cover
 only one concurrent source layer; the following views are partial too.
-There are now 688 of 1,425 source-axis beats with linked content (48.28%,
-up from 46.60%). This is
+There are now 704 of 1,425 source-axis beats with linked content (49.40%,
+up from 48.28%). This is
 a timing measurement, not a percentage of visual fidelity.
 
 | Selected source beats | Master ticks [start,end) | Child local start |
@@ -20,8 +20,9 @@ a timing measurement, not a percentage of visual fidelity.
 | [128,160), Event 86 direction bridges | [1880260,2350324) | 0 |
 | [176,192), Event 37 parking concrete | [2350324,2585356) | 0 |
 | [536,560), Event 82 selected opaque town layers | [2585356,2937905) | 0 |
-| [576,600), Event 115 selected moving opaque layer | [2937905,3290454) | 0 |
-| [784,1248), existing village montage | [3290454,10106394) | unchanged per cut |
+| [560,576), Event 83 selected opaque layers / half-phase camera | [2937905,3172937) | 0 |
+| [576,600), Event 115 selected moving opaque layer | [3172937,3525486) | 0 |
+| [784,1248), existing village montage | [3525486,10341426) | unchanged per cut |
 
 The linked [Event 52 study](../../references/farbrausch/studies/debris/visuals-02/README.md)
 adds the road, original camera/zoom, opaque city sections and separately
@@ -53,6 +54,15 @@ remaining town layers, original textures, sky or clouds. It keeps the original v
 color instead of inventing a substitute sky. The stock normalized camera
 phase differs from integer source Buzz by at most 2.998393e−6; these
 are exact source window bounds, not a bit-exact optical playback claim.
+The [Event 83 study](../../references/farbrausch/studies/debris/event83-noise/README.md)
+adds the distinct first-half camera and 47 selected original opaque/road
+placements at absolute source ticks **[8226134,8461166)**. Its seven
+keys retain the full camera carrier, but only local [0,235032) is
+selected; the unused remainder is not part of this event. There is no
+concurrent global post in this window. Other town branches, sunflare,
+source sky, noise and texture/material response remain omitted, rather
+than filled with substitutes. This is actual linked timeline coverage,
+not visual parity.
 The [Event 115 wooler study](../../references/farbrausch/studies/debris/event115-wooler/README.md)
 adds a real but partial moving environment at absolute source ticks
 **[8461166,8813715)**. Its eight selected opaque house pieces, 16 source
@@ -75,20 +85,21 @@ child files and score together. There are no external asset dependencies.
 ### Reading the timing evidence
 
 Earlier sections and the Tumble/Hund source map use village-local ticks,
-with beat 784 at zero. Add **3290454** to those presentation times here.
+with beat 784 at zero. Add **3525486** to those presentation times here.
 The [Event 55 source study](../../references/farbrausch/studies/debris/credits-street/README.md)
 still uses the second half of its [32,64) event and never restarts its
 phase. The earlier Event 37 addition had already raised 25 cuts to 26
 and 9166264 to 9401296 ticks. Event 82 added **352549 ticks**, yielding
 **27 cuts / 9753845 ticks**. Event 115 adds another **352549 ticks** to reach
-**28 cuts / 10106394 ticks**. All previous 27 child sources, order and
-child-local windows are unchanged. Output time is contiguous because
+**28 cuts / 10106394 ticks**. Event 83 then adds **235032 ticks**,
+reaching **29 cuts / 10341426 ticks**. All previous 28 child sources,
+order and child-local windows are unchanged. Output time is contiguous because
 missing source windows are omitted, not filled. The last two cuts now
-play at [9636329,9871361) and [9871361,10106394).
+play at [9871361,10106393) and [10106393,10341426).
 
 Existing Glare owner 10441 keeps its original parameters and remains on
-the same two later shots. The new interval is **[9636329,11046523)**,
-exactly 352549 ticks after its previous position, and is clipped at
+the same two later shots. The new interval is **[9871361,11281555)**,
+exactly 235032 ticks after its previous position, and is clipped at
 the study end. It serves neither Bridge-under nor the expanded early
 section. The missing early source post cannot be replaced with this Glare.
 
@@ -111,7 +122,13 @@ revision is identified in the receipt. It is historical evidence for the
 former Event115 child `90adb787…`, not a new full-master link of the updated
 child. The [updated leaf's isolated FHD source roles and measured views](../../references/farbrausch/studies/debris/event115-wooler/tower-receipt.json)
 are separate evidence for the current child. Timeline, score, Glare and all
-other child inputs remain unchanged.
+other child inputs remained unchanged at that revision.
+
+[Event 83 stock FHD structural link](event83-master-link-fhd.json)
+records the actual 29-cut mixed composition, all 28 prior child identities
+and local ranges, shifted later presentation intervals and Glare scope,
+augmented silent clock and the exact selected first-half child. This is
+portable source lowering, not executable, native playback or RTX acceptance.
 
 ## Retained red and clothing facades
 

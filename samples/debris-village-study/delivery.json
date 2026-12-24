@@ -8,6 +8,7 @@
     "direction-deck-scale.nwgraph",
     "cube-greetings-parking.nwgraph",
     "noise-82-town.nwgraph",
+    "noise-83.nwgraph",
     "wooler-115.nwgraph",
     "breakout-wall.nwgraph",
     "breakout.nwgraph",
@@ -41,10 +42,11 @@
   "evidence": [
     "tumble-hund-source-map.json",
     "event82-master-link-fhd.json",
-    "event115-master-link-fhd.json"
+    "event115-master-link-fhd.json",
+    "event83-master-link-fhd.json"
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "91cb38833e017f9a84533262e4b0f118192e04f8391a5d1fdf3b3dc7fbdb25df"
+    "sha256": "c6a0eb12e4f280d5b010b9865fb0ff2a6c974aea11b208b9d4aa6acadc863f38"
   }
 }
