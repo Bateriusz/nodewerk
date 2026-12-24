@@ -654,6 +654,71 @@ The first product consumer is the north wall in
 shape is an adaptation of GlowRectOld and ordered TransformMul copies;
 original bitmap quantization/filtering, color detail and bump remain open.
 
+## Rounded-course relief for ordinary solids
+
+Set `solid_surface.version` to 4 and add `rounded_relief` to a used material
+that has a `rounded_rect_array` postlight course. The relief uses the
+course's local axes, phase and array offsets. The following fields control
+the independent height shape.
+
+```json
+"rounded_relief": {
+  "height": 0.45,
+  "flat_half": [0, 0],
+  "inverse_edge": [3, 5],
+  "phase_offset": [0, 0.03125]
+}
+```
+
+Height is signed. Zero copies the geometric normal through to shading.
+Each relative phase component is in [−.5,.5) periods. The finite binary32
+half-width and inverse edge must satisfy the same per-axis support rule as
+the color course. The height sums squared rounded caps, so its slope is
+continuous through the support edge and the periodic seam. It can vary
+inside a flat part of the color course. A live legacy `bump` and
+`rounded_relief` cannot be combined on the same material.
+
+The primary hit and the resolved camera determine two one-pixel
+differentials on the tangent plane. Each existing ray sample uses four
+equally weighted gradient taps over that footprint. Relief fades as a
+footprint grows from half a transition width to one transition width and
+as ray incidence falls from 1/128 to 1/256. The normal only affects
+diffuse and specular shading. The geometric hit, depth and shadow query
+continue to use the original ray and geometric normal. This follows the
+same stateless, world-static Common scope as postlight v3.
+
+Live materials with identical rows, columns and canonical row and column
+steps share one relief routine. Each slot retains its own axis and phase
+rows and profile bits. The selected object supplies its own inverse.
+Each group reserves `384+256*rows*columns+16*rows` work units. For a group
+of `k>1` live slots, add `64+4*k` within that group's charge. This covers
+the second slot lookup, selected constants, argument copies and a linear
+selector. Charge the largest group plus eight per point light per shaded
+sample. The compiler bounds the entire shader before expanding the arrays.
+The opt-in change adds no player package sections or resources.
+
+Two or more live v4 slots can also share a constant postlight expression
+when they have the same rounded layout and packed colors. Both layers must
+have bit-identical endpoints, and each color component and each successive
+product must be positive and normal. The products must be exact in binary32.
+Matching zero-height slots can share the postlight expression. The compiler
+preserves the multiply and saturation order, and this specialization relies
+on the existing finite spatial weights for admitted Common hit positions.
+The original array expansion bounds, work charges and numerical checks still
+govern admission. `solid_surface_code_bytes` describes the emitted material
+source after specialization.
+
+Each `solid_surface_relief_bounds` row labels `normal_chord_upper` with
+`normal_chord_scope` of `same-input-resolved-pixel-bases-positive-depth`.
+It compares unit shading directions for the same consumed hit, geometric
+normal, ray, eye, forward vector, resolved one-pixel vectors, inverse and
+canonical recipe when both eye-depth decisions are positive. Exact-copy
+paths preserve the geometric normal bits separately. This bound does not
+establish CPU and Common hit agreement. For a comparison starting from lens
+inputs, include the error in resolving the pixel vectors. For a positive
+depth witness, establish positive separation of the ordered eye-depth dot
+including rounding, or enclose both copy and live outcomes if uncertain.
+
 ## Point-light shadow participation
 
 An optional versioned member of a film node's `production` JSON controls

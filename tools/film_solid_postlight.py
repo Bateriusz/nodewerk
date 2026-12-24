@@ -53,6 +53,10 @@ class RoundedRectArray(Layer):
     column_step: tuple[float, float]
     row_step: tuple[float, float]
 
+    @property
+    def layout_key(self):
+        return self.rows, self.columns, self.row_step, self.column_step
+
     # Pure derived constants, populated only after source/work admission.
     # They add no renderer resource, bitmap or cross-frame state.
     @cached_property
