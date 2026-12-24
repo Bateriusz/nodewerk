@@ -1,0 +1,20 @@
+{
+  "source_project": "werkkzeug3/data/theta/theta_final.k",
+  "source_git_blob": "b9b6450921937993ee33c138ebab43a6faea788a",
+  "source_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+  "source_build": "pinned checked-in demo-player configuration; not editor or historical executable settings",
+  "source_beats": [
+    592,
+    609
+  ],
+  "absolute_ticks": [
+    12354783,
+    12709566
+  ],
+  "local_ticks": [
+    0,
+    354783
+  ],
+  "tick_rate": 48000,
+  "scope": "isolated source-terminal RGB interval; not attached to partial master"
+}

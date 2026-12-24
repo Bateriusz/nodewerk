@@ -161,8 +161,15 @@ def admit(settings, scene, dispatch, feedback, emitter, recipes, bounds, graph_s
     if (dispatch.profile != "production-v1" or feedback is not None or emitter is not None
             or settings["rendering"]["reflection_bounces"]
             or settings["rendering"]["samples"] != 1
-            or any(k in settings for k in ("analytic_surfaces", "projected_surface", "screen_layers", "media"))):
+            or any(k in settings for k in ("analytic_surfaces", "projected_surface", "media"))):
         fail("requires stateless single-sample Common without reflections")
+    if "screen_layers" in settings:
+        # The overlay is a final RGB pass after ordinary closest-hit shading.
+        # Admit ONLY this new two-feature combination: never silently opt in
+        # a further material, transport, post-effect or geometry declaration.
+        allowed = {KEY, "rendering", "geometry_budget", "screen_layers"}
+        if settings.keys() - allowed or settings["rendering"]["shadows"]:
+            fail("ordered screen layers require shadow-free ordinary finite geometry only")
     effects = settings.get("effects", {})
     if effects and (type(effects) is not dict or set(effects)-{"bloom", "tonemap"}):
         fail("only ordinary bloom and Reinhard effects can coexist")

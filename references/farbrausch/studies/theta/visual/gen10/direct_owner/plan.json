@@ -1,0 +1,178 @@
+{
+  "base_sha": "0d97804292a35ee794f9b84aca1702a452446177",
+  "components": [
+    {
+      "bytes": 3424,
+      "ordinal": 0,
+      "owner": 10,
+      "payload_type": "retained_geometry_recipe_v1",
+      "prior_packet_sha256": "e9329350361ffd3bb8a5542146a641c0e18f48f5e4897964679ab9b3e0ed5870",
+      "resource": 150,
+      "role": "geometry",
+      "source_control_sha256": "6bb785373a5573c9c3e6a5a6ac814985d86302505c0ba9922c8abed0cd56c34f"
+    },
+    {
+      "bytes": 524,
+      "ordinal": 0,
+      "owner": 10,
+      "payload_type": "retained_image_program_v1",
+      "prior_packet_sha256": "10acd61b774d378b8fb1461ca4b0b7df0c688751b53410aae4588ef6cc9f5581",
+      "resource": 160,
+      "role": "image",
+      "source_control_sha256": "71f1ef7ebc60354af5df122cce20ee7c2d213af14823402dc234bf3e7c273e2e"
+    }
+  ],
+  "design_sha256": "fd5cde7885e87f605aad489dd62f0016bae54bf64195bcb3af0349634c104fe8",
+  "geometry_corners": 104,
+  "geometry_receipt_sha256": "e242ae2f9832b500166d4b6ffc5e6242c65882c568512656e29ccbb0e27c75df",
+  "geometry_triangles": 52,
+  "image_pixel_visits": 5592405,
+  "image_stages": 15,
+  "known_component_bytes": [
+    [
+      "RGR1 local geometry packet",
+      3424
+    ],
+    [
+      "RPI1 local image packet",
+      524
+    ],
+    [
+      "old-layout vertex shape",
+      4992
+    ],
+    [
+      "old-layout index shape",
+      624
+    ],
+    [
+      "known image scratch plus mips",
+      22369620
+    ],
+    [
+      "old-layout attenuation shape",
+      131072
+    ],
+    [
+      "old-layout inert table shape",
+      692
+    ],
+    [
+      "old-layout argument shape",
+      60
+    ]
+  ],
+  "light": {
+    "distance": 18.0,
+    "gain": 0.9800000190734863,
+    "position": [
+      14.75,
+      5.0,
+      0.0
+    ],
+    "rgb": [
+      1.0,
+      0.796078431372549,
+      0.796078431372549
+    ],
+    "shadow": false,
+    "source_offset": 162604
+  },
+  "manifest_receipt_sha256": "59b355406b2cb70d64a7f22ca36d84c4c8dc2864e9458d1472c78984f0c2ccda",
+  "material": {
+    "ambient_rgb": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "base_flags": 0,
+    "diffuse_rgb": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "historical_target_alpha": "unknown actual target format/copy/blend alpha; no RGB output or historical alpha claim",
+    "ident": 433,
+    "multi_flags": 15,
+    "pass_number": 0,
+    "post_rgb": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "role_order": [
+      "ambient_depth_test_write",
+      "one_unshadowed_additive_equal_depth_light",
+      "texture_postlight_mul2_equal_depth"
+    ],
+    "sampler_flags": 3,
+    "source_alpha_operands": [
+      "ZERO",
+      "ZERO",
+      "HALF"
+    ],
+    "source_offset": 54136,
+    "source_tex0_combiner": 16
+  },
+  "owner": 10,
+  "scope": "private-isolated-direct-owner-not-renderable",
+  "source_manifest_sha256": "aa3a26acb43a03dc992b74d782675548e3d48c6cf751a8394dbe76c8196bd21d",
+  "source_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+  "unresolved": [
+    "full-phase writer feedback panel and prior/current source target contents",
+    "complete seven actual tube geometry/attributes and material bindings (only source triangle bound known)",
+    "actual whole view and direct-branch geometry/light/pose/filter closure",
+    "historical target configuration, seed and presentation cadence",
+    "typed whole-view geometry/pose/material/camera parameter wire and actual metadata",
+    "actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations",
+    "aggregate existing and candidate whole-film retained resources and pre-emission cap proof",
+    "actual source-view historical alpha/target format and copy behavior",
+    "actual full light/attenuation/sampler/fog/culling and D3D9/D3D12 raster equivalence",
+    "new direct-view public wire/owner/actual descriptor/root metadata and source-emission budget"
+  ],
+  "upstream_source": "8c8f82c2ae01133370e649bbc05916e7aceecadd",
+  "view": {
+    "alternate_neutral_aperture": [
+      640,
+      480
+    ],
+    "center": [
+      0.0,
+      0.0
+    ],
+    "conditional_aperture": [
+      1024,
+      512
+    ],
+    "d3d12_pixel_center_correction": true,
+    "near": 0.125,
+    "occurrence": 139820,
+    "perspective_q": 1.0,
+    "position": [
+      62.0,
+      2.5,
+      0.0
+    ],
+    "raw_zoom": [
+      0.9520000219345093,
+      0.9520000219345093
+    ],
+    "rotation_turns": [
+      0.0,
+      0.75,
+      0.0
+    ],
+    "source_aspect": 2.0,
+    "source_constant_shift": true,
+    "source_event": [
+      352,
+      416,
+      7346087,
+      8681740,
+      238476,
+      1175
+    ],
+    "stored_far": 4096.0,
+    "target_configuration": "unknown historical setup; neutral conditional source-tool aperture only"
+  }
+}

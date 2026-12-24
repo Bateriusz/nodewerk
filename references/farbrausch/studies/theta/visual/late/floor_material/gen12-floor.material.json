@@ -1,0 +1,27 @@
+{
+  "format": "theta.floor-material/1",
+  "source_material": "mat.BWSquareWaveFB2",
+  "beat_interval": [
+    448,
+    512
+  ],
+  "tick_rate": 48000,
+  "beat_q16_ratio": [
+    5888,
+    1875
+  ],
+  "uv0": {
+    "matrix": "SRT1",
+    "translate_u": "global_beat_f32",
+    "wrap": true,
+    "sampling": "anisotropic"
+  },
+  "rgba": {
+    "phase": "frac(global_beat_f32)",
+    "gain": 0.30000001192092896,
+    "quantizer": "clamp_trunc_byte_255"
+  },
+  "rgb": "tex0_times_color0",
+  "depth": "test_no_write",
+  "blend": "one_plus_one"
+}

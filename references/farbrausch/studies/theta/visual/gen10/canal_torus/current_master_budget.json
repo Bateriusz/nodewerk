@@ -1,0 +1,140 @@
+{
+  "clip_count": 13,
+  "declared_resource_bytes": 326708408,
+  "end_tick": 7346087,
+  "extent": [
+    1920,
+    1080
+  ],
+  "linked_flags": 4,
+  "master_sha256": "1e930661d4ed592e01c80a65399dec0becf2ca2daec3c9ffa97924b568ec9e0d",
+  "maximum_sdf_scratch_bytes": 24080,
+  "parameter_bound": 16777216,
+  "parameter_record_bytes_by_type": {
+    "film_overlay_v1": 4147397,
+    "film_scene_v1": 476412,
+    "raster_parts_v2": 298,
+    "retained_draws_v11": 9950,
+    "retained_draws_v12": 8958,
+    "retained_draws_v7": 7004,
+    "retained_frame_pose_v1": 1006,
+    "retained_geometry_recipe_v1": 154439,
+    "retained_geometry_recipe_v2": 91866,
+    "retained_image_program_v1": 1877,
+    "retained_ordered_dots_v1": 328,
+    "retained_outward_shell_v1": 138921,
+    "retained_procedural_geometry_v1": 2647,
+    "retained_prototype_v1": 133972,
+    "retained_spatial_post_v1": 393672,
+    "retained_subdivided_shell_v1": 277776,
+    "uint": 320
+  },
+  "parameter_section_bytes": 5846849,
+  "parameter_types": {
+    "film_overlay_v1": 1,
+    "film_scene_v1": 9,
+    "raster_parts_v2": 1,
+    "retained_draws_v11": 1,
+    "retained_draws_v12": 1,
+    "retained_draws_v7": 1,
+    "retained_frame_pose_v1": 1,
+    "retained_geometry_recipe_v1": 3,
+    "retained_geometry_recipe_v2": 2,
+    "retained_image_program_v1": 5,
+    "retained_ordered_dots_v1": 2,
+    "retained_outward_shell_v1": 1,
+    "retained_procedural_geometry_v1": 5,
+    "retained_prototype_v1": 2,
+    "retained_spatial_post_v1": 2,
+    "retained_subdivided_shell_v1": 2,
+    "uint": 4
+  },
+  "record_counts": {
+    "FRAM": 1743,
+    "INIT": 3115,
+    "PARM": 43,
+    "RES": 354,
+    "RSIG": 95,
+    "SHDR": 936
+  },
+  "resource_kinds": {
+    "buffer": 285,
+    "texture2d": 69
+  },
+  "scope": "retrospective portable stock FHD lowering only",
+  "source_bytes": 2557455,
+  "source_plan_receipt_count": 0,
+  "source_reads": 14,
+  "sources": [
+    {
+      "bytes": 47459,
+      "name": "generation11.nwgraph",
+      "sha256": "cbcce56620b50be86b236e49af2f1507e54ed6c5fa4668af4b2af65d4bf6823a"
+    },
+    {
+      "bytes": 8409,
+      "name": "wormhole.nwgraph",
+      "sha256": "701cc5674e4f5ceba2f91a4568f92eace72d4a69887152be8bb47d3b6994c49f"
+    },
+    {
+      "bytes": 81875,
+      "name": "counterorbit.nwgraph",
+      "sha256": "75890e517039e6d6bc835930d783ecde795c368b150e259b6010cbdf68525dbd"
+    },
+    {
+      "bytes": 82000,
+      "name": "grid_cascade.nwgraph",
+      "sha256": "63512c1efa8029465b209d97ea849b5270162958a599be22e49be0aa6f019198"
+    },
+    {
+      "bytes": 46849,
+      "name": "red_wells.nwgraph",
+      "sha256": "632383be0885aa984a6409c747ded7065ed2593af44b35d7342c7df6999a2fb7"
+    },
+    {
+      "bytes": 435554,
+      "name": "interlock.nwgraph",
+      "sha256": "b76d2c2e960ee2f2a0e093bca0ca704ea527dd0400b488f3ae90569c216c5020"
+    },
+    {
+      "bytes": 69996,
+      "name": "tripod_array.nwgraph",
+      "sha256": "58dfd5afbf3299094ddae10a3bce522ee6c393f75356123a8f76f8901c72f4e0"
+    },
+    {
+      "bytes": 701338,
+      "name": "orbital_transit.nwgraph",
+      "sha256": "0e4ab6b1047a068dcfb3db0e1a1280318fa9e9c153a18a5577eb61efdc59c272"
+    },
+    {
+      "bytes": 83574,
+      "name": "long_runway.nwgraph",
+      "sha256": "6b6fd85547d33404f158be200fd2003583ce8c0eed19c6ebaa5b9b20efe0f86f"
+    },
+    {
+      "bytes": 687170,
+      "name": "highway_lattice.nwgraph",
+      "sha256": "e055d6125d6a103be98f09550726d3a3db4eb465a445c6717e777efc176a38d6"
+    },
+    {
+      "bytes": 70575,
+      "name": "generation5.nwgraph",
+      "sha256": "4a0ab76d58f83f975785036f576ccdd2e4aa7b7f13199f4d068364c202d57d59"
+    },
+    {
+      "bytes": 241676,
+      "name": "generation9.nwgraph",
+      "sha256": "46ad3380c2982186e2153e8e4b83f9f13f44de953d1d8f0306f5c756101b66a4"
+    },
+    {
+      "bytes": 248,
+      "name": "white_flash.json",
+      "sha256": "887e76c5f3f4b51bb3c33c2b2430c49be7d526077e89f9288e89b75a5ba03ec1"
+    },
+    {
+      "bytes": 732,
+      "name": "visual_clock.song.json",
+      "sha256": "5b6a49707e97f787ec9e25bf55a122a9d0be75d9b04b48ed45f5f9414effa94b"
+    }
+  ]
+}

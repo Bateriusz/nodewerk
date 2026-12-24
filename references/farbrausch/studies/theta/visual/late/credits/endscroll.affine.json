@@ -1,0 +1,209 @@
+[
+  {
+    "beats": [
+      512,
+      544
+    ],
+    "absolute_ticks": [
+      10685218,
+      11353044
+    ],
+    "recipe": {
+      "version": 2,
+      "clock": {
+        "numerator": 5888,
+        "denominator": 1875,
+        "remainder": 1709,
+        "offset": 1,
+        "span": 8388608
+      },
+      "stages": [
+        {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotation_turns": [
+            0,
+            0,
+            0
+          ],
+          "translation": [
+            0,
+            -8.520000457763672,
+            12.75
+          ],
+          "terms": [
+            {
+              "channel": "transform.position",
+              "interpolation": "linear",
+              "gain": 1,
+              "phase": {
+                "multiply": 1,
+                "add": 0,
+                "repeat": false
+              },
+              "keys": [
+                [
+                  0,
+                  [
+                    0,
+                    0,
+                    0
+                  ]
+                ],
+                [
+                  0.625,
+                  [
+                    0,
+                    26.15999984741211,
+                    0
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "beats": [
+      544,
+      576
+    ],
+    "absolute_ticks": [
+      11353044,
+      12020870
+    ],
+    "recipe": {
+      "version": 2,
+      "clock": {
+        "numerator": 5888,
+        "denominator": 1875,
+        "remainder": 1197,
+        "offset": 2097153,
+        "span": 8388608
+      },
+      "stages": [
+        {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotation_turns": [
+            0,
+            0,
+            0
+          ],
+          "translation": [
+            0,
+            -8.520000457763672,
+            12.75
+          ],
+          "terms": [
+            {
+              "channel": "transform.position",
+              "interpolation": "linear",
+              "gain": 1,
+              "phase": {
+                "multiply": 1,
+                "add": 0,
+                "repeat": false
+              },
+              "keys": [
+                [
+                  0,
+                  [
+                    0,
+                    0,
+                    0
+                  ]
+                ],
+                [
+                  0.625,
+                  [
+                    0,
+                    26.15999984741211,
+                    0
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "beats": [
+      576,
+      592
+    ],
+    "absolute_ticks": [
+      12020870,
+      12354783
+    ],
+    "recipe": {
+      "version": 2,
+      "clock": {
+        "numerator": 5888,
+        "denominator": 1875,
+        "remainder": 685,
+        "offset": 4194305,
+        "span": 8388608
+      },
+      "stages": [
+        {
+          "scale": [
+            1,
+            1,
+            1
+          ],
+          "rotation_turns": [
+            0,
+            0,
+            0
+          ],
+          "translation": [
+            0,
+            -8.520000457763672,
+            12.75
+          ],
+          "terms": [
+            {
+              "channel": "transform.position",
+              "interpolation": "linear",
+              "gain": 1,
+              "phase": {
+                "multiply": 1,
+                "add": 0,
+                "repeat": false
+              },
+              "keys": [
+                [
+                  0,
+                  [
+                    0,
+                    0,
+                    0
+                  ]
+                ],
+                [
+                  0.625,
+                  [
+                    0,
+                    26.15999984741211,
+                    0
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

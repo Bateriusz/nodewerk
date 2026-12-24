@@ -1,0 +1,184 @@
+{
+  "absolute_half_open": [
+    6678261,
+    7346087
+  ],
+  "clock_only_silent": "4bcc596416b492835ac4180fd1384957c39bc46451094956628c27f5d6c18e9e",
+  "finite_plane_world": {
+    "center": [
+      2.0,
+      0.12549999356269836,
+      -2.5
+    ],
+    "size_xz": [
+      0.5,
+      1.5
+    ]
+  },
+  "mute_material_keeps_depth": true,
+  "operator_route": [
+    956,
+    963,
+    973,
+    977,
+    978,
+    980,
+    981
+  ],
+  "parent": "bd79493862efe178a82a7d3c206a35ce7485254b",
+  "roles_fhd_source_only": 4,
+  "sampled_ray_controls": [
+    {
+      "local_tick": 0,
+      "master_tick": 6678261,
+      "phase": 0.0,
+      "source_pose_plane_sample": [
+        -5.847428256933855,
+        7.934191887686163
+      ],
+      "stock_rgba": [
+        0.007451526663528735,
+        0.01043213732894023,
+        0.016393358659763217,
+        1.0
+      ],
+      "view_z": null,
+      "xy": [
+        960,
+        540
+      ]
+    },
+    {
+      "local_tick": 145000,
+      "master_tick": 6823261,
+      "phase": 0.21712255477905273,
+      "source_pose_plane_sample": [
+        2.018319454119423,
+        -3.1236128829583336
+      ],
+      "stock_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "view_z": 11.053490066172426,
+      "xy": [
+        840,
+        540
+      ]
+    },
+    {
+      "local_tick": 145000,
+      "master_tick": 6823261,
+      "phase": 0.21712255477905273,
+      "source_pose_plane_sample": [
+        3.7657098666874393,
+        -1.0533015485411532
+      ],
+      "stock_rgba": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "view_z": null,
+      "xy": [
+        990,
+        540
+      ]
+    },
+    {
+      "local_tick": 505000,
+      "master_tick": 7183261,
+      "phase": 0.7561850547790527,
+      "source_pose_plane_sample": [
+        1.9176530669732037,
+        -2.3747284258133288
+      ],
+      "stock_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "view_z": 2.416030144448762,
+      "xy": [
+        1200,
+        612
+      ]
+    },
+    {
+      "local_tick": 505000,
+      "master_tick": 7183261,
+      "phase": 0.7561850547790527,
+      "source_pose_plane_sample": [
+        2.9927933327231857,
+        -1.8877606597863166
+      ],
+      "stock_rgba": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "view_z": null,
+      "xy": [
+        1500,
+        612
+      ]
+    },
+    {
+      "local_tick": 600000,
+      "master_tick": 7278261,
+      "phase": 0.8984375,
+      "source_pose_plane_sample": [
+        1.7547555587533226,
+        -1.9074515560172607
+      ],
+      "stock_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "view_z": 0.3579837605849834,
+      "xy": [
+        240,
+        684
+      ]
+    },
+    {
+      "local_tick": 667825,
+      "master_tick": 7346086,
+      "phase": 0.9999980926513672,
+      "source_pose_plane_sample": [
+        2.116577502880545,
+        -1.8832822547483223
+      ],
+      "stock_rgba": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "view_z": 0.09502058661112413,
+      "xy": [
+        960,
+        540
+      ]
+    }
+  ],
+  "sha256": {
+    "gen9-white-grid.nwgraph": "ec229b6fffecf885cb922cef503242455ea1ec8c762892e7a212f6f5af93f6f5",
+    "white-grid-clock.song.json": "90719fcbd1344bcda9c859009232dd5f4b7e875cc4e530404a92a1bf5eb78450",
+    "white-grid-preview.nwgraph": "dc06a9116d459bc52f4d5e6373276668ff8ff26b717a826478c68a532bc6133f"
+  },
+  "single_wrong_winding_refused": true,
+  "source_event": 36,
+  "source_material": {
+    "byte_offset": 18304,
+    "name": "mat.White",
+    "textures": 0
+  }
+}

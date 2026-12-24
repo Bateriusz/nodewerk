@@ -1,0 +1,2832 @@
+{
+  "independent": {
+    "camera_position": [
+      62.0,
+      2.5,
+      0.0
+    ],
+    "corner_residual": 1.9073486328125e-06,
+    "depth_range": [
+      34.0,
+      66.0
+    ],
+    "edited_camera_x": 61.0,
+    "edited_first_glow_rgba15": [
+      32766,
+      0,
+      0,
+      32766
+    ],
+    "edited_first_glow_source_sha256": "89600dac1c5c98d9ddb0f4a2a3fa5f44411d8bae4603ed2ddb28ffcf309248bd",
+    "edited_pose_source_sha256": "048e742114935242ea3e0e7ff2bd728b2a837a18bafce98181787a3381e9774c",
+    "first_glow_pixel": [
+      256,
+      256
+    ],
+    "original_first_glow_rgba15": [
+      32766,
+      32766,
+      32766,
+      32766
+    ],
+    "pose_projection": [
+      0.125,
+      [
+        0.9520000219345093,
+        1.9040000438690186
+      ],
+      [
+        0.0,
+        0.0
+      ]
+    ],
+    "pose_row_corner_residual": 0.0,
+    "raw_zoom": [
+      0.9520000219345093,
+      0.9520000219345093
+    ],
+    "source_aspect": 2.0,
+    "stored_far": 4096.0,
+    "ticks": [
+      0,
+      1,
+      667826,
+      1335652,
+      1335653
+    ]
+  },
+  "original": {
+    "compiled_provenance": "REFUSED: no trusted actual compiler artifact",
+    "design_sha256": "e6d44712067e6ff9485a8ad4bd73e054aa7631212af1e2889af0d5574e1629e0",
+    "generator_preimages": [
+      [
+        "audio_capture_media",
+        "tools/audio_capture_media.py",
+        "d93c8a13b037a93c37d45ecae1d5b0e56728db1854b6410423d9b18b5930d3ff"
+      ],
+      [
+        "audio_physical_validation",
+        "tools/audio_physical_validation.py",
+        "31dfd0dcd64153410e679ab2a2000996a63148403ded93a41302daf4680bcc13"
+      ],
+      [
+        "audio_presentation_cues",
+        "tools/audio_presentation_cues.py",
+        "b6ac0b86cf5deeecac5ed5dd1525f0ec60cfe68982aff8f74ef9b4756a7339c6"
+      ],
+      [
+        "audio_song",
+        "tools/audio_song.py",
+        "8c8b4ee6e3952b1c1df373438179e8ed1e5ef2fa69a9412755443eb75fc2fe5a"
+      ],
+      [
+        "audio_trajectory",
+        "tools/audio_trajectory.py",
+        "f8fef22368f8d49685665a4d169dffd417b03f56f9ed9f30e14604e3106d8f04"
+      ],
+      [
+        "build_attestation",
+        "tools/build_attestation.py",
+        "12df90d45ec289fe67de9593a8bf60107ca636b922f517941da1aec190c043cb"
+      ],
+      [
+        "ci.bounded_build",
+        "tools/ci/bounded_build.py",
+        "78f84b0e6bd5e9295d71c96bbc8f13b2ec041fda1748b98bde9ac5c5e7855fce"
+      ],
+      [
+        "ci.film_toolchain",
+        "tools/ci/film_toolchain.py",
+        "4cabdec1dbc8ebe286f8bf65aeb7ace009cb2e0498c5caf7753f3e30a679832e"
+      ],
+      [
+        "ci.native_budget",
+        "tools/ci/native_budget.py",
+        "b97c52f74f4afa29a2a03ad7e1b4cc2fd4f32b1544b8541ca8cfce66d4f0ab6d"
+      ],
+      [
+        "ci.native_build_limits",
+        "tools/ci/native_build_limits.py",
+        "115a3413b0fb2a5160d8d78e83d2543765a1af20a76bf1027d8c6b25ba73436d"
+      ],
+      [
+        "ci.portable_cpu",
+        "tools/ci/portable_cpu.py",
+        "8d36de418eeb16f66550f198c0a917ae94a68242353d650f92bad442ae9c5ed2"
+      ],
+      [
+        "ci.profiling",
+        "tools/ci/profiling.py",
+        "9df3d8bac928cf82c9bc6b5085874bc67f047ab1723f17300b4d8103e50004c8"
+      ],
+      [
+        "ci.runner_budget",
+        "tools/ci/runner_budget.py",
+        "0b96de027084a7a688c2257a04a0c91b94aa57591fa1f31362ba274591f8806b"
+      ],
+      [
+        "dependency_check",
+        "tools/dependency_check.py",
+        "bf2555de30de58d29b5ebec7fa349427d7851b04bdd52561d228d032c5f48fdd"
+      ],
+      [
+        "evidence_checks",
+        "tools/evidence_checks.py",
+        "103135916db59d117737bbc43e2a3f07917ecf36d487e66dd999060a046bc78e"
+      ],
+      [
+        "film_affine_wire",
+        "tools/film_affine_wire.py",
+        "f4c98541402f5e9e44561affb7e070a24ce5880ee031231eb5270e01bcce3ea8"
+      ],
+      [
+        "film_camera_envelope",
+        "tools/film_camera_envelope.py",
+        "97205f1db434593a80fd2909106290774ec5c183f6435da5c09914964cb9e03c"
+      ],
+      [
+        "film_camera_layered",
+        "tools/film_camera_layered.py",
+        "63bc55e09097582140655503a5a13186dfecb86a650690a639b8231dee10e0a0"
+      ],
+      [
+        "film_camera_optics",
+        "tools/film_camera_optics.py",
+        "c6fb777396e22ecbb6394932c19fd2b33547944f450b6804ebf6c43c733dcfe8"
+      ],
+      [
+        "film_convex_fields",
+        "tools/film_convex_fields.py",
+        "b7d28ef38dcc8cc81d9bfa0883b51f6e21c487bc60855a781b1936effab34db9"
+      ],
+      [
+        "film_convex_hlsl",
+        "tools/film_convex_hlsl.py",
+        "4c9792041ae43d1c818184d00a827478d0d08492e7af4c0be2d6c68b474d215e"
+      ],
+      [
+        "film_convex_numeric",
+        "tools/film_convex_numeric.py",
+        "581650960ba848025c17a6d388c032228eeccb94d7e8dcf91579af79afa0b0a2"
+      ],
+      [
+        "film_convex_runtime",
+        "tools/film_convex_runtime.py",
+        "20d453d38fa8436d7431d7da68deb950164c58ccbfc29488fca037f9f0c94320"
+      ],
+      [
+        "film_depth_of_field",
+        "tools/film_depth_of_field.py",
+        "295292f4eee170bb5fb6f87a6c7b7ea60014abd91261d3c69feaeafa41bd1def"
+      ],
+      [
+        "film_effects",
+        "tools/film_effects.py",
+        "ca741b1279eed49bbd2e5687b0bbf58f71c78e82feebc7813ba7376a2e4a2595"
+      ],
+      [
+        "film_finite_patches",
+        "tools/film_finite_patches.py",
+        "bbe40624ebba1a11f24fbd6aacc446876dc9964df02a3a1a26f1611a3eaa6bf3"
+      ],
+      [
+        "film_finite_receivers",
+        "tools/film_finite_receivers.py",
+        "4c87fe98d9f2cb7280300519a8f0126c1fa58d36642fe3c3188f8b7bfaa8f672"
+      ],
+      [
+        "film_glare_wire",
+        "tools/film_glare_wire.py",
+        "86803cf8335e1f42b354c46b5bb8cec171aec6a123bc7f63c122feeefab6fd51"
+      ],
+      [
+        "film_heightfield",
+        "tools/film_heightfield.py",
+        "64672021c2c460da03b7ac8b35c5beb696592151c1d9f6a5fa555b3d9e548c14"
+      ],
+      [
+        "film_media",
+        "tools/film_media.py",
+        "cc95c71e2c7da53e9cc2a3bd349915a6c7593f877e88a4cc6406d15a99407dd3"
+      ],
+      [
+        "film_media_wire",
+        "tools/film_media_wire.py",
+        "54a03dfc2f4f1ebabcb002b0c8b60927857a2638d8db9fc631f4cddf1ecd2b96"
+      ],
+      [
+        "film_numeric",
+        "tools/film_numeric.py",
+        "dc95ab4a622125ab408d743f7a4625d56a99e2830a7f56d5fbb151eb9793c095"
+      ],
+      [
+        "film_ordered_planar",
+        "tools/film_ordered_planar.py",
+        "93b030764446443299534b7e2506474477e192bae73933651f4e04ada3af2b74"
+      ],
+      [
+        "film_ordered_ribbons",
+        "tools/film_ordered_ribbons.py",
+        "5f27792122c7947f3fce5620bbd1c11df43291b8827a108f548969269fe1410b"
+      ],
+      [
+        "film_partition",
+        "tools/film_partition.py",
+        "b22bb1b79677cd10c8a618e25ee70884cf79b6b631363921317f8ae754602365"
+      ],
+      [
+        "film_patch_orientation",
+        "tools/film_patch_orientation.py",
+        "b7afd2f7bc7e6ca183404212a0da22ae16081bc01bd6e5f2b0de62769e2e45b8"
+      ],
+      [
+        "film_patch_runtime",
+        "tools/film_patch_runtime.py",
+        "3d0a6b47002af526a6116dbdf01285c0b720c3013b8ee873c1e12c290b84b841"
+      ],
+      [
+        "film_point_shadow_casters",
+        "tools/film_point_shadow_casters.py",
+        "d0eb234695e734f470aabb3b2c82b5c31d535abd6381cfb802512d23306f27af"
+      ],
+      [
+        "film_projected_camera_precision",
+        "tools/film_projected_camera_precision.py",
+        "e4db578d2fc31946aa67af5d55bd8efa6d0cf446ab6c45fc8753b29e9f493e52"
+      ],
+      [
+        "film_projected_phase_precision",
+        "tools/film_projected_phase_precision.py",
+        "eedc73294c41d70a2655eb3b6f4c9e9cd46ef8bb5c3578ab013ee9af97dea83a"
+      ],
+      [
+        "film_projected_precision",
+        "tools/film_projected_precision.py",
+        "3b4cc2cacce9e7cdbff5a8213f69004b70c395ebba9d86e59a15e72a22853a8d"
+      ],
+      [
+        "film_projected_surface",
+        "tools/film_projected_surface.py",
+        "ee512ac733de65e6fe9ab67d19fa21b2b8e0d225bf7daceaf16952ac2097eeef"
+      ],
+      [
+        "film_projected_surface_hlsl",
+        "tools/film_projected_surface_hlsl.py",
+        "a05860fbeb0fc63442f0f479c38a1b72a501418d714e1da6cac752cc48ead500"
+      ],
+      [
+        "film_quad_fracture",
+        "tools/film_quad_fracture.py",
+        "76a85f05c828c845975cbbc9acd72eccc7c4334ea863649385d6e8b47365d1b1"
+      ],
+      [
+        "film_quad_radial",
+        "tools/film_quad_radial.py",
+        "c570e161bb3087afc722524407b32c4bc428ce58a19f7d13f8484df063e875d1"
+      ],
+      [
+        "film_quad_radial_math",
+        "tools/film_quad_radial_math.py",
+        "b4213d037b2ded298105b3c40499ebfa5e610dbb57365db6c6911a6f6500c3ed"
+      ],
+      [
+        "film_quad_runtime",
+        "tools/film_quad_runtime.py",
+        "db3b079a47dee90d1c674e220901ce1a47f8314ba6a93119c4c5d30f409b7919"
+      ],
+      [
+        "film_quad_source",
+        "tools/film_quad_source.py",
+        "ddb73ac6722971a324c44455303201026bc7ce0b529d44b6acac5f922cf13226"
+      ],
+      [
+        "film_quad_wire",
+        "tools/film_quad_wire.py",
+        "fa13bd50dba0582996d421350878b41d5243c22bab123cda0644349fc7f6d2d7"
+      ],
+      [
+        "film_resources",
+        "tools/film_resources.py",
+        "f1d9bbd761bfaf70b64a315e3450f875df22f8b005b60ee9e4554eed657240a8"
+      ],
+      [
+        "film_ribbon_wire",
+        "tools/film_ribbon_wire.py",
+        "4e15dcc7e985aa1a25ba379681e9797a2fb6e170e029cf7e7f85da3e4b92327d"
+      ],
+      [
+        "film_scene_table",
+        "tools/film_scene_table.py",
+        "1e2768a43549d82b153dc0f90681b751c22977fd67b26e5111fede93421a923e"
+      ],
+      [
+        "film_screen_layers",
+        "tools/film_screen_layers.py",
+        "82c9377999c6ee1782a48de611da25072a3428b6fc09fbf80229797ac08daeaa"
+      ],
+      [
+        "film_screen_layers_hlsl",
+        "tools/film_screen_layers_hlsl.py",
+        "47115b24c50159ca9bddea56714433be0f3a9b5436cad21cd143cec214ab5c86"
+      ],
+      [
+        "film_slice_controls",
+        "tools/film_slice_controls.py",
+        "851c1e994899db73f93a2a7d946d90b1229018d1eedc5a494413525ff3ebc7ec"
+      ],
+      [
+        "film_solid_postlight",
+        "tools/film_solid_postlight.py",
+        "f9ea59b979047d7cac2d80aa198e9bd311ddac65ed36ac2fd5976f7ecc39e9fc"
+      ],
+      [
+        "film_solid_postlight_proof",
+        "tools/film_solid_postlight_proof.py",
+        "ac7dac31c013ed2aff38fe133c030395a00aa2571a4a7f89d5281157b2515a56"
+      ],
+      [
+        "film_solid_precision",
+        "tools/film_solid_precision.py",
+        "72d8eeb83962fdbe4988fe34d1ab1a7d6b53b39852e108b66ce1927e0c2410ca"
+      ],
+      [
+        "film_solid_surface",
+        "tools/film_solid_surface.py",
+        "17989493e2ed31b33fc958cd40b206a3fb3225da6c18256d9acc6ee886ef9e33"
+      ],
+      [
+        "film_source_point_lights",
+        "tools/film_source_point_lights.py",
+        "208563821204a1e6f36d5f283eebf7e6f8d1bd67151d3f7a835b0001b61a4d6b"
+      ],
+      [
+        "film_surface_layers",
+        "tools/film_surface_layers.py",
+        "52a62e8d37a4b866e5e58324d2bf1eb4e012dcc8bd98afc89c3b4968e059f41a"
+      ],
+      [
+        "film_surface_screen",
+        "tools/film_surface_screen.py",
+        "d923d7755e61f07f902a39541ab4bcbd9ceeb08e2d7f1ff31033f4f135c4f724"
+      ],
+      [
+        "film_surfaces",
+        "tools/film_surfaces.py",
+        "e49d67f9796dbd62b9d82d854e778dec2b5eaf9ec93f9bf2f8a30acc18142606"
+      ],
+      [
+        "film_unlit_uv",
+        "tools/film_unlit_uv.py",
+        "bfa9a3b32f099bbddbcc5896bfb78144734dfd4dc8d99be93ede4bbee7e19264"
+      ],
+      [
+        "film_wire_numeric",
+        "tools/film_wire_numeric.py",
+        "d02e7ce94e8e7d610bea585c1f88d7f3762c61adbb711af554e2ea4a068876b1"
+      ],
+      [
+        "film_wire_transform",
+        "tools/film_wire_transform.py",
+        "2de41e1b5c457342d70980b230b1e3e12f75749d948c721f8bb69344a3bd7af9"
+      ],
+      [
+        "floor_torus",
+        "references/farbrausch/studies/theta/visual/late/floor_torus.py",
+        "7e252faeeb0d1d4b3d5123ca5c9ee4420329f751a6cde530cfbc270995dff61c"
+      ],
+      [
+        "geometry_dag",
+        "tools/geometry_dag.py",
+        "32b062cc96e50631300fbc5c958f09c89019a396238b24aeae12020e71669ce4"
+      ],
+      [
+        "hardware_evidence_devices",
+        "tools/hardware_evidence_devices.py",
+        "6d9b4c4404f4275ad3e991c877e705cab87a5cb8f9a47267b82ec227597fd84d"
+      ],
+      [
+        "hardware_evidence_host",
+        "tools/hardware_evidence_host.py",
+        "305aa601de09042bcf9e224e2449c5a4ccbc64c0e42ae9dbf273ab87cb825a65"
+      ],
+      [
+        "nw03_compiler",
+        "tools/nw03_compiler.py",
+        "31efee911bd2820351e4686130546c945574c0ce248fe9993bd3475ee38cb9e2"
+      ],
+      [
+        "nw03_oracle",
+        "tools/nw03_oracle.py",
+        "872267f76516b4d26d11cef51c1d300dc0e4a9340a90fff3d9d28412c418e71b"
+      ],
+      [
+        "nw04_fixture",
+        "tools/nw04_fixture.py",
+        "57ce70c05581879d5c890516858d3f55831d38706d9d5f4d2cbcc4c77ff38d00"
+      ],
+      [
+        "nw05_export",
+        "tools/nw05_export.py",
+        "4c131e680603d79e397c2f0e47cdf163b61b057d8c3475e034e599db3eb39135"
+      ],
+      [
+        "nw05_optimizer",
+        "tools/nw05_optimizer.py",
+        "76da26fc970e4cb99338afff4590757af53a1b8e207de96b07aa79b2f9284fc3"
+      ],
+      [
+        "nw05_schedule",
+        "tools/nw05_schedule.py",
+        "7784851df6465d7ea7b4bcfc383f4bfb08519a61f5a2b6677feadb1f1b5f9d63"
+      ],
+      [
+        "nw06_exact_float",
+        "tools/nw06_exact_float.py",
+        "89379ea831faf7dcb6cfdfe3954cdba50c06ceef380d701b143e7dac83651d2b"
+      ],
+      [
+        "nw06_export",
+        "tools/nw06_export.py",
+        "caf4c025da1a740f2cce741e14063afbded69bfd4fdea79c8aefe285460477eb"
+      ],
+      [
+        "nw06_frame_color_source",
+        "tools/nw06_frame_color_source.py",
+        "3da2b33562bafc1fa9cd41931b4a4e4ed48e873083e215b387096f8c81428bbb"
+      ],
+      [
+        "nw06_indexed_cage",
+        "tools/nw06_indexed_cage.py",
+        "0df8f2e49644bec334a7572ca6a59c9aa0b0fc6b5554c20b12beb50f447ff13d"
+      ],
+      [
+        "nw06_multipart",
+        "tools/nw06_multipart.py",
+        "3cd33808498802b8ca89f9f87382e76c265b1c6abaa68425a97bc1495fc72868"
+      ],
+      [
+        "nw06_multipart_images",
+        "tools/nw06_multipart_images.py",
+        "ca4034360b359d565acb090e7a79e575f0a930cc94329ac267c8d5e00a4d5b04"
+      ],
+      [
+        "nw06_multipart_layout",
+        "tools/nw06_multipart_layout.py",
+        "2f5b5ecfafc60de42df3b27b596ee5085aca0f617755d2a414f80b70e9f856d3"
+      ],
+      [
+        "nw06_multipart_mesh",
+        "tools/nw06_multipart_mesh.py",
+        "4ffd36352f7bb3a3d2eeb6f6640f114f90a4f6ae584e9c9a9c46c691e4b35844"
+      ],
+      [
+        "nw06_multipart_surface",
+        "tools/nw06_multipart_surface.py",
+        "4d1f5da19c5828d83cfb018c3c002ceabb87a7420e7fbd5ed1cec821e11592b0"
+      ],
+      [
+        "nw06_perlin15",
+        "tools/nw06_perlin15.py",
+        "a034a0ddc1a218ad390918875c94f1d0c79fa3f9efe0192eee9b6a0cc741c4fd"
+      ],
+      [
+        "nw06_procedural",
+        "tools/nw06_procedural.py",
+        "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4"
+      ],
+      [
+        "nw06_ramp15",
+        "tools/nw06_ramp15.py",
+        "551beb6cbe5f2e91c7ecad3e10618405d11ec9ef4224c917d5e7ffd60feb9ecb"
+      ],
+      [
+        "nw06_raster",
+        "tools/nw06_raster.py",
+        "4bcbaece3d74353617ff04a2ea56320211be1b68182ef33cce08f252735dfea0"
+      ],
+      [
+        "nw06_raster_affine",
+        "tools/nw06_raster_affine.py",
+        "66cee9872f33044c3ecc22f7d52a269263ab63d328beee96b253942c0b397fd0"
+      ],
+      [
+        "nw06_raster_contract",
+        "tools/nw06_raster_contract.py",
+        "90b071cfeabba8f0ea8743a94b63c9b0681816e90aff5e329a360342e816325c"
+      ],
+      [
+        "nw06_raster_generated",
+        "tools/nw06_raster_generated.py",
+        "51936f7b9c4346353ad971c1608b338238816b24fae7d7f6f4384331975cb0dd"
+      ],
+      [
+        "nw06_raster_grouped",
+        "tools/nw06_raster_grouped.py",
+        "21f51fec2815b64eb9e641d940293748e19ce51266cd81d0d9421185a1df032f"
+      ],
+      [
+        "nw06_raster_hierarchy_bounds",
+        "tools/nw06_raster_hierarchy_bounds.py",
+        "6a6c778cb052403af62a6fb0a764edde593b5fc7a011efbfa01c9210f5f1a7aa"
+      ],
+      [
+        "nw06_raster_hierarchy_catalog",
+        "tools/nw06_raster_hierarchy_catalog.py",
+        "24d57bfebd8f8dfee4552106a7ccd06e057cc8b3ca9c88b91bf090db54819b60"
+      ],
+      [
+        "nw06_raster_hierarchy_post",
+        "tools/nw06_raster_hierarchy_post.py",
+        "936fe9b05a9c3a07ed6d69b2eb41e245b7f66cb352fd144ed1f0f32ee6130ec4"
+      ],
+      [
+        "nw06_raster_hierarchy_program",
+        "tools/nw06_raster_hierarchy_program.py",
+        "6af6411aa3e02bd8d545f2c979e63be235120a42f0491f7579a9a68d3cf8044e"
+      ],
+      [
+        "nw06_raster_hierarchy_scene",
+        "tools/nw06_raster_hierarchy_scene.py",
+        "cd966a5d8ab62354d4b0eb0038ef1c041a6393c1dcde2525e350ede820863021"
+      ],
+      [
+        "nw06_raster_hierarchy_surface",
+        "tools/nw06_raster_hierarchy_surface.py",
+        "3d1874d0b65c352c74cd4b38a756b4e5ccf0144e6356237842506cd6d8ffa541"
+      ],
+      [
+        "nw06_raster_mesh",
+        "tools/nw06_raster_mesh.py",
+        "ac0064df77acab420cef3e031e86eb876a3b3e2f5c0226b6a33014a43406a316"
+      ],
+      [
+        "nw06_raster_motion",
+        "tools/nw06_raster_motion.py",
+        "dd911297dfa5852f37290f1c00a9e9fcd166f51527ea3753d5eb6e43741faa87"
+      ],
+      [
+        "nw06_raster_noise",
+        "tools/nw06_raster_noise.py",
+        "7b2bd070e8e81f65564f06803b547b7e9ddbb8c3e78ec803eec0404e7d35351f"
+      ],
+      [
+        "nw06_raster_projection",
+        "tools/nw06_raster_projection.py",
+        "7106cfda9469f19de355eb35fdc8996248dbf5bce633b3052b281f308c75d8c4"
+      ],
+      [
+        "nw06_raster_shaders",
+        "tools/nw06_raster_shaders.py",
+        "be496bf888dfb62598e298da224ae9aca368bc31eed06a2a2d9c552a03f2c506"
+      ],
+      [
+        "nw06_raster_source_program",
+        "tools/nw06_raster_source_program.py",
+        "4bf7988886acf72fbf2da49a72061019b939fbdcbe0164ad40bec1186ecf91f5"
+      ],
+      [
+        "nw06_raster_source_scene",
+        "tools/nw06_raster_source_scene.py",
+        "322ea38564e134ab55818d83c2c7995ea6378d7dc068c7df6160f0f3ec7f7489"
+      ],
+      [
+        "nw06_raster_source_surface",
+        "tools/nw06_raster_source_surface.py",
+        "fed07b8dbf92888dcfccdead0a1bd798b4246851169daef4ba4506eb7c7aa53f"
+      ],
+      [
+        "nw06_raster_spatial",
+        "tools/nw06_raster_spatial.py",
+        "5c12749eb190cc03f895ccb322873a2488dda276bbafbe2214a10b54522ed8c1"
+      ],
+      [
+        "nw06_retained",
+        "tools/nw06_retained.py",
+        "7c505bfd9a5ec2fd519daa3bffbc930e57a48caf4c2ce3ed38b55282ff5ad0eb"
+      ],
+      [
+        "nw06_retained_aperture",
+        "tools/nw06_retained_aperture.py",
+        "dac568d2efff672c327d8c39bb2d552ed21f1e6e1c6db8981e911fe704b25f8d"
+      ],
+      [
+        "nw06_retained_composition",
+        "tools/nw06_retained_composition.py",
+        "f6ea36ab218533694dda1620efdb71b92fdb83dfd73ed701b457f50f3ca1d81c"
+      ],
+      [
+        "nw06_retained_composition_layout",
+        "tools/nw06_retained_composition_layout.py",
+        "f6e9410c6972543d5f82dd742b72a8ed800acd19b8f94a10f2d88416893ca0c1"
+      ],
+      [
+        "nw06_retained_composition_program",
+        "tools/nw06_retained_composition_program.py",
+        "db446d4b17c6d69be3c5b4e69772d9c07dbc26b278ab2568b2cb600cc3ea2e84"
+      ],
+      [
+        "nw06_retained_composition_shaders",
+        "tools/nw06_retained_composition_shaders.py",
+        "733a627187523f3a5b0ffb2a4c39b9e0654a73645f5dd94771b210d264ad0469"
+      ],
+      [
+        "nw06_retained_composition_v12",
+        "tools/nw06_retained_composition_v12.py",
+        "b36e0b600a1bde402208937904cb87f9efee9c0e460bfd837e10cc21c7dd0705"
+      ],
+      [
+        "nw06_retained_composition_v12_layout",
+        "tools/nw06_retained_composition_v12_layout.py",
+        "87df7919f9277e7288badcf8501cc84d08bbf8da2a39605b0053a07cec896b68"
+      ],
+      [
+        "nw06_retained_contract",
+        "tools/nw06_retained_contract.py",
+        "3ac9773ca87e393d70916048885deffd2fb5abf82bbdc9882f32c13e291189b0"
+      ],
+      [
+        "nw06_retained_dots",
+        "tools/nw06_retained_dots.py",
+        "7a17efb54f763e1d46c05002d193a27de9dc3523db11cc643c0adb04cf92723b"
+      ],
+      [
+        "nw06_retained_geometry_recipe",
+        "tools/nw06_retained_geometry_recipe.py",
+        "22777af295d563f02707752f40895c8cb07fb6907e4ab8c40f0c4f08f274f13f"
+      ],
+      [
+        "nw06_retained_geometry_wire",
+        "tools/nw06_retained_geometry_wire.py",
+        "bb569e31eca86a71882acd4be53e20128c7bda9f1e229752fca75d36a8898f1d"
+      ],
+      [
+        "nw06_retained_groups",
+        "tools/nw06_retained_groups.py",
+        "192690efb8755e9ff4868c8dea428c0a4383eddf77c29d10e5327f4598c9d336"
+      ],
+      [
+        "nw06_retained_image_program",
+        "tools/nw06_retained_image_program.py",
+        "197532f0eed9b89bc53083e25210473087bd92adeabe6e1e811b974935ff7131"
+      ],
+      [
+        "nw06_retained_layout",
+        "tools/nw06_retained_layout.py",
+        "d462102783a2b388dc4c13ac0d263db3068039a940cd2daf1095a391085dfe61"
+      ],
+      [
+        "nw06_retained_mesh",
+        "tools/nw06_retained_mesh.py",
+        "c38a621bb896fc69ceefae75006d29a356e83e08dfe3001a9d7715b9b56db002"
+      ],
+      [
+        "nw06_retained_motion",
+        "tools/nw06_retained_motion.py",
+        "7889a7840ce71cafd531663378cedb3bdda4b99e8b86b05d0d13372c8206a476"
+      ],
+      [
+        "nw06_retained_pose_bank",
+        "tools/nw06_retained_pose_bank.py",
+        "70460dd35ca75e26005f29b61a729673f75aa2390d15aefd208ee39dd60b97b0"
+      ],
+      [
+        "nw06_retained_procedural",
+        "tools/nw06_retained_procedural.py",
+        "f80bd7c1eaec53fd73fd5f0c4b7653bb55434e7e524a97d7c256c4e4d29a56ce"
+      ],
+      [
+        "nw06_retained_procedural_numeric",
+        "tools/nw06_retained_procedural_numeric.py",
+        "4dc19f1644745c85d1874cf0d9ff1c628b41be47b11c400e6f12448236564c1e"
+      ],
+      [
+        "nw06_retained_procedural_shaders",
+        "tools/nw06_retained_procedural_shaders.py",
+        "2ef667afb4ce4d56193b887a180bfb0359d3f7ad30318d5054740b5c4eb391de"
+      ],
+      [
+        "nw06_retained_procedural_tables",
+        "tools/nw06_retained_procedural_tables.py",
+        "e7c036e5b8ed273142699f4e2e75a2752f49ecf65d2cf586edf00e583974d5b3"
+      ],
+      [
+        "nw06_retained_prototype",
+        "tools/nw06_retained_prototype.py",
+        "84487bb397c8da87aa361745e5bc21849ecd3decac50a25eb85126048d4a259c"
+      ],
+      [
+        "nw06_retained_scalar_curve",
+        "tools/nw06_retained_scalar_curve.py",
+        "6c320c4a55f2ff884b178929a0bd9c0e778209ea1815bab4441baede3c6614d6"
+      ],
+      [
+        "nw06_retained_shaders",
+        "tools/nw06_retained_shaders.py",
+        "d69fefceb4b44614c281f5d57bc1eba93240cc7a224560d3a86032db0d224dce"
+      ],
+      [
+        "nw06_retained_shell",
+        "tools/nw06_retained_shell.py",
+        "57fa5c314e93afda09fec3034e74f486c9520310ef962c715b42edc0c0e7020a"
+      ],
+      [
+        "nw06_retained_shell_shaders",
+        "tools/nw06_retained_shell_shaders.py",
+        "ad83f45ffa107508e1595a2998b870acc7c74ed2e4602f2dcad345021c65b56d"
+      ],
+      [
+        "nw06_retained_shell_wire",
+        "tools/nw06_retained_shell_wire.py",
+        "731d0ed3155681f812dae0c633b4dc935bccc9563db31777d7ad6e5f1d63aa2f"
+      ],
+      [
+        "nw06_retained_spatial_shaders",
+        "tools/nw06_retained_spatial_shaders.py",
+        "5f9118e3582a9f67e606db5013688bb7a42888b6938117dde765949914c2835d"
+      ],
+      [
+        "nw06_retained_surface_layout",
+        "tools/nw06_retained_surface_layout.py",
+        "8314e7e40c2be03c26f17401264cc2bc29e29c3ed3d635aebc7d6183abb48f84"
+      ],
+      [
+        "nw06_retained_surface_program",
+        "tools/nw06_retained_surface_program.py",
+        "4fd7b9882ca0bb93a19b4ff1016a30e5e46d697e9475d69bfe5e77db903c29b6"
+      ],
+      [
+        "nw06_retained_surface_shaders",
+        "tools/nw06_retained_surface_shaders.py",
+        "b2dbe58c5b7566232282546be9f4f1e9817db789af748e1f322ce42d2ca1e139"
+      ],
+      [
+        "nw06_retained_surfaces",
+        "tools/nw06_retained_surfaces.py",
+        "f9d1039d2d90c0d624c05e595adaf6d7849d70c952f34236c46f233d752c41c7"
+      ],
+      [
+        "nw06_retained_v12_program",
+        "tools/nw06_retained_v12_program.py",
+        "c1adcf0071e316f6c7df9a6dd1ee8655fc591a37fd014052371903a5758c1dba"
+      ],
+      [
+        "nw06_retained_v12_shaders",
+        "tools/nw06_retained_v12_shaders.py",
+        "a6d0a0ca77ea926579dc8d7da367b282aa5895741225a5cdc34e40d5df5ddd4f"
+      ],
+      [
+        "nw06_sampled_retained",
+        "tools/nw06_sampled_retained.py",
+        "9653418bbb62672667baa22dfd3958fda4feacbe2a6c692c607594a392e571ef"
+      ],
+      [
+        "nw06_section_surface",
+        "tools/nw06_section_surface.py",
+        "e7872a7fa03e591fe6902a940ed731dae0cfe69c86365a9cdba87f31f6664e02"
+      ],
+      [
+        "nw06_source_tcb",
+        "tools/nw06_source_tcb.py",
+        "c14524eb098e46175c1600ce28539f28e925f741eeb9198ccb2368a0247df2e7"
+      ],
+      [
+        "nw06_static_deform",
+        "tools/nw06_static_deform.py",
+        "2f4f093fb562c9aeff4b51533c4c3b624502d475b7c8c7d3f821635d9319966d"
+      ],
+      [
+        "nw06_static_deform_shader",
+        "tools/nw06_static_deform_shader.py",
+        "7bc3cac965e20d0e2e4e76f8f6e2b732996e8134f8381040a6ae00cb9b59a498"
+      ],
+      [
+        "nw06_static_group",
+        "tools/nw06_static_group.py",
+        "cfe22d95baa3614858f1efc7faa85ebff67fa2e6a75112a4e2dd2d39d1260079"
+      ],
+      [
+        "nw06_static_group_shader",
+        "tools/nw06_static_group_shader.py",
+        "c71b7b80f3d72a326f323806bbb780dd57c6bd3c71db771c67b6171cdf2dce50"
+      ],
+      [
+        "nw06_static_retained",
+        "tools/nw06_static_retained.py",
+        "8fbc5b078b3708ad56cf24f8340630badbf56b525adb5ba4b9c5e3416d4bdaca"
+      ],
+      [
+        "nw06_timeline",
+        "tools/nw06_timeline.py",
+        "c481aafaf948387dfc4eea36f712385d970d3dcc182e6f56c8b49d4b1217a81e"
+      ],
+      [
+        "nw06_work_chain15",
+        "tools/nw06_work_chain15.py",
+        "8e4d3885efdd0834a30c0c6a1f47cab558d6df10ae65b9229f0b6e85c4b3905c"
+      ],
+      [
+        "nw07_contract",
+        "tools/nw07_contract.py",
+        "592cd0ca9be755dec18586c9b9b8e5ee140bee4fbd5c914815f02c17a549af21"
+      ],
+      [
+        "nw07_export",
+        "tools/nw07_export.py",
+        "0a47e68d44e6028d1d5c4c3187be78b71c7aac71901bb104eee4e5a6cd75a5c7"
+      ],
+      [
+        "nw08_cache",
+        "tools/nw08_cache.py",
+        "bea5cc4b9e924cde246a60219a1aaec1b5d489d8a39cfbf63fa032439a14437d"
+      ],
+      [
+        "nw08_editor",
+        "tools/nw08_editor.py",
+        "a82c0de3ed51a4bcea10338eaa26851e629c2e3bd05d0bd28212a58ecd570700"
+      ],
+      [
+        "nw08_preview",
+        "tools/nw08_preview.py",
+        "a86ca70bb9fb4d7184e28a940fac0792b1587fb180ca3563135f4962b91ebbb4"
+      ],
+      [
+        "nw09_export",
+        "tools/nw09_export.py",
+        "b7ca52cfa019c4e5fbee9a5189c60294788e17a8d71e9953f53eaf89ea24d851"
+      ],
+      [
+        "nw09_temporal",
+        "tools/nw09_temporal.py",
+        "35170966b7c97caa72da76ed11c6c3d9089a103f12e429ecb8a1be68a8b016a1"
+      ],
+      [
+        "nw11_capability",
+        "tools/nw11_capability.py",
+        "7aa2008333ff2f991a325afaab5af194b3f890953d1c24f11830567be9a7b922"
+      ],
+      [
+        "nw11_contract",
+        "tools/nw11_contract.py",
+        "716bd2f439a90cf72d2d3697573548baa4d2a34285087bd985a76f0901eeb9a8"
+      ],
+      [
+        "nw11_evidence",
+        "tools/nw11_evidence.py",
+        "2aaccc8f23137a5e402dc3b492a1b9a4a1c899e2cb17ca336bad494e8fa9acad"
+      ],
+      [
+        "nw11_experiment",
+        "tools/nw11_experiment.py",
+        "7ff9db07066ef9619ef297a146902448c9316a8295e2331d69c273155ba41d4e"
+      ],
+      [
+        "nw11_followup",
+        "tools/nw11_followup.py",
+        "ba83add133c27712cdeb048db9e0bfb23c11f5ff1df3c7c62d36727e1a402e94"
+      ],
+      [
+        "nw11_host",
+        "tools/nw11_host.py",
+        "74ab6a84f31239bfc4ade157e890b80a6bd9bac84ef0a2c58803f51ed6036b24"
+      ],
+      [
+        "nw11_production_binding",
+        "tools/nw11_production_binding.py",
+        "de260f1393da261e5c83e5313f8434a85597091f6050a7019484ed704307077d"
+      ],
+      [
+        "nw13_audio",
+        "tools/nw13_audio.py",
+        "6af78d6ae0080dc698ba2a09db24ed98002989b80dde5c295c8dc43a62fffdb8"
+      ],
+      [
+        "nw13_evidence",
+        "tools/nw13_evidence.py",
+        "dbb1f8c1a909d7de58c63ad8db8c84abce9b7ea3a20118b1684530fa8b6ff585"
+      ],
+      [
+        "nw13_film",
+        "tools/nw13_film.py",
+        "34c56319fe7bc2ca84b99363d44603d61e0690de41f9a92a52e53e76f8475de7"
+      ],
+      [
+        "nw13_geometry",
+        "tools/nw13_geometry.py",
+        "c4e021cfab3108967328978c6e5303b65e8f56d335d88193b536c0528a9ab559"
+      ],
+      [
+        "nw13_history",
+        "tools/nw13_history.py",
+        "283b08738dfed08bf975462a46fd961c0b333aa8b1918be4d39f76427a292b36"
+      ],
+      [
+        "nw13_particles",
+        "tools/nw13_particles.py",
+        "3e3c9ba5085ebfaceb0e5d406b14a3c35d1030871f69de2924cc78d5ebca1014"
+      ],
+      [
+        "nw13_pipeline",
+        "tools/nw13_pipeline.py",
+        "a5f17b7e932a4335dad21cbaf9a20a9ce09f12d9cd5480e06a6849f24e376a26"
+      ],
+      [
+        "nw13_production",
+        "tools/nw13_production.py",
+        "2745b56246c78b5c15e315708214885ff58780aa66808287ebef73be914dc947"
+      ],
+      [
+        "nw13_render",
+        "tools/nw13_render.py",
+        "a18306266c9892209e42162ec3a1603c5293ed022eae68ba4bbc936b2130e0bc"
+      ],
+      [
+        "nw13_scene",
+        "tools/nw13_scene.py",
+        "e382e12ffc61a8ec63b38173219423e1660f5ff21db43b7c16afca65558f5fb3"
+      ],
+      [
+        "nw13_work_graph_protocol",
+        "tools/nw13_work_graph_protocol.py",
+        "7cfa88c11dcb5622e37cd5300cb16bb88366b5a75150b2a5006ae78dd7b610ca"
+      ],
+      [
+        "nw17_reconstruction",
+        "tools/nw17_reconstruction.py",
+        "850073594399385051e03aa59d263650096fedba596a37c447a0942f20c0d295"
+      ],
+      [
+        "nw20_composition",
+        "tools/nw20_composition.py",
+        "6d83459571a382ca52ef0927753ab2e2b641a7f9471c162a61b6b7d70a34969b"
+      ],
+      [
+        "nw20_film_assembly",
+        "tools/nw20_film_assembly.py",
+        "af1e1e9f531d874d3436a14ba2776df91948ee138dbd926ee445a1669846b943"
+      ],
+      [
+        "nw20_whole_film",
+        "tools/nw20_whole_film.py",
+        "4712dcbe8c0158f0f5113f9e4f1a0865f1484e2e3f1628efeff6bc6658404295"
+      ],
+      [
+        "nw21_break_cache",
+        "tools/nw21_break_cache.py",
+        "a68c01cac80a4b0e7a12958259b6e83b32a6dfa0c636c215900b3731d836e2ac"
+      ],
+      [
+        "nw21_partition",
+        "tools/nw21_partition.py",
+        "ba7a174000c66bd98a011358cad641bdd1f87d00b340ff45326b0f7b6ae57491"
+      ],
+      [
+        "nw21_pre_height_probe",
+        "tools/nw21_pre_height_probe.py",
+        "d75cff57f004e07c322c5e54b7120ad78a51de791d78dff258f8fafeb8b2d609"
+      ],
+      [
+        "nw21_primary_diagnostic",
+        "tools/nw21_primary_diagnostic.py",
+        "c583237e39973b4b5b0e6ccc572b16de01950bd689cd6963394d2e71faa700de"
+      ],
+      [
+        "nw21_whole_uhd_batch",
+        "tools/nw21_whole_uhd_batch.py",
+        "8f904b0a0191aa35ade65ea5946c5c857315fd8b13c20bfbbfa2e718bee45614"
+      ],
+      [
+        "nw21_whole_uhd_promotion",
+        "tools/nw21_whole_uhd_promotion.py",
+        "f81760f17322485195233a876f221dcf880d1d7ad2613838ac3075e4e20adb51"
+      ],
+      [
+        "nwp_frame_color_resolve",
+        "tools/nwp_frame_color_resolve.py",
+        "336ae27a852d64e4011f4753d6ab79bb12dea7c725e5c2e7c48f475dd4247ed4"
+      ],
+      [
+        "nwp_package",
+        "tools/nwp_package.py",
+        "4582b851fb04539a6e34e4b9997cd1793390a39d0b767b2016dfbb9513728dc9"
+      ],
+      [
+        "nwp_raster",
+        "tools/nwp_raster.py",
+        "28b273316d9b5bd054948f67d2436f414ddac1ddd2a91443ddb5a02a6c550f48"
+      ],
+      [
+        "nwp_raster_cage",
+        "tools/nwp_raster_cage.py",
+        "ab2f30e8bc8497c1f6140e029f8bc649681526fa267b4304a42854405bd672c5"
+      ],
+      [
+        "nwp_raster_grouped",
+        "tools/nwp_raster_grouped.py",
+        "551117ab04102327325e5c4e1b625758e3b63f20aec40485811f974bf9d0861e"
+      ],
+      [
+        "nwp_raster_hierarchy",
+        "tools/nwp_raster_hierarchy.py",
+        "5f48e309f0d0da455d481f4cfb8d8f392982e45ce66e70e6d2a9dc120ac81f43"
+      ],
+      [
+        "nwp_raster_mesh_topology",
+        "tools/nwp_raster_mesh_topology.py",
+        "c5719713d65a4c5eb1107cbcf4d3fca35153ce95fbda4f90fd04e3ab321d45e5"
+      ],
+      [
+        "nwp_raster_multipart",
+        "tools/nwp_raster_multipart.py",
+        "f835491b9584bd899630ef56fc9c36c70c4eb5c01af1a55079af1820b51a01f3"
+      ],
+      [
+        "nwp_raster_source",
+        "tools/nwp_raster_source.py",
+        "a55ad4e90ffcd8821cfc3f054632cb8f40d7db34b482d565dc80f255f341b5b8"
+      ],
+      [
+        "nwp_retained",
+        "tools/nwp_retained.py",
+        "cc0f2ae91282a8284dfb5e7baf7b3926f72fef6555b136db301f77d5a9a4943d"
+      ],
+      [
+        "nwp_retained_geometry_recipe",
+        "tools/nwp_retained_geometry_recipe.py",
+        "4ea82c00a20c6a6c1e7ad0e9ff660ea707dab1f31709cd6087221e1e10cb18c3"
+      ],
+      [
+        "nwp_retained_outward",
+        "tools/nwp_retained_outward.py",
+        "99069d5c2fa84e34c3db7228a12f90978a1d51221ca9c14f7da5ae94f5ae910d"
+      ],
+      [
+        "nwp_retained_procedural",
+        "tools/nwp_retained_procedural.py",
+        "1d5a67959e9d48ef80537ef43fd2d1488555bba231f984f530fb3bafb9f58d4d"
+      ],
+      [
+        "nwp_retained_spatial",
+        "tools/nwp_retained_spatial.py",
+        "0e9423b7a103261db1e9edf6842585bfec131a1bd3689834e480764b3a42446d"
+      ],
+      [
+        "nwp_retained_v12",
+        "tools/nwp_retained_v12.py",
+        "7633496737d819c3021fe9296a220e425caad9cdec622bc45f8761b5567b5f52"
+      ],
+      [
+        "nwp_retained_v12_schedule",
+        "tools/nwp_retained_v12_schedule.py",
+        "79cbeb875cae4adc52748e7fb8109a7936e7bdac9188d46a69ac3979079075a5"
+      ],
+      [
+        "nwp_retained_v3",
+        "tools/nwp_retained_v3.py",
+        "4db5c71788d11e66f5ba9289b03fcf9fef8a15065d0c4e5738bf0be1f9722cb7"
+      ],
+      [
+        "nwp_retained_v4",
+        "tools/nwp_retained_v4.py",
+        "b524d3fb87cdfa5bc168f60bb90248d578b5d413f14834a0442d89aecf2a184a"
+      ],
+      [
+        "nwp_retained_v7",
+        "tools/nwp_retained_v7.py",
+        "4c01013e9fd3fd0e32fe9da5db38e77d40e5492ad96f113e449ae2c8ed0995cd"
+      ],
+      [
+        "nwp_retained_v8",
+        "tools/nwp_retained_v8.py",
+        "94b0690873a758f36191bebfee355e7b902d5c2d1b9eec071cdce1760f284f1f"
+      ],
+      [
+        "offline_shader_pack",
+        "tools/offline_shader_pack.py",
+        "526dda085da9ee08ba0c8d3c6e72c24c7bf3e911783b3ece6852c9207a1f6fee"
+      ],
+      [
+        "schema_validator",
+        "tools/schema_validator.py",
+        "2fc42d7fed1399ae9cfb440b0f79435bd74a6877e9f9b42f09cc81122de7b44b"
+      ],
+      [
+        "section_loft",
+        "tools/section_loft.py",
+        "ced2a83a2bbce345aa641f5537b49f8650088d13a5ce584775e24c80fd175305"
+      ],
+      [
+        "source_direct",
+        "references/farbrausch/studies/theta/visual/gen10/direct_owner/source_direct.py",
+        "ce91ad3a1774a64e3bf9cfd858618b94588d991ed3925f40029126a2d4296de6"
+      ],
+      [
+        "source_group",
+        "references/farbrausch/studies/theta/visual/gen10/checker_group/source_group.py",
+        "270ed9b70e0b4f1a901db167661b02e6f6075f0e89ce8550cdfd594bf33a8fff"
+      ],
+      [
+        "source_inputs",
+        "references/farbrausch/studies/theta/visual/gen10/source_inputs.py",
+        "171c674b3e7e99d6b2a0a30945a045a66b25bdcd984d3879e8a00658c8490c20"
+      ],
+      [
+        "source_manifest",
+        "references/farbrausch/studies/theta/visual/gen10/owner_manifest/source_manifest.py",
+        "c754458e97fc29c525e7e6893ee2a2361f115b58c7dfee6192ed89f7c08d0e43"
+      ],
+      [
+        "tools.nw06_procedural",
+        "tools/nw06_procedural.py",
+        "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4"
+      ],
+      [
+        "validation_gpu_telemetry",
+        "tools/validation_gpu_telemetry.py",
+        "4fe3e552b84e672f5455293f887687a5c3d0a30d812df56eaa6f08d9b185e60c"
+      ]
+    ],
+    "history": "REFUSED",
+    "ids": [
+      10,
+      150,
+      160,
+      172,
+      170
+    ],
+    "packets": [
+      {
+        "bytes": 3424,
+        "resource": 150,
+        "role": "geometry",
+        "sha256": "e9329350361ffd3bb8a5542146a641c0e18f48f5e4897964679ab9b3e0ed5870",
+        "type": "retained_geometry_recipe_v1"
+      },
+      {
+        "bytes": 524,
+        "resource": 160,
+        "role": "image",
+        "sha256": "529378172e3f402fc5be7898c910afad9bfba7d077a2169dae8504710f268c34",
+        "type": "retained_image_program_v1"
+      },
+      {
+        "bytes": 356,
+        "resource": 172,
+        "role": "pose",
+        "sha256": "9a672d035df2c10501e42f9eab871eb9481f6fef5caa152a49e86a8830f081ea",
+        "type": "retained_frame_pose_v1"
+      }
+    ],
+    "public_execution": "REFUSED: no trusted compiled artifact or public runtime/custody qualification",
+    "roles": [
+      {
+        "bindings": [
+          "stock RGR1 t0",
+          "stock table t1",
+          "vertices u0",
+          "indices u1"
+        ],
+        "entry": "RetainedStaticGroupCS",
+        "group": 64,
+        "groups": 3,
+        "live": 156,
+        "name": "geometry",
+        "ordinal": 0,
+        "source_bytes": 6532,
+        "source_sha256": "de56cb20bff6af9cebec1537f8b09a8085a9a930b9119791924e5dd78682920a"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "6"
+        ],
+        "entry": "RetainedImageProgramGlowCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "glow",
+        "ordinal": 1,
+        "source_bytes": 3943,
+        "source_sha256": "775c42cb8767184984f746a03bb16f7847b6e9fa3da3e786489350b1d17cc90c"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramSeedCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "seed",
+        "ordinal": 2,
+        "source_bytes": 769,
+        "source_sha256": "8ec5efac6858613b390c9933dad171f2ca7618123fbab577b38ac042896e0173"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramCopyCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "add_copy",
+        "ordinal": 3,
+        "source_bytes": 1303,
+        "source_sha256": "5ccc66f8cea98c18dc7f18d919cb0ddcfb587197c78ea118e03d597e583e504a"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramCopyCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "add_copy",
+        "ordinal": 4,
+        "source_bytes": 1287,
+        "source_sha256": "cecf17337071e876611cb15c32f77ea5ec6eeb739ee1e324920fbe49f3442e6c"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramStoreCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "store",
+        "ordinal": 5,
+        "source_bytes": 698,
+        "source_sha256": "df40a9e0aedee8aca394c71f740f2ce336a7fd7354f20eb74b74cc57d7e97495"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 4096,
+        "live": 262144,
+        "name": "mip",
+        "ordinal": 6,
+        "source_bytes": 1122,
+        "source_sha256": "a9ce856286375f15db8ba5a211a258686abce63fec3319f4f7af25e4245d9ebf"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1024,
+        "live": 65536,
+        "name": "mip",
+        "ordinal": 7,
+        "source_bytes": 1113,
+        "source_sha256": "d8fe7eb51325a45009ebf34405781f8643b3ab1936d09a3c8c079ef41dfb4fa6"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 256,
+        "live": 16384,
+        "name": "mip",
+        "ordinal": 8,
+        "source_bytes": 1113,
+        "source_sha256": "ac38d09046a6bb294556e73e9ae10d0f7275955b042f361d7335697ad3b4f992"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 64,
+        "live": 4096,
+        "name": "mip",
+        "ordinal": 9,
+        "source_bytes": 1110,
+        "source_sha256": "ba383ab57dcb781d37f3bb5b112c97eb68eb97878bcf9aef3eafbb97ad69cd87"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 16,
+        "live": 1024,
+        "name": "mip",
+        "ordinal": 10,
+        "source_bytes": 1102,
+        "source_sha256": "43a3df8d6a6c9a858e550986c1841660d7a34470934d2730e4436b7528546e1f"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 4,
+        "live": 256,
+        "name": "mip",
+        "ordinal": 11,
+        "source_bytes": 1101,
+        "source_sha256": "91fe749d83ced6d187c8733e0555cd09e2016945c14ad1e4c82a3826c5fa6134"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 64,
+        "name": "mip",
+        "ordinal": 12,
+        "source_bytes": 1098,
+        "source_sha256": "f222513ac839d64b652ce42a087f1a5a2255b0c6f0734cef2f1a6e495b03fb54"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 16,
+        "name": "mip",
+        "ordinal": 13,
+        "source_bytes": 1090,
+        "source_sha256": "f8d981dd7d0236efc64bc0a72b11f73ac31a93a07ec61dc9a9f90a13aafe28b5"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 4,
+        "name": "mip",
+        "ordinal": 14,
+        "source_bytes": 1089,
+        "source_sha256": "bd23b9d452607ed06c00005770657641a0ab58d3639bfa7deef247c918d40e30"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 1,
+        "name": "mip",
+        "ordinal": 15,
+        "source_bytes": 1089,
+        "source_sha256": "5935b50595469428b4bb20f523a9e1d451692642b2ff08d2a0bae70f52921e93"
+      },
+      {
+        "bindings": [
+          "clock cbv0",
+          "pose recipe t0",
+          "pose result u0"
+        ],
+        "entry": "RetainedV12FramePoseCS",
+        "group": 1,
+        "groups": 1,
+        "live": 1,
+        "name": "pose",
+        "ordinal": 16,
+        "source_bytes": 10492,
+        "source_sha256": "6172360006ad221f7b94523ed5a26cbda20b4d8b26a4133c3679fe8bc8dbd53f"
+      }
+    ],
+    "scope": "private-uncompiled-stock-specialization",
+    "seal_sha256": "282be06265e206b73220f292de1af44fe73468afaf28346e18cda3aa984c9b44",
+    "source_project_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "source_snapshot_sha256": "2a9d16dddc51302e6452e63c4cf42e49a5c81f01858b6f79e45a1c99b4f06d25",
+    "source_table_controls_sha256": "f42e4947b79ddb3165e2ab2b724a58321d010b972b35caf7c7b07961ebe82429",
+    "whole_phase": "REFUSED"
+  },
+  "relocated": {
+    "compiled_provenance": "REFUSED: no trusted actual compiler artifact",
+    "design_sha256": "e6d44712067e6ff9485a8ad4bd73e054aa7631212af1e2889af0d5574e1629e0",
+    "generator_preimages": [
+      [
+        "audio_capture_media",
+        "tools/audio_capture_media.py",
+        "d93c8a13b037a93c37d45ecae1d5b0e56728db1854b6410423d9b18b5930d3ff"
+      ],
+      [
+        "audio_physical_validation",
+        "tools/audio_physical_validation.py",
+        "31dfd0dcd64153410e679ab2a2000996a63148403ded93a41302daf4680bcc13"
+      ],
+      [
+        "audio_presentation_cues",
+        "tools/audio_presentation_cues.py",
+        "b6ac0b86cf5deeecac5ed5dd1525f0ec60cfe68982aff8f74ef9b4756a7339c6"
+      ],
+      [
+        "audio_song",
+        "tools/audio_song.py",
+        "8c8b4ee6e3952b1c1df373438179e8ed1e5ef2fa69a9412755443eb75fc2fe5a"
+      ],
+      [
+        "audio_trajectory",
+        "tools/audio_trajectory.py",
+        "f8fef22368f8d49685665a4d169dffd417b03f56f9ed9f30e14604e3106d8f04"
+      ],
+      [
+        "build_attestation",
+        "tools/build_attestation.py",
+        "12df90d45ec289fe67de9593a8bf60107ca636b922f517941da1aec190c043cb"
+      ],
+      [
+        "ci.bounded_build",
+        "tools/ci/bounded_build.py",
+        "78f84b0e6bd5e9295d71c96bbc8f13b2ec041fda1748b98bde9ac5c5e7855fce"
+      ],
+      [
+        "ci.film_toolchain",
+        "tools/ci/film_toolchain.py",
+        "4cabdec1dbc8ebe286f8bf65aeb7ace009cb2e0498c5caf7753f3e30a679832e"
+      ],
+      [
+        "ci.native_budget",
+        "tools/ci/native_budget.py",
+        "b97c52f74f4afa29a2a03ad7e1b4cc2fd4f32b1544b8541ca8cfce66d4f0ab6d"
+      ],
+      [
+        "ci.native_build_limits",
+        "tools/ci/native_build_limits.py",
+        "115a3413b0fb2a5160d8d78e83d2543765a1af20a76bf1027d8c6b25ba73436d"
+      ],
+      [
+        "ci.portable_cpu",
+        "tools/ci/portable_cpu.py",
+        "8d36de418eeb16f66550f198c0a917ae94a68242353d650f92bad442ae9c5ed2"
+      ],
+      [
+        "ci.profiling",
+        "tools/ci/profiling.py",
+        "9df3d8bac928cf82c9bc6b5085874bc67f047ab1723f17300b4d8103e50004c8"
+      ],
+      [
+        "ci.runner_budget",
+        "tools/ci/runner_budget.py",
+        "0b96de027084a7a688c2257a04a0c91b94aa57591fa1f31362ba274591f8806b"
+      ],
+      [
+        "dependency_check",
+        "tools/dependency_check.py",
+        "bf2555de30de58d29b5ebec7fa349427d7851b04bdd52561d228d032c5f48fdd"
+      ],
+      [
+        "evidence_checks",
+        "tools/evidence_checks.py",
+        "103135916db59d117737bbc43e2a3f07917ecf36d487e66dd999060a046bc78e"
+      ],
+      [
+        "film_affine_wire",
+        "tools/film_affine_wire.py",
+        "f4c98541402f5e9e44561affb7e070a24ce5880ee031231eb5270e01bcce3ea8"
+      ],
+      [
+        "film_camera_envelope",
+        "tools/film_camera_envelope.py",
+        "97205f1db434593a80fd2909106290774ec5c183f6435da5c09914964cb9e03c"
+      ],
+      [
+        "film_camera_layered",
+        "tools/film_camera_layered.py",
+        "63bc55e09097582140655503a5a13186dfecb86a650690a639b8231dee10e0a0"
+      ],
+      [
+        "film_camera_optics",
+        "tools/film_camera_optics.py",
+        "c6fb777396e22ecbb6394932c19fd2b33547944f450b6804ebf6c43c733dcfe8"
+      ],
+      [
+        "film_convex_fields",
+        "tools/film_convex_fields.py",
+        "b7d28ef38dcc8cc81d9bfa0883b51f6e21c487bc60855a781b1936effab34db9"
+      ],
+      [
+        "film_convex_hlsl",
+        "tools/film_convex_hlsl.py",
+        "4c9792041ae43d1c818184d00a827478d0d08492e7af4c0be2d6c68b474d215e"
+      ],
+      [
+        "film_convex_numeric",
+        "tools/film_convex_numeric.py",
+        "581650960ba848025c17a6d388c032228eeccb94d7e8dcf91579af79afa0b0a2"
+      ],
+      [
+        "film_convex_runtime",
+        "tools/film_convex_runtime.py",
+        "20d453d38fa8436d7431d7da68deb950164c58ccbfc29488fca037f9f0c94320"
+      ],
+      [
+        "film_depth_of_field",
+        "tools/film_depth_of_field.py",
+        "295292f4eee170bb5fb6f87a6c7b7ea60014abd91261d3c69feaeafa41bd1def"
+      ],
+      [
+        "film_effects",
+        "tools/film_effects.py",
+        "ca741b1279eed49bbd2e5687b0bbf58f71c78e82feebc7813ba7376a2e4a2595"
+      ],
+      [
+        "film_finite_patches",
+        "tools/film_finite_patches.py",
+        "bbe40624ebba1a11f24fbd6aacc446876dc9964df02a3a1a26f1611a3eaa6bf3"
+      ],
+      [
+        "film_finite_receivers",
+        "tools/film_finite_receivers.py",
+        "4c87fe98d9f2cb7280300519a8f0126c1fa58d36642fe3c3188f8b7bfaa8f672"
+      ],
+      [
+        "film_glare_wire",
+        "tools/film_glare_wire.py",
+        "86803cf8335e1f42b354c46b5bb8cec171aec6a123bc7f63c122feeefab6fd51"
+      ],
+      [
+        "film_heightfield",
+        "tools/film_heightfield.py",
+        "64672021c2c460da03b7ac8b35c5beb696592151c1d9f6a5fa555b3d9e548c14"
+      ],
+      [
+        "film_media",
+        "tools/film_media.py",
+        "cc95c71e2c7da53e9cc2a3bd349915a6c7593f877e88a4cc6406d15a99407dd3"
+      ],
+      [
+        "film_media_wire",
+        "tools/film_media_wire.py",
+        "54a03dfc2f4f1ebabcb002b0c8b60927857a2638d8db9fc631f4cddf1ecd2b96"
+      ],
+      [
+        "film_numeric",
+        "tools/film_numeric.py",
+        "dc95ab4a622125ab408d743f7a4625d56a99e2830a7f56d5fbb151eb9793c095"
+      ],
+      [
+        "film_ordered_planar",
+        "tools/film_ordered_planar.py",
+        "93b030764446443299534b7e2506474477e192bae73933651f4e04ada3af2b74"
+      ],
+      [
+        "film_ordered_ribbons",
+        "tools/film_ordered_ribbons.py",
+        "5f27792122c7947f3fce5620bbd1c11df43291b8827a108f548969269fe1410b"
+      ],
+      [
+        "film_partition",
+        "tools/film_partition.py",
+        "b22bb1b79677cd10c8a618e25ee70884cf79b6b631363921317f8ae754602365"
+      ],
+      [
+        "film_patch_orientation",
+        "tools/film_patch_orientation.py",
+        "b7afd2f7bc7e6ca183404212a0da22ae16081bc01bd6e5f2b0de62769e2e45b8"
+      ],
+      [
+        "film_patch_runtime",
+        "tools/film_patch_runtime.py",
+        "3d0a6b47002af526a6116dbdf01285c0b720c3013b8ee873c1e12c290b84b841"
+      ],
+      [
+        "film_point_shadow_casters",
+        "tools/film_point_shadow_casters.py",
+        "d0eb234695e734f470aabb3b2c82b5c31d535abd6381cfb802512d23306f27af"
+      ],
+      [
+        "film_projected_camera_precision",
+        "tools/film_projected_camera_precision.py",
+        "e4db578d2fc31946aa67af5d55bd8efa6d0cf446ab6c45fc8753b29e9f493e52"
+      ],
+      [
+        "film_projected_phase_precision",
+        "tools/film_projected_phase_precision.py",
+        "eedc73294c41d70a2655eb3b6f4c9e9cd46ef8bb5c3578ab013ee9af97dea83a"
+      ],
+      [
+        "film_projected_precision",
+        "tools/film_projected_precision.py",
+        "3b4cc2cacce9e7cdbff5a8213f69004b70c395ebba9d86e59a15e72a22853a8d"
+      ],
+      [
+        "film_projected_surface",
+        "tools/film_projected_surface.py",
+        "ee512ac733de65e6fe9ab67d19fa21b2b8e0d225bf7daceaf16952ac2097eeef"
+      ],
+      [
+        "film_projected_surface_hlsl",
+        "tools/film_projected_surface_hlsl.py",
+        "a05860fbeb0fc63442f0f479c38a1b72a501418d714e1da6cac752cc48ead500"
+      ],
+      [
+        "film_quad_fracture",
+        "tools/film_quad_fracture.py",
+        "76a85f05c828c845975cbbc9acd72eccc7c4334ea863649385d6e8b47365d1b1"
+      ],
+      [
+        "film_quad_radial",
+        "tools/film_quad_radial.py",
+        "c570e161bb3087afc722524407b32c4bc428ce58a19f7d13f8484df063e875d1"
+      ],
+      [
+        "film_quad_radial_math",
+        "tools/film_quad_radial_math.py",
+        "b4213d037b2ded298105b3c40499ebfa5e610dbb57365db6c6911a6f6500c3ed"
+      ],
+      [
+        "film_quad_runtime",
+        "tools/film_quad_runtime.py",
+        "db3b079a47dee90d1c674e220901ce1a47f8314ba6a93119c4c5d30f409b7919"
+      ],
+      [
+        "film_quad_source",
+        "tools/film_quad_source.py",
+        "ddb73ac6722971a324c44455303201026bc7ce0b529d44b6acac5f922cf13226"
+      ],
+      [
+        "film_quad_wire",
+        "tools/film_quad_wire.py",
+        "fa13bd50dba0582996d421350878b41d5243c22bab123cda0644349fc7f6d2d7"
+      ],
+      [
+        "film_resources",
+        "tools/film_resources.py",
+        "f1d9bbd761bfaf70b64a315e3450f875df22f8b005b60ee9e4554eed657240a8"
+      ],
+      [
+        "film_ribbon_wire",
+        "tools/film_ribbon_wire.py",
+        "4e15dcc7e985aa1a25ba379681e9797a2fb6e170e029cf7e7f85da3e4b92327d"
+      ],
+      [
+        "film_scene_table",
+        "tools/film_scene_table.py",
+        "1e2768a43549d82b153dc0f90681b751c22977fd67b26e5111fede93421a923e"
+      ],
+      [
+        "film_screen_layers",
+        "tools/film_screen_layers.py",
+        "82c9377999c6ee1782a48de611da25072a3428b6fc09fbf80229797ac08daeaa"
+      ],
+      [
+        "film_screen_layers_hlsl",
+        "tools/film_screen_layers_hlsl.py",
+        "47115b24c50159ca9bddea56714433be0f3a9b5436cad21cd143cec214ab5c86"
+      ],
+      [
+        "film_slice_controls",
+        "tools/film_slice_controls.py",
+        "851c1e994899db73f93a2a7d946d90b1229018d1eedc5a494413525ff3ebc7ec"
+      ],
+      [
+        "film_solid_postlight",
+        "tools/film_solid_postlight.py",
+        "f9ea59b979047d7cac2d80aa198e9bd311ddac65ed36ac2fd5976f7ecc39e9fc"
+      ],
+      [
+        "film_solid_postlight_proof",
+        "tools/film_solid_postlight_proof.py",
+        "ac7dac31c013ed2aff38fe133c030395a00aa2571a4a7f89d5281157b2515a56"
+      ],
+      [
+        "film_solid_precision",
+        "tools/film_solid_precision.py",
+        "72d8eeb83962fdbe4988fe34d1ab1a7d6b53b39852e108b66ce1927e0c2410ca"
+      ],
+      [
+        "film_solid_surface",
+        "tools/film_solid_surface.py",
+        "17989493e2ed31b33fc958cd40b206a3fb3225da6c18256d9acc6ee886ef9e33"
+      ],
+      [
+        "film_source_point_lights",
+        "tools/film_source_point_lights.py",
+        "208563821204a1e6f36d5f283eebf7e6f8d1bd67151d3f7a835b0001b61a4d6b"
+      ],
+      [
+        "film_surface_layers",
+        "tools/film_surface_layers.py",
+        "52a62e8d37a4b866e5e58324d2bf1eb4e012dcc8bd98afc89c3b4968e059f41a"
+      ],
+      [
+        "film_surface_screen",
+        "tools/film_surface_screen.py",
+        "d923d7755e61f07f902a39541ab4bcbd9ceeb08e2d7f1ff31033f4f135c4f724"
+      ],
+      [
+        "film_surfaces",
+        "tools/film_surfaces.py",
+        "e49d67f9796dbd62b9d82d854e778dec2b5eaf9ec93f9bf2f8a30acc18142606"
+      ],
+      [
+        "film_unlit_uv",
+        "tools/film_unlit_uv.py",
+        "bfa9a3b32f099bbddbcc5896bfb78144734dfd4dc8d99be93ede4bbee7e19264"
+      ],
+      [
+        "film_wire_numeric",
+        "tools/film_wire_numeric.py",
+        "d02e7ce94e8e7d610bea585c1f88d7f3762c61adbb711af554e2ea4a068876b1"
+      ],
+      [
+        "film_wire_transform",
+        "tools/film_wire_transform.py",
+        "2de41e1b5c457342d70980b230b1e3e12f75749d948c721f8bb69344a3bd7af9"
+      ],
+      [
+        "floor_torus",
+        "references/farbrausch/studies/theta/visual/late/floor_torus.py",
+        "7e252faeeb0d1d4b3d5123ca5c9ee4420329f751a6cde530cfbc270995dff61c"
+      ],
+      [
+        "geometry_dag",
+        "tools/geometry_dag.py",
+        "32b062cc96e50631300fbc5c958f09c89019a396238b24aeae12020e71669ce4"
+      ],
+      [
+        "hardware_evidence_devices",
+        "tools/hardware_evidence_devices.py",
+        "6d9b4c4404f4275ad3e991c877e705cab87a5cb8f9a47267b82ec227597fd84d"
+      ],
+      [
+        "hardware_evidence_host",
+        "tools/hardware_evidence_host.py",
+        "305aa601de09042bcf9e224e2449c5a4ccbc64c0e42ae9dbf273ab87cb825a65"
+      ],
+      [
+        "nw03_compiler",
+        "tools/nw03_compiler.py",
+        "31efee911bd2820351e4686130546c945574c0ce248fe9993bd3475ee38cb9e2"
+      ],
+      [
+        "nw03_oracle",
+        "tools/nw03_oracle.py",
+        "872267f76516b4d26d11cef51c1d300dc0e4a9340a90fff3d9d28412c418e71b"
+      ],
+      [
+        "nw04_fixture",
+        "tools/nw04_fixture.py",
+        "57ce70c05581879d5c890516858d3f55831d38706d9d5f4d2cbcc4c77ff38d00"
+      ],
+      [
+        "nw05_export",
+        "tools/nw05_export.py",
+        "4c131e680603d79e397c2f0e47cdf163b61b057d8c3475e034e599db3eb39135"
+      ],
+      [
+        "nw05_optimizer",
+        "tools/nw05_optimizer.py",
+        "76da26fc970e4cb99338afff4590757af53a1b8e207de96b07aa79b2f9284fc3"
+      ],
+      [
+        "nw05_schedule",
+        "tools/nw05_schedule.py",
+        "7784851df6465d7ea7b4bcfc383f4bfb08519a61f5a2b6677feadb1f1b5f9d63"
+      ],
+      [
+        "nw06_exact_float",
+        "tools/nw06_exact_float.py",
+        "89379ea831faf7dcb6cfdfe3954cdba50c06ceef380d701b143e7dac83651d2b"
+      ],
+      [
+        "nw06_export",
+        "tools/nw06_export.py",
+        "caf4c025da1a740f2cce741e14063afbded69bfd4fdea79c8aefe285460477eb"
+      ],
+      [
+        "nw06_frame_color_source",
+        "tools/nw06_frame_color_source.py",
+        "3da2b33562bafc1fa9cd41931b4a4e4ed48e873083e215b387096f8c81428bbb"
+      ],
+      [
+        "nw06_indexed_cage",
+        "tools/nw06_indexed_cage.py",
+        "0df8f2e49644bec334a7572ca6a59c9aa0b0fc6b5554c20b12beb50f447ff13d"
+      ],
+      [
+        "nw06_multipart",
+        "tools/nw06_multipart.py",
+        "3cd33808498802b8ca89f9f87382e76c265b1c6abaa68425a97bc1495fc72868"
+      ],
+      [
+        "nw06_multipart_images",
+        "tools/nw06_multipart_images.py",
+        "ca4034360b359d565acb090e7a79e575f0a930cc94329ac267c8d5e00a4d5b04"
+      ],
+      [
+        "nw06_multipart_layout",
+        "tools/nw06_multipart_layout.py",
+        "2f5b5ecfafc60de42df3b27b596ee5085aca0f617755d2a414f80b70e9f856d3"
+      ],
+      [
+        "nw06_multipart_mesh",
+        "tools/nw06_multipart_mesh.py",
+        "4ffd36352f7bb3a3d2eeb6f6640f114f90a4f6ae584e9c9a9c46c691e4b35844"
+      ],
+      [
+        "nw06_multipart_surface",
+        "tools/nw06_multipart_surface.py",
+        "4d1f5da19c5828d83cfb018c3c002ceabb87a7420e7fbd5ed1cec821e11592b0"
+      ],
+      [
+        "nw06_perlin15",
+        "tools/nw06_perlin15.py",
+        "a034a0ddc1a218ad390918875c94f1d0c79fa3f9efe0192eee9b6a0cc741c4fd"
+      ],
+      [
+        "nw06_procedural",
+        "tools/nw06_procedural.py",
+        "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4"
+      ],
+      [
+        "nw06_ramp15",
+        "tools/nw06_ramp15.py",
+        "551beb6cbe5f2e91c7ecad3e10618405d11ec9ef4224c917d5e7ffd60feb9ecb"
+      ],
+      [
+        "nw06_raster",
+        "tools/nw06_raster.py",
+        "4bcbaece3d74353617ff04a2ea56320211be1b68182ef33cce08f252735dfea0"
+      ],
+      [
+        "nw06_raster_affine",
+        "tools/nw06_raster_affine.py",
+        "66cee9872f33044c3ecc22f7d52a269263ab63d328beee96b253942c0b397fd0"
+      ],
+      [
+        "nw06_raster_contract",
+        "tools/nw06_raster_contract.py",
+        "90b071cfeabba8f0ea8743a94b63c9b0681816e90aff5e329a360342e816325c"
+      ],
+      [
+        "nw06_raster_generated",
+        "tools/nw06_raster_generated.py",
+        "51936f7b9c4346353ad971c1608b338238816b24fae7d7f6f4384331975cb0dd"
+      ],
+      [
+        "nw06_raster_grouped",
+        "tools/nw06_raster_grouped.py",
+        "21f51fec2815b64eb9e641d940293748e19ce51266cd81d0d9421185a1df032f"
+      ],
+      [
+        "nw06_raster_hierarchy_bounds",
+        "tools/nw06_raster_hierarchy_bounds.py",
+        "6a6c778cb052403af62a6fb0a764edde593b5fc7a011efbfa01c9210f5f1a7aa"
+      ],
+      [
+        "nw06_raster_hierarchy_catalog",
+        "tools/nw06_raster_hierarchy_catalog.py",
+        "24d57bfebd8f8dfee4552106a7ccd06e057cc8b3ca9c88b91bf090db54819b60"
+      ],
+      [
+        "nw06_raster_hierarchy_post",
+        "tools/nw06_raster_hierarchy_post.py",
+        "936fe9b05a9c3a07ed6d69b2eb41e245b7f66cb352fd144ed1f0f32ee6130ec4"
+      ],
+      [
+        "nw06_raster_hierarchy_program",
+        "tools/nw06_raster_hierarchy_program.py",
+        "6af6411aa3e02bd8d545f2c979e63be235120a42f0491f7579a9a68d3cf8044e"
+      ],
+      [
+        "nw06_raster_hierarchy_scene",
+        "tools/nw06_raster_hierarchy_scene.py",
+        "cd966a5d8ab62354d4b0eb0038ef1c041a6393c1dcde2525e350ede820863021"
+      ],
+      [
+        "nw06_raster_hierarchy_surface",
+        "tools/nw06_raster_hierarchy_surface.py",
+        "3d1874d0b65c352c74cd4b38a756b4e5ccf0144e6356237842506cd6d8ffa541"
+      ],
+      [
+        "nw06_raster_mesh",
+        "tools/nw06_raster_mesh.py",
+        "ac0064df77acab420cef3e031e86eb876a3b3e2f5c0226b6a33014a43406a316"
+      ],
+      [
+        "nw06_raster_motion",
+        "tools/nw06_raster_motion.py",
+        "dd911297dfa5852f37290f1c00a9e9fcd166f51527ea3753d5eb6e43741faa87"
+      ],
+      [
+        "nw06_raster_noise",
+        "tools/nw06_raster_noise.py",
+        "7b2bd070e8e81f65564f06803b547b7e9ddbb8c3e78ec803eec0404e7d35351f"
+      ],
+      [
+        "nw06_raster_projection",
+        "tools/nw06_raster_projection.py",
+        "7106cfda9469f19de355eb35fdc8996248dbf5bce633b3052b281f308c75d8c4"
+      ],
+      [
+        "nw06_raster_shaders",
+        "tools/nw06_raster_shaders.py",
+        "be496bf888dfb62598e298da224ae9aca368bc31eed06a2a2d9c552a03f2c506"
+      ],
+      [
+        "nw06_raster_source_program",
+        "tools/nw06_raster_source_program.py",
+        "4bf7988886acf72fbf2da49a72061019b939fbdcbe0164ad40bec1186ecf91f5"
+      ],
+      [
+        "nw06_raster_source_scene",
+        "tools/nw06_raster_source_scene.py",
+        "322ea38564e134ab55818d83c2c7995ea6378d7dc068c7df6160f0f3ec7f7489"
+      ],
+      [
+        "nw06_raster_source_surface",
+        "tools/nw06_raster_source_surface.py",
+        "fed07b8dbf92888dcfccdead0a1bd798b4246851169daef4ba4506eb7c7aa53f"
+      ],
+      [
+        "nw06_raster_spatial",
+        "tools/nw06_raster_spatial.py",
+        "5c12749eb190cc03f895ccb322873a2488dda276bbafbe2214a10b54522ed8c1"
+      ],
+      [
+        "nw06_retained",
+        "tools/nw06_retained.py",
+        "7c505bfd9a5ec2fd519daa3bffbc930e57a48caf4c2ce3ed38b55282ff5ad0eb"
+      ],
+      [
+        "nw06_retained_aperture",
+        "tools/nw06_retained_aperture.py",
+        "dac568d2efff672c327d8c39bb2d552ed21f1e6e1c6db8981e911fe704b25f8d"
+      ],
+      [
+        "nw06_retained_composition",
+        "tools/nw06_retained_composition.py",
+        "f6ea36ab218533694dda1620efdb71b92fdb83dfd73ed701b457f50f3ca1d81c"
+      ],
+      [
+        "nw06_retained_composition_layout",
+        "tools/nw06_retained_composition_layout.py",
+        "f6e9410c6972543d5f82dd742b72a8ed800acd19b8f94a10f2d88416893ca0c1"
+      ],
+      [
+        "nw06_retained_composition_program",
+        "tools/nw06_retained_composition_program.py",
+        "db446d4b17c6d69be3c5b4e69772d9c07dbc26b278ab2568b2cb600cc3ea2e84"
+      ],
+      [
+        "nw06_retained_composition_shaders",
+        "tools/nw06_retained_composition_shaders.py",
+        "733a627187523f3a5b0ffb2a4c39b9e0654a73645f5dd94771b210d264ad0469"
+      ],
+      [
+        "nw06_retained_composition_v12",
+        "tools/nw06_retained_composition_v12.py",
+        "b36e0b600a1bde402208937904cb87f9efee9c0e460bfd837e10cc21c7dd0705"
+      ],
+      [
+        "nw06_retained_composition_v12_layout",
+        "tools/nw06_retained_composition_v12_layout.py",
+        "87df7919f9277e7288badcf8501cc84d08bbf8da2a39605b0053a07cec896b68"
+      ],
+      [
+        "nw06_retained_contract",
+        "tools/nw06_retained_contract.py",
+        "3ac9773ca87e393d70916048885deffd2fb5abf82bbdc9882f32c13e291189b0"
+      ],
+      [
+        "nw06_retained_dots",
+        "tools/nw06_retained_dots.py",
+        "7a17efb54f763e1d46c05002d193a27de9dc3523db11cc643c0adb04cf92723b"
+      ],
+      [
+        "nw06_retained_geometry_recipe",
+        "tools/nw06_retained_geometry_recipe.py",
+        "22777af295d563f02707752f40895c8cb07fb6907e4ab8c40f0c4f08f274f13f"
+      ],
+      [
+        "nw06_retained_geometry_wire",
+        "tools/nw06_retained_geometry_wire.py",
+        "bb569e31eca86a71882acd4be53e20128c7bda9f1e229752fca75d36a8898f1d"
+      ],
+      [
+        "nw06_retained_groups",
+        "tools/nw06_retained_groups.py",
+        "192690efb8755e9ff4868c8dea428c0a4383eddf77c29d10e5327f4598c9d336"
+      ],
+      [
+        "nw06_retained_image_program",
+        "tools/nw06_retained_image_program.py",
+        "197532f0eed9b89bc53083e25210473087bd92adeabe6e1e811b974935ff7131"
+      ],
+      [
+        "nw06_retained_layout",
+        "tools/nw06_retained_layout.py",
+        "d462102783a2b388dc4c13ac0d263db3068039a940cd2daf1095a391085dfe61"
+      ],
+      [
+        "nw06_retained_mesh",
+        "tools/nw06_retained_mesh.py",
+        "c38a621bb896fc69ceefae75006d29a356e83e08dfe3001a9d7715b9b56db002"
+      ],
+      [
+        "nw06_retained_motion",
+        "tools/nw06_retained_motion.py",
+        "7889a7840ce71cafd531663378cedb3bdda4b99e8b86b05d0d13372c8206a476"
+      ],
+      [
+        "nw06_retained_pose_bank",
+        "tools/nw06_retained_pose_bank.py",
+        "70460dd35ca75e26005f29b61a729673f75aa2390d15aefd208ee39dd60b97b0"
+      ],
+      [
+        "nw06_retained_procedural",
+        "tools/nw06_retained_procedural.py",
+        "f80bd7c1eaec53fd73fd5f0c4b7653bb55434e7e524a97d7c256c4e4d29a56ce"
+      ],
+      [
+        "nw06_retained_procedural_numeric",
+        "tools/nw06_retained_procedural_numeric.py",
+        "4dc19f1644745c85d1874cf0d9ff1c628b41be47b11c400e6f12448236564c1e"
+      ],
+      [
+        "nw06_retained_procedural_shaders",
+        "tools/nw06_retained_procedural_shaders.py",
+        "2ef667afb4ce4d56193b887a180bfb0359d3f7ad30318d5054740b5c4eb391de"
+      ],
+      [
+        "nw06_retained_procedural_tables",
+        "tools/nw06_retained_procedural_tables.py",
+        "e7c036e5b8ed273142699f4e2e75a2752f49ecf65d2cf586edf00e583974d5b3"
+      ],
+      [
+        "nw06_retained_prototype",
+        "tools/nw06_retained_prototype.py",
+        "84487bb397c8da87aa361745e5bc21849ecd3decac50a25eb85126048d4a259c"
+      ],
+      [
+        "nw06_retained_scalar_curve",
+        "tools/nw06_retained_scalar_curve.py",
+        "6c320c4a55f2ff884b178929a0bd9c0e778209ea1815bab4441baede3c6614d6"
+      ],
+      [
+        "nw06_retained_shaders",
+        "tools/nw06_retained_shaders.py",
+        "d69fefceb4b44614c281f5d57bc1eba93240cc7a224560d3a86032db0d224dce"
+      ],
+      [
+        "nw06_retained_shell",
+        "tools/nw06_retained_shell.py",
+        "57fa5c314e93afda09fec3034e74f486c9520310ef962c715b42edc0c0e7020a"
+      ],
+      [
+        "nw06_retained_shell_shaders",
+        "tools/nw06_retained_shell_shaders.py",
+        "ad83f45ffa107508e1595a2998b870acc7c74ed2e4602f2dcad345021c65b56d"
+      ],
+      [
+        "nw06_retained_shell_wire",
+        "tools/nw06_retained_shell_wire.py",
+        "731d0ed3155681f812dae0c633b4dc935bccc9563db31777d7ad6e5f1d63aa2f"
+      ],
+      [
+        "nw06_retained_spatial_shaders",
+        "tools/nw06_retained_spatial_shaders.py",
+        "5f9118e3582a9f67e606db5013688bb7a42888b6938117dde765949914c2835d"
+      ],
+      [
+        "nw06_retained_surface_layout",
+        "tools/nw06_retained_surface_layout.py",
+        "8314e7e40c2be03c26f17401264cc2bc29e29c3ed3d635aebc7d6183abb48f84"
+      ],
+      [
+        "nw06_retained_surface_program",
+        "tools/nw06_retained_surface_program.py",
+        "4fd7b9882ca0bb93a19b4ff1016a30e5e46d697e9475d69bfe5e77db903c29b6"
+      ],
+      [
+        "nw06_retained_surface_shaders",
+        "tools/nw06_retained_surface_shaders.py",
+        "b2dbe58c5b7566232282546be9f4f1e9817db789af748e1f322ce42d2ca1e139"
+      ],
+      [
+        "nw06_retained_surfaces",
+        "tools/nw06_retained_surfaces.py",
+        "f9d1039d2d90c0d624c05e595adaf6d7849d70c952f34236c46f233d752c41c7"
+      ],
+      [
+        "nw06_retained_v12_program",
+        "tools/nw06_retained_v12_program.py",
+        "c1adcf0071e316f6c7df9a6dd1ee8655fc591a37fd014052371903a5758c1dba"
+      ],
+      [
+        "nw06_retained_v12_shaders",
+        "tools/nw06_retained_v12_shaders.py",
+        "a6d0a0ca77ea926579dc8d7da367b282aa5895741225a5cdc34e40d5df5ddd4f"
+      ],
+      [
+        "nw06_sampled_retained",
+        "tools/nw06_sampled_retained.py",
+        "9653418bbb62672667baa22dfd3958fda4feacbe2a6c692c607594a392e571ef"
+      ],
+      [
+        "nw06_section_surface",
+        "tools/nw06_section_surface.py",
+        "e7872a7fa03e591fe6902a940ed731dae0cfe69c86365a9cdba87f31f6664e02"
+      ],
+      [
+        "nw06_source_tcb",
+        "tools/nw06_source_tcb.py",
+        "c14524eb098e46175c1600ce28539f28e925f741eeb9198ccb2368a0247df2e7"
+      ],
+      [
+        "nw06_static_deform",
+        "tools/nw06_static_deform.py",
+        "2f4f093fb562c9aeff4b51533c4c3b624502d475b7c8c7d3f821635d9319966d"
+      ],
+      [
+        "nw06_static_deform_shader",
+        "tools/nw06_static_deform_shader.py",
+        "7bc3cac965e20d0e2e4e76f8f6e2b732996e8134f8381040a6ae00cb9b59a498"
+      ],
+      [
+        "nw06_static_group",
+        "tools/nw06_static_group.py",
+        "cfe22d95baa3614858f1efc7faa85ebff67fa2e6a75112a4e2dd2d39d1260079"
+      ],
+      [
+        "nw06_static_group_shader",
+        "tools/nw06_static_group_shader.py",
+        "c71b7b80f3d72a326f323806bbb780dd57c6bd3c71db771c67b6171cdf2dce50"
+      ],
+      [
+        "nw06_static_retained",
+        "tools/nw06_static_retained.py",
+        "8fbc5b078b3708ad56cf24f8340630badbf56b525adb5ba4b9c5e3416d4bdaca"
+      ],
+      [
+        "nw06_timeline",
+        "tools/nw06_timeline.py",
+        "c481aafaf948387dfc4eea36f712385d970d3dcc182e6f56c8b49d4b1217a81e"
+      ],
+      [
+        "nw06_work_chain15",
+        "tools/nw06_work_chain15.py",
+        "8e4d3885efdd0834a30c0c6a1f47cab558d6df10ae65b9229f0b6e85c4b3905c"
+      ],
+      [
+        "nw07_contract",
+        "tools/nw07_contract.py",
+        "592cd0ca9be755dec18586c9b9b8e5ee140bee4fbd5c914815f02c17a549af21"
+      ],
+      [
+        "nw07_export",
+        "tools/nw07_export.py",
+        "0a47e68d44e6028d1d5c4c3187be78b71c7aac71901bb104eee4e5a6cd75a5c7"
+      ],
+      [
+        "nw08_cache",
+        "tools/nw08_cache.py",
+        "bea5cc4b9e924cde246a60219a1aaec1b5d489d8a39cfbf63fa032439a14437d"
+      ],
+      [
+        "nw08_editor",
+        "tools/nw08_editor.py",
+        "a82c0de3ed51a4bcea10338eaa26851e629c2e3bd05d0bd28212a58ecd570700"
+      ],
+      [
+        "nw08_preview",
+        "tools/nw08_preview.py",
+        "a86ca70bb9fb4d7184e28a940fac0792b1587fb180ca3563135f4962b91ebbb4"
+      ],
+      [
+        "nw09_export",
+        "tools/nw09_export.py",
+        "b7ca52cfa019c4e5fbee9a5189c60294788e17a8d71e9953f53eaf89ea24d851"
+      ],
+      [
+        "nw09_temporal",
+        "tools/nw09_temporal.py",
+        "35170966b7c97caa72da76ed11c6c3d9089a103f12e429ecb8a1be68a8b016a1"
+      ],
+      [
+        "nw11_capability",
+        "tools/nw11_capability.py",
+        "7aa2008333ff2f991a325afaab5af194b3f890953d1c24f11830567be9a7b922"
+      ],
+      [
+        "nw11_contract",
+        "tools/nw11_contract.py",
+        "716bd2f439a90cf72d2d3697573548baa4d2a34285087bd985a76f0901eeb9a8"
+      ],
+      [
+        "nw11_evidence",
+        "tools/nw11_evidence.py",
+        "2aaccc8f23137a5e402dc3b492a1b9a4a1c899e2cb17ca336bad494e8fa9acad"
+      ],
+      [
+        "nw11_experiment",
+        "tools/nw11_experiment.py",
+        "7ff9db07066ef9619ef297a146902448c9316a8295e2331d69c273155ba41d4e"
+      ],
+      [
+        "nw11_followup",
+        "tools/nw11_followup.py",
+        "ba83add133c27712cdeb048db9e0bfb23c11f5ff1df3c7c62d36727e1a402e94"
+      ],
+      [
+        "nw11_host",
+        "tools/nw11_host.py",
+        "74ab6a84f31239bfc4ade157e890b80a6bd9bac84ef0a2c58803f51ed6036b24"
+      ],
+      [
+        "nw11_production_binding",
+        "tools/nw11_production_binding.py",
+        "de260f1393da261e5c83e5313f8434a85597091f6050a7019484ed704307077d"
+      ],
+      [
+        "nw13_audio",
+        "tools/nw13_audio.py",
+        "6af78d6ae0080dc698ba2a09db24ed98002989b80dde5c295c8dc43a62fffdb8"
+      ],
+      [
+        "nw13_evidence",
+        "tools/nw13_evidence.py",
+        "dbb1f8c1a909d7de58c63ad8db8c84abce9b7ea3a20118b1684530fa8b6ff585"
+      ],
+      [
+        "nw13_film",
+        "tools/nw13_film.py",
+        "34c56319fe7bc2ca84b99363d44603d61e0690de41f9a92a52e53e76f8475de7"
+      ],
+      [
+        "nw13_geometry",
+        "tools/nw13_geometry.py",
+        "c4e021cfab3108967328978c6e5303b65e8f56d335d88193b536c0528a9ab559"
+      ],
+      [
+        "nw13_history",
+        "tools/nw13_history.py",
+        "283b08738dfed08bf975462a46fd961c0b333aa8b1918be4d39f76427a292b36"
+      ],
+      [
+        "nw13_particles",
+        "tools/nw13_particles.py",
+        "3e3c9ba5085ebfaceb0e5d406b14a3c35d1030871f69de2924cc78d5ebca1014"
+      ],
+      [
+        "nw13_pipeline",
+        "tools/nw13_pipeline.py",
+        "a5f17b7e932a4335dad21cbaf9a20a9ce09f12d9cd5480e06a6849f24e376a26"
+      ],
+      [
+        "nw13_production",
+        "tools/nw13_production.py",
+        "2745b56246c78b5c15e315708214885ff58780aa66808287ebef73be914dc947"
+      ],
+      [
+        "nw13_render",
+        "tools/nw13_render.py",
+        "a18306266c9892209e42162ec3a1603c5293ed022eae68ba4bbc936b2130e0bc"
+      ],
+      [
+        "nw13_scene",
+        "tools/nw13_scene.py",
+        "e382e12ffc61a8ec63b38173219423e1660f5ff21db43b7c16afca65558f5fb3"
+      ],
+      [
+        "nw13_work_graph_protocol",
+        "tools/nw13_work_graph_protocol.py",
+        "7cfa88c11dcb5622e37cd5300cb16bb88366b5a75150b2a5006ae78dd7b610ca"
+      ],
+      [
+        "nw17_reconstruction",
+        "tools/nw17_reconstruction.py",
+        "850073594399385051e03aa59d263650096fedba596a37c447a0942f20c0d295"
+      ],
+      [
+        "nw20_composition",
+        "tools/nw20_composition.py",
+        "6d83459571a382ca52ef0927753ab2e2b641a7f9471c162a61b6b7d70a34969b"
+      ],
+      [
+        "nw20_film_assembly",
+        "tools/nw20_film_assembly.py",
+        "af1e1e9f531d874d3436a14ba2776df91948ee138dbd926ee445a1669846b943"
+      ],
+      [
+        "nw20_whole_film",
+        "tools/nw20_whole_film.py",
+        "4712dcbe8c0158f0f5113f9e4f1a0865f1484e2e3f1628efeff6bc6658404295"
+      ],
+      [
+        "nw21_break_cache",
+        "tools/nw21_break_cache.py",
+        "a68c01cac80a4b0e7a12958259b6e83b32a6dfa0c636c215900b3731d836e2ac"
+      ],
+      [
+        "nw21_partition",
+        "tools/nw21_partition.py",
+        "ba7a174000c66bd98a011358cad641bdd1f87d00b340ff45326b0f7b6ae57491"
+      ],
+      [
+        "nw21_pre_height_probe",
+        "tools/nw21_pre_height_probe.py",
+        "d75cff57f004e07c322c5e54b7120ad78a51de791d78dff258f8fafeb8b2d609"
+      ],
+      [
+        "nw21_primary_diagnostic",
+        "tools/nw21_primary_diagnostic.py",
+        "c583237e39973b4b5b0e6ccc572b16de01950bd689cd6963394d2e71faa700de"
+      ],
+      [
+        "nw21_whole_uhd_batch",
+        "tools/nw21_whole_uhd_batch.py",
+        "8f904b0a0191aa35ade65ea5946c5c857315fd8b13c20bfbbfa2e718bee45614"
+      ],
+      [
+        "nw21_whole_uhd_promotion",
+        "tools/nw21_whole_uhd_promotion.py",
+        "f81760f17322485195233a876f221dcf880d1d7ad2613838ac3075e4e20adb51"
+      ],
+      [
+        "nwp_frame_color_resolve",
+        "tools/nwp_frame_color_resolve.py",
+        "336ae27a852d64e4011f4753d6ab79bb12dea7c725e5c2e7c48f475dd4247ed4"
+      ],
+      [
+        "nwp_package",
+        "tools/nwp_package.py",
+        "4582b851fb04539a6e34e4b9997cd1793390a39d0b767b2016dfbb9513728dc9"
+      ],
+      [
+        "nwp_raster",
+        "tools/nwp_raster.py",
+        "28b273316d9b5bd054948f67d2436f414ddac1ddd2a91443ddb5a02a6c550f48"
+      ],
+      [
+        "nwp_raster_cage",
+        "tools/nwp_raster_cage.py",
+        "ab2f30e8bc8497c1f6140e029f8bc649681526fa267b4304a42854405bd672c5"
+      ],
+      [
+        "nwp_raster_grouped",
+        "tools/nwp_raster_grouped.py",
+        "551117ab04102327325e5c4e1b625758e3b63f20aec40485811f974bf9d0861e"
+      ],
+      [
+        "nwp_raster_hierarchy",
+        "tools/nwp_raster_hierarchy.py",
+        "5f48e309f0d0da455d481f4cfb8d8f392982e45ce66e70e6d2a9dc120ac81f43"
+      ],
+      [
+        "nwp_raster_mesh_topology",
+        "tools/nwp_raster_mesh_topology.py",
+        "c5719713d65a4c5eb1107cbcf4d3fca35153ce95fbda4f90fd04e3ab321d45e5"
+      ],
+      [
+        "nwp_raster_multipart",
+        "tools/nwp_raster_multipart.py",
+        "f835491b9584bd899630ef56fc9c36c70c4eb5c01af1a55079af1820b51a01f3"
+      ],
+      [
+        "nwp_raster_source",
+        "tools/nwp_raster_source.py",
+        "a55ad4e90ffcd8821cfc3f054632cb8f40d7db34b482d565dc80f255f341b5b8"
+      ],
+      [
+        "nwp_retained",
+        "tools/nwp_retained.py",
+        "cc0f2ae91282a8284dfb5e7baf7b3926f72fef6555b136db301f77d5a9a4943d"
+      ],
+      [
+        "nwp_retained_geometry_recipe",
+        "tools/nwp_retained_geometry_recipe.py",
+        "4ea82c00a20c6a6c1e7ad0e9ff660ea707dab1f31709cd6087221e1e10cb18c3"
+      ],
+      [
+        "nwp_retained_outward",
+        "tools/nwp_retained_outward.py",
+        "99069d5c2fa84e34c3db7228a12f90978a1d51221ca9c14f7da5ae94f5ae910d"
+      ],
+      [
+        "nwp_retained_procedural",
+        "tools/nwp_retained_procedural.py",
+        "1d5a67959e9d48ef80537ef43fd2d1488555bba231f984f530fb3bafb9f58d4d"
+      ],
+      [
+        "nwp_retained_spatial",
+        "tools/nwp_retained_spatial.py",
+        "0e9423b7a103261db1e9edf6842585bfec131a1bd3689834e480764b3a42446d"
+      ],
+      [
+        "nwp_retained_v12",
+        "tools/nwp_retained_v12.py",
+        "7633496737d819c3021fe9296a220e425caad9cdec622bc45f8761b5567b5f52"
+      ],
+      [
+        "nwp_retained_v12_schedule",
+        "tools/nwp_retained_v12_schedule.py",
+        "79cbeb875cae4adc52748e7fb8109a7936e7bdac9188d46a69ac3979079075a5"
+      ],
+      [
+        "nwp_retained_v3",
+        "tools/nwp_retained_v3.py",
+        "4db5c71788d11e66f5ba9289b03fcf9fef8a15065d0c4e5738bf0be1f9722cb7"
+      ],
+      [
+        "nwp_retained_v4",
+        "tools/nwp_retained_v4.py",
+        "b524d3fb87cdfa5bc168f60bb90248d578b5d413f14834a0442d89aecf2a184a"
+      ],
+      [
+        "nwp_retained_v7",
+        "tools/nwp_retained_v7.py",
+        "4c01013e9fd3fd0e32fe9da5db38e77d40e5492ad96f113e449ae2c8ed0995cd"
+      ],
+      [
+        "nwp_retained_v8",
+        "tools/nwp_retained_v8.py",
+        "94b0690873a758f36191bebfee355e7b902d5c2d1b9eec071cdce1760f284f1f"
+      ],
+      [
+        "offline_shader_pack",
+        "tools/offline_shader_pack.py",
+        "526dda085da9ee08ba0c8d3c6e72c24c7bf3e911783b3ece6852c9207a1f6fee"
+      ],
+      [
+        "schema_validator",
+        "tools/schema_validator.py",
+        "2fc42d7fed1399ae9cfb440b0f79435bd74a6877e9f9b42f09cc81122de7b44b"
+      ],
+      [
+        "section_loft",
+        "tools/section_loft.py",
+        "ced2a83a2bbce345aa641f5537b49f8650088d13a5ce584775e24c80fd175305"
+      ],
+      [
+        "source_direct",
+        "references/farbrausch/studies/theta/visual/gen10/direct_owner/source_direct.py",
+        "ce91ad3a1774a64e3bf9cfd858618b94588d991ed3925f40029126a2d4296de6"
+      ],
+      [
+        "source_group",
+        "references/farbrausch/studies/theta/visual/gen10/checker_group/source_group.py",
+        "270ed9b70e0b4f1a901db167661b02e6f6075f0e89ce8550cdfd594bf33a8fff"
+      ],
+      [
+        "source_inputs",
+        "references/farbrausch/studies/theta/visual/gen10/source_inputs.py",
+        "171c674b3e7e99d6b2a0a30945a045a66b25bdcd984d3879e8a00658c8490c20"
+      ],
+      [
+        "source_manifest",
+        "references/farbrausch/studies/theta/visual/gen10/owner_manifest/source_manifest.py",
+        "c754458e97fc29c525e7e6893ee2a2361f115b58c7dfee6192ed89f7c08d0e43"
+      ],
+      [
+        "tools.nw06_procedural",
+        "tools/nw06_procedural.py",
+        "8c5fdd9ec85776679733df80c5012182ddf8084cf10b6abb6d0b76e5a9b867e4"
+      ],
+      [
+        "validation_gpu_telemetry",
+        "tools/validation_gpu_telemetry.py",
+        "4fe3e552b84e672f5455293f887687a5c3d0a30d812df56eaa6f08d9b185e60c"
+      ]
+    ],
+    "history": "REFUSED",
+    "ids": [
+      20,
+      250,
+      260,
+      272,
+      270
+    ],
+    "packets": [
+      {
+        "bytes": 3424,
+        "resource": 250,
+        "role": "geometry",
+        "sha256": "424ee5605752953cca905564812988fef3e45721a981c8f11fcc9abc91805b49",
+        "type": "retained_geometry_recipe_v1"
+      },
+      {
+        "bytes": 524,
+        "resource": 260,
+        "role": "image",
+        "sha256": "b5216a07cc2a2967180fed28e9c7a3dfe84c71f9d337c6ff057084a41f48ce7b",
+        "type": "retained_image_program_v1"
+      },
+      {
+        "bytes": 356,
+        "resource": 272,
+        "role": "pose",
+        "sha256": "d814dcaaec19c6845a756ba40e8e36d130cf12b31064216f62ad9a6d29c42cdc",
+        "type": "retained_frame_pose_v1"
+      }
+    ],
+    "public_execution": "REFUSED: no trusted compiled artifact or public runtime/custody qualification",
+    "roles": [
+      {
+        "bindings": [
+          "stock RGR1 t0",
+          "stock table t1",
+          "vertices u0",
+          "indices u1"
+        ],
+        "entry": "RetainedStaticGroupCS",
+        "group": 64,
+        "groups": 3,
+        "live": 156,
+        "name": "geometry",
+        "ordinal": 0,
+        "source_bytes": 6532,
+        "source_sha256": "de56cb20bff6af9cebec1537f8b09a8085a9a930b9119791924e5dd78682920a"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "6"
+        ],
+        "entry": "RetainedImageProgramGlowCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "glow",
+        "ordinal": 1,
+        "source_bytes": 3943,
+        "source_sha256": "775c42cb8767184984f746a03bb16f7847b6e9fa3da3e786489350b1d17cc90c"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramSeedCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "seed",
+        "ordinal": 2,
+        "source_bytes": 769,
+        "source_sha256": "8ec5efac6858613b390c9933dad171f2ca7618123fbab577b38ac042896e0173"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramCopyCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "add_copy",
+        "ordinal": 3,
+        "source_bytes": 1303,
+        "source_sha256": "5ccc66f8cea98c18dc7f18d919cb0ddcfb587197c78ea118e03d597e583e504a"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramCopyCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "add_copy",
+        "ordinal": 4,
+        "source_bytes": 1287,
+        "source_sha256": "cecf17337071e876611cb15c32f77ea5ec6eeb739ee1e324920fbe49f3442e6c"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramStoreCS",
+        "group": 64,
+        "groups": 16384,
+        "live": 1048576,
+        "name": "store",
+        "ordinal": 5,
+        "source_bytes": 698,
+        "source_sha256": "df40a9e0aedee8aca394c71f740f2ce336a7fd7354f20eb74b74cc57d7e97495"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 4096,
+        "live": 262144,
+        "name": "mip",
+        "ordinal": 6,
+        "source_bytes": 1122,
+        "source_sha256": "a9ce856286375f15db8ba5a211a258686abce63fec3319f4f7af25e4245d9ebf"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1024,
+        "live": 65536,
+        "name": "mip",
+        "ordinal": 7,
+        "source_bytes": 1113,
+        "source_sha256": "d8fe7eb51325a45009ebf34405781f8643b3ab1936d09a3c8c079ef41dfb4fa6"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 256,
+        "live": 16384,
+        "name": "mip",
+        "ordinal": 8,
+        "source_bytes": 1113,
+        "source_sha256": "ac38d09046a6bb294556e73e9ae10d0f7275955b042f361d7335697ad3b4f992"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 64,
+        "live": 4096,
+        "name": "mip",
+        "ordinal": 9,
+        "source_bytes": 1110,
+        "source_sha256": "ba383ab57dcb781d37f3bb5b112c97eb68eb97878bcf9aef3eafbb97ad69cd87"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 16,
+        "live": 1024,
+        "name": "mip",
+        "ordinal": 10,
+        "source_bytes": 1102,
+        "source_sha256": "43a3df8d6a6c9a858e550986c1841660d7a34470934d2730e4436b7528546e1f"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 4,
+        "live": 256,
+        "name": "mip",
+        "ordinal": 11,
+        "source_bytes": 1101,
+        "source_sha256": "91fe749d83ced6d187c8733e0555cd09e2016945c14ad1e4c82a3826c5fa6134"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 64,
+        "name": "mip",
+        "ordinal": 12,
+        "source_bytes": 1098,
+        "source_sha256": "f222513ac839d64b652ce42a087f1a5a2255b0c6f0734cef2f1a6e495b03fb54"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 16,
+        "name": "mip",
+        "ordinal": 13,
+        "source_bytes": 1090,
+        "source_sha256": "f8d981dd7d0236efc64bc0a72b11f73ac31a93a07ec61dc9a9f90a13aafe28b5"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "6",
+          "7"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 4,
+        "name": "mip",
+        "ordinal": 14,
+        "source_bytes": 1089,
+        "source_sha256": "bd23b9d452607ed06c00005770657641a0ab58d3639bfa7deef247c918d40e30"
+      },
+      {
+        "bindings": [
+          "root u6/u7/u8",
+          "7",
+          "6"
+        ],
+        "entry": "RetainedImageProgramMipCS",
+        "group": 64,
+        "groups": 1,
+        "live": 1,
+        "name": "mip",
+        "ordinal": 15,
+        "source_bytes": 1089,
+        "source_sha256": "5935b50595469428b4bb20f523a9e1d451692642b2ff08d2a0bae70f52921e93"
+      },
+      {
+        "bindings": [
+          "clock cbv0",
+          "pose recipe t0",
+          "pose result u0"
+        ],
+        "entry": "RetainedV12FramePoseCS",
+        "group": 1,
+        "groups": 1,
+        "live": 1,
+        "name": "pose",
+        "ordinal": 16,
+        "source_bytes": 10492,
+        "source_sha256": "6172360006ad221f7b94523ed5a26cbda20b4d8b26a4133c3679fe8bc8dbd53f"
+      }
+    ],
+    "scope": "private-uncompiled-stock-specialization",
+    "seal_sha256": "fa17fc12085471d56cb79daea5879a8f9ee351f798492f95d74d4247b67fdd44",
+    "source_project_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+    "source_snapshot_sha256": "2a9d16dddc51302e6452e63c4cf42e49a5c81f01858b6f79e45a1c99b4f06d25",
+    "source_table_controls_sha256": "f42e4947b79ddb3165e2ab2b724a58321d010b972b35caf7c7b07961ebe82429",
+    "whole_phase": "REFUSED"
+  }
+}

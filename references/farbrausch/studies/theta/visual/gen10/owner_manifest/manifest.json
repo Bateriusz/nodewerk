@@ -1,0 +1,393 @@
+{
+  "base_sha": "0d97804292a35ee794f9b84aca1702a452446177",
+  "design_sha256": "425e9919e57d28ed7291918050893d48cd78eef0bbbc3d4a43a802e6f319077b",
+  "event": [
+    352,
+    416,
+    7346087,
+    8681740,
+    238476,
+    1175
+  ],
+  "geometry_corners": 104,
+  "geometry_triangles": 52,
+  "image_glow_count": 10,
+  "image_pixel_visits": 5592405,
+  "image_recipe_bytes": 524,
+  "local_parameter_fields": [
+    "local_checker_image",
+    "retained_image_program_v1",
+    "init",
+    "none"
+  ],
+  "operations": [
+    {
+      "extent": 1024,
+      "image_level": null,
+      "name": "Glow",
+      "ordinal": 0,
+      "reads": [],
+      "writes": [
+        "A"
+      ]
+    },
+    {
+      "extent": 1024,
+      "image_level": null,
+      "name": "Seed",
+      "ordinal": 1,
+      "reads": [
+        "A"
+      ],
+      "writes": [
+        "A",
+        "B"
+      ]
+    },
+    {
+      "extent": 1024,
+      "image_level": null,
+      "name": "Copy",
+      "ordinal": 2,
+      "reads": [
+        "A",
+        "B"
+      ],
+      "writes": [
+        "B"
+      ]
+    },
+    {
+      "extent": 1024,
+      "image_level": null,
+      "name": "Copy",
+      "ordinal": 3,
+      "reads": [
+        "A",
+        "B"
+      ],
+      "writes": [
+        "B"
+      ]
+    },
+    {
+      "extent": 1024,
+      "image_level": 0,
+      "name": "Store",
+      "ordinal": 4,
+      "reads": [
+        "B"
+      ],
+      "writes": [
+        "A",
+        "image"
+      ]
+    },
+    {
+      "extent": 512,
+      "image_level": 1,
+      "name": "Mip",
+      "ordinal": 5,
+      "reads": [
+        "A"
+      ],
+      "writes": [
+        "B",
+        "image"
+      ]
+    },
+    {
+      "extent": 256,
+      "image_level": 2,
+      "name": "Mip",
+      "ordinal": 6,
+      "reads": [
+        "B"
+      ],
+      "writes": [
+        "A",
+        "image"
+      ]
+    },
+    {
+      "extent": 128,
+      "image_level": 3,
+      "name": "Mip",
+      "ordinal": 7,
+      "reads": [
+        "A"
+      ],
+      "writes": [
+        "B",
+        "image"
+      ]
+    },
+    {
+      "extent": 64,
+      "image_level": 4,
+      "name": "Mip",
+      "ordinal": 8,
+      "reads": [
+        "B"
+      ],
+      "writes": [
+        "A",
+        "image"
+      ]
+    },
+    {
+      "extent": 32,
+      "image_level": 5,
+      "name": "Mip",
+      "ordinal": 9,
+      "reads": [
+        "A"
+      ],
+      "writes": [
+        "B",
+        "image"
+      ]
+    },
+    {
+      "extent": 16,
+      "image_level": 6,
+      "name": "Mip",
+      "ordinal": 10,
+      "reads": [
+        "B"
+      ],
+      "writes": [
+        "A",
+        "image"
+      ]
+    },
+    {
+      "extent": 8,
+      "image_level": 7,
+      "name": "Mip",
+      "ordinal": 11,
+      "reads": [
+        "A"
+      ],
+      "writes": [
+        "B",
+        "image"
+      ]
+    },
+    {
+      "extent": 4,
+      "image_level": 8,
+      "name": "Mip",
+      "ordinal": 12,
+      "reads": [
+        "B"
+      ],
+      "writes": [
+        "A",
+        "image"
+      ]
+    },
+    {
+      "extent": 2,
+      "image_level": 9,
+      "name": "Mip",
+      "ordinal": 13,
+      "reads": [
+        "A"
+      ],
+      "writes": [
+        "B",
+        "image"
+      ]
+    },
+    {
+      "extent": 1,
+      "image_level": 10,
+      "name": "Mip",
+      "ordinal": 14,
+      "reads": [
+        "B"
+      ],
+      "writes": [
+        "A",
+        "image"
+      ]
+    },
+    {
+      "extent": 0,
+      "image_level": null,
+      "name": "Ambient",
+      "ordinal": 15,
+      "reads": [],
+      "writes": []
+    },
+    {
+      "extent": 0,
+      "image_level": null,
+      "name": "AddLight",
+      "ordinal": 16,
+      "reads": [],
+      "writes": []
+    },
+    {
+      "extent": 0,
+      "image_level": null,
+      "name": "PostMul2",
+      "ordinal": 17,
+      "reads": [
+        "image"
+      ],
+      "writes": []
+    }
+  ],
+  "profile": "isolated-source-owner-not-render-profile",
+  "resources": [
+    {
+      "height": 1024,
+      "identity": "A",
+      "kind": "packed15-work",
+      "mips": 1,
+      "owner": "image",
+      "reserve_at": 0,
+      "retire_after": 14,
+      "samples": 1,
+      "storage_id": "local-A",
+      "stride": 8,
+      "width": 1024
+    },
+    {
+      "height": 1024,
+      "identity": "B",
+      "kind": "packed15-work",
+      "mips": 1,
+      "owner": "image",
+      "reserve_at": 0,
+      "retire_after": 14,
+      "samples": 1,
+      "storage_id": "local-B",
+      "stride": 8,
+      "width": 1024
+    },
+    {
+      "height": 1024,
+      "identity": "image",
+      "kind": "rgba8-mip-image",
+      "mips": 11,
+      "owner": "image",
+      "reserve_at": 0,
+      "retire_after": 17,
+      "samples": 1,
+      "storage_id": "local-image",
+      "stride": 4,
+      "width": 1024
+    }
+  ],
+  "scope": "isolated-checker-wall-only",
+  "source_owners": [
+    {
+      "control_sha256": "7718c9382ee8778a40ef7e044b23fedf677bf2fdd054581db6d00b6130cd1aa2",
+      "dependencies": [
+        "material",
+        "view"
+      ],
+      "identity": "wall",
+      "kind": "assembly@2",
+      "source_offsets": [
+        160948,
+        161784,
+        162276,
+        162472,
+        162704,
+        162760,
+        137164,
+        138136,
+        139572
+      ],
+      "view_occurrence": 139820
+    },
+    {
+      "control_sha256": "71f1ef7ebc60354af5df122cce20ee7c2d213af14823402dc234bf3e7c273e2e",
+      "dependencies": [],
+      "identity": "image",
+      "kind": "channels15@4/RPI1",
+      "source_offsets": [
+        44716,
+        45512,
+        45684,
+        46148,
+        46616,
+        47900,
+        48520,
+        49172,
+        49856,
+        50660,
+        51284,
+        52072,
+        53276
+      ],
+      "view_occurrence": 139820
+    },
+    {
+      "control_sha256": "e52cec39a22f668f4ef2abff7fb3e382072974ca64f74c60c8889bd27cdbbe6f",
+      "dependencies": [
+        "image",
+        "light"
+      ],
+      "identity": "material",
+      "kind": "source-ambient-light-post",
+      "source_offsets": [
+        54136,
+        161784,
+        162472
+      ],
+      "view_occurrence": 139820
+    },
+    {
+      "control_sha256": "be735c19dd2417d5ee7e1e5e55a84758dcfd123d2644d3430991fc1bb5c1f4b3",
+      "dependencies": [
+        "light"
+      ],
+      "identity": "view",
+      "kind": "fixed-source-camera",
+      "source_offsets": [
+        139820,
+        140392,
+        140464,
+        140752,
+        142240,
+        142624,
+        238476
+      ],
+      "view_occurrence": 139820
+    },
+    {
+      "control_sha256": "7fae6ad5067a50d9ace0aa8ce359692867bd2756cd88d647aa76b064a27b482e",
+      "dependencies": [],
+      "identity": "light",
+      "kind": "unshadowed-source-point",
+      "source_offsets": [
+        162604,
+        137164,
+        139572
+      ],
+      "view_occurrence": 139820
+    }
+  ],
+  "source_sha256": "abe5e5e1cfb4a92635a1ba7a6e607c2b187f582ab87cf909d5d18b36d30c2f48",
+  "tube_demand_witness": {
+    "conditional_on": "x86 signed seed wrap, original face index order and 200..804 aliased vertex-record range; no exact geometry or full route",
+    "conditional_triangle_upper": 9122,
+    "not_reserved_in_isolated_slice": true,
+    "receipt_sha256": "e8bbb2e50bb775d9dcebb19251ede4edeaa81b569142b361a0204795f07b23d5",
+    "unconditional_triangle_upper": 14028
+  },
+  "unknown_obligations": [
+    "full-phase writer feedback panel and prior/current source target contents",
+    "complete seven actual tube geometry/attributes and material bindings (only source triangle bound known)",
+    "actual whole view and direct-branch geometry/light/pose/filter closure",
+    "historical target configuration, seed and presentation cadence",
+    "typed whole-view geometry/pose/material/camera parameter wire and actual metadata",
+    "actual public INIT/FRAM/SHDR/RSIG/descriptor/target-depth/source-materializer reservations",
+    "aggregate existing and candidate whole-film retained resources and pre-emission cap proof"
+  ]
+}

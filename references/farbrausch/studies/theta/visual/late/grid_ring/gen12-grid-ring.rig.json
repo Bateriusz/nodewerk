@@ -1,0 +1,37 @@
+{
+  "format": "theta-direct-grid-ring/1",
+  "source_material": "mat.grid",
+  "source_pass": 0,
+  "camera": "viewport_1815",
+  "interval": [
+    512,
+    592
+  ],
+  "cube_flags": 11,
+  "source_scale": 2,
+  "copy_count": 85,
+  "copy_y_turn": 0.011999998241662979,
+  "radial_z": -75.29499816894531,
+  "group_y": -11.109999656677246,
+  "spin_z_turn_per_beat": 0.25,
+  "orbit_y_turn_per_beat": 0.004000000189989805,
+  "jump_y": {
+    "keys": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        0.693359375,
+        0.9000000953674316
+      ],
+      [
+        1.0,
+        0.0
+      ]
+    ],
+    "gain": 0.7071059942245483,
+    "bias": 0.5,
+    "phase_offset": 1
+  }
+}
