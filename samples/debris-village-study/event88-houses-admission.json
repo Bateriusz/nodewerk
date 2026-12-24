@@ -1,0 +1,487 @@
+{
+  "gate": "actual stock connected composition and scoped updated Event88 source link; no new whole link/DXIL or executable",
+  "source_parent": "3ff7db2e5809f4aba3ddcddcc63d6aeccf277456",
+  "master": "1c694652b8cf84346b111f8a6947cdbc0af9bb00dd9f28b91549bfef84564921",
+  "prior_whole_link_receipt": "5b37670ad86670381804841751c8ba8f08129f15ed5f8ca052911cfa926dc21f",
+  "prior_connected_receipt": "2f7c84664831e04ffd69fd78dc009ebe5731e3ff4b1e71ea558efa1466295862",
+  "end": 10929007,
+  "clips": 31,
+  "score": "4d660accdd9d8fb14824c95b97325cf544d9498ad63898fb52104bd85c558a86",
+  "source_axis": 744,
+  "source_window": [
+    9107505,
+    9401296
+  ],
+  "linked_child_sha256": "fdbe55615e62a483a6ee6c48865b90c2eda76c9662a624eac6c2ba8ac3505241",
+  "other_children_unchanged": 30,
+  "clip_receipts": [
+    {
+      "cue": "intro_clothes_01",
+      "interval": [
+        0,
+        705098
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "92174ff5dd80b24fa347581ea74136f009985f0ffd0eff41bcb3ed48dc025540"
+      },
+      "new_sources": {
+        "graph": "92174ff5dd80b24fa347581ea74136f009985f0ffd0eff41bcb3ed48dc025540"
+      }
+    },
+    {
+      "cue": "event55",
+      "interval": [
+        705098,
+        940130
+      ],
+      "local": 235033,
+      "old_sources": {
+        "graph": "da01af9630607a544175f4cfb0d6c55a3a782fb99c1e9131dee25f3ede9b955d"
+      },
+      "new_sources": {
+        "graph": "da01af9630607a544175f4cfb0d6c55a3a782fb99c1e9131dee25f3ede9b955d"
+      }
+    },
+    {
+      "cue": "event52",
+      "interval": [
+        940130,
+        1410195
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "5043c28466e45e8bcdbbff44a0ced005bad233560e2414aafcd955fbe6ae8a60"
+      },
+      "new_sources": {
+        "graph": "5043c28466e45e8bcdbbff44a0ced005bad233560e2414aafcd955fbe6ae8a60"
+      }
+    },
+    {
+      "cue": "event57",
+      "interval": [
+        1410195,
+        1880260
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "1d64b867faa063553549ee2c7412069537a163c5c24a53a32ce7f2f1321793eb"
+      },
+      "new_sources": {
+        "graph": "1d64b867faa063553549ee2c7412069537a163c5c24a53a32ce7f2f1321793eb"
+      }
+    },
+    {
+      "cue": "event86",
+      "interval": [
+        1880260,
+        2350324
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "f11c223642e55d20bcd1630b8e1ac22dc30153138f9f87c6517213c4bd7d8d5c"
+      },
+      "new_sources": {
+        "graph": "f11c223642e55d20bcd1630b8e1ac22dc30153138f9f87c6517213c4bd7d8d5c"
+      }
+    },
+    {
+      "cue": "event37",
+      "interval": [
+        2350324,
+        2585356
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "11b3f1c19bb794b06a1fc3da9aad40bc163a70f2241e17b9c8373f9b9826791d"
+      },
+      "new_sources": {
+        "graph": "11b3f1c19bb794b06a1fc3da9aad40bc163a70f2241e17b9c8373f9b9826791d"
+      }
+    },
+    {
+      "cue": "event82",
+      "interval": [
+        2585356,
+        2937905
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "eba6dd41fc321d8d9d620ecf8ba28658951947d71d8e151d21616fa7334148fb"
+      },
+      "new_sources": {
+        "graph": "eba6dd41fc321d8d9d620ecf8ba28658951947d71d8e151d21616fa7334148fb"
+      }
+    },
+    {
+      "cue": "event83",
+      "interval": [
+        2937905,
+        3172937
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "a682dd8b347c61ed9d8f98793271d22e35a87df37161bd6eaec400d54da2e378"
+      },
+      "new_sources": {
+        "graph": "a682dd8b347c61ed9d8f98793271d22e35a87df37161bd6eaec400d54da2e378"
+      }
+    },
+    {
+      "cue": "event115",
+      "interval": [
+        3172937,
+        3525486
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "b78311ccaec536f7e938d45fbbd66e27a46dbff7ac2168aa2bdddfc92a43ea77"
+      },
+      "new_sources": {
+        "graph": "b78311ccaec536f7e938d45fbbd66e27a46dbff7ac2168aa2bdddfc92a43ea77"
+      }
+    },
+    {
+      "cue": "event87",
+      "interval": [
+        3525486,
+        3819276
+      ],
+      "local": 32643,
+      "old_sources": {
+        "graph": "eb82aeb157b94274b09fd97398b46c2af53c74619c1f107b3c87299e1d8b7e5b"
+      },
+      "new_sources": {
+        "graph": "eb82aeb157b94274b09fd97398b46c2af53c74619c1f107b3c87299e1d8b7e5b"
+      }
+    },
+    {
+      "cue": "event88",
+      "interval": [
+        3819276,
+        4113067
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "ef530c21b7d615775879d9549a0e3aca18420ae63aa724c581575edffc86b665"
+      },
+      "new_sources": {
+        "graph": "fdbe55615e62a483a6ee6c48865b90c2eda76c9662a624eac6c2ba8ac3505241"
+      }
+    },
+    {
+      "cue": "shot",
+      "interval": [
+        4113067,
+        4348100
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "c6a9631bdd991999108f6f94b19e960108189a725e0e2b0ed8bdf1bc0d118cf1"
+      },
+      "new_sources": {
+        "graph": "c6a9631bdd991999108f6f94b19e960108189a725e0e2b0ed8bdf1bc0d118cf1"
+      }
+    },
+    {
+      "cue": "stairs",
+      "interval": [
+        4348100,
+        4583132
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "e7adda4968cf2d57c4341430b3199a420d9247e22a9f6e019771f5f874499e99"
+      },
+      "new_sources": {
+        "graph": "e7adda4968cf2d57c4341430b3199a420d9247e22a9f6e019771f5f874499e99"
+      }
+    },
+    {
+      "cue": "rise",
+      "interval": [
+        4583132,
+        4818165
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "2df24948a3bbf3e7aa9a217dee6a3743635d7b71503947fbb6f408a4b76adbe2"
+      },
+      "new_sources": {
+        "graph": "2df24948a3bbf3e7aa9a217dee6a3743635d7b71503947fbb6f408a4b76adbe2"
+      }
+    },
+    {
+      "cue": "breakout",
+      "interval": [
+        4818165,
+        5053197
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "2732ef722ef573c6f419a7bfc6605283e914f52f2ca256023eee535e172c2ae6"
+      },
+      "new_sources": {
+        "graph": "2732ef722ef573c6f419a7bfc6605283e914f52f2ca256023eee535e172c2ae6"
+      }
+    },
+    {
+      "cue": "release",
+      "interval": [
+        5053197,
+        5523262
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "25caff4cdaaa4ae2a99ff0d3995161ab9e1813f52aa83bacfaf010fd7afac4e3"
+      },
+      "new_sources": {
+        "graph": "25caff4cdaaa4ae2a99ff0d3995161ab9e1813f52aa83bacfaf010fd7afac4e3"
+      }
+    },
+    {
+      "cue": "greet_06",
+      "interval": [
+        5523262,
+        5758294
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "5e4c3bc5c2ac53572e3f85153edfe236460698fed8b9a46923d60134c2a255f6"
+      },
+      "new_sources": {
+        "graph": "5e4c3bc5c2ac53572e3f85153edfe236460698fed8b9a46923d60134c2a255f6"
+      }
+    },
+    {
+      "cue": "greet_02",
+      "interval": [
+        5758294,
+        5993327
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "a766b871f69f258e12bdb106ded2151ab07559dbc99cffd473f25a31116a5311"
+      },
+      "new_sources": {
+        "graph": "a766b871f69f258e12bdb106ded2151ab07559dbc99cffd473f25a31116a5311"
+      }
+    },
+    {
+      "cue": "greet_03",
+      "interval": [
+        5993327,
+        6228359
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "e4dfc96f998d9386f743489009ffb8ace2f1a51bc79f70c3d14ea3489071cdbe"
+      },
+      "new_sources": {
+        "graph": "e4dfc96f998d9386f743489009ffb8ace2f1a51bc79f70c3d14ea3489071cdbe"
+      }
+    },
+    {
+      "cue": "parking_01",
+      "interval": [
+        6228359,
+        6463391
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "c1efb5f52d9118deb4847578292d73cab1f05ddc4d646645aa52eedbbc799841"
+      },
+      "new_sources": {
+        "graph": "c1efb5f52d9118deb4847578292d73cab1f05ddc4d646645aa52eedbbc799841"
+      }
+    },
+    {
+      "cue": "greet_04",
+      "interval": [
+        6463391,
+        6815940
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "ce72da51a26ab94b336c3fd3a144cda4c70be816ad8a53eebe2e81c17fd161f9"
+      },
+      "new_sources": {
+        "graph": "ce72da51a26ab94b336c3fd3a144cda4c70be816ad8a53eebe2e81c17fd161f9"
+      }
+    },
+    {
+      "cue": "greet_lines_04",
+      "interval": [
+        6815940,
+        7369946
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "de688f9d7aacf425794cdb41c05415f50d1e891db0961210ddac65c7376fd4aa"
+      },
+      "new_sources": {
+        "graph": "de688f9d7aacf425794cdb41c05415f50d1e891db0961210ddac65c7376fd4aa"
+      }
+    },
+    {
+      "cue": "fade_black",
+      "interval": [
+        7369946,
+        7579795
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "e7e5639a931ff11c07c81450842b7aea70df5edf3c91e9522566d5c1cbbe12c7"
+      },
+      "new_sources": {
+        "graph": "e7e5639a931ff11c07c81450842b7aea70df5edf3c91e9522566d5c1cbbe12c7"
+      }
+    },
+    {
+      "cue": "hund_street",
+      "interval": [
+        7579795,
+        7814827
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "0f8b3bc9868f0af4947ec1a661f722895279909591a048cf83363ed161061263"
+      },
+      "new_sources": {
+        "graph": "0f8b3bc9868f0af4947ec1a661f722895279909591a048cf83363ed161061263"
+      }
+    },
+    {
+      "cue": "hund_lookout",
+      "interval": [
+        7814827,
+        8108618
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "fbf06f2072bdb16963c0763e0c9eef29799322862738b13ba12caa10dffca03e"
+      },
+      "new_sources": {
+        "graph": "fbf06f2072bdb16963c0763e0c9eef29799322862738b13ba12caa10dffca03e"
+      }
+    },
+    {
+      "cue": "hund_breakout",
+      "interval": [
+        8108618,
+        8578683
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "26dc14e25f82372ab218acf24e41d282931333dedf005f51c1bc168a5def671b"
+      },
+      "new_sources": {
+        "graph": "26dc14e25f82372ab218acf24e41d282931333dedf005f51c1bc168a5def671b"
+      }
+    },
+    {
+      "cue": "breakout_wall",
+      "interval": [
+        8578683,
+        9283780
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "9c60257cb6fa7104bca919835abcae416fbfdf77305dd5beb647bcc10fc145ad"
+      },
+      "new_sources": {
+        "graph": "9c60257cb6fa7104bca919835abcae416fbfdf77305dd5beb647bcc10fc145ad"
+      }
+    },
+    {
+      "cue": "red_house_fragments",
+      "interval": [
+        9283780,
+        9988877
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "ee7ed98b9ca9380f4521d93b0c86eb8059bd7c1a68a5869b019276eb6096f288"
+      },
+      "new_sources": {
+        "graph": "ee7ed98b9ca9380f4521d93b0c86eb8059bd7c1a68a5869b019276eb6096f288"
+      }
+    },
+    {
+      "cue": "bridge_under",
+      "interval": [
+        9988877,
+        10458942
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "869f904a8f63b60fed6def3d7688e706f95dbfde9eb680412496c1eab6623f25"
+      },
+      "new_sources": {
+        "graph": "869f904a8f63b60fed6def3d7688e706f95dbfde9eb680412496c1eab6623f25"
+      }
+    },
+    {
+      "cue": "tumble_source",
+      "interval": [
+        10458942,
+        10693974
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "aa6e9a12a2b9e5e44c8bc8b90ad361f1769610dbaa19af01fea9dd11a5c1baa8"
+      },
+      "new_sources": {
+        "graph": "aa6e9a12a2b9e5e44c8bc8b90ad361f1769610dbaa19af01fea9dd11a5c1baa8"
+      }
+    },
+    {
+      "cue": "hund_source",
+      "interval": [
+        10693974,
+        10929007
+      ],
+      "local": 0,
+      "old_sources": {
+        "graph": "cf92c961154bc7aecb17284920370adf8dafeecf5c63bf8ff10b03653341858c"
+      },
+      "new_sources": {
+        "graph": "cf92c961154bc7aecb17284920370adf8dafeecf5c63bf8ff10b03653341858c"
+      }
+    }
+  ],
+  "glare_labels": [
+    "Tumble: source bridge and city",
+    "Hund return: source street and sky"
+  ],
+  "linked_profiles": {
+    "1920": {
+      "scratch": 16336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "a3f09c032652e62a605ecd9501cb6c215568f6ea81f84532b98b92bb9b58eeca",
+        "FilmPrepare": "b17cfe296b665081e986f1de8704f132c6cb57c0f7e82cea68261c38e7b7fa4a",
+        "FilmRefit": "18a3af276c7b3050de972a1bafc41d22d609b45959e08a13c8e4c382ecc9d9b8"
+      }
+    },
+    "2560": {
+      "scratch": 16336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "ec8465615697ea04b2cc8d23888145a375287b623edfc200bdfd3839f32cfbc1",
+        "FilmPrepare": "b7594b75665f52801a7cb168fb0528cdb7f6af9da8b02e5448851a17e2ca8a0f",
+        "FilmRefit": "38f2cec2eecec2eb1fb364d325fa9776e28e4ba2e8c01c39b1bb8af72df813ce"
+      }
+    },
+    "3840": {
+      "scratch": 16336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "a619f6bea0d91f93b0e87259a35b9a1912d521a199863b64563fc0dd7c5f5f42",
+        "FilmPrepare": "72b44a309fbf2dfc22b45df9f1263b1673d5e03dfd3f04df8c3156b2b78e1e77",
+        "FilmRefit": "990c6219ad23b7e265704f6082f9f4b781289dfa312ef8a1a08d8d0eade9d626"
+      }
+    }
+  },
+  "seconds": 62.4026557240004
+}

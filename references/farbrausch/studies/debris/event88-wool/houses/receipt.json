@@ -1,0 +1,958 @@
+{
+  "graph": "fdbe55615e62a483a6ee6c48865b90c2eda76c9662a624eac6c2ba8ac3505241",
+  "previous_graph": "ef530c21b7d615775879d9549a0e3aca18420ae63aa724c581575edffc86b665",
+  "source_window": [
+    9107505,
+    9401296
+  ],
+  "selected_local": [
+    0,
+    293791
+  ],
+  "world_house_corner_error": 0.00021967535853081142,
+  "world_corners": 2080,
+  "prior_authored_camera_lights_47_objects_unchanged": true,
+  "studio_edit_undo_save_reopen": true,
+  "receiver_only_controls": [
+    {
+      "tick": 0,
+      "owner": "house88_2401_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_0_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_0_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_1_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_1_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_1_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_1_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_2_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_2_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_2_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_2_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_3_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_3_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_3_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_3_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_4_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_4_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_4_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_4_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_5_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_5_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_5_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2401_5_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2402_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "house88_2402_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_0_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_0_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_1_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_1_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_1_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_1_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_2_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_2_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_2_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_2_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_3_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_3_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_3_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_3_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_4_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_4_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_4_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_4_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_5_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_5_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_5_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2401_5_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2402_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "house88_2402_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_0_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_0_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_1_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_1_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_1_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_1_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_2_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_2_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_2_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_2_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_3_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_3_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_3_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_3_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_4_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_4_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_4_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_4_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_5_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_5_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_5_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2401_5_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2402_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "house88_2402_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    }
+  ],
+  "new_viewport_cpu": [
+    {
+      "tick": 0,
+      "pixel": [
+        105,
+        65
+      ],
+      "owner": "house88_2401_1_1_10311_0",
+      "depth": 5.228843508565653,
+      "rgb": [
+        0.10951103347043906,
+        0.12884697258067485,
+        0.1430789335147162
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        305,
+        65
+      ],
+      "owner": "house88_2401_1_1_10289_0",
+      "depth": 5.452603254748023,
+      "rgb": [
+        0.10758007988836903,
+        0.12719787932539933,
+        0.14196831968973475
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        205,
+        65
+      ],
+      "owner": "house88_2402_0_0_10311_0",
+      "depth": 5.604799499852675,
+      "rgb": [
+        0.1072911487032572,
+        0.12695112328059796,
+        0.14180213704731748
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        505,
+        65
+      ],
+      "owner": "house88_2401_2_1_10313_0",
+      "depth": 5.913851555374297,
+      "rgb": [
+        0.10736423093578529,
+        0.12701353773626464,
+        0.1418441712725624
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        755,
+        65
+      ],
+      "owner": "house88_2401_3_1_10311_0",
+      "depth": 6.956865247823903,
+      "rgb": [
+        0.10723921474356063,
+        0.12690677009497475,
+        0.14177226653455083
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1055,
+        165
+      ],
+      "owner": "house88_2401_4_0_10311_0",
+      "depth": 7.526710505112236,
+      "rgb": [
+        0.10803223142560109,
+        0.12758403052930994,
+        0.1422283807046133
+      ],
+      "prior_owner": "road_1_1",
+      "prior_depth": 31.49754066974725
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        1305,
+        265
+      ],
+      "owner": "house88_2401_3_0_10289_0",
+      "depth": 6.462003653469296,
+      "rgb": [
+        0.10723734322437894,
+        0.12690517176051022,
+        0.14177119010521758
+      ],
+      "prior_owner": "road_1_1",
+      "prior_depth": 10.585241313321708
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        1305,
+        315
+      ],
+      "owner": "house88_2401_3_0_10313_0",
+      "depth": 6.32478804674357,
+      "rgb": [
+        0.1072530490398228,
+        0.12691858500594375,
+        0.1417802235154075
+      ],
+      "prior_owner": "road_1_1",
+      "prior_depth": 10.58434628395578
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        705,
+        65
+      ],
+      "owner": "house88_2401_4_1_10289_0",
+      "depth": 6.614314255137779,
+      "rgb": [
+        0.10718479406990691,
+        0.12686029317978464,
+        0.141740965754933
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        1055,
+        65
+      ],
+      "owner": "house88_2401_4_0_10289_1",
+      "depth": 6.54978280414721,
+      "rgb": [
+        0.10802168263005585,
+        0.12757502153616457,
+        0.1422223134235154
+      ],
+      "prior_owner": "road_1_1",
+      "prior_depth": 31.937900122185273
+    }
+  ],
+  "prior_cpu_unchanged": [
+    {
+      "tick": 0,
+      "pixel": [
+        1155,
+        65
+      ],
+      "owner": "tower88_2348_2_3",
+      "depth": 2.7830424382055727,
+      "rgb": [
+        0.10351111879599711,
+        0.11568673721688996,
+        0.12619214433328632
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        805,
+        515
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 3.6174641755908135,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        1055,
+        65
+      ],
+      "owner": "tower88_2348_2_1",
+      "depth": 2.3240110969624026,
+      "rgb": [
+        0.10677466117845119,
+        0.11839493025685154,
+        0.12825333744328837
+      ]
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        1005,
+        465
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 3.1727267601584006,
+      "rgb": [
+        0.10271523806028658,
+        0.1150481320176094,
+        0.12577028328894363
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        955,
+        65
+      ],
+      "owner": "tower88_2348_2_2",
+      "depth": 1.7881803295242018,
+      "rgb": [
+        0.103560867312512,
+        0.11572665483252938,
+        0.1262185138132722
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1355,
+        565
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 2.546725150229891,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        55,
+        65
+      ],
+      "owner": "tower88_2348_2_5",
+      "depth": 1.3867118800099378,
+      "rgb": [
+        0.10331604243155909,
+        0.11553021027133492,
+        0.12608874301304338
+      ]
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        1555,
+        415
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 1.9261590683647307,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        1855,
+        65
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 1.1765588074668925,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        1845,
+        725
+      ],
+      "owner": "bridge_32823_0_0",
+      "depth": 0.22143052496839596,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        345,
+        785
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.18812653571023422,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        365,
+        865
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.19076834414299332,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        485,
+        845
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.19529597495566187,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        505,
+        925
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.19352178558568134,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1845,
+        925
+      ],
+      "owner": "bridge_32823_0_0",
+      "depth": 0.19740640486023858,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        525,
+        885
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.1955855664021955,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        545,
+        965
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.1972274604959149,
+      "rgb": [
+        0.07663971175198062,
+        0.09917049972516048,
+        0.1180274972748251
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        825,
+        865
+      ],
+      "owner": "tower88_2374_1_1",
+      "depth": 4.025789554352134,
+      "rgb": [
+        0.1029571684907715,
+        0.11524225410630894,
+        0.12589851986948045
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1745,
+        925
+      ],
+      "owner": "tower88_2374_1_1",
+      "depth": 2.7159732781331853,
+      "rgb": [
+        0.10289872511105462,
+        0.1151953598362555,
+        0.12586754162852545
+      ]
+    }
+  ],
+  "prior_cpu_source_occluded": [
+    {
+      "tick": 293790,
+      "pixel": [
+        1065,
+        65
+      ],
+      "new_owner": "house88_2401_4_0_10289_1",
+      "new_depth": 6.563997682942086,
+      "previous_owner": "road_1_1",
+      "previous_depth": 28.691278996953997
+    }
+  ],
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 16336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "a3f09c032652e62a605ecd9501cb6c215568f6ea81f84532b98b92bb9b58eeca",
+        "FilmPrepare": "b17cfe296b665081e986f1de8704f132c6cb57c0f7e82cea68261c38e7b7fa4a",
+        "FilmRefit": "18a3af276c7b3050de972a1bafc41d22d609b45959e08a13c8e4c382ecc9d9b8"
+      }
+    },
+    "2560": {
+      "scratch": 16336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "ec8465615697ea04b2cc8d23888145a375287b623edfc200bdfd3839f32cfbc1",
+        "FilmPrepare": "b7594b75665f52801a7cb168fb0528cdb7f6af9da8b02e5448851a17e2ca8a0f",
+        "FilmRefit": "38f2cec2eecec2eb1fb364d325fa9776e28e4ba2e8c01c39b1bb8af72df813ce"
+      }
+    },
+    "3840": {
+      "scratch": 16336,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "a619f6bea0d91f93b0e87259a35b9a1912d521a199863b64563fc0dd7c5f5f42",
+        "FilmPrepare": "72b44a309fbf2dfc22b45df9f1263b1673d5e03dfd3f04df8c3156b2b78e1e77",
+        "FilmRefit": "990c6219ad23b7e265704f6082f9f4b781289dfa312ef8a1a08d8d0eade9d626"
+      }
+    }
+  }
+}

@@ -108,8 +108,11 @@ The [additional actual rotating tower study](../../references/farbrausch/studies
 restores thirty original tower panels under the same animated road-world
 owner. Nine new nearer CPU rays at five times; nine previous bridge/road
 witnesses remain identical, two actually gain authentic nearer towers.
-Matte source geometry is not original UV/material response; other complex
-houses, rails/glass, bent bridge meshes and deeper layers remain omitted.
+The [additional actual low-house geometry study](../../references/farbrausch/studies/debris/event88-wool/houses/README.md)
+restores fifty-two genuine closed components in thirteen source occurrences.
+Ten new nearer FHD CPU rays, nineteen earlier witnesses unchanged and one
+legitimately source-occluded; source R2T texture/material response remains
+omitted, as do the other anisotropic repeat, rails/glass and bent bridge.
 The existing stock finite-patch route retains actual motion without a new
 engine operator or proxy solids. No original-frame parity claim.
 The linked score retains only the existing zero-gain clock marker;
