@@ -1,0 +1,46 @@
+{
+  "complete_view_admitted": false,
+  "component_parameter_cost": 3533,
+  "directory_rows": {
+    "Assembly": 1,
+    "Corner": 104,
+    "Extra": 1,
+    "FaceIndex": 26,
+    "Placement": 1,
+    "Primitive": 1,
+    "Ring": 0,
+    "RingIndex": 1,
+    "Rotation": 2,
+    "Scale": 2,
+    "Step": 1,
+    "Tessellation": 1,
+    "Translation": 2,
+    "TriangleCorners": 52,
+    "TriangleFace": 52
+  },
+  "local_ordinal": 0,
+  "local_owner": 10,
+  "local_resource": 150,
+  "local_role": 3,
+  "normal_residual": 2.1060222212903028e-16,
+  "parent_manifest_sha256": "aa3a26acb43a03dc992b74d782675548e3d48c6cf751a8394dbe76c8196bd21d",
+  "position_residual": 1.2715657575768091e-06,
+  "scope": "isolated stock assembly3/RGR1 geometry component only",
+  "source_corners": 104,
+  "source_geometry_range": [
+    433,
+    0
+  ],
+  "source_group_sha256": "6bb785373a5573c9c3e6a5a6ac814985d86302505c0ba9922c8abed0cd56c34f",
+  "source_local_radius": 28.08914381037628,
+  "source_triangles": 52,
+  "stock_packet_bytes": 3424,
+  "stock_packet_sha256": "e9329350361ffd3bb8a5542146a641c0e18f48f5e4897964679ab9b3e0ed5870",
+  "stock_reader_negatives": [
+    "zero owner",
+    "bad directory",
+    "wrong triangle lane",
+    "nonfinite SRT"
+  ],
+  "uv_residual": 3.5762786954052217e-07
+}
