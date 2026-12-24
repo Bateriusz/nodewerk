@@ -1,4 +1,4 @@
-"""Closed editable scene reader for Render11 and the revision-2 RPT7 leaf.
+"""Closed editable hierarchy scene reader for Render11 and Render12.
 
 Source equations retain the GenThree BSD attribution in nw06_raster_mesh.py.
 Only authored operators and finite derived geometry are accepted. Sharing an
@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from math import fsum, gcd
 
 import nw06_indexed_cage as cage
+import nw06_raster_skin as skin
 import nw06_raster_contract as contract
 import nw06_raster_generated as generated
 import nw06_raster_hierarchy_post as post
@@ -63,6 +64,10 @@ class HierarchyScene:
     post: post.Recipe
     forecast: dict
     admission: tuple = ()
+
+    @property
+    def actor(self):
+        return self.prototype_versions.index(1) if 1 in self.prototype_versions else None
 
     @property
     def viewport(self):
@@ -132,6 +137,8 @@ def forecast(scene):
         placed = sum(len(layer["edges"]) for layer in texture["layers"] if layer["type"] == "glyph_outline")
         charges.append(65536 + 2048 * len(texture["layers"]) + 256 * edges + 256 * placed)
         charges.extend([16384] * (len(mip_layout(texture)) - 1))
+    if scene.actor is not None:
+        charges.extend([65536]*5)
     view = scene.camera["source_euler"]
     camera_keys = len(view.position.keys) + len(view.angles.keys)
     draws = 0
@@ -149,12 +156,24 @@ def forecast(scene):
     roots = len(scene.banks) + placements + len(scene.textures) + draws + 2
     resources = 7 + 2 * len(scene.prototypes) + len(scene.banks) + placements + len(scene.textures)
     bindings = len(scene.banks) + 2 * placements + len(scene.textures) + 3 * draws + 6
+    if scene.actor is not None:
+        roots += 1
+        resources += 2
+        bindings += 4
     if len(charges) > 256 or roots > 128 or resources > 64 or bindings > 256:
         fail(scene.node_id, "hierarchy role/root/resource/binding capacity exceeded")
     if max(charges) > MAX_ROLE_BYTES or sum(charges) > MAX_SOURCE_BYTES:
         fail(scene.node_id, "prospective hierarchy HLSL charge exceeds its finite source budget")
-    return dict(role_charges=tuple(charges), source_bytes=sum(charges), roles=len(charges), roots=roots,
-                resources=resources, bindings=bindings, placements=placements, draws=draws)
+    result = dict(role_charges=tuple(charges), source_bytes=sum(charges), roles=len(charges), roots=roots,
+                  resources=resources, bindings=bindings, placements=placements, draws=draws)
+    if scene.actor is not None:
+        mesh_changes = 1 + sum(a.prototype != b.prototype for a,b in zip(scene.groups, scene.groups[1:]))
+        pipelines = len(charges) - draws  # Each VS/PS pair has a single graphics pipeline.
+        uploads = 1 + 2*len(scene.prototypes)
+        dispatches = 3*len(scene.banks) + 4*placements + 3*sum(len(mip_layout(t)) for t in scene.textures)
+        result.update(initialization=resources+roots+pipelines+uploads+dispatches,
+                      frame_body=3+16+mesh_changes+6*draws+5*(len(scene.post.passes)+2)+7)
+    return result
 
 
 def plan_scene(document, extent):
@@ -181,7 +200,10 @@ def read_scene(document, *, _plan_only=False, _extent=None):
         visited.add(node.node_id)
         return node
 
-    render = source(present, "image", "nw.render.raster_passes", contract.HIERARCHY_SCENE_VERSION)
+    render = source(present, "image", "nw.render.raster_passes")
+    if render.version not in contract.HIERARCHY_VERSIONS:
+        fail(render.node_id, "expected hierarchy renderer")
+    skinned = render.version == contract.SKIN_SCENE_VERSION
     mesh_ports = _dense(render.inputs, "mesh_", 4, render.node_id)
     material_ports = _dense(render.inputs, "material_", 4, render.node_id)
     scene_ports = _dense(render.inputs, "scene_", 8, render.node_id)
@@ -215,8 +237,21 @@ def read_scene(document, *, _plan_only=False, _extent=None):
         fail(render.node_id, "every prototype must have a group owner")
 
     recipes, versions, prospective_bytes = [], [], 0
+    actor = None
     for port in mesh_ports:
         bridge = source(render, port, "nw.residency.generate_mesh", "1.0.0")
+        upstream = nodes.get(bridge.inputs.get("mesh", (None,))[0])
+        if upstream is not None and upstream.operator_id == skin.OPERATOR:
+            if not skinned or actor is not None:
+                fail(render.node_id, "only render12 accepts a single skinned prototype")
+            node = source(bridge, "mesh", skin.OPERATOR, "1.0.0")
+            recipe = values[node.node_id]["recipe"]
+            actor = skin.read(recipe, node.node_id)
+            skin.clock_words(camera["source_euler"])
+            prospective_bytes += actor.layout.immutable_bytes
+            recipes.append(recipe)
+            versions.append(1)
+            continue
         node = source(bridge, "mesh", cage.OPERATOR)
         if node.version not in ("2.0.0", "3.0.0"):
             fail(node.node_id, "hierarchy meshes require cage2 or cage3")
@@ -226,6 +261,8 @@ def read_scene(document, *, _plan_only=False, _extent=None):
         corners = len(parsed.topology.corners)
         prospective_bytes += 32*corners*4**parsed.passes + 24*corners*4**(parsed.passes-1)
         recipes.append(recipe); versions.append(version)
+    if skinned and actor is None:
+        fail(render.node_id, "render12 requires exactly one skinned prototype")
     if sum(len(row.encode("utf-8")) for row in recipes) > 2*MIB or prospective_bytes > 8*MIB:
         fail(render.node_id, "prospective cage recipe/payload budget exceeded")
     # The common parsed prefix carries only prototype identities. Complete
@@ -325,6 +362,8 @@ def read_scene(document, *, _plan_only=False, _extent=None):
             light = _directional(values[node.node_id])
             light["specular"] = _rgb(values[node.node_id]["specular"], node.node_id)
             kind = "directional"
+        elif skinned:
+            fail(node.node_id, "render12 requires directional4 lights")
         elif node.operator_key == "nw.light.point@3.0.0":
             source(render, port, "nw.light.point", "3.0.0")
             light = _point_light(values[node.node_id], node.node_id)
@@ -343,10 +382,15 @@ def read_scene(document, *, _plan_only=False, _extent=None):
                            prototypes, tuple(versions), tuple(scenes), tuple(groups), tuple(banks), tuple(materials),
                            tuple(images), tuple(textures), tuple(texture_versions), tuple(lights), layers, post_recipe, {})
     scene = replace(scene, forecast=forecast(scene))
+    if actor is not None:
+        scene = replace(scene, forecast=dict(scene.forecast, actor_bytes=actor.layout.immutable_bytes))
     if _plan_only:
         return scene.forecast
-    prototypes = tuple(cage.bake(recipe, version=version) for recipe, version in zip(recipes, versions, strict=True))
-    if sum(len(p.vertex_bytes)+len(p.index_bytes) for p in prototypes) > 8*MIB or any(
+    prototypes = tuple(skin.prepare(actor, camera["source_euler"]) if version == 1
+                       else cage.bake(recipe, version=version)
+                       for recipe, version in zip(recipes, versions, strict=True))
+    if sum((len(p.recipe_bytes) if isinstance(p, skin.Prepared) else len(p.vertex_bytes))
+           + len(p.index_bytes) for p in prototypes) > 8*MIB or any(
             p.vertices > 65536 or p.index_count > 98304 for p in prototypes):
         fail(render.node_id, "baked cage exceeds hierarchy geometry capacity")
     scene = replace(scene, prototypes=prototypes)

@@ -285,3 +285,7 @@ tests/focused_windows_rpt7_hierarchy.py text eol=lf
 tools/film_quad_radial.py text eol=lf
 tools/film_quad_radial_math.py text eol=lf
 src/package/film_quad_radial.h text eol=lf
+tools/nw06_raster_skin*.py text eol=lf
+tools/nwp_raster_skin.py text eol=lf
+tests/test_nw06_raster_skin*.py text eol=lf
+src/package/nwp_raster_skin.inl text eol=lf

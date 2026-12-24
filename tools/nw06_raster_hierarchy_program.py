@@ -1,4 +1,4 @@
-"""Lower an admitted Render11 scene into its ordinary owned RPT7 leaf."""
+"""Lower an admitted hierarchy scene into its owned RPT7 or RPT8 leaf."""
 
 from dataclasses import replace
 import struct
@@ -12,6 +12,8 @@ import nw06_raster_shaders as shaders
 import nwp_package as nwp
 import nwp_raster_cage as cage_wire
 import nwp_raster_hierarchy as wire
+import nwp_raster_skin as skin
+from nwp_raster import SKIN
 from nw06_export import _root_signature
 from nw06_raster import RasterLeafProgram, RasterShader, fail, mip_layout, vector
 from nw06_raster_hierarchy_scene import MAX_ROLE_BYTES, MAX_SOURCE_BYTES
@@ -48,7 +50,8 @@ def lower(scene, document, extent):
     pw, ph = scene.post.pool_extent
     counts = (len(scene.prototypes), len(scene.scenes), len(scene.groups), sum(map(len, scene.materials)),
               len(scene.textures), len(scene.lights), scene.forecast["draws"])
-    offsets, cursor = [], wire.HEADER_BYTES
+    skinned = scene.actor is not None
+    offsets, cursor = [], skin.HEADER_BYTES if skinned else wire.HEADER_BYTES
     for i, count in enumerate(counts):
         offsets.append(cursor); cursor += count*(80 if i == 6 else 32)
     resources = [
@@ -107,6 +110,16 @@ def lower(scene, document, extent):
     for i, (proto, version) in enumerate(zip(scene.prototypes, scene.prototype_versions, strict=True)):
         vertex, index = 60+2*i, 61+2*i
         prototype_rows.append((i, vertex, index, proto.vertices, proto.index_count, version, 0, 0))
+        if version == 1:
+            resources.extend((
+                _buffer(70, "skin_recipe", len(proto.recipe_bytes), 25, "srv"),
+                _buffer(index, "skin_indices", len(proto.index_bytes), 26, "srv"),
+                _buffer(71, "skin_scratch", 4*proto.layout.scratch, 1, "uav", SKIN),
+                _buffer(vertex, "skin_vertices", 32*proto.vertices, 2, "uav", SKIN,
+                        "DXGI_FORMAT_R32G32B32A32_FLOAT")))
+            parameters.extend((_parameter(70, skin.RECIPE, proto.recipe_bytes),
+                               _parameter(index, skin.INDICES, proto.index_bytes)))
+            continue
         for rid, name, slot, kind, data, fmt in (
                 (vertex, cage_wire.VERTEX_NAME, cage_wire.VERTEX_SLOT, cage_wire.VERTEX_TYPE, proto.vertex_bytes, "DXGI_FORMAT_R32G32B32A32_FLOAT"),
                 (index, cage_wire.INDEX_NAME, cage_wire.INDEX_SLOT, cage_wire.INDEX_TYPE, proto.index_bytes, "DXGI_FORMAT_R32_UINT")):
@@ -153,6 +166,25 @@ def lower(scene, document, extent):
     frame.extend((_ins("frame.set_timeline", ("u32", 1), ("u64", 0)),
                   _ins("frame.set_render_targets", ("resource_ref", 20), ("resource_ref", 21)),
                   _ins("frame.set_viewport_scissor", ("u32", 0), ("u32", 0), ("u32", 1024), ("u32", 1024))))
+    extension = ()
+    if skinned:
+        from nw06_raster_skin_shaders import sources
+        actor = scene.prototypes[scene.actor]
+        vertex = prototype_rows[scene.actor][1]
+        compute = root(SKIN, skin.BINDINGS)
+        frame.extend((_ins("frame.set_root_signature", ("root_signature_ref", compute)),
+                      _ins("frame.set_root_constants", ("u32", 0), ("resource_ref", 1), ("u32", 1)),
+                      _descriptor("frame", 1, 70), _descriptor("frame", 2, 71), _descriptor("frame", 3, vertex),
+                      _ins("frame.barrier", ("u32", 4), ("resource_ref", 71)),
+                      _ins("frame.barrier", ("u32", 4), ("resource_ref", vertex))))
+        shader_ids = []
+        for (entry, x, group), source in zip(skin.program(actor.layout), sources(actor.curve), strict=True):
+            sid = role(compute, entry, "cs_6_0", SKIN, source, group)
+            if shader_ids:
+                frame.append(_ins("frame.barrier", ("u32", 4), ("resource_ref", 71)))
+            frame.append(_ins("frame.dispatch", ("u32", x), ("u32", 1), ("u32", 1), ("shader_ref", sid)))
+            shader_ids.append(sid)
+        extension = (scene.actor, 70, 71, *shader_ids, compute, *actor.layout.counts, actor.layout.scratch, 0)
     draw_rows, group_rows, old_mesh, placement = [], [], None, 0
     for group_id, group in enumerate(scene.groups):
         proto = prototype_rows[group.prototype]
@@ -180,13 +212,14 @@ def lower(scene, document, extent):
                               _ins("frame.set_graphics_pipeline", ("shader_ref", vs)),
                               _ins("frame.execute_indirect", ("resource_ref", 200+placement), ("u32", 1))))
             placement += 1
-    header = (wire.MAGIC, wire.REVISION, cursor, 24, *counts, len(scene.post.passes), len(scene.layers),
-              width, height, 1024, 1024, pw, ph, 1, 2, 20, 21, 22, 23, *offsets, *scene.aspect, 0, 0)
+    identity = skin.IDENTITY if skinned else (wire.MAGIC, wire.REVISION)
+    header = (*identity, cursor, 24, *counts, len(scene.post.passes), len(scene.layers),
+              width, height, 1024, 1024, pw, ph, 1, 2, 20, 21, 22, 23, *offsets, *scene.aspect, 0, 0, *extension)
     directories = (prototype_rows, scene_rows, group_rows, material_rows, image_rows, light_rows, draw_rows)
     words = (*header, *(value for directory in directories for row in directory for value in row))
     payload = struct.pack(f"<{len(words)}I", *words)
-    wire.decode(payload)
-    parameters.append(_parameter(24, wire.TYPE, payload))
+    table = wire.decode(payload, skinned=skinned)
+    parameters.append(_parameter(24, skin.TABLE if skinned else wire.TYPE, payload))
     nwp.check_cage_parameter_budget(parameters)
     post_root = root(contract.SPATIAL_FAMILY, (("source", "srv", 0), ("destination", "uav", 0)))
     effects = [("RasterSpatialSeedCS", post.seed(scene.post))] + [
@@ -214,7 +247,10 @@ def lower(scene, document, extent):
     init.extend(_ins("init.create_pipeline", ("shader_ref", r.shader_id), ("root_signature_ref", r.root_signature_id))
                 for r in roles if r.generated.target == "cs_6_0")
     init.extend(pipelines)
-    init.extend(_ins("init.upload_resource", ("resource_ref", rid)) for rid in (24, *(r for p in prototype_rows for r in p[1:3])))
+    init.extend(_ins("init.upload_resource", ("resource_ref", rid)) for rid in table.upload_ids)
     init.extend(dispatches)
+    if skinned and (len(init), len(frame), sum(len(r.bindings) for r in roots)) != tuple(
+            scene.forecast[name] for name in ("initialization", "frame_body", "bindings")):
+        fail(scene.node_id, "skin command or binding counts differ from the reservation")
     return RasterLeafProgram(tuple(resources), tuple(parameters), tuple(roots), tuple(roles), tuple(init), tuple(frame), scene.duration,
                              projection_windows=scene.camera["source_euler"].windows)

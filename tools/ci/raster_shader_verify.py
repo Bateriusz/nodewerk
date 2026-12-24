@@ -27,6 +27,9 @@ def need(condition, message):
 # These names are the actual finite compiler roles, not a configurable entry
 # allowlist. The old SolidSurfaceReplay keeps its separate three-role grammar.
 ROLES = {
+    "SkinPaletteCS":("cs_6_0",(1,1,1),nwp_raster.SKIN),
+    **{entry:("cs_6_0",(64,1,1),nwp_raster.SKIN) for entry in (
+        "SkinControlsCS","SkinCentresCS","SkinEdgesEvenCS","SkinNormalsCS")},
     **{entry:("cs_6_0",(64,1,1),nwp_raster.INIT) for entry in (
         "RasterSeedCS","RasterSubdivideCS","RasterSubdivideStencilsCS","RasterMeshCS","RasterMeshTopologyCS","RasterSectionCS","RasterInstanceCS","RasterImageCS","RasterMipCS",
         "RasterWorkCS","RasterFilterCS","RasterStoreCS","RasterDisplaceCS","RasterBoundsCS","RasterCenterCS","RasterArgsCS",

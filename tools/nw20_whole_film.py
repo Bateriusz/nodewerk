@@ -490,6 +490,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
     import nwp_raster_multipart as multipart
     import nwp_raster_grouped as grouped
     import nwp_raster_hierarchy as hierarchy
+    import nwp_raster_skin as skin
     import nwp_raster_cage as cage
     from nw06_raster_hierarchy_catalog import make_plan
 
@@ -630,7 +631,7 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
                     continue
                 if parameter.type == multipart.TYPE:
                     wire = multipart
-                elif parameter.type == hierarchy.TYPE:
+                elif parameter.type in (hierarchy.TYPE, skin.TABLE):
                     wire = hierarchy
                 elif parameter.type in grouped.TYPES:
                     wire = grouped
@@ -639,6 +640,8 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
                 else:
                     continue
                 options = {"table_type": parameter.type} if wire is grouped else {}
+                if wire is hierarchy:
+                    options["skinned"] = parameter.type == skin.TABLE
                 table_id,payload=wire.relocate(parameter.value,resource_ids,root_ids,shader_ids,**options)
                 parameter_ids[parameter.parameter_id]=table_id
                 parameters.append(replace(parameter,parameter_id=table_id,name=f"{wire.PREFIX}{table_id}",value=payload))
@@ -716,6 +719,9 @@ def _lower_raster_program(document,film,atlas,render_extent,raster,*,observe_bud
                     f"linked indexed bank section {section.strip()} has {len(records)} records, "
                     f"exceeding {nwp.MAX_RECORD_COUNT}")
     _check_linked_parameters(parameters, mixed_glare=film.glare is not None)
+    if any(p.type == skin.TABLE for p in parameters):
+        from nw06_raster_skin import preflight
+        preflight(resources, roots, init, frame, linked=True)
     if source_plan is not None:
         receipt=source_plan.finish(dict(RES=len(resources),PARM=len(parameters),INIT=len(init),
                                         FRAM=len(frame),RSIG=len(roots),SHDR=len(generated)))

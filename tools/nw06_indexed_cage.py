@@ -192,6 +192,11 @@ def read(text, *, version=1):
         raw = json.loads(text, parse_float=Decimal, parse_constant=_nonfinite, object_pairs_hook=_object)
     except (RecursionError, ArithmeticError, ValueError) as error:
         raise ValueError(f"indexed cage: invalid recipe: {error}") from error
+    return read_fields(raw, version=version)
+
+
+def read_fields(raw, *, version):
+    """Read an already size-bounded, duplicate-free object with Decimal coordinates."""
     fields = {"version", "subdivisions", "positions", "uv0", "faces", "twins", "creases"}
     if version >= 2:
         fields.add("source_halfedges")

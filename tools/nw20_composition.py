@@ -354,7 +354,7 @@ def read(document, *, observe_source=None, observe_budget=None):
     # This boundary precedes _source_graph -> _linked_graph -> raster.read,
     # which can already refine meshes during ordinary composition admission.
     # The scan never calls a raster reader, imports a production scene or emits
-    # HLSL. Non-RPT7 catalogs receive no new source quota.
+    # HLSL. Catalogs without a hierarchy scene retain their original source limits.
     from nw06_raster_hierarchy_catalog import scan_sources
     source_plan = scan_sources((_param(node, "production") for node in clip_nodes),
                                inspect_peer, (width, height), glare=glare)

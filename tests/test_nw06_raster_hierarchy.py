@@ -385,6 +385,18 @@ def test_hierarchy_linker_preserves_reentry_and_standard_profile_admission(nativ
         assert len(proof.banks) == 2 and len(proof.body_spans) == 3
 
 
+def test_hierarchy_skinned_package_reader_and_resource_plan(native_reader, tmp_path, monkeypatch):
+    from test_nw06_raster_skin import bad_models, chain_model, structural_models, with_scalar
+
+    for i, model in enumerate((*structural_models(tmp_path), chain_model())):
+        roundtrip(native_reader, tmp_path, model)
+        if i == 0:
+            roundtrip(native_reader, tmp_path, with_scalar(model))
+        for name, bad in bad_models(model):
+            code = "package_resource_binding_contract" if name == "wrong_slot" else "package_raster_schedule"
+            reject(native_reader, tmp_path, bad, monkeypatch, name, codes=(code,))
+
+
 @pytest.mark.parametrize("glare", [None, True])
 def test_mixed_plain_v1_compaction_only_on_complete_overflow(monkeypatch, glare):
     import nw06_indexed_cage as cage
@@ -456,3 +468,111 @@ def test_mixed_plain_v1_compaction_only_on_complete_overflow(monkeypatch, glare)
     legacy.nodes["other"] = SimpleNamespace(operator_id=next(iter(export.retained_contract.RENDER_OPERATORS)))
     with pytest.raises(compiler.CompilerError, match="source reservation exceeds"):
         catalog.make_plan(film, docs, profiles[0])
+
+
+def test_mixed_rgt1_skin_rgt1_ownership(native_reader, tmp_path, monkeypatch):
+    """Use a single neutral designated typed leaf, not a retained-only blanket selector."""
+    import subprocess
+    from dataclasses import replace
+    import nwp_retained
+    import nwp_raster
+    import nwp_raster_skin as skin
+    import nw20_whole_film as whole
+    from test_nw06_procedural_delivery import document
+    from test_nw06_raster_skin import skin_document
+    from test_nw06_raster_spatial_package import linked_model, roundtrip
+    from test_nw06_raster_package import encode_invalid
+
+    def first_typed(doc, film, atlas, extent):
+        assert [c.local_start for c in film.clips] == [0, 4800, 0]
+        return whole._lower_raster_program(doc, film, atlas, extent, whole.raster_inputs(film), tripod=0)
+    model = linked_model(tmp_path, (1920,1080), children=(document(unit_box=True), skin_document()),
+                         local_starts=(0,4800,0), lower=first_typed)
+    roundtrip(native_reader, tmp_path, model)
+    retained = nwp_retained.parse_ownership(model)
+    raster = nwp_raster.parse_ownership(model, retained)
+    a, = retained.banks
+    b, = raster.banks
+    assert a.resources.isdisjoint(b.resources) and a.shaders.isdisjoint(b.shaders)
+    assert a.roots.isdisjoint(b.roots)
+    first, again = retained.body_spans
+    middle, = raster.body_spans
+    assert first[1] < middle[0] < middle[1] < again[0]
+    assert model.frame[slice(*first)] == model.frame[slice(*again)]
+    def referenced(span):
+        return {operand.value for cmd in model.frame[slice(*span)] for operand in cmd.operands
+                if operand.type == "resource_ref"}
+    assert referenced(first) & referenced(middle) == {1, whole.OUTPUT}
+    cuts = [model.frame[lo-1] for lo, _ in (first, middle, again)]
+    assert all(c.opcode == "frame.select_cue" for c in cuts)
+    assert [tuple(x.value for x in c.operands) for c in cuts] == [
+        (0,4800,0), (4800,9600,4800), (9600,14400,0)]
+    assert [s.entry_point for s in model.shaders if s.family == nwp_raster.SKIN] == list(skin.ENTRIES)
+    foreign = next(p for p in model.parameters if p.type == 'retained_procedural_tables_v1')
+    actor = next(p for p in model.parameters if p.type == skin.RECIPE)
+    # The optional RGT1 semantic decoder is not in legacy curated rosters.
+    # Dropping it must not change SKIN admission or copy an RGT1 PARM first.
+    import sys
+    read_blob = nwp._Reader.bytes
+    seen = []
+    rgt_limit = nwp_retained.V12_RECIPE_LIMITS[foreign.type]
+    def trace_blob(reader, limit=nwp.MAX_BLOB_BYTES):
+        if reader.section == nwp.SECTION_PARAMETERS:
+            seen.append(limit)
+        return read_blob(reader, limit)
+    raw = nwp.encode_package(model)
+    with monkeypatch.context() as trace:
+        trace.setitem(sys.modules, 'nw06_retained_procedural_tables', None)
+        trace.setattr(nwp._Reader, 'bytes', trace_blob)
+        ds = []
+        assert nwp._decode_parameters(nwp._encode_parameters((actor,)), ds) == [actor]
+        assert not ds and skin.LIMITS[actor.type] in seen
+        accepted, ds = nwp.validate_package_bytes(raw)
+        assert not accepted
+        assert rgt_limit not in seen
+        assert any('typed geometry table decoder is not installed' in d['message'] for d in ds)
+
+    for param, wrong in ((foreign, actor), (actor, foreign)):
+        # Change only the claimed type; preserve ID, descriptor, phase, bytes, and package integrity.
+        bad = replace(model, parameters=[replace(p, type=wrong.type) if p is param else p
+                                         for p in model.parameters])
+        crossed = encode_invalid(bad, monkeypatch)
+        assert not nwp.validate_package_bytes(crossed)[0]
+        path = tmp_path / 'wrong-type.nwp'
+        path.write_bytes(crossed)
+        output = tmp_path / 'wrong-type-out.nwp'
+        run = subprocess.run([str(native_reader), str(path), str(output), 'roundtrip'],
+                             capture_output=True, timeout=20)
+        assert run.returncode == 3 and not output.exists(), run.stderr
+
+    # Distinguish the wire-size refusal from a later semantic owner refusal.
+    # Mutate only the length prefix: no oversized allocation in this control.
+    from hashlib import sha256
+    from nwp_retained_v12 import recipe_limits
+    take = nwp._Reader._take
+    for p, limit in ((foreign, recipe_limits()[foreign.type]), (actor, skin.LIMITS[actor.type])):
+        record = nwp._encode_parameters((p,))[6:]
+        assert raw.count(record) == 1
+        length_at = raw.index(record) + len(record) - len(p.value) - 4 - 22 - len(p.timeline_interpolation)
+        assert struct.unpack_from('<I', raw, length_at)[0] == len(p.value)
+        bad = bytearray(raw)
+        struct.pack_into('<I', bad, length_at, limit + 1)
+        bad[-nwp.CHECKSUM_SIZE:] = sha256(bad[:-nwp.CHECKSUM_SIZE]).digest()
+        def checked_take(reader, size):
+            if reader.section == nwp.SECTION_PARAMETERS:
+                assert size != limit+1, "attempted PARM payload access before rejecting its size"
+            return take(reader, size)
+        # The independent neutral-marker prescan takes zero-copy memoryviews;
+        # instrument the actual PARM materializer, not that preliminary scan.
+        parm = bytearray(nwp._encode_parameters((p,)))
+        struct.pack_into('<I', parm, 6 + length_at - raw.index(record), limit + 1)
+        diagnostics = []
+        with monkeypatch.context() as trace:
+            trace.setattr(nwp._Reader, '_take', checked_take)
+            assert nwp._decode_parameters(bytes(parm), diagnostics) is None
+        assert any(d['code'] == 'package_decode_limit' for d in diagnostics)
+        assert not nwp.validate_package_bytes(bytes(bad))[0]
+        path.write_bytes(bad)
+        run = subprocess.run([str(native_reader), str(path), str(output), 'roundtrip'],
+                             capture_output=True, timeout=20)
+        assert run.returncode == 3 and b'package_decode_limit' in run.stderr and not output.exists()

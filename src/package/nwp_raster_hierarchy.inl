@@ -1,10 +1,11 @@
-// RPT7 revision 2: independent checked directory and presentation admission.
+// RPT7 revision 2 and RPT8 revision 1: checked directory and presentation admission.
 // Included after RasterPart; no source evaluator or producer data is trusted.
 struct RasterHierarchyTable {
     std::array<std::uint32_t, 36u> header{};
     std::array<std::vector<std::array<std::uint32_t, 8u>>, 6u> directory;
     std::vector<std::array<std::uint32_t, 20u>> draws;
     std::vector<RasterPart> parts;
+    std::optional<RasterSkinBank> skin;
     std::array<std::uint32_t, 4u> viewport{};
     std::array<std::uint32_t, 3u> denominator{};
 };
@@ -12,10 +13,13 @@ struct RasterHierarchyTable {
 bool ReadRasterHierarchyTable(const ParameterRecord& p, RasterHierarchyTable& out) {
     out = {};
     const auto& data = p.value;
-    if (p.type != kRasterHierarchyPartsType || data.size() < 144u || data.size() > kRasterHierarchyTableBytes || data.size()%4u) return false;
+    const bool skinned = p.type == kRasterSkinPartsType;
+    const auto header_bytes = skinned ? 208u : 144u;
+    if (!IsRasterHierarchyPartsType(p.type) || data.size() < header_bytes ||
+        data.size() > (skinned ? kRasterSkinTableBytes : kRasterHierarchyTableBytes) || data.size()%4u) return false;
     auto& h = out.header;
     for (std::size_t i = 0u; i < h.size(); ++i) h[i] = ReadU32(data.data()+4u*i);
-    if (h[0] != 0x37545052u || h[1] != 2u || h[2] != data.size() || !h[3] ||
+    if (h[0] != (skinned ? 0x38545052u : 0x37545052u) || h[1] != (skinned ? 1u : 2u) || h[2] != data.size() || !h[3] ||
         h[15] != 1024u || h[16] != 1024u || h[34] || h[35] || p.parameter_id != h[3] ||
         p.name != "nw.buffer.init."+std::to_string(h[3]) || p.phase != "initialization" ||
         p.component_count != data.size()/4u || p.timeline_start_frame || p.timeline_end_frame ||
@@ -45,7 +49,16 @@ bool ReadRasterHierarchyTable(const ParameterRecord& p, RasterHierarchyTable& ou
     auto owner = [&](std::uint32_t id) { return id && owners.insert(id).second; };
     if (!owner(h[3])) return false;
     for (std::size_t i = 19u; i <= 24u; ++i) if (!owner(h[i])) return false;
-    std::uint32_t offset = 144u;
+    if (skinned) {
+        const auto word = [&](std::size_t i) { return ReadU32(data.data()+4u*i); };
+        RasterSkinBank skin{word(36u),word(37u),word(38u),word(44u),
+            {word(39u),word(40u),word(41u),word(42u),word(43u)},
+            {word(45u),word(46u),word(47u),word(48u),word(49u)}};
+        if (skin.ordinal >= h[4] || !owner(skin.recipe) || !owner(skin.scratch) || !skin.root ||
+            !skin.counts.Valid() || word(50u) != skin.counts.ScratchWords() || word(51u)) return false;
+        out.skin = skin;
+    }
+    std::uint32_t offset = header_bytes;
     for (std::size_t section = 0u; section < 7u; ++section) {
         const auto count = h[4u+section], stride = section == 6u ? 80u : 32u;
         if (h[25u+section] != offset || offset+stride*count > data.size()) return false;
@@ -70,8 +83,14 @@ bool ReadRasterHierarchyTable(const ParameterRecord& p, RasterHierarchyTable& ou
     const auto& prototypes = out.directory[0]; const auto& scenes = out.directory[1];
     const auto& groups = out.directory[2]; const auto& materials = out.directory[3];
     const auto& images = out.directory[4]; const auto& lights = out.directory[5];
-    for (const auto& r : prototypes) if (!owner(r[1]) || !owner(r[2]) || r[3] < 3u || r[3] > 65536u ||
-        r[4] < 3u || r[4] > 98304u || r[4]%3u || (r[5] != 2u && r[5] != 3u) || r[6] || r[7]) return false;
+    for (const auto& r : prototypes) {
+        if (!owner(r[1]) || !owner(r[2]) || r[6] || r[7]) return false;
+        if (out.skin && r[0] == out.skin->ordinal) {
+            const auto& counts = out.skin->counts;
+            if (r[5] != 1u || r[3] != counts.Vertices() || r[4] != 6u*counts.corners) return false;
+        } else if (r[3] < 3u || r[3] > 65536u || r[4] < 3u || r[4] > 98304u ||
+                   r[4]%3u || (r[5] != 2u && r[5] != 3u)) return false;
+    }
     std::array<std::uint32_t,12u> stage_paths{};
     std::uint32_t total_stages = 0u;
     std::set<std::uint32_t> scene_banks;
@@ -114,9 +133,13 @@ bool ReadRasterHierarchyTable(const ParameterRecord& p, RasterHierarchyTable& ou
         while (iw > 1u || ih > 1u) { iw = (std::max)(1u,iw/2u); ih = (std::max)(1u,ih/2u); ++levels; texels += iw*ih; }
         if (image[4] != levels || image[5] != texels) return false;
     }
-    for (const auto& light : lights) if ((light[1] != 1u && light[1] != 2u) || !light[2] || light[2] > 0xffffffu ||
+    for (const auto& light : lights) if ((light[1] != 1u && (skinned || light[1] != 2u)) || !light[2] || light[2] > 0xffffffu ||
         light[3] || light[4] || light[5] || light[6] || light[7]) return false;
     std::set<std::uint32_t> used_scenes, used_prototypes, leaves, group_banks, shaders, roots;
+    if (out.skin) {
+        roots.insert(out.skin->root);
+        for (const auto id : out.skin->shaders) if (!id || !shaders.insert(id).second) return false;
+    }
     auto next_draw = 0u, placements = 0u;
     for (const auto& g : groups) {
         if (g[1] >= prototypes.size() || g[2] >= scenes.size() || g[3] != material_spans[g[1]].first ||
@@ -148,7 +171,7 @@ bool ReadRasterHierarchyTable(const ParameterRecord& p, RasterHierarchyTable& ou
 
 bool RasterHierarchyFrame(const std::vector<Instruction>& frame, std::size_t begin, std::size_t end,
                           std::uint32_t color, std::uint32_t depth, const RasterHierarchyTable& table,
-                          const RasterResources& resources, const RasterRoots& roots,
+                          const RasterResources& resources, const RasterRoots& roots, const RasterShaders& shaders,
                           const std::map<std::uint32_t, RasterPipeline>& pipelines, RasterOwnership& proof,
                           std::set<std::uint32_t>& used_roots, std::set<std::uint32_t>& used_shaders,
                           std::set<std::uint32_t>& independent, std::vector<std::uint32_t>& images,
@@ -164,6 +187,10 @@ bool RasterHierarchyFrame(const std::vector<Instruction>& frame, std::size_t beg
         return it->second;
     };
     for (const auto& p : table.directory[0]) {
+        if (p[5] == 1u) {
+            independent.insert({p[1],p[2],table.skin->recipe,table.skin->scratch});
+            continue; // typed actor descriptors and extents were admitted with its immutable bank
+        }
         const auto v = resources.find(p[1]), i = resources.find(p[2]);
         if (v == resources.end() || i == resources.end() || !RasterCageDescriptorShape(*v->second) ||
             !RasterCageDescriptorShape(*i->second) || v->second->binding_slot != 29u || i->second->binding_slot != 30u ||
@@ -181,6 +208,11 @@ bool RasterHierarchyFrame(const std::vector<Instruction>& frame, std::size_t beg
         if (!r || r->name != "draw_args"+std::to_string(arguments.size()-1u)) return false;
     }
     pos = 3u;
+    if (table.skin) {
+        if (!RasterSkinFrame(frame,begin+pos,end,*table.skin,table.directory[0][table.skin->ordinal][1],
+                             roots,shaders,proof,used_roots,used_shaders)) return false;
+        pos += kRasterSkinFrameOps;
+    }
     std::pair<std::uint32_t,std::uint32_t> previous{};
     for (std::size_t i = 0u; i < table.parts.size(); ++i) {
         const auto& p = table.parts[i];

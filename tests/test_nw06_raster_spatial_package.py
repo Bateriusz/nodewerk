@@ -70,7 +70,7 @@ def source_model(name="neutral-filter-a", *, pool=None):
         frame=[*leaf.frame_body, op("frame.present", ("resource_ref", 2))], shaders=shaders, flags=0))
 
 
-def linked_model(directory, extent, *, children=None, local_starts=(0, 0, 0)):
+def linked_model(directory, extent, *, children=None, local_starts=(0, 0, 0), lower=None):
     """Author a complete temporary A/B/A film, including its score and CFA1 tail."""
     import nw13_audio
     import nw20_composition as composition
@@ -122,7 +122,7 @@ node sequence nw.film.compose@1.0.0 frequency=initialization residency=logical
 ''', encoding="utf-8")
     document = compiler.load_graph(source)
     film = composition.read(document)
-    resources, parameters, init, frame, selected, generated, _ = whole.lower_program(
+    resources, parameters, init, frame, selected, generated, _ = (lower or whole.lower_program)(
         document, film, whole.overlay_atlas(film, extent), extent)
     roots = whole.shader_root_ids(init)
     shaders = [nwp.ShaderRecord(i, shader.entry_point, shader.target,

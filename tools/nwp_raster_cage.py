@@ -2,16 +2,20 @@
 
 import struct
 
+import nwp_raster_skin as skin
+
 from nw06_indexed_cage import MAX_INDICES, MAX_VERTICES, VERTEX_STRIDE
 from nwp_raster import FLOAT4, UINT, INIT, require
 
 VERTEX_NAME, INDEX_NAME = "cage_vertices", "cage_indices"
 VERTEX_TYPE, INDEX_TYPE = "raster_cage_vertices_v1", "raster_cage_indices_v1"
 VERTEX_SLOT, INDEX_SLOT = 29, 30
-TYPES = frozenset((VERTEX_TYPE, INDEX_TYPE))
+TYPES = frozenset((VERTEX_TYPE, INDEX_TYPE, *skin.LIMITS))
 MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
-VALUE_LIMITS = {VERTEX_TYPE: MAX_VERTICES * VERTEX_STRIDE, INDEX_TYPE: MAX_INDICES * 4}
+VALUE_LIMITS = {**skin.LIMITS, VERTEX_TYPE: MAX_VERTICES * VERTEX_STRIDE, INDEX_TYPE: MAX_INDICES * 4}
 SHAPES = {
+    25: ("skin_recipe", UINT, skin.RECIPE, 4, skin.LIMITS[skin.RECIPE] // 4),
+    26: ("skin_indices", UINT, skin.INDICES, 4, skin.LIMITS[skin.INDICES] // 4),
     VERTEX_SLOT: (VERTEX_NAME, FLOAT4, VERTEX_TYPE, VERTEX_STRIDE, MAX_VERTICES),
     INDEX_SLOT: (INDEX_NAME, UINT, INDEX_TYPE, 4, MAX_INDICES),
 }

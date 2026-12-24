@@ -13,7 +13,8 @@ INIT = "compute.nw06.raster_init"
 SURFACE = "graphics.nw06.raster_surface"
 OUTPUT = "compute.nw06.raster_output"
 SPATIAL = "compute.nw06.raster_spatial"
-FAMILIES = frozenset((INIT, SURFACE, OUTPUT, SPATIAL))
+SKIN = "compute.nw06.raster_skin"
+FAMILIES = frozenset((INIT, SURFACE, OUTPUT, SPATIAL, SKIN))
 NEW_PIPELINE = "init.create_graphics_pipeline_state"
 NEW_FRAME = frozenset(("frame.set_indexed_mesh", "frame.set_viewport_scissor"))
 UINT = "DXGI_FORMAT_R32_UINT"
@@ -47,7 +48,7 @@ def present(package, other=None):
     from nwp_raster_source import TYPE as SOURCE_TYPE
     from nwp_raster_hierarchy import TYPE as HIERARCHY_TYPE
 
-    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, HIERARCHY_TYPE, STENCIL_TYPE, TOPOLOGY_TYPE, *TYPES} for p in package.parameters)
+    own = (any(p.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", SOURCE_TYPE, HIERARCHY_TYPE, "raster_parts_v8", STENCIL_TYPE, TOPOLOGY_TYPE, *TYPES} for p in package.parameters)
            or any(r.pass_family in FAMILIES for r in package.resources)
            or any(r.family in FAMILIES for r in (*package.root_signatures, *package.shaders)))
     if own:
@@ -100,6 +101,7 @@ def _v1_descriptor_shape(resource):
 def descriptor_shape(resource):
     from nwp_raster_multipart import storage_shape
     from nwp_raster_grouped import generated_shape, storage_shape as grouped_shape
+    from nwp_raster_skin import descriptor_shape as skin_shape
     from nwp_raster_cage import descriptor_shape as cage_shape
     from nwp_raster_source import descriptor_shape as source_shape
     from nwp_raster_hierarchy import descriptor_shape as hierarchy_shape
@@ -107,7 +109,7 @@ def descriptor_shape(resource):
     from nwp_raster_grouped import stencil_shape
     from nwp_raster_mesh_topology import descriptor_shape as topology_shape
     r = resource
-    return (stencil_shape(r) or topology_shape(r) or _v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or hierarchy_shape(r) or
+    return (stencil_shape(r) or topology_shape(r) or _v1_descriptor_shape(r) or _spatial_descriptor_shape(r) or cage_shape(r) or source_shape(r) or hierarchy_shape(r) or skin_shape(r) or
             (r.pass_family == INIT and r.kind == "buffer" and not (r.width or r.height or r.depth)
              and not (r.binding_space or r.flags) and r.array_size == r.mip_levels == 1 and
              (storage_shape(r) or grouped_shape(r) or generated_shape(r))))
@@ -195,8 +197,20 @@ def _root(record, family, bindings, *, version=1):
             "raster root has an undeclared binding form")
     import nwp_package as nwp
     diagnostics = []
-    decoded = nwp._decode_root_signature_blob(record.blob, diagnostics)
-    require(decoded is not None and not diagnostics, "raster root has malformed serialized bindings")
+    flags = []
+    versions = []
+    decoded = nwp._decode_root_signature_blob(record.blob, diagnostics, flags, version_out=versions)
+    require(decoded is not None and not diagnostics and decoded[0], "raster root has malformed serialized bindings")
+    if family == SKIN:
+        # The fifth range word is the descriptor offset only in Root Signature 1.0.
+        require(versions == [1], "skin requires serialized Root Signature 1.0")
+        params, ranges = decoded
+        require(flags == [0] and len(params) == 4 and len(ranges) == 3
+                and {p[2] for p in params[1:]} == {0,1,2}, "skin serialized root extent or flags differ")
+        for parameter, (_, usage, slot) in zip(params[1:], bindings[1:], strict=True):
+            require(parameter[:2] == (0,0) and parameter[3] == 1 and
+                    ranges[parameter[2]] == (int(usage == "uav"), 1, slot, 0, 0),
+                    "skin serialized descriptor differs")
     if any(usage == "cbv" for _, usage, _ in bindings):
         require(decoded[0][0] == (1, 0, 0, 0, 1), "raster clock requires exactly one DWORD at b0/root0")
 
@@ -215,6 +229,7 @@ def parse_ownership(package, other=None):
     import nwp_raster_cage as cage
     import nwp_raster_source as source
     import nwp_raster_hierarchy as hierarchy
+    import nwp_raster_skin as skin
 
     require(present(package, other) and advertised(package.capability), "raster closure requires its capability opcode")
     require(not package.history and not package.release_checkpoints, "stateless raster closure contains history")
@@ -253,7 +268,16 @@ def parse_ownership(package, other=None):
     cage_tables = {p.parameter_id for p in package.parameters if p.type == grouped.CAGE_TYPE}
     generated_tables = {p.parameter_id for p in package.parameters if p.type == grouped.GENERATED_TYPE}
     source_tables = {p.parameter_id for p in package.parameters if p.type == source.TYPE}
+    # Skin scratch and vertices are frame outputs. Even a scalar PARM record
+    # must not occupy their ID or reserved initialization name.
+    mutable = {rid for rid in new_resources if resources[rid].pass_family == SKIN}
+    if mutable:
+        reserved = {f"nw.buffer.init.{rid}" for rid in mutable}
+        require(all(p.parameter_id not in mutable and p.name not in reserved for p in package.parameters),
+                "parameter shadows a mutable skin buffer")
     cage_payloads = cage.validate_ids(package.parameters, resources)
+    skin_windows = {rid: skin.admission(table, cage_payloads, resources)
+                    for rid, table in hierarchy_tables.items() if table.skinned}
     stencil_payloads = {}
     for parameter in package.parameters:
         if parameter.type == grouped.STENCIL_TYPE:
@@ -315,7 +339,7 @@ def parse_ownership(package, other=None):
                     "pipeline requires a unique shader and already created root")
             created_shaders.add(sid)
             if sid in new_shaders or rid in new_roots:
-                require(sid in new_shaders and rid in new_roots and shaders[sid].family in (INIT, OUTPUT, SPATIAL)
+                require(sid in new_shaders and rid in new_roots and shaders[sid].family in (INIT, OUTPUT, SPATIAL, SKIN)
                         and shaders[sid].root_signature_id == rid and shaders[sid].target == "cs_6_0",
                         "raster compute pipeline has foreign ownership")
                 claimed_init.add(i)
@@ -394,10 +418,21 @@ def parse_ownership(package, other=None):
         _exact(body[0], "frame.set_timeline", ("u32", 1), ("u64", 0))
         color, depth = _args(body[1], "frame.set_render_targets", ("resource_ref", "resource_ref"))
         c, d = resource(color, 0, SURFACE), resource(depth, 0, SURFACE)
-        vertex, index = _args(body[3], "frame.set_indexed_mesh", ("resource_ref", "resource_ref"))
-        gr, = _args(body[4], "frame.set_graphics_root_signature", ("root_signature_ref",))
+        skinned = body[3].opcode == "frame.set_root_signature"
+        mesh_at = 3 + (skin.PREFIX_COUNT if skinned else 0)
+        require(len(body) >= mesh_at + 2, "truncated raster mesh prefix")
+        vertex, index = _args(body[mesh_at], "frame.set_indexed_mesh", ("resource_ref", "resource_ref"))
+        gr, = _args(body[mesh_at+1], "frame.set_graphics_root_signature", ("root_signature_ref",))
         require(gr in new_roots and roots[gr].family == SURFACE, "missing graphics surface root")
         hierarchical = hierarchy_tables.get(group_by_root.get(gr))
+        require(skinned == bool(hierarchical and hierarchical.skinned), "skin prefix and table disagree")
+        if skinned:
+            skin.frame(body, hierarchical, roots, shaders, binding_views)
+            window = skin_windows[hierarchical.table_id]
+            if cue_starts:
+                window.occurrence(*_args(seq[start-1], "frame.select_cue", ("u32",)*3))
+            else:
+                skin.standalone(package.parameters, window)
         ordered = group_by_root.get(gr) in source_tables or hierarchical is not None
         ow, oh = source.output_extent(package.parameters) if ordered else (c.width, c.height)
         require(hierarchical is None or hierarchical.header[13:15] == (ow, oh),
@@ -593,11 +628,13 @@ def parse_ownership(package, other=None):
             require(table not in used_group_tables, "RPT3 table owns more than one bank")
             cage_uploads = ()
             if table in hierarchy_tables:
-                cage_ids = []
-                for proto in hierarchy_tables[table].prototypes:
-                    cage.validate_pair(cage_payloads, proto[1], proto[2], proto[3], proto[4])
-                    cage_ids.extend(proto[1:3])
-                used_cage_payloads.update(cage_ids)
+                directory = hierarchy_tables[table]
+                for proto in directory.prototypes:
+                    if proto[5] != 1:
+                        cage.validate_pair(cage_payloads, proto[1], proto[2], proto[3], proto[4])
+                if directory.skinned:
+                    bank_roots.add(directory.header[44])
+                used_cage_payloads.update(directory.upload_ids[1:])
             elif table in source_tables:
                 cage_ids = []
                 for owner in (0,1):

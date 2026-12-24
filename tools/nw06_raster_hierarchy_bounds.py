@@ -189,13 +189,17 @@ def admit(scene):
     receipts = []
     for group_id, group in enumerate(scene.groups):
         proto = scene.prototypes[group.prototype]
-        rows = tuple(struct.iter_unpack("<8f", proto.vertex_bytes))
-        points = tuple(dict.fromkeys(row[:3] for row in rows))
-        low = tuple(min(p[i] for p in points) for i in range(3))
-        high = tuple(max(p[i] for p in points) for i in range(3))
-        mesh_radius = max(hypot(*p) for p in points)
-        normal_radius = max(hypot(*r[3:6]) for r in rows)
-        uv_radius = max(hypot(*r[6:]) for r in rows)
+        dynamic = group.prototype == scene.actor
+        if dynamic:
+            mesh_radius, normal_radius, uv_radius = 64., 1.001, 46.
+        else:
+            rows = tuple(struct.iter_unpack("<8f", proto.vertex_bytes))
+            points = tuple(dict.fromkeys(row[:3] for row in rows))
+            low = tuple(min(p[i] for p in points) for i in range(3))
+            high = tuple(max(p[i] for p in points) for i in range(3))
+            mesh_radius = max(hypot(*p) for p in points)
+            normal_radius = max(hypot(*r[3:6]) for r in rows)
+            uv_radius = max(hypot(*r[6:]) for r in rows)
         path = tuple(scene.path(group.scene))
         curves = tuple(c for node in path for c in (node.transform.translation, node.transform.rotation) if c is not None)
         cuts = sorted({0., 1., *(phase/65536 for c in curves for phase, _ in c.keys)})
@@ -210,6 +214,8 @@ def admit(scene):
         nearest = inf
         for bank in scene.banks[group.bank].matrices():
             coarse, error, normal = _error_radius(path, bank, mesh_radius, normal_radius)
+            if dynamic and (not coarse <= 128 or lamps):
+                fail("skinned hierarchy", "moving mesh requires directional lights and a proven world bound 128")
             world_bound = coarse if coarse <= 128 else 0.
             outside = min((hypot(*lamp)-coarse for lamp in lamps), default=inf)
             check_intervals = () if coarse <= 128 and outside >= 2**-8 else intervals

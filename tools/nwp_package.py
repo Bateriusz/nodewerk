@@ -187,7 +187,7 @@ KNOWN_RESOURCE_USAGES = frozenset(
     {"uav", "srv", "cbv", "sampler", "rtv", "dsv", "readback", "uav_srv", "rtv_srv", "dsv_srv"}
 )
 KNOWN_PARAMETER_TYPES = frozenset(
-    {"float", "float2", "float3", "float4", "uint", "int", frame_color.SELECTOR, "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
+    {"float", "float2", "float3", "float4", "uint", "int", frame_color.SELECTOR, "film_scene_v1", "film_overlay_v1", "film_glare_v1", "raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", "raster_parts_v8", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}
 )
 KNOWN_PARAMETER_PHASES = frozenset({"initialization", "frame", "timeline"})
 KNOWN_TIMELINE_INTERPOLATIONS = frozenset({"none", "linear", "step"})
@@ -261,6 +261,8 @@ COMPILER_V1_PASS_FAMILY_BINDINGS = {name: dict(bindings) for name, bindings in P
 # schedule proves every raster record and bank. The old NW-06 contracts stay
 # unchanged, including their required parameter roots.
 PASS_FAMILY_BINDINGS.update({
+    nwp_raster.SKIN: {"time": ("cbv", 0, 0), "skin_recipe": ("srv", 25, 0),
+                      "skin_scratch": ("uav", 1, 0), "skin_vertices": ("uav", 2, 0)},
     nwp_raster.INIT: {name: ("uav", slot, 0) for slot, (name, _, _) in enumerate(nwp_raster.STORAGE)},
     nwp_raster.SURFACE: {"time": ("cbv", 0, 0), "image0": ("srv", 0, 0),
         "image1": ("srv", 1, 0), "instance": ("srv", 2, 0),
@@ -1782,7 +1784,18 @@ def _decode_parameters(
         phase = reader.string()
         component_count = reader.u32()
         limit = nwp_raster_cage.VALUE_LIMITS.get(ptype)
-        if ptype in nwp_retained.V12_RECIPE_LIMITS:
+        if ptype == "raster_parts_v8":
+            value = reader.bytes(6736)
+        elif ptype in nwp_retained.V12_RECIPE_LIMITS:
+            if ptype == nwp_retained.v12.layout.PROCEDURAL_TABLES_TYPE:
+                # A curated legacy reader can still open ordinary/SKIN inputs.
+                # On RGT1 only, refuse the missing optional decoder before copy.
+                try:
+                    nwp_retained.v12._table_module()
+                except ValueError as exc:
+                    diagnostics.append(package_diagnostic("package_retained_schedule", str(exc),
+                                                          section=SECTION_PARAMETERS))
+                    return None
             value=reader.bytes(nwp_retained.V12_RECIPE_LIMITS[ptype])
         elif ptype == nwp_retained.spatial.TYPE:
             value = reader.bytes(nwp_retained.spatial.MAX_BYTES)
@@ -3448,7 +3461,7 @@ def _validate_parameters(
             if ((not cue_film and parameter.name != fst.PARAMETER)
                     or parameter.phase!="initialization" or not fst.validate(parameter.value)):
                 error("package_film_scene_table","invalid initialization scene table")
-        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES}:
+        if parameter.type in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", "raster_parts_v8", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES}:
             expected_components = len(parameter.value) // 4
             if raster_ownership is None:
                 error("package_raster_parts", "raster part payload requires a closed multipart bank")
@@ -4286,7 +4299,7 @@ def _validate_cue_film(package, scene_tables, diagnostics, *, raster_ownership=N
     cue_roots = [r for r in package.root_signatures
                  if raster_ownership is None or r.root_signature_id not in raster_ownership.root_ids]
     raster_spans = dict(raster_ownership.body_spans) if raster_ownership else {}
-    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
+    cue_parameters = [p for p in package.parameters if raster_ownership is None or p.type not in {"raster_parts_v2", "raster_parts_v3", "raster_parts_v4", "raster_parts_v5", "raster_parts_v6", "raster_parts_v7", "raster_parts_v8", nwp_raster_grouped.STENCIL_TYPE, nwp_raster_mesh_topology.TYPE, *nwp_raster_cage.TYPES, *nwp_retained.ALL_RECIPE_TYPES, nwp_retained.PROTOTYPE_TYPE, *nwp_retained.SHELL_IMAGE_TYPES, nwp_retained.spatial.TYPE, *nwp_retained.TYPES}]
     params = {p.name:p for p in cue_parameters}
     if len({p.name for p in package.parameters}) != len(package.parameters):
         fail(); return

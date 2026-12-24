@@ -1,7 +1,7 @@
-"""Finite source reservations for whole films opting into Render11/RPT7.
+"""Finite source reservations for whole films opting into Render11/RPT7 or Render12/RPT8.
 
 Legacy quotas are restrictions of this mixed mode, not proven output maxima
-of older emitters. Non-RPT7 films retain their existing admission. A complete
+of older emitters. Films without hierarchy scenes retain their existing admission. A complete
 reservation precedes the first child preparation; actual role strings must
 fit before global append. Source sharing never discounts an owned role.
 """
@@ -12,6 +12,7 @@ from hashlib import sha256
 
 from film_glare_wire import Glare
 import nw03_compiler as compiler
+from nw06_raster_contract import HIERARCHY_VERSIONS
 
 MIB = 1024 * 1024
 MASTER_SOURCE_LIMIT = 16 * MIB
@@ -29,7 +30,7 @@ def require(condition, message):
 
 
 def is_hierarchy(document):
-    return any(node.operator_id == "nw.render.raster_passes" and node.version == "11.0.0"
+    return any(node.operator_id == "nw.render.raster_passes" and node.version in HIERARCHY_VERSIONS
                for node in document.nodes.values())
 
 
@@ -188,6 +189,7 @@ def make_plan(film, raster, extent):
     from nw06_export import RENDER_OPERATORS
 
     rows, owners, bank_ids = [], {}, {}
+    actor_bytes = 0
     compact = set()
     fixed_bytes = 0
     for ordinal, clip in enumerate(film.clips):
@@ -207,7 +209,10 @@ def make_plan(film, raster, extent):
             family, (size, count) = "legacy_sdf", LEGACY_SDF_QUOTA
         elif is_hierarchy(raster[ordinal]):
             forecast = plan_scene(raster[ordinal], extent)
-            family, size, count = "hierarchy_rpt7", forecast["source_bytes"], forecast["roles"]
+            actor_bytes += forecast.get("actor_bytes", 0)
+            require(actor_bytes <= 8*MIB, "prospective immutable skinned geometry exceeds 8 MiB")
+            family = "hierarchy_rpt8" if "actor_bytes" in forecast else "hierarchy_rpt7"
+            size, count = forecast["source_bytes"], forecast["roles"]
         else:
             family, (size, count) = "legacy_raster", LEGACY_RASTER_QUOTA
             roots = [n for n in raster[ordinal].nodes.values() if n.operator_id in RENDER_OPERATORS]
