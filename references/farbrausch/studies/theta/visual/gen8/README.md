@@ -34,3 +34,35 @@ CPU controls. At local tick 333913, pixel (960,850), RGB changes from
 depth .3383479; pixel (910,720) also changes at identical depth; sky and
 matte controls and the white terminal marker are unchanged. This is not a
 new linked interval, original image parity or native qualification.
+
+## Eighteen white source plates (separate source increment)
+
+The selected white unit cube is distinct from the white terminal marker:
+111928 → SRT 112344 → Mat.White 112768 → multiply 113508 → Add 114776 →
+multiply 115660 → scene Add 115960. The source unit cube is centered;
+its scale is 16 × 8 × .030000004917383194 with a half Z turn and center
+(13.625,11.375,−19.875). The inner multiply translates by (−1,9,0) for
+three copies; the outer multiply translates by (0,0,121.67900085449219)
+for six copies. Both are ordinary cumulative steps, not random transforms
+(see [Mesh_Multiply](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L4091-L4148)).
+The ideal half turn preserves this symmetric solid. For binary32 cumulative
+Z translation and individual vertices, the ideal authored coordinates differ
+by under 2e−6 Common units in the explicit scalar check; this is not a
+bit-exact historical SSE vertex comparison. The 1/16 Common conversion
+and X reflection retain 18 distinct editable owner records. Their single
+shared finite-patch prototype has exactly six oriented quad faces and
+real half-thickness .0009375001536682248: the analytic broadphase cube is
+padded but never substituted for the thin actual faces. The white material
+is the already-established untextured terminal marker material.
+
+The source check `PYTHONPATH=tools python references/farbrausch/studies/theta/visual/gen8/white_plates.py ORIGINAL.k` independently re-extracts the
+pinned operator chain and both repeat counts/steps. The focused check
+proves every owner and every corner, exact stock staging and historical
+opt-out, and actual FHD CPU depths against the independent axis-slab
+intersection. At local tick 50000, pixels (820,487), (817,450), and
+(786,509) acquire the genuine white plate at depths 6.4221734, 6.4327410,
+and 13.2798990; the prior foreground/sky differs. Pixel (780,460) intersects
+only the padded enclosure and must remain unchanged, as do the matte and
+terminal-marker controls. No torus, sampled BWRect, photo, particle or
+unrelated mesh is substituted here. All other staged peers, timeline, source
+light and camera stay unchanged. No native/pixel fidelity claim.

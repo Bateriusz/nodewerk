@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.pre_gen8_plates = prepare.prepare(Path(temp.name) / "pre-gen8-plates", source_gen8_plates=False)
         cls.pre_gen8_light = prepare.prepare(Path(temp.name) / "pre-gen8-light", source_gen8_light=False)
         cls.pre_gen8 = prepare.prepare(Path(temp.name) / "pre-gen8", source_gen8=False)
         cls.pre_gen7 = prepare.prepare(Path(temp.name) / "pre-gen7", source_gen7_pose=False)
@@ -394,7 +395,7 @@ class VisualStudy(unittest.TestCase):
 
     def test_original_gen8_direct_viewport_light(self):
         from gen8 import highway_light
-        a,b=self.pre_gen8_light.parent,self.master.parent
+        a,b=self.pre_gen8_light.parent,self.pre_gen8_plates.parent
         name="highway_lattice.nwgraph"
         self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
         self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
@@ -421,6 +422,81 @@ class VisualStudy(unittest.TestCase):
             self.assertEqual(depth,actual_depth)
             if changed:self.assertGreater(max(abs(i-j) for i,j in zip(old,new)),.001)
             else:self.assertEqual(old,new)
+
+    def test_original_gen8_white_plates(self):
+        from gen8 import white_plates
+        a,b=self.pre_gen8_plates.parent,self.master.parent
+        name="highway_lattice.nwgraph"
+        self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
+        self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
+        self.assertEqual(hashlib.sha256((a/name).read_bytes()).hexdigest(),white_plates.PRIOR)
+        self.assertEqual(hashlib.sha256((b/name).read_bytes()).hexdigest(),
+                         "932ad3c6b3bd7b838d176a9739a3f815e75f308448b0dc4c396a6b188efbac59")
+        _,old=field(a/name,"scene");_,new=field(b/name,"scene")
+        owners=new["objects"][-18:]; del new["objects"][-18:];self.assertEqual(new,old)
+        # Independent literal derivation of the x reflection and nested translations.
+        expected=[[-(13.625-k)/16,(11.375+9*k)/16,(-19.875+j*121.67900085449219)/16]
+                  for j in range(6) for k in range(3)]
+        self.assertEqual([o["transform"]["position"] for o in owners],expected)
+        _,old=field(a/name,"production");_,new=field(b/name,"production")
+        patch,=new.pop("finite_patches")["prototypes"];self.assertEqual(new,old)
+        self.assertEqual(patch['geometry'],white_plates.NAME+'_enclosure')
+        self.assertEqual({o['geometry'] for o in owners},{patch['geometry']})
+        self.assertEqual(len(patch['faces']),6)
+        half=[.5,.25,.030000004917383194/32]
+        # Independent corner inventory: exactly the eight source cube corners,
+        # no corner of the padded broadphase enclosure appears in a face.
+        corners=set()
+        for face in patch['faces']:
+            self.assertEqual((face['corners'],face['corner2'],face['sides']),(4,[1,1],'front'))
+            for i,j in ((0,0),(1,0),(1,1),(0,1)):
+                corners.add(tuple(v+i*u+j*w for v,u,w in zip(face['origin'],face['u'],face['v'])))
+        import itertools
+        self.assertEqual(corners,set(itertools.product(*[(-h,h) for h in half])))
+        # Source float32 accumulated Z translations can round individual
+        # vertices. Bound the ideal authored plate's deviation explicitly.
+        f32=lambda v:struct.unpack('<f',struct.pack('<f',v))[0]
+        step=121.67900085449219; offset=0.; error=0.
+        for j in range(6):
+            for sign in (-1,1):
+                local=sign*.030000004917383194/2
+                authored=(-19.875+j*step+local)/16
+                source=f32(f32(-19.875+local)+offset)/16
+                error=max(error,abs(authored-source))
+            offset=f32(offset+step)
+        self.assertLess(error,2e-6)
+        baseline,actual=oracle(a/name),oracle(b/name)
+        def slab(t,x,y,pad=0):
+            camera=actual.renderer.depth_camera(t)
+            # Non-normalized forward+screen ray has unit forward projection;
+            # its slab parameter directly gives camera-space depth.
+            from nw13_render import _cross,_dot,_normalize
+            forward=_normalize(camera.forward);right=_normalize(_cross(forward,camera.up));up=_normalize(_cross(right,forward))
+            tangent=math.tan(math.radians(camera.fov_degrees/2))
+            nx=(2*(x+.5)/1920-1)*tangent*camera.aspect;ny=(1-2*(y+.5)/1080)*tangent
+            ray=[f+r*nx+u*ny for f,r,u in zip(forward,right,up)]
+            times=[]
+            for center in expected:
+                bounds=[]
+                for p,e,h,v in zip(center,camera.position,half,ray):
+                    h+=pad
+                    bounds.append(tuple(sorted(((p-h-e)/v,(p+h-e)/v))) if v else
+                                  ((-math.inf,math.inf) if p-h<=e<=p+h else (math.inf,-math.inf)))
+                lo=max(camera.near,*(r[0] for r in bounds));hi=min(camera.far,*(r[1] for r in bounds))
+                if lo<=hi:times.append(lo)
+            return min(times,default=math.inf)
+        for t,x,y in ((50000,820,487),(50000,817,450),(50000,786,509),(100000,1040,452)):
+            want=slab(t,x,y);old,od,_=baseline.sample(t,(x,y,x+1,y+1));new,nd,_=actual.sample(t,(x,y,x+1,y+1))
+            self.assertLess(want,od[0]);self.assertAlmostEqual(nd[0],want,places=5)
+            self.assertEqual(new,[1.,1.,1.,1.]);self.assertNotEqual(new,old)
+        # A boundary ray intersects the padded box only: using it as actual
+        # geometry would create a spurious foreground plate.
+        self.assertTrue(math.isinf(slab(50000,780,460)))
+        self.assertLess(slab(50000,780,460,.01),math.inf)
+        for t,x,y in ((50000,780,460),(50000,820,505),(50000,995,25),(1230000,1028,550)):
+            self.assertEqual(actual.sample(t,(x,y,x+1,y+1))[:2],baseline.sample(t,(x,y,x+1,y+1))[:2])
+        with self.assertRaisesRegex(ValueError,"unexpected source-light Highway peer"):
+            white_plates.apply((a/name).read_text()+"\n")
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:
