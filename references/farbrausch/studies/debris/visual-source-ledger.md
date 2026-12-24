@@ -14,7 +14,7 @@ do not fabricate or silently extend a shot there.
 | Source beats | Production state / next work | Relevant shared dependency |
 |---|---|---|
 | 0–160 | Linked clothing, credits/street, camera and structural subsets. Restore omitted world cards, moving cube, original materials and concurrent early post. | Original post owner 10474 and genuine motion; do not transplant later Glare. |
-| 160–176 | Event72 has first-exposure and road controls; no continuous shot or master insertion. | CZ4 source phase, moving finite road/cube and both lights; next stock integration must preserve source clock. |
+| 160–176 | Event72 has first/last and exact CZ4 CPU controls plus a distinct ordinary-stock full source-window candidate with measured normalized-phase residual and actual moving cube/roads/lights. No public master insertion or time credit. | See [actual stock candidate](event72-stock/README.md); source UV/material/sky/Post126 and exact original integer phase remain separate from this progressive stock representation. |
 | 176–192 | Event37 garage/columns integrated; greeting, remaining geometry and post unresolved. | Source overlay 126 remains independent. |
 | 192–272 | Cube, bridge-particle/stripes, crossing, then train wreck and swarm. Establish which independently scheduled effects own each frame. | Do not count Event31 study as a merged sequence. |
 | 272–464 | Parkicles, stripes, wool and pipe passages; require per-event geometry, motion, camera and post. | Gray/normal post and script roots have their own time ranges. |
