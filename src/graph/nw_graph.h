@@ -218,6 +218,10 @@ struct CompilerSettings {
     std::optional<std::uint32_t> nw07_output_width;
     std::optional<std::uint32_t> nw07_output_height;
     QuantizationPolicy quantization;
+    // Authored loop declarations used by the NW-07/Studio timeline.
+    // Omission preserves historical graph identities.
+    std::optional<std::uint32_t> nw07_loop_ticks;
+    std::optional<std::uint32_t> nw07_loop_seconds;
 };
 
 struct ResourceDescriptor {

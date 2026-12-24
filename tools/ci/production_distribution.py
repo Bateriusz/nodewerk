@@ -32,6 +32,12 @@ import nw13_physical_film as members
 
 ROLE = "production-three-resolution.v1"
 SHARED_ROLE = "production-release-template.v1"
+PREPARATION_TOOL_KEYS = frozenset((
+    "CMAKE_COMMAND", "CMAKE_CXX_COMPILER", "CMAKE_LINKER",
+    "CMAKE_MAKE_PROGRAM", "CMAKE_TOOLCHAIN_FILE", "NW_DXC_EXECUTABLE",
+))
+CANDIDATE_ROLE = "production-pr-candidate.v1"
+PRODUCTION_REPOSITORY = "Bateriusz/nodewerk"
 NATIVE_ROLE = "native-projected-shipping.v1"
 FILM_ROLE = "whole-film-shipping.v1"
 POINT_SHADOW_PROGRAMS = "point_shadow_programs"
@@ -131,9 +137,46 @@ def run_identity(environ=None):
          "workflow repository required")
     need(all(re.fullmatch(r"[1-9][0-9]{0,19}", value) for value in (run, attempt)),
          "workflow run and attempt required")
-    need(env.get("GITHUB_EVENT_NAME") == "push" and env.get("GITHUB_REF") == "refs/heads/main",
-         "production shipping requires a main push")
-    return {"source": source, "repository": repository, "run": run, "attempt": attempt}
+    ident = {"source": source, "repository": repository, "run": run, "attempt": attempt}
+    if env.get("GITHUB_EVENT_NAME") == "push":
+        need(env.get("GITHUB_REF") == "refs/heads/main", "production shipping requires a main push")
+        return ident
+    need(env.get("GITHUB_EVENT_NAME") == "workflow_dispatch", "unsupported production event")
+    need(repository == PRODUCTION_REPOSITORY, "foreign production candidate repository")
+    ref = env.get("GITHUB_REF", "")
+    need(ref.startswith("refs/heads/") and ref != "refs/heads/main", "candidate requires a PR source branch")
+    data = candidate_inputs(env)
+    need(data["source"] == source, "candidate source differs from event SHA")
+    return {**ident, "pr": int(data["pr"]), "source_ref": ref}
+
+
+def candidate_inputs(env):
+    # The API admission is performed before checkout in the workflow. Each
+    # producer and verifier independently replays the actual dispatch payload.
+    need(bool(env.get("GITHUB_EVENT_PATH")), "candidate dispatch payload is missing")
+    with Path(env["GITHUB_EVENT_PATH"]).open("rb") as stream:
+        raw = stream.read((64 << 10) + 1)
+    need(len(raw) <= 64 << 10, "oversize candidate dispatch payload")
+    event = object_json(raw)
+    inputs = event.get("inputs")
+    need(isinstance(inputs, dict) and set(inputs) == {"pr", "source", "targets", "profiles"},
+         "invalid production candidate inputs")
+    need(isinstance(inputs["pr"], str) and re.fullmatch(r"[1-9][0-9]{0,9}", inputs["pr"]),
+         "invalid candidate PR")
+    need(isinstance(inputs["source"], str) and HEX40.fullmatch(inputs["source"]),
+         "invalid candidate source")
+    return inputs
+
+
+def select_candidate(values, allowed, label):
+    need(isinstance(values, str) and len(values) <= 8192, "invalid " + label + " selection")
+    requested = json.loads(values)
+    need(isinstance(requested, list) and 0 < len(requested) <= len(allowed) and
+         all(isinstance(item, str) and item in allowed for item in requested),
+         "unknown or empty " + label + " selection")
+    need(len(set(requested)) == len(requested), "duplicate " + label + " selection")
+    return set(requested)
+
 
 
 def make_plan(root=ROOT, environ=None):
@@ -142,12 +185,45 @@ def make_plan(root=ROOT, environ=None):
     need(git(root, "rev-parse", "HEAD").decode().strip() == ident["source"],
          "production checkout differs from event source")
     targets = catalog(root, ident["source"])
-    plan = {"version": 1, "role": ROLE, **ident,
+    profiles = PROFILES
+    role = ROLE
+    if "pr" in ident:
+        data = candidate_inputs(os.environ if environ is None else environ)
+        wanted = select_candidate(data["targets"], [t["id"] for t in targets], "demo")
+        targets = [t for t in targets if t["id"] in wanted]
+        profiles = candidate_profiles(data)
+        role = CANDIDATE_ROLE
+    plan = {"version": 1, "role": role, **ident,
             "tree": git(root, "rev-parse", ident["source"] + "^{tree}").decode().strip(),
-            "profiles": PROFILES, "targets": targets,
+            "profiles": profiles, "targets": targets,
             "toolchain": toolchain(root, ident["source"]),
             "matrix": {"include": [{"id": t["id"], "artifact_key": t["artifact_key"]} for t in targets]}}
     return {**plan, "id": digest(plan)}
+
+
+def candidate_profiles(data):
+    extents = select_candidate(data["profiles"], [p["name"] for p in PROFILES], "profile")
+    return [p for p in PROFILES if p["name"] in extents]
+
+
+def delivery_profiles(plan):
+    """Use only the resolved event selector; legacy native/film helper callers remain ordinary."""
+    return plan["profiles"] if plan.get("role") == CANDIDATE_ROLE else PROFILES
+
+
+def require_owned_plan_scope(plan, *, film_repo=None):
+    if film_repo is not None and plan.get("role") == QUALIFICATION_ROLE:
+        need(all(plan[k] == v for k, v in _worker_identity(plan, film_repo).items()),
+             "qualification worker differs from the event scope")
+        return
+    ident = run_identity()
+    candidate = "pr" in ident
+    need(candidate == (plan.get("role") == CANDIDATE_ROLE)
+         and all(plan.get(k) == v for k, v in ident.items()),
+         "owned production step differs from the event scope")
+    if candidate:
+        need(same(plan["profiles"], candidate_profiles(candidate_inputs(os.environ))),
+             "owned production profile roster differs from the dispatch")
 
 
 def validate_plan(plan, root=ROOT, environ=None):
@@ -389,21 +465,32 @@ def _build_release_template(repo, work, dxc, owner=None, *, measure=True):
     return build, release_inputs.configuration(build) if measure else None
 
 
-def preparation_cutoff(environ=None):
+def preparation_cutoff(environ=None, repo=ROOT):
     """Same-runner monotonic hard cutoff; no clock from a producer or plan."""
     import datetime
     import time
     from ci.wait_oracle import Api
     env = os.environ if environ is None else environ
-    need(env["GITHUB_JOB"] == "prepare" and env["GITHUB_ACTIONS"] == "true" and
-         env["RUNNER_OS"] == "Windows" and bool(env["RUNNER_NAME"]), "invalid preparation budget owner")
     ident = run_identity(env)
+    owner = "candidate-prepare" if "pr" in ident else "prepare"
+    need(ident["repository"] == PRODUCTION_REPOSITORY and env.get("GITHUB_JOB") == owner and
+         env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_OS") == "Windows" and
+         bool(env.get("RUNNER_NAME")), "invalid preparation budget owner")
+    # Attempt jobs attest the runner/time, not the workflow definition.
+    # Require the provider's direct-workflow defaults before reading the token.
+    workflow_ref = f"{ident['repository']}/.github/workflows/production.yml@{env['GITHUB_REF']}"
+    need(env.get("GITHUB_WORKFLOW_REF") == workflow_ref and
+         env.get("GITHUB_WORKFLOW_SHA") == ident["source"], "foreign preparation workflow")
+    excluded = {"GH_TOKEN", "GITHUB_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"}
+    git_env = {key: os.environ[key] for key in os.environ if key not in excluded}
+    checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, env=git_env).decode().strip()
+    need(checkout == ident["source"], "foreign preparation checkout")
     run,attempt = int(ident["run"]),int(ident["attempt"])
     before = time.monotonic()
     api = Api(ident["repository"], env["GH_TOKEN"], before+30, provider_clock=True)
     jobs = api.jobs(run,attempt)
     api.remaining()
-    owners = [j for j in jobs if j["name"]=="prepare" and j.get("run_attempt")==attempt]
+    owners = [j for j in jobs if j["name"]==owner and j.get("run_attempt")==attempt]
     need(len(owners)==1, "missing or ambiguous preparation job")
     job = owners[0]
     need(job.get("head_sha")==ident["source"] and job.get("status")=="in_progress" and
@@ -420,6 +507,14 @@ def preparation_cutoff(environ=None):
     return hard_end
 
 
+def _write_preparation_receipt(plan, mode, facts, out):
+    receipt = {"version": 2, "mode": mode, "role": SHARED_ROLE, "plan": plan["id"],
+               **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+               "toolchain": plan["toolchain"], "build_facts": facts, "files": inventory(out)}
+    write_new(out, "preparation.json", encode(receipt))
+    return receipt
+
+
 def _seal_preparation(plan, build, out):
     from ci import release_inputs
     # Called while the completed private Release tree is still live.
@@ -430,16 +525,24 @@ def _seal_preparation(plan, build, out):
     need(cmake.is_absolute() and cmake.is_file(), "missing selected producer CMake")
     write_new(out,"cmake.sha256",members.sha(cmake).encode("ascii"))
     write_new(out,"CMakeCache.txt",cache)
-    receipt={"version":1,"role":SHARED_ROLE,"plan":plan["id"],
-             **{k:plan[k] for k in ("source","tree","repository","run","attempt")},
-             "toolchain":plan["toolchain"],"build_facts":facts,"files":inventory(out)}
-    write_new(out,"preparation.json",encode(receipt))
-    return receipt
+    return _write_preparation_receipt(plan, "full", facts, out)
+
+
+def _seal_helper_preparation(plan, build, out, repo, dxc):
+    from ci import release_inputs
+    helper = members.member(build, release_inputs.SHARED_DIGEST)
+    need(helper.stat().st_size > 0, "missing prepared graph digest helper")
+    # Activated producer tool bytes are a reference for the film linkers,
+    # not Release-template/CMake facts or a claim that the helper used all tools.
+    tools = {name: members.sha(path) for name, path in _active_preparation_tools(repo, dxc).items()}
+    out.mkdir(exist_ok=False)
+    write_new(out, release_inputs.SHARED_DIGEST, helper.read_bytes())
+    return _write_preparation_receipt(plan, "helper", {"tools": tools}, out)
 
 
 def _preparation_stage(request,stage,repo=ROOT):
     # No externally selected deletion target. Only our unique temporary
-    # directory's freshly built release-template child can be cleaned.
+    # directory's selected release-template or film-helper child can be cleaned.
     work=ordinary_root(request.parent.resolve(strict=True))
     need(work.parent==Path(tempfile.gettempdir()).resolve(strict=True) and
          work.name.startswith("production-preparation-") and request.name=="request.json",
@@ -450,9 +553,14 @@ def _preparation_stage(request,stage,repo=ROOT):
         validate_plan(plan,repo)
         return
     need(all(plan[k]==v for k,v in run_identity().items()), "foreign preparation stage")
-    build=ordinary_root(work/"release-template")
+    mode = preparation_mode(plan)
+    build = ordinary_root(work / ("film-helper" if mode == "helper" else "release-template"))
     if stage=="seal":
-        _seal_preparation(plan,build,Path(row["provisional"]))
+        out = Path(row["provisional"])
+        if mode == "helper":
+            _seal_helper_preparation(plan, build, out, repo, Path(row["dxc"]))
+        else:
+            _seal_preparation(plan, build, out)
     elif stage=="retire":
         shutil.rmtree(build)
         request.unlink()
@@ -461,18 +569,38 @@ def _preparation_stage(request,stage,repo=ROOT):
         raise ValueError("invalid preparation stage")
 
 
+def preparation_mode(plan):
+    """Call after catalog and event replay, before matrix fan-out."""
+    kinds = {row["kind"] for row in plan["targets"]}
+    need(kinds and kinds <= {"film", "sample", "native"} and plan["profiles"],
+         "invalid production preparation selection")
+    return "helper" if plan["role"] == CANDIDATE_ROLE and "native" not in kinds else "full"
+
+
+def _prepare_helper(plan, repo, work, owner):
+    from ci import runner_budget
+    local = work / "film-helper"
+    request = local / "request.json"
+    write_new(local, request.name, encode({"plan": plan}))
+    _owned_production_command(owner, owner.family(), "production/film-helper",
+                              [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
+                               "film-stage", "--stage", "helper", "--request", str(request)],
+                              repo, runner_budget.hosted_build_slots(), "build")
+
+
 def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
     """No externally usable receipt until staging AND retirement have succeeded."""
     import time
     import uuid
     from ci.runner_budget import OwnedBuilds, hosted_build_slots
-    need(os.name == "nt", "production template preparation requires Windows")
+    need(os.name == "nt", "production preparation requires Windows")
     out = Path(out).absolute()
     dxc = Path(dxc).resolve(strict=True)
     need(not out.exists() and not out.is_symlink() and dxc.is_file(),
          "new production preparation output and pinned DXC required")
     if not owned:
         validate_plan(plan, repo)
+        need(preparation_mode(plan) == "full", "helper preparation requires an owned film pipeline")
         with tempfile.TemporaryDirectory(prefix="production-preparation-") as temporary:
             build,_=_build_release_template(repo,owned_scratch_root(temporary),dxc,measure=False)
             return _seal_preparation(plan,build,out)
@@ -485,7 +613,7 @@ def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
     # Same volume makes the final promotion atomic. stage() exclusively
     # creates this random sibling; it is never an upload path.
     provisional=ordinary_root(out.parent)/("preparation-pending-"+uuid.uuid4().hex)
-    write_new(work,"request.json",encode({"plan":plan,"provisional":str(provisional)}))
+    write_new(work, "request.json", encode({"plan": plan, "provisional": str(provisional), "dxc": str(dxc)}))
     def stage(name):
         _owned_production_command(owner,owner.family(),"production/preparation-"+name,
              [sys.executable,"-u",str(repo/"tools/ci/production_distribution.py"),
@@ -493,7 +621,10 @@ def prepare_shared(plan, out, dxc, repo=ROOT, *, owned=False):
              repo,hosted_build_slots(),"build")
     try:
         stage("validate")
-        _build_release_template(repo,work,dxc,owner,measure=False)
+        if preparation_mode(plan) == "helper":
+            _prepare_helper(plan, repo, work, owner)
+        else:
+            _build_release_template(repo,work,dxc,owner,measure=False)
         stage("seal")
         stage("retire")
         # Only bounded metadata remains; no traversal or unbounded deletion.
@@ -522,7 +653,7 @@ def authenticate_preparation(plan, root, expected_digest, repo=ROOT):
          and rs.sha(raw) == expected_digest,
          "production preparation receipt differs from its authenticated producer")
     receipt = object_json(raw)
-    expected = {"version": 1, "role": SHARED_ROLE, "plan": plan["id"],
+    expected = {"version": 2, "mode": preparation_mode(plan), "role": SHARED_ROLE, "plan": plan["id"],
                 **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
                 "toolchain": plan["toolchain"]}
     need(set(receipt) == {*expected, "build_facts", "files"}
@@ -530,16 +661,39 @@ def authenticate_preparation(plan, root, expected_digest, repo=ROOT):
          "production preparation source/run/attempt/role differs")
     actual = inventory(root, excluded=("preparation.json",))
     need(same(receipt["files"], actual), "production preparation inventory differs")
-    signature = object_json(members.member(root, "release-signature.json").read_bytes())
-    need(same(receipt["build_facts"], signature), "production preparation configuration differs")
-    for relative in ("staging/procedural_image_player/nw_procedural_image_player.exe",
-                     "nw_graph_cli.exe","cmake.sha256"):
-        need(relative in actual, "production preparation is missing " + relative)
+    from ci import release_inputs
+    required = {release_inputs.SHARED_DIGEST}
+    if expected["mode"] == "full":
+        required.update((*release_inputs.MEMBERS, "CMakeCache.txt", "release-signature.json", "cmake.sha256"))
+    need(set(actual) == required, "production preparation inventory differs from mode")
+    need(members.member(root, release_inputs.SHARED_DIGEST).stat().st_size > 0,
+         "missing prepared graph digest helper")
+    if expected["mode"] == "full":
+        signature = object_json(_read_prepared_member(root, "release-signature.json",
+                                                     receipt["files"]["release-signature.json"]))
+        need(same(receipt["build_facts"], signature), "production preparation configuration differs")
+    preparation_tool_digests(root, receipt)
     return receipt
 
 
-def consumer_preparation_tools(repo, dxc, shared, receipt):
-    """Never use the producer cache as a resolver, even if its paths exist."""
+def preparation_tool_digests(shared, receipt):
+    facts = receipt["build_facts"]
+    helper = receipt["mode"] == "helper"
+    need(isinstance(facts, dict) and set(facts) == ({"tools"} if helper else {"tools", "effective"}),
+         "invalid production preparation build facts")
+    values = facts["tools"]
+    keys = PREPARATION_TOOL_KEYS if helper else PREPARATION_TOOL_KEYS - {"CMAKE_COMMAND"}
+    need(isinstance(values, dict) and set(values) == keys, "incomplete producer tool identities")
+    if not helper:
+        cmake = _read_prepared_member(shared, "cmake.sha256", receipt["files"]["cmake.sha256"]).decode("ascii")
+        values = {**values, "CMAKE_COMMAND": cmake}
+    need(all(isinstance(value, str) and HEX64.fullmatch(value) for value in values.values()),
+         "invalid producer tool identities")
+    return values
+
+
+def _active_preparation_tools(repo, dxc):
+    """Resolve local pinned tools, never via another runner's CMake cache."""
     toolset=Path(os.environ.get("VCToolsInstallDir",""))
     need(toolset.is_absolute() and toolset.is_dir(), "consumer MSVC toolset not active")
     def active(name):
@@ -553,23 +707,53 @@ def consumer_preparation_tools(repo, dxc, shared, receipt):
     for name in ("cl.exe","link.exe"):
         need(active(name)==(toolset/"bin/Hostx64/x64"/name).resolve(strict=True),
              "consumer compiler/linker outside selected toolset")
-    expected=receipt["build_facts"]["tools"]
-    need(set(expected)==set(tools)-{"CMAKE_COMMAND"}, "incomplete producer tool identities")
-    cmake=members.member(shared,"cmake.sha256").read_text(encoding="ascii")
-    need(HEX64.fullmatch(cmake) is not None and
-         all(members.sha(tools[key])==value for key,value in {**expected,"CMAKE_COMMAND":cmake}.items()), "activated consumer tools differ from authenticated preparation")
     return tools
 
 
+def consumer_preparation_tools(repo, dxc, shared, receipt):
+    tools = _active_preparation_tools(repo, dxc)
+    expected = preparation_tool_digests(shared, receipt)
+    need(all(members.sha(tools[key]) == value for key, value in expected.items()),
+         "activated consumer tools differ from authenticated preparation")
+    return tools
+
+
+def _admit_native_preparation(plan, shared, expected_digest, dxc, repo):
+    receipt = authenticate_preparation(plan, shared, expected_digest, repo)
+    need(receipt["mode"] == "full", "native install requires full preparation")
+    return receipt, consumer_preparation_tools(repo, dxc, shared, receipt)
+
+
+def _read_prepared_member(shared, name, expected_hash):
+    raw = members.member(shared, name).read_bytes()
+    need(isinstance(expected_hash, str) and HEX64.fullmatch(expected_hash) and rs.sha(raw) == expected_hash,
+         "production preparation member differs from receipt: " + name)
+    return raw
+
+
+def _copy_prepared_helper(shared, out, expected_hash):
+    from ci import release_inputs
+    name = release_inputs.SHARED_DIGEST
+    write_new(out, name, _read_prepared_member(shared, name, expected_hash))
+
+
 def install_shared_preparation(plan, shared, work, expected_digest, dxc, repo=ROOT):
-    shared=ordinary_root(Path(shared).absolute())
-    receipt=authenticate_preparation(plan,shared,expected_digest,repo)
-    return _install_admitted_preparation(shared,work,receipt,consumer_preparation_tools(repo,dxc,shared,receipt))
+    shared = ordinary_root(Path(shared).absolute())
+    admitted = _admit_native_preparation(plan, shared, expected_digest, dxc, repo)
+    return _install_admitted_preparation(shared, work, *admitted)
 
 
 def _install_admitted_preparation(shared,work,receipt,tools):
     from ci import release_inputs
-    entries=release_inputs.cache_entries(shared)
+    need(receipt["mode"] == "full", "native install requires full preparation")
+    files = receipt["files"]
+    cache = _read_prepared_member(shared, "CMakeCache.txt", files["CMakeCache.txt"])
+    # Reuse the stock cache parser on only the authenticated byte snapshot.
+    # No producer object tree or template is copied here.
+    with tempfile.TemporaryDirectory(prefix="verified-cache-", dir=work) as temporary:
+        cache_view = Path(temporary)
+        write_new(cache_view, "CMakeCache.txt", cache)
+        entries = release_inputs.cache_entries(cache_view)
     build=work/"release-template"
     build.mkdir()
     # The exporter and immutable installer require a local configuration view,
@@ -582,8 +766,15 @@ def _install_admitted_preparation(shared,work,receipt,tools):
         lines.append(f"{key}:{kind}={value}")
     lines.extend(f"{key}:FILEPATH={path.as_posix()}" for key,path in tools.items())
     write_new(build,"CMakeCache.txt",("\n".join(lines)+"\n").encode())
-    release_inputs.install(build,shared)
-    write_new(build,release_inputs.SHARED_DIGEST,members.member(shared,release_inputs.SHARED_DIGEST).read_bytes())
+    # Match the stock installer configuration predicate without independently
+    # reopening its producer signature or copying unauthenticated member bytes.
+    need(same(release_inputs.configuration(build), receipt["build_facts"]),
+         "local release configuration differs from the verified producer")
+    for name in release_inputs.MEMBERS:
+        raw = _read_prepared_member(shared, name, files[name])
+        need(bool(raw), "invalid release input: " + name)
+        write_new(build, name, raw)
+    _copy_prepared_helper(shared, build, files[release_inputs.SHARED_DIGEST])
     return build
 
 
@@ -627,10 +818,10 @@ def _owned_native_arm(request, repo=ROOT):
     from ci import native_build, runner_budget
     row = object_json(request.read_bytes())
     plan = row["plan"]
-    need(all(plan[k] == v for k, v in run_identity().items()) and
-         git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
+    require_owned_plan_scope(plan)
+    need(git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
          "native child source/run/attempt differs")
-    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    profile = next((p for p in delivery_profiles(plan) if p["name"] == row["profile"]), None)
     arm = row["arm"]
     arm_work = ordinary_root(request.parent)
     need(profile is not None and arm in NATIVE_ARMS and arm_work.name == arm
@@ -656,9 +847,13 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None,
     definition, original, _ = native_source(repo, plan, target)
     if target["graph_authority"] == "derived-from-tracked-json":
         write_new(out, "source/" + definition["graph"], original)
+    helper_hash = None
     if shared is not None:
-        build = (_install_admitted_preparation(shared,work,*admitted) if admitted is not None else
-                 install_shared_preparation(plan,shared,work,shared_digest,dxc,repo))
+        shared = ordinary_root(Path(shared).absolute())
+        receipt, local_tools = (admitted if admitted is not None else
+                                _admit_native_preparation(plan, shared, shared_digest, dxc, repo))
+        helper_hash = receipt["files"][release_inputs.SHARED_DIGEST]
+        build = _install_admitted_preparation(shared, work, receipt, local_tools)
         template = build / "staging/procedural_image_player/nw_procedural_image_player.exe"
         build_facts = release_inputs.configuration(build)
     else:
@@ -675,7 +870,7 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None,
 
     if not owner:
         with native_build.controlled_exports(repo, template, dxc, "production.shared-digest-helper", build_jobs=jobs):
-            for profile in PROFILES:
+            for profile in delivery_profiles(plan):
                 local, graph, audio, projection = prepare(profile)
                 arms = {}
                 for arm in NATIVE_ARMS:
@@ -691,12 +886,12 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None,
     # Verify golden vectors once in the owning scope; every process copies and
     # independently admits the pinned helper via controlled_exports. Each arm
     # owns its source scratch, shader cache and CMake/Ninja/link directory.
-    with _verified_nw02_executable(helper, work) as (binary, helper_hash):
+    with _verified_nw02_executable(helper, work, expected_hash=helper_hash) as (binary, helper_hash):
         shared = {"NW_CI_SHARED_DIGEST_HELPER": str(binary),
                   "NW_CI_SHARED_DIGEST_SHA256": helper_hash,
                   "NW_CI_SHARED_DIGEST_SOURCE": plan["source"]}
         tasks, prepared = [], {}
-        for profile in PROFILES:
+        for profile in delivery_profiles(plan):
             local, graph, audio, projection = prepare(profile)
             prepared[profile["name"]] = (local, projection)
             write_new(local, "score.bin", audio)
@@ -718,7 +913,7 @@ def build_native(repo, plan, target, out, work, dxc, *, owner=None,
         # split CPU/RAM-limited allocation rather than duplicating full runners.
         rows = runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
         offset = 0
-        for profile in PROFILES:
+        for profile in delivery_profiles(plan):
             local, projection = prepared[profile["name"]]
             arms = {}
             for arm in NATIVE_ARMS:
@@ -801,10 +996,12 @@ def _require_tripod_package(path):
          "prepared Theta package lacks exact Tripod tables")
 
 
-def _require_tripod_profiles(replays):
+def _require_tripod_profiles(replays, *, plan=None):
+    # Only an authenticated candidate plan may narrow the final replay.
+    profiles = PROFILES if plan is None else delivery_profiles(plan)
     sampled = replays.get(RETAINED_SAMPLING_PROGRAMS, {})
-    need(set(sampled) == {p["name"] for p in PROFILES}, "incomplete Theta profile proof")
-    for profile in PROFILES:
+    need(profiles and set(sampled) == {p["name"] for p in profiles}, "incomplete Theta profile proof")
+    for profile in profiles:
         require_tripod_replay(sampled[profile["name"]], profile)
 
 
@@ -812,8 +1009,8 @@ def _film_stage_identity(row, repo):
     need(os.name == "nt" and os.environ.get("GITHUB_ACTIONS") == "true",
          "owned film stage requires hosted Windows")
     plan = row["plan"]
+    require_owned_plan_scope(plan, film_repo=repo)
     need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"}) and
-         all(plan[k] == v for k, v in _worker_identity(plan, repo).items()) and
          git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"],
          "film stage source/run/attempt differs")
     return plan
@@ -821,7 +1018,7 @@ def _film_stage_identity(row, repo):
 
 def _film_inputs(plan, row, local, repo):
     target = selected(plan, row["target"])
-    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    profile = next((p for p in delivery_profiles(plan) if p["name"] == row["profile"]), None)
     need(target["kind"] in ("sample", "film") and profile is not None and
          local.name == profile["name"], "invalid film stage scope")
     root = ordinary_root(Path(row["source_root"]))
@@ -918,26 +1115,28 @@ def _retain_film_profile(out, profile, player):
             "inbox_imports": pe_imports(player), "shared_build": "shared-film-build"}
 
 
-def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_helper=None, expected_tools=None):
+def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_preparation=None,
+                         shared_helper_hash=None, expected_tools=None):
     from ci import runner_budget
-    need(shared_helper is None or expected_tools is not None,
-         "shared film helper requires authenticated tool identities")
+    need((shared_preparation is None and shared_helper_hash is None) or
+         (shared_preparation is not None and shared_helper_hash is not None and expected_tools is not None),
+         "shared film helper requires authenticated file and tool identities")
     jobs = runner_budget.hosted_build_slots()
     helper_dir = work / "film-helper"
     helper_dir.mkdir()
     def command(stage, request):
         return [sys.executable, "-u", str(repo / "tools/ci/production_distribution.py"),
                 "film-stage", "--stage", stage, "--request", str(request)]
-    if shared_helper is None:
+    if shared_preparation is None:
         helper_request = helper_dir / "request.json"
         write_new(helper_dir, helper_request.name, encode({"plan": plan}))
         _owned_production_command(owner, owner.family(), "production/film-helper",
                                   command("helper", helper_request), repo, jobs, "build")
     else:
-        write_new(helper_dir, "nw_graph_cli.exe", Path(shared_helper).read_bytes())
+        _copy_prepared_helper(Path(shared_preparation), helper_dir, shared_helper_hash)
     helper = members.member(helper_dir, "nw_graph_cli.exe")
     requests = {}
-    for profile in PROFILES:
+    for profile in delivery_profiles(plan):
         local = work / profile["name"]
         local.mkdir()
         request = local / "request.json"
@@ -952,12 +1151,12 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_he
                                       repo, slots, "build", env=shared)
         return label, "production-film", invoke
 
-    names = [p["name"] for p in PROFILES]
+    names = [p["name"] for p in delivery_profiles(plan)]
     def run(*tasks):
         runner_budget.run_independent_owned(tasks, owner=owner, max_workers=2, total=jobs).require_success()
-    if shared_helper is not None:
+    if shared_preparation is not None:
         from nw03_compiler import _verified_nw02_executable
-        verified_context = _verified_nw02_executable(helper, helper_dir)
+        verified_context = _verified_nw02_executable(helper, helper_dir, expected_hash=shared_helper_hash)
     else:
         verified_context = nullcontext((helper, members.sha(helper)))
     with verified_context as (verified, helper_hash):
@@ -972,7 +1171,7 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_he
         run(task("link", names[-1]))
 
     profiles, build_facts = {}, None
-    for profile in PROFILES:
+    for profile in delivery_profiles(plan):
         local = work / profile["name"]
         facts = object_json(members.member(local, "link-facts.json").read_bytes())
         if expected_tools is not None:
@@ -985,21 +1184,22 @@ def _owned_film_pipeline(repo, plan, target, out, work, dxc, owner, *, shared_he
 
 
 def build_film(repo, plan, target, out, work, dxc, *, owner=None, profiles_to_build=None,
-               shared_build=None, run_export=None, shared_helper=None, expected_tools=None):
+               shared_build=None, run_export=None, shared_preparation=None, shared_helper_hash=None, expected_tools=None):
     if owner:
         need(profiles_to_build is None and shared_build is None and run_export is None,
              "the owned shipping pipeline requires its complete profile and build scope")
         return _owned_film_pipeline(repo, plan, target, out, work, dxc, owner,
-                                    shared_helper=shared_helper, expected_tools=expected_tools)
+                                    shared_preparation=shared_preparation, shared_helper_hash=shared_helper_hash,
+                                    expected_tools=expected_tools)
     need(not _theta(target), "Theta requires the owned three-profile builder")
-    need(shared_helper is None, "shared helper requires the owned production pipeline")
+    need(shared_preparation is None and shared_helper_hash is None, "shared helper requires the owned production pipeline")
     from ci import release_inputs
     run_export = subprocess.run if run_export is None else run_export
     read_film(target, out)  # Reject unclosed/missing editable sources before linking.
     build = work / "shared-film-build" if shared_build is None else shared_build
     profiles = {}
     build_facts = None
-    for profile in PROFILES if profiles_to_build is None else profiles_to_build:
+    for profile in delivery_profiles(plan) if profiles_to_build is None else profiles_to_build:
         player = work / profile["name"] / "nodewerk-player.exe"
         player.parent.mkdir()
         run_export([sys.executable, str(repo / "tools/nodewerkc.py"), "export",
@@ -1016,7 +1216,9 @@ def guide(plan, target):
     native = target["kind"] == "native"
     launcher = "common/nodewerk-player.exe" if native else "nodewerk-player.exe"
     lines = ["# " + target["id"], "", "Run the matching executable on compatible Windows:", "",
-             *(f"- {p['name']} ({p['extent'][0]} x {p['extent'][1]}): `{p['name']}/{launcher}`" for p in PROFILES), ""]
+             *(f"- {p['name']} ({p['extent'][0]} x {p['extent'][1]}): `{p['name']}/{launcher}`" for p in delivery_profiles(plan)), ""]
+    if plan.get("role") == CANDIDATE_ROLE:
+        lines += [f"Premerge candidate PR #{plan['pr']}; not an integration or main release verdict.", ""]
     if native:
         lines += ["Common is the default. Each resolution also has `fallback/nodewerk-player.exe` "
                   "and an optional `dxr/nodewerk-player.exe` requiring compatible ray-query hardware. "
@@ -1034,6 +1236,8 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
     need(os.name == "nt", "production executables require the pinned Windows builder")
     need((shared is None) == (shared_digest is None),
          "shared production preparation path and digest must be supplied together")
+    need(plan["role"] == QUALIFICATION_ROLE or not (owned or plan["role"] == CANDIDATE_ROLE) or shared is not None,
+         "hosted production requires its authenticated shared preparation")
     if shared is not None:
         need(owned, "shared production preparation requires the owned hosted builder")
         receipt = authenticate_preparation(plan, shared, shared_digest, repo)
@@ -1057,11 +1261,11 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
         try:
             options = {"owner": owner}
             if target["kind"] == "native":
-                options.update(shared=shared, shared_digest=shared_digest, admitted=None if shared is None else (receipt,local_tools))
-            else:
-                options.update(shared_helper=None if shared is None else shared / "nw_graph_cli.exe",
-                               expected_tools=None if shared is None else {**receipt["build_facts"]["tools"],
-                                   "CMAKE_COMMAND":members.member(shared,"cmake.sha256").read_text(encoding="ascii")})
+                options.update(shared=shared, shared_digest=shared_digest, admitted=(receipt, local_tools))
+            elif shared is not None:
+                from ci import release_inputs
+                options.update(shared_preparation=shared, shared_helper_hash=receipt["files"][release_inputs.SHARED_DIGEST],
+                               expected_tools=preparation_tool_digests(shared, receipt))
             profiles, build_facts = builder(repo, plan, target, out, work, dxc, **options)
         except BaseException:
             print(f"Production build failed; quarantined scratch: {work}", flush=True)
@@ -1077,6 +1281,7 @@ def build(plan, identifier, out, dxc, repo=ROOT, *, owned=False,
     write_new(out, "SHA256.txt", checksums)
     receipt = {"version": 1, "role": plan["role"], "state": "unqualified-build-input", "scope": SCOPE,
         "plan": plan["id"], **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+        **{k: plan[k] for k in ("pr", "source_ref") if k in plan},
         "target": target, "toolchain": plan["toolchain"], "build_facts": build_facts,
         "profiles": profiles, "files": inventory(out)}
     write_new(out, RECEIPT, encode(receipt))
@@ -1794,7 +1999,7 @@ def expected_files(plan, target, repo):
         if target["graph_authority"] == "derived-from-tracked-json":
             definition, _, _ = native_source(repo, plan, target)
             names.add("source/" + definition["graph"])
-        for profile in PROFILES:
+        for profile in delivery_profiles(plan):
             names.add(profile["name"] + "/projected.nwgraph")
             for arm in NATIVE_ARMS:
                 prefix = ("evidence/" if arm == "dxr-b" else "") + profile["name"] + "/" + arm + "/"
@@ -1802,7 +2007,7 @@ def expected_files(plan, target, repo):
                 if arm.startswith("dxr"):
                     names.update(prefix + name for name in ("film_inline_ray.dxil", "nw13_inline_ray_payload.h"))
     else:
-        names.update(profile["name"] + "/" + name for profile in PROFILES
+        names.update(profile["name"] + "/" + name for profile in delivery_profiles(plan)
                      for name in ("nodewerk-player.exe", "film.nwp", "composition.json"))
     return names
 
@@ -1810,6 +2015,8 @@ def expected_files(plan, target, repo):
 def _profile_authority(plan,target,profile,receipt_sha):
     auth = {key:plan[key] for key in ("repository","source","tree","run","attempt")}
     auth.update(plan=plan["id"], target=target["id"],profile=profile["name"],receipt_sha256=receipt_sha)
+    if plan.get("role") == CANDIDATE_ROLE:
+        auth.update(pr=plan["pr"], source_ref=plan["source_ref"])
     bound = producer_archive()
     if bound is not None:
         auth["artifact"] = bound
@@ -1840,9 +2047,9 @@ def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
     request_raw = members.member(local,request.name).read_bytes()
     row = object_json(request_raw)
     plan = row["plan"]
+    require_owned_plan_scope(plan, film_repo=repo)
     need(row["artifact"] == producer_archive(), "verification child original archive authority differs")
     need(plan["id"] == digest({k: v for k, v in plan.items() if k != "id"})
-         and all(plan[k] == v for k, v in _worker_identity(plan, repo).items())
          and git(repo, "rev-parse", "HEAD").decode().strip() == plan["source"]
          and git(repo, "rev-parse", "HEAD^{tree}").decode().strip() == plan["tree"],
          "verification child source/tree/attempt differs")
@@ -1851,7 +2058,7 @@ def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
     need(members.sha(receipt_path) == row["receipt"], "verification child receipt differs")
     receipt = object_json(receipt_path.read_bytes())
     target = selected(plan, row["target"])
-    profile = next((p for p in PROFILES if p["name"] == row["profile"]), None)
+    profile = next((p for p in delivery_profiles(plan) if p["name"] == row["profile"]), None)
     need(profile is not None and local.name == profile["name"]
          and same(receipt["target"], target) and receipt["plan"] == plan["id"]
          and all(receipt[k] == plan[k] for k in ("source", "tree", "repository", "run", "attempt")),
@@ -1867,15 +2074,17 @@ def _verify_profile_worker(request, repo=ROOT, *, prepare=False):
     if prepare:
         need(target["kind"] != "native", "native target has no film source demand")
         with _film_geometry(target):
+            demand_options = {"candidate": True} if plan.get("role") == CANDIDATE_ROLE else {}
             prepared = _profile_stencil_demand(target,root,profile,_profile_authority(plan,target,profile,row["receipt"]),
-                helper_scope=lambda:_verified_nw02_executable(helper,local,expected_hash=row["helper_sha256"]))
+                helper_scope=lambda:_verified_nw02_executable(helper,local,expected_hash=row["helper_sha256"]),
+                **demand_options)
         need(time.monotonic() < deadline and members.sha(receipt_path) == row["receipt"],
              "expired or changed source demand evidence")
         seal_profile_stencil_demand(local,request_raw,prepared)
         return
     work = local / "proof"
     work.mkdir()
-    accounts = [local.parent / p["name"] / "sampled-clock.json" for p in PROFILES]
+    accounts = [local.parent / p["name"] / "sampled-clock.json" for p in delivery_profiles(plan)]
     with _verified_nw02_executable(helper, local, expected_hash=row["helper_sha256"]), \
             shared_replay_archive(local.parent / "replay-dxc" / "official.tar.gz", owned_group=True), \
             account_sampled_replay(local / "sampled-clock.json", accounts):
@@ -1901,7 +2110,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
     owner = LinuxOwner(1050, 20)
     slots = runner_budget.build_slots()
     ram = runner_budget.linux_available_memory()
-    workers = runner_budget.production_verifier_workers(slots, ram, len(PROFILES))
+    workers = runner_budget.production_verifier_workers(slots, ram, len(delivery_profiles(plan)))
     print(f"Production Linux verification: CPU={slots} available_RAM={ram} workers={workers}",
           flush=True)
     helper_root = scratch / "digest-helper"
@@ -1916,12 +2125,12 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
     helper_hash = members.sha(members.member(helper_root, helper.name))
     (scratch / "replay-dxc").mkdir()
     tasks, preflight, demands = [], [], {}
-    accounts = [scratch / p["name"] / "sampled-clock.json" for p in PROFILES]
+    accounts = [scratch / p["name"] / "sampled-clock.json" for p in delivery_profiles(plan)]
     # At most 'workers' children run concurrently. Use the same conservative
     # per-child integer quota for every queued slot, never oversubscribe on
     # an odd total even if the shorter profile finishes first.
     allocated = max(1, slots // workers)
-    for profile in PROFILES:
+    for profile in delivery_profiles(plan):
         local = scratch / profile["name"]
         local.mkdir()
         private_helper = local / "nw_graph_cli"
@@ -1967,7 +2176,15 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
                 if _theta(target):
                     need(prepared["demand"] is not None, "missing independent Theta demand")
                     require_tripod_replay(roles.get(RETAINED_SAMPLING_PROGRAMS), profile)
-                join_profile_stencil_proof(prepared,proof)
+                if plan.get("role") == CANDIDATE_ROLE:
+                    need(prepared["demand"] is not None
+                         and all(prepared["demand"]["binding"].get(k) == v for k,v in prepared["authority"].items()),
+                         "candidate source demand binding differs from the retired request")
+                    join_profile_stencil_proof(prepared,proof,candidate=True)
+                elif _theta(target):
+                    join_profile_stencil_proof(prepared, proof, theta=True)
+                else:
+                    join_profile_stencil_proof(prepared,proof)
             sampled = roles.get(RETAINED_SAMPLING_PROGRAMS)
             clock = local / "sampled-clock.json"
             if sampled is None:
@@ -1983,7 +2200,7 @@ def _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha):
              "verify-profile", "--request", str(request)], repo, env, 1050, finish))
     if preflight:
         owner.run(preflight,workers=workers)
-        need(set(demands) == {profile["name"] for profile in PROFILES}, "incomplete owned source demand")
+        need(set(demands) == {profile["name"] for profile in delivery_profiles(plan)}, "incomplete owned source demand")
     proofs = owner.run(tasks, workers=workers, check=lambda: check_sampled_usage(accounts))
     need(members.sha(helper) == helper_hash, "independent verifier helper changed")
     return proofs
@@ -2004,7 +2221,7 @@ DEMAND_RECORD = "stencil-demand.json"
 DEMAND_MAX_BYTES = 2 << 20
 
 
-def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=None):
+def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=None, candidate=False):
     """Independently lower source only in an owned command, never a finish callback."""
     from contextlib import nullcontext
     import nw20_whole_film as whole
@@ -2021,7 +2238,7 @@ def _profile_stencil_demand(target, root, profile, authority, *, helper_scope=No
     result = {"authority":authority,"extent":profile["extent"],"demand":None}
     # This proves only absence in the independently inspected package. The
     # actual verifier must still compare the package to authenticated source.
-    if not expected and not expected_topology and not whole._theta_candidate.get():
+    if not expected and not expected_topology and not candidate and not whole._theta_candidate.get():
         return result
 
     artifact_identity(authority.get("artifact"))
@@ -2073,12 +2290,19 @@ def receive_profile_stencil_demand(scratch, request_raw, authority, profile):
     return prepared
 
 
-def join_profile_stencil_proof(prepared, proof):
+def join_profile_stencil_proof(prepared, proof, *, candidate=False, theta=False):
     """Check exact receipt parts using only the retired independent demand result."""
     from raster_subdivision_verify import ROLE as STENCIL, validate_receipt
     from raster_mesh_topology_verify import ROLE as TOPOLOGY, validate_receipt as validate_topology
     demand = prepared["demand"]
     roles = program_replay_roles(proof)
+    if candidate:
+        need(demand is not None, "missing candidate source demand")
+    elif theta:
+        need(demand is not None, "missing independent Theta demand")
+    elif demand is not None:
+        need(demand["stencils"] or demand.get("topology"),
+             "missing or unexpected sealed stencil proof at verifier join")
 
     def projected(row, template):
         return {key:row.get(key) for key in template}
@@ -2098,7 +2322,7 @@ def join_profile_stencil_proof(prepared, proof):
     need(set(roles)-{STENCIL,TOPOLOGY} == set(demand["peers"]), "typed peer proof roles differ from independent source demand")
     for role,expected in demand["peers"].items():
         peer = roles[role]
-        rows = peer.get("programs", peer.get("records"))
+        rows = _validate_typed_peer(role,peer) if candidate else peer.get("programs", peer.get("records"))
         sorted_rows = sorted(rows,key=lambda row:(row["slot"],row["entry"]))
         need(peer["extent"] == prepared["extent"] and peer.get("source_digest",peer.get("source")) == demand["source_digest"]
              and len(sorted_rows) == len(expected) and all(projected(row,entry) == entry
@@ -2112,11 +2336,12 @@ def verify_profile_stencil_join(target, root, profile, proof, binding):
 
 
 def verify_delivery_inventory(plan, target, root, repo):
-    """Check the original producer envelope after validating its actual push plan."""
+    """Check the original producer envelope against the authenticated event plan."""
     root = ordinary_root(root)
     receipt = object_json(members.member(root, RECEIPT).read_bytes())
     expected = {"version": 1, "role": plan["role"], "state": "unqualified-build-input", "scope": SCOPE,
         "plan": plan["id"], **{k: plan[k] for k in ("source", "tree", "repository", "run", "attempt")},
+        **{k: plan[k] for k in ("pr", "source_ref") if k in plan},
         "target": target, "toolchain": plan["toolchain"]}
     need(set(receipt) == {*expected, "build_facts", "profiles", "files"} and
          all(same(receipt[k], value) for k, value in expected.items()), "production receipt source/run/attempt/role differs")
@@ -2132,12 +2357,15 @@ def verify_delivery_inventory(plan, target, root, repo):
         need(members.member(root, "source/" + definition["graph"]).read_bytes() == regenerated,
              "packaged derived graph differs from independent source regeneration")
     verify_build_facts(receipt["build_facts"], plan, repo, native=target["kind"] == "native")
-    need(set(receipt["profiles"]) == {p["name"] for p in PROFILES}, "missing or unknown production resolution")
+    need(set(receipt["profiles"]) == {p["name"] for p in delivery_profiles(plan)}, "missing or unknown production resolution")
     return receipt
 
 
 def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     _validate_distribution(plan, repo)
+    if plan["role"] == CANDIDATE_ROLE:
+        need(parallel and producer_archive() is not None,
+             "candidate requires independent owned verification of the original upload")
     target = selected(plan, identifier)
     root = ordinary_root(root)
     if _theta(target):
@@ -2151,8 +2379,8 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
         scratch = owned_scratch_root(tempfile.mkdtemp(prefix="production-reopen-"))
         try:
             proofs = _parallel_profile_replays(repo, plan, target, root, scratch, receipt_sha)
-            need(len(proofs) == len(PROFILES), "incomplete parallel verification")
-            for profile, proof in zip(PROFILES, proofs, strict=True):
+            need(len(proofs) == len(delivery_profiles(plan)), "incomplete parallel verification")
+            for profile, proof in zip(delivery_profiles(plan), proofs, strict=True):
                 remaining = _collect_profile_replay(program_replays,profile,proof,remaining)
         except BaseException:
             print(f"Production verification failed; quarantined scratch: {scratch}", flush=True)
@@ -2162,7 +2390,7 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     else:
         with tempfile.TemporaryDirectory(prefix="production-reopen-") as temporary:
             scratch = owned_scratch_root(temporary)
-            for profile in PROFILES:
+            for profile in delivery_profiles(plan):
                 work = scratch / profile["name"]
                 work.mkdir()
                 proof = _profile_replay(repo, plan, target, root, profile,
@@ -2175,21 +2403,21 @@ def verify(plan, identifier, root, repo=ROOT, *, parallel=False):
     # authorization comes from this separate successful job and freshness gate.
     result = {"role": plan["role"], "plan": plan["id"], "target": identifier, "source": plan["source"],
             "run": plan["run"], "attempt": plan["attempt"], "receipt_sha256": members.sha(root / RECEIPT),
-            "profiles": [p["name"] for p in PROFILES], "status": "offline-verified"}
+            "profiles": [p["name"] for p in delivery_profiles(plan)], "status": "offline-verified"}
     if RETAINED_SAMPLING_PROGRAMS in program_replays:
-        need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in PROFILES},
+        need(set(program_replays[RETAINED_SAMPLING_PROGRAMS]) == {p["name"] for p in delivery_profiles(plan)},
              "incomplete sampled film profile inventory")
     if QUAD_FRACTURE_PROGRAMS in program_replays:
-        need(set(program_replays[QUAD_FRACTURE_PROGRAMS]) == {p["name"] for p in PROFILES},
+        need(set(program_replays[QUAD_FRACTURE_PROGRAMS]) == {p["name"] for p in delivery_profiles(plan)},
              "incomplete quad fracture profile inventory")
     from raster_subdivision_verify import ROLE as STENCIL
     from raster_mesh_topology_verify import ROLE as TOPOLOGY
     for role in (STENCIL,TOPOLOGY):
         if role in program_replays:
-            need(set(program_replays[role]) == {p["name"] for p in PROFILES},
+            need(set(program_replays[role]) == {p["name"] for p in delivery_profiles(plan)},
                  "incomplete " + role + " profile inventory")
     if _theta(target):
-        _require_tripod_profiles(program_replays)
+        _require_tripod_profiles(program_replays, plan=plan)
     result.update(program_replays)
     return result
 
@@ -2212,6 +2440,10 @@ def main(argv=None):
     preparation_check.add_argument("--plan", required=True, type=Path)
     preparation_check.add_argument("--root", required=True, type=Path)
     preparation_check.add_argument("--expected-digest", required=True)
+    check = sub.add_parser("validate-plan")
+    check.add_argument("--plan", required=True, type=Path)
+    check.add_argument("--target", required=True)
+    check.add_argument("--artifact-key")
     native_arm = sub.add_parser("native-arm")
     native_arm.add_argument("--request", required=True, type=Path)
     for mode in ("verify-profile","prepare-profile-demand"):
@@ -2233,6 +2465,12 @@ def main(argv=None):
             child.add_argument("--parallel", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command == "validate-plan":
+            plan = validate_plan(object_json(args.plan.read_bytes()))
+            item = selected(plan, args.target)
+            if args.artifact_key is not None:
+                need(item["artifact_key"] == args.artifact_key, "caller target artifact identity differs")
+            return
         if args.command=="prepare-budget":
             cutoff=preparation_cutoff()
             with open(os.environ["GITHUB_OUTPUT"],"a",encoding="utf-8") as output:

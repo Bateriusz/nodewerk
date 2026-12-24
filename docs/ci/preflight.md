@@ -129,13 +129,28 @@ Record applicable evidence before hosted qualification:
   allowlists and explicitly scoped fixture permissions. When a deadline
   applies, include setup, extraction and cleanup; check overrun and error
   precedence without changing typed optional no-go semantics.
-- [ ] Production plans enumerate registered shipping demos and all FHD/QHD/UHD
-  profiles, exclude fixture-only samples, independently regenerate derived
+- [ ] Automatic main production plans enumerate registered shipping demos and
+  all FHD/QHD/UHD profiles. Manual candidate plans select a nonempty exact
+  subset of that checkout's eligible catalog and extents; independently
+  regenerate selection from the dispatch. Both exclude fixture-only samples, independently regenerate derived
   sources and extent projections, and verify exact package/PE semantics and
   required separate-build provenance. Reject missing/tampered profiles and
   stale main at admission, transfer, verification and publication. Verify
   source-scoped concurrency and cancellation of only older admitted production
   push run numbers; stale reruns and delayed shards cannot cancel newer work.
+  Verify candidate mode, same-source separation, stale/fork/closed PR rejection,
+  selected-profile producer/receiver inventory, and that only the main-push
+  `plan` job carries job-scoped `actions: write` for retirement while candidate
+  jobs remain read-only. Verify the effective workflow-token permission and
+  denial of cancellation from candidate contexts; YAML checks do not replace
+  that service evidence or the portable Studio readiness probes. No separate
+  environment or App is part of this Actions-only route (see
+  [delivery and rollout](nw57-delivery.md)).
+  Verify the Studio producer/independent verifier role, exact same-attempt
+  transfer bytes and independent pinned upstream acquisition; final Actions
+  artifact is created only after verification and a fresh main check.
+  Verify read-only Studio jobs, unique run/attempt-bound artifact names,
+  downloadable ZIP/checksum/receipt and no external release/index mutation.
   Verify same-attempt immutable transfer IDs,
   independent peer delivery and overall failure. Observe actual postmerge
   current-main delivery; premerge simulation is a different evidence class.
