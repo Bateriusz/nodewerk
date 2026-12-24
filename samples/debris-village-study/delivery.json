@@ -49,7 +49,8 @@
     "event87-master-admission.json",
     "event88-master-admission.json",
     "event115-road-towers-admission.json",
-    "event87-road-bridge-admission.json"
+    "event87-road-bridge-admission.json",
+    "event88-towers-admission.json"
   ],
   "score": {
     "source": "silent-clock.song.json",

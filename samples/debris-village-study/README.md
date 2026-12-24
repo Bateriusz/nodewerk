@@ -104,8 +104,12 @@ adds four genuine original one-sided animated road quads with named cubic
 translation, two genuine moving source lights and thirteen original static
 closed opaque bridge components. The cropped two-key Mode35 camera selects
 [0,293791) of a 435246-tick full carrier, absolute original [9107505,9401296).
-Matte source geometry is not the original UV/material response; complex
-houses, rails/glass, other bent bridge meshes and deeper layers remain omitted.
+The [additional actual rotating tower study](../../references/farbrausch/studies/debris/event88-wool/towers/README.md)
+restores thirty original tower panels under the same animated road-world
+owner. Nine new nearer CPU rays at five times; nine previous bridge/road
+witnesses remain identical, two actually gain authentic nearer towers.
+Matte source geometry is not original UV/material response; other complex
+houses, rails/glass, bent bridge meshes and deeper layers remain omitted.
 The existing stock finite-patch route retains actual motion without a new
 engine operator or proxy solids. No original-frame parity claim.
 The linked score retains only the existing zero-gain clock marker;
@@ -181,6 +185,11 @@ children/ranges, unchanged score/Glare and actual scoped selected-cue
 source link. No new master ticks or whole-film source link.
 
 [Event 87 changed-leaf connected admission](event87-road-bridge-admission.json)
+records updated linked source identity and all other 30 unchanged children,
+unchanged score/Glare and actual scoped selected-cue source link. Same
+master file, no new timeline credit or whole-film source link.
+
+[Event 88 changed-leaf connected admission](event88-towers-admission.json)
 records updated linked source identity and all other 30 unchanged children,
 unchanged score/Glare and actual scoped selected-cue source link. Same
 master file, no new timeline credit or whole-film source link.
