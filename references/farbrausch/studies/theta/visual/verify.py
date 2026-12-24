@@ -46,6 +46,7 @@ class VisualStudy(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.master = prepare.prepare(Path(temp.name) / "editable")
+        cls.pre_gen8_light = prepare.prepare(Path(temp.name) / "pre-gen8-light", source_gen8_light=False)
         cls.pre_gen8 = prepare.prepare(Path(temp.name) / "pre-gen8", source_gen8=False)
         cls.pre_gen7 = prepare.prepare(Path(temp.name) / "pre-gen7", source_gen7_pose=False)
         cls.point_only = prepare.prepare(Path(temp.name) / "gen6-point-only", source_gen6_cylinder=False)
@@ -367,7 +368,7 @@ class VisualStudy(unittest.TestCase):
     def test_original_gen8_camera_and_terminal_marker(self):
         from gen8 import highway
         import hashlib
-        a,b=self.pre_gen8.parent,self.master.parent
+        a,b=self.pre_gen8.parent,self.pre_gen8_light.parent
         name="highway_lattice.nwgraph"
         self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
         self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
@@ -390,6 +391,36 @@ class VisualStudy(unittest.TestCase):
         renderer=oracle(b/name);rgba,depth,_=renderer.sample(1230000,(1028,550,1029,551))
         self.assertEqual(rgba,[1.,1.,1.,1.]);self.assertAlmostEqual(depth[0],1.706931,places=5)
         rgba,_,_=renderer.sample(600000,(995,25,996,26));self.assertEqual(rgba,[0.,0.,0.,1.])
+
+    def test_original_gen8_direct_viewport_light(self):
+        from gen8 import highway_light
+        a,b=self.pre_gen8_light.parent,self.master.parent
+        name="highway_lattice.nwgraph"
+        self.assertEqual({f.name for f in a.iterdir()},{f.name for f in b.iterdir()})
+        self.assertEqual([f.name for f in b.iterdir() if f.read_bytes()!=(a/f.name).read_bytes()],[name])
+        self.assertEqual(hashlib.sha256((a/name).read_bytes()).hexdigest(),highway_light.PRIOR)
+        self.assertEqual(hashlib.sha256((b/name).read_bytes()).hexdigest(),
+                         "eb09ac45944681e1f9908e18351f63313a43044fde076aa25df44b4ebff991e7")
+        _,old=field(a/name,"scene");_,new=field(b/name,"scene")
+        self.assertEqual(len(old.pop("lights")),3)
+        light,=new.pop("lights");self.assertEqual(new,old)
+        shot,=new["cameras"][0]["shots"]
+        self.assertEqual(light,dict(id="source_viewport_fallback",type="point",color=[120/255]*3,
+                         intensity=1,range=2,position=shot["position"],position_track=shot["position_track"]))
+        _,old=field(a/name,"production");_,new=field(b/name,"production")
+        self.assertIs(old["rendering"].pop("shadows"),True)
+        self.assertIs(new["rendering"].pop("shadows"),False);self.assertEqual(old,new)
+        with self.assertRaisesRegex(ValueError,"unexpected lighting receiver"):
+            highway_light.apply((a/name).read_text()+"\n")
+        baseline,actual=oracle(a/name),oracle(b/name)
+        for t,x,y,changed in ((333913,960,850,True),(333913,910,720,True),
+                              (333913,600,500,False),(333913,995,25,False),
+                              (1230000,1028,550,False)):
+            old,depth,_=baseline.sample(t,(x,y,x+1,y+1))
+            new,actual_depth,_=actual.sample(t,(x,y,x+1,y+1))
+            self.assertEqual(depth,actual_depth)
+            if changed:self.assertGreater(max(abs(i-j) for i,j in zip(old,new)),.001)
+            else:self.assertEqual(old,new)
 
     def test_changed_stock_peer_refuses_staging_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:

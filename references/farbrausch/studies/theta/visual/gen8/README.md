@@ -7,3 +7,30 @@ The page-14 113692 cube (1×4.375×4.375 source units, centered/faceted, fixed �
 The old camera stops at Common z9.77; the original camera reaches about z39.76. Only the existing local scene's necessary Z bound expands. Shader safety thresholds and original source coordinates are not changed. The previous Common near/far, brightness ramps, screen bands, shadow settings and three provisional lights remain unchanged. The cube lies more than 25 world units past the range of every current light, so it cannot change their shadow path for any lit receiver. This is a property of the current scoped graph, not a conclusion for a future larger scene.
 
 Run `python check_highway.py ORIGINAL.k PATH/TO/PRIOR/highway_lattice.nwgraph` with NumPy to check original camera/range ownership, the actual active [0,1] source phase, all presentation ticks and the end guard, stock admission, real source-vs-receiver FHD depths and a matte control. The original source and any photographic material are never copied. Explicit independent source witnesses: [viewport / Select](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp), [cube generation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genmesh.cpp#L3112-L3245) and [animation VM](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp).
+
+## Direct viewport light (separate source increment)
+
+The selected direct viewport 116096 consumes Add 115960, not the adjacent
+`scene.generation5rt` input of the later Select. Its connected eleven
+inputs are meshes, two transformed particle branches, and material hook
+115880 (linked to `mat.BWStripesVFBA`). No Scene_Light is submitted by this
+branch. The [pinned viewport](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp#L1137-L1172)
+adds an ordinary point light when the scene has no light jobs: camera eye,
+RGB 120/255, gain 1, range 32 source units, flags 0. The independent camera
+track already covers every selected authored tick. Stage its identical
+editable position keys as the sole point lamp, at Common radius 2; disable
+shadows for this sole unshadowed lamp. The three prior inspection lamps are
+not source light jobs. This leaves all geometry, camera and layer bytes,
+other study peers and shipping inputs unchanged. It does not reproduce the
+source's full material or raster response.
+
+Check the pinned source gate and scene input topology with
+`PYTHONPATH=tools python references/farbrausch/studies/theta/visual/gen8/highway_light.py ORIGINAL.k`.
+The focused `verify.py` checks that the normal staged master changes only
+this one peer relative to `--historical-gen8-light`, the exact old and new
+leaf digests, complete position track equality, and reciprocal actual FHD
+CPU controls. At local tick 333913, pixel (960,850), RGB changes from
+(.1460541,.0663922,.0394383) to (.1352943,.0527648,.0335633) at identical
+depth .3383479; pixel (910,720) also changes at identical depth; sky and
+matte controls and the white terminal marker are unchanged. This is not a
+new linked interval, original image parity or native qualification.
