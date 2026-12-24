@@ -6,6 +6,7 @@
     "visuals-02.nwgraph",
     "sound-07.nwgraph",
     "direction-deck-scale.nwgraph",
+    "event72-stock.nwgraph",
     "cube-greetings-parking.nwgraph",
     "noise-82-town.nwgraph",
     "noise-83.nwgraph",
@@ -52,10 +53,11 @@
     "event87-road-bridge-admission.json",
     "event88-towers-admission.json",
     "event88-houses-admission.json",
-    "event88-sheared-houses-admission.json"
+    "event88-sheared-houses-admission.json",
+    "event72-master-admission.json"
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "4d660accdd9d8fb14824c95b97325cf544d9498ad63898fb52104bd85c558a86"
+    "sha256": "83f219c45223d3541a9219137c427f0f49dda68838363d88546f11e4ba2be3a5"
   }
 }

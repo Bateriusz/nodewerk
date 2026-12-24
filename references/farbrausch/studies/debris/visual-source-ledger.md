@@ -3,10 +3,10 @@
 ## What the master actually contains
 
 The editable [master study](../../../../samples/debris-village-study/README.md)
-contains 31 silent cuts (10,929,007 presentation ticks). Selected visual
-layers cover 744 of 1,425 source beats: **[0,160), [176,192), [536,640),
+contains 32 silent cuts (11,164,040 presentation ticks). Selected visual
+layers cover 760 of 1,425 source beats: **[0,192), [536,640),
 [784,1248)**. This measures time on the original timeline, not picture
-fidelity. It is not a full demo. The previous 30 cuts remain unchanged
+fidelity. It is not a full demo. The previous 31 cuts remain unchanged
 apart from the later presentation-time shift. Omitted ranges are cut out,
 not padded. Beat 1424–1425 has no selected event in the schedule below;
 do not fabricate or silently extend a shot there.
@@ -14,7 +14,7 @@ do not fabricate or silently extend a shot there.
 | Source beats | Production state / next work | Relevant shared dependency |
 |---|---|---|
 | 0–160 | Linked clothing, credits/street, camera and structural subsets. Restore omitted world cards, moving cube, original materials and concurrent early post. | Original post owner 10474 and genuine motion; do not transplant later Glare. |
-| 160–176 | Event72 has first/last and exact CZ4 CPU controls plus a distinct ordinary-stock full source-window candidate with measured normalized-phase residual and actual moving cube/roads/lights. No public master insertion or time credit. | See [actual stock candidate](event72-stock/README.md); source UV/material/sky/Post126 and exact original integer phase remain separate from this progressive stock representation. |
+| 160–176 | Event72 has first/last and exact CZ4 CPU controls plus a distinct ordinary-stock full source-window candidate with measured normalized-phase residual and actual moving cube/roads/lights. Linked selected progressive stock visual range; exact historical source/CPU controls remain unchanged. | See [actual stock candidate](event72-stock/README.md); source UV/material/sky/Post126 and exact original integer phase remain separate from this progressive stock representation. |
 | 176–192 | Event37 garage/columns integrated; greeting, remaining geometry and post unresolved. | Source overlay 126 remains independent. |
 | 192–272 | Cube, bridge-particle/stripes, crossing, then train wreck and swarm. Establish which independently scheduled effects own each frame. | Do not count Event31 study as a merged sequence. |
 | 272–464 | Parkicles, stripes, wool and pipe passages; require per-event geometry, motion, camera and post. | Gray/normal post and script roots have their own time ranges. |

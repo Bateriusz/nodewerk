@@ -60,12 +60,16 @@ with three roles, 960 B scratch and 13 frame operations. Graph SHA256
 Historical exact CPU graph SHA256
 2e015b491dffe83609163de414b9165e6dc73cde7f2ab2c927196a3433fcd2c8.
 
-The public 31-cut master remains unchanged, 744 of 1425 source beats;
-this detached candidate has zero new linked beat credit. The separate prospective connected composition in a temporary copy passed
-65.265 s actual 32-cut composition and all three selected role profiles,
-retaining all31 prior graphs and local ranges; it is not master insertion
-authority or current full link. Proposed endpoint 11164040 and 760/1425
-source beats are hypothetical until independent master admission. See
+The initial independent source publication was detached: its 31-cut master
+remained unchanged at 744 source beats. The separately admitted stock source
+master now has the exact previously measured 32-cut composition. The
+separate prospective connected composition in a temporary copy passed
+65.265 s; actual current composition and selected three-profile links
+were then confirmed in 63.769 s with identical role hashes, retaining
+all 31 prior graph/local ranges. Neither is a full link or automatic
+merge authority. The now-used master
+endpoint 11164040 and 760/1425 source beats are the measured timeline
+coverage, not full picture fidelity. See
 prospective-admission.json; reproduce its script with the same base as
 receipt, PYTHONPATH set to repo tools, --repo and optional --workdir.
 No whole-current source link, native/DXIL/RTX, audio, visual acceptance
