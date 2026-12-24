@@ -44,21 +44,26 @@ selected source lowering pass 3 roles, 4992 B scratch and 13 operations.
 
 Original source [208,224), canonical [3055421,3290454), selected
 local [0,235033), unchanged from earlier detached Event31.
-Master remains untouched (32 cuts, 760/1425 beats). No linked credit.
+The first source/temporary proof publication remained detached (32 cuts,
+760/1425 source beats). Separately admitted partial source composition now
+uses the exact previously measured 33-cut master.
 A separate [temporary prospective connected composition proof](prospective-admission.json)
 passes the exact current 32 prior child hashes, labels and local ranges,
 retaining their order and shifting only subsequent presentation intervals
 by 235033 ticks. The candidate original source [3055421,3290454) is
 placed at [2820389,3055422), local [0,235033), with genuine unchanged
-missing [192,208) source interval omitted. The hypothetical 33-cut
-partial master would reach 776/1425 beats and 11399073 ticks. Actual
-temporary connected source and selected three-profile links passed
-63.250 s, same detached role hashes. Existing late Glare-only interval
-would shift to [10929008,12339202), same two labels, clipped at endpoint.
-No actual active-master or delivery file changes. The test only extends
+missing [192,208) source interval omitted. The 33-cut partial master reaches 776/1425 beats and 11399073 ticks
+after separately authorized actual admission. Actual temporary connected
+source and selected three-profile links passed 63.250 s; the actual current
+connected read and selected links then passed 58.946 s, same detached role
+hashes and all32 prior child labels/local ranges/hashes. Existing late
+Glare-only interval is now [10929008,12339202), same two labels,
+clipped at endpoint.
+The prospective test itself made no actual active-master or delivery
+file changes. The test only extends
 the existing zero-gain/velocity timing-length marker in temporary copy.
-Prospective master and marker hashes are recorded for possible later
-independent admission, not authority to insert them. The central 1500
+Prospective master and marker hashes were recorded separately before
+independent source admission; they match the actual current inserted master. The central 1500
 actual mesh-instance particles are a major omitted source layer, not a
 minor texture detail. This is partial source geometry, not whole-scene
 visual acceptance. Reproduce the temporary test with repo tools on
