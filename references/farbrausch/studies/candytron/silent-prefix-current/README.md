@@ -27,3 +27,16 @@ python tools/nodewerkc.py validate /tmp/candy-current25/global39.nwgraph
 ```
 
 On the exact current checkout the focused tests passed: actual stock headless Studio editor open, timeline length and half-open endpoint, label edit/undo, disk save/reopen with canonical NW-02 identity, all 17 peer bytes, selected new leaves, silent clock metadata and historical assembler pin. Existing output directory, invalid cut and changed Water/peer inputs are refused. Both leaf CLI validations passed with no diagnostics (Global38 28 nodes, Global39 19 nodes). Source-only timeline assemblies end at 5,541,693 / 5,777,597 ticks. The stock whole-film admission, actual CAT link, package, DXIL, Windows, RTX and visual fidelity were not tested or claimed. The 23-cut shipping sample and shared engine files are untouched; whole-film qualification remains with the existing CAT writer.
+
+## Opt-in actual FX9 carrier-only variant
+
+```sh
+python references/farbrausch/studies/candytron/silent-prefix-current/prepare_carriers.py 25 /tmp/candy-current25-carriers
+python references/farbrausch/studies/candytron/silent-prefix-current/test_carriers.py
+```
+
+The 24-cut option is also supported. Open the variant's `candytron.nwgraph`. This separately generated authoring variant selects the [original two moving carrier banks](../blau-raum-fx9-carriers/) at cut 18, **[3,914,912, 4,014,455)**, local zero, instead of the old approximate environment witness. All other source children, the remaining clip source references/order/durations, global timeline length, and existing silent timing metadata are byte-identical to the current control. The variant master names the scope `original carrier banks only`; the original placeholder remains available through the unchanged control script and sample.
+
+This selects 72 original boxes per bank with distinct original Spline 73/74 transforms, the source camera and unlit carrier material, and the original Blur8/Crashzoom/subtract/smooth chain on the carriers only. The enclosing room, deforming heart/performer and its dynamic light remain missing. The source layer's documented stock geometry subdivision and original-driver rounding limits still apply. It is not a full scene replacement, new fidelity or CAT qualification.
+
+Exact current source graph SHA-256 `5e5ac83ec0341e5b5479dc086a7e1b2c355414ddc7fcd7bb1b197883eae51f73` was rederived from the pinned visual CSL; stock leaf CLI accepted 14 nodes without diagnostics. Both generated variants pass stock headless Studio master open, exact cut boundaries and leaf local/source-clock check, independent three-phase owner motion, label edit/undo/disk reopen and all unchanged peer byte checks. Two focused tests pass including altered carrier input, occupied output and invalid cut refusals. No original soundtrack, new package, whole-film admission or link, native playback, RTX or production master change.
