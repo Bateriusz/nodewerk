@@ -151,10 +151,10 @@ node rise nw.film.clip@1.0.0 frequency=initialization residency=logical
   param production rise.nwgraph
   input previous stairs.out
 node score nw.film.score@1.0.0 frequency=initialization residency=logical
-  param sha256 0cf2c37be565b8c20e5a2a15c48c6601c76e53b4c9ee10531f41e31253c3c6a4
+  param sha256 4d660accdd9d8fb14824c95b97325cf544d9498ad63898fb52104bd85c558a86
   param source silent-clock.song.json
 node sequence nw.film.compose@2.0.0 frequency=initialization residency=logical
-  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[10165151,11575345],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
+  param glare "{\"flags\":0,\"gains\":[1.375,1.375],\"interval\":[10458942,11869136],\"owner\":10441,\"pass\":31,\"radii\":[0.010000001639127731,0.004999998956918716],\"smooth\":0.75,\"threshold\":128,\"tint\":[160,224,255],\"version\":1}"
   input clips hund_source.out
   input clock clock.out
   input score score.out
@@ -183,12 +183,18 @@ node event87 nw.film.clip@1.0.0 frequency=initialization residency=logical
   param local_start 32643
   param production wool-87.nwgraph
   input previous event115.out
+node event88 nw.film.clip@1.0.0 frequency=initialization residency=logical
+  param duration 293791
+  param label "Source wool camera beats 620-640 (Event 88, moving road and static bridge, phase 0-0.675)"
+  param local_start 0
+  param production wool-88.nwgraph
+  input previous event87.out
 node shot nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235033
-  param label "Study cut to village at beat 784 (beats 620-784 omitted)"
+  param label "Study cut to village at beat 784 (beats 640-784 omitted)"
   param local_start 0
   param production facade.nwgraph
-  input previous event87.out
+  input previous event88.out
 node stairs nw.film.clip@1.0.0 frequency=initialization residency=logical
   param duration 235032
   param label "Full stair approach"

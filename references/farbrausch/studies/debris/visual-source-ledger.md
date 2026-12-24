@@ -3,10 +3,10 @@
 ## What the master actually contains
 
 The editable [master study](../../../../samples/debris-village-study/README.md)
-contains 30 silent cuts (10,635,216 presentation ticks). Selected visual
-layers cover 724 of 1,425 source beats: **[0,160), [176,192), [536,620),
+contains 31 silent cuts (10,929,007 presentation ticks). Selected visual
+layers cover 744 of 1,425 source beats: **[0,160), [176,192), [536,640),
 [784,1248)**. This measures time on the original timeline, not picture
-fidelity. It is not a full demo. The previous 29 cuts remain unchanged
+fidelity. It is not a full demo. The previous 30 cuts remain unchanged
 apart from the later presentation-time shift. Omitted ranges are cut out,
 not padded. Beat 1424–1425 has no selected event in the schedule below;
 do not fabricate or silently extend a shot there.
@@ -24,7 +24,7 @@ do not fabricate or silently extend a shot there.
 | 560–576 | Event83 linked original seven-key first-half camera, 47 selected opaque and finite road placements. | Distinct outer source cluster placement; remaining town, sunflare, sky, noise and original material response still unrepresented. |
 | 576–600 | Event115 linked moving house, 16 posts and 36 tower panels, two source lights. | Dynamic road, Grid, sky and source materials remain. |
 | 600–620 | Event87 linked six-key Mode35 camera, 24 original rotating/rising opaque objects and two moving source lights. | Original carrier crop phase 0.1→1; bridge, alternate scene, particles, road/material response unimplemented. |
-| 620–640 | Event88 remains unlinked. | Preserve original cropped clock. |
+| 620–640 | Event88 linked original cropped Mode35 camera, four actual moving finite road patches, two moving source lights and thirteen opaque static bridge components. | Existing stock finite patches retains actual one-sided motion; remaining houses, rails/glass, bent bridge meshes and original UV/material response omitted. |
 | 640–784 | Paired mover roots and gray/stripes, tower Event27 with concurrent 132, then LA particles and post. Event27's two towers alone do not qualify it for insertion. | Independent script/IPP and particle ownership required. |
 | 784–1248 | Linked village, breakout, greetings, parking, fade, Hund, retained facade and two bridge cuts. Continue unrepresented materials and original camera/post layers. | See master README's cut-level proof; actual connected footage is not visual acceptance. |
 | 1248–1425 | Sunset in [1248,1312), long descent/effects through 1408, fade until 1424, tail to verify. | Reuse joint #317/#333 source recovery; no second geometry implementation. |

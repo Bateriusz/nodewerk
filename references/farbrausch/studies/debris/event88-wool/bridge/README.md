@@ -40,9 +40,11 @@ occluder is absent. Three actual moving-road witnesses are unchanged
 in owner, depth and RGB. Actual stock Studio transform edit, Undo,
 save/reopen passed; actual scoped FHD/QHD/UHD source link passes three
 roles, 2896 B scratch, 13 frame operations each, finite-patch marker
-preserved. Existing 30-cut master still unchanged; this is a bounded
-independent source increment and not native DXIL, RTX, full fidelity,
-visible playback or FINAL.
+preserved. The source increment was originally detached from the
+30-cut master; the identical graph is now selected in a distinct
+31-cut bounded composition admission at [3819276,4113067). Neither
+receipt establishes native DXIL, RTX, full fidelity, visible playback
+or FINAL.
 
 Reproduce with authorized visual source held locally:
 ```sh

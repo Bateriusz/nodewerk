@@ -11,6 +11,7 @@
     "noise-83.nwgraph",
     "wooler-115.nwgraph",
     "wool-87.nwgraph",
+    "wool-88.nwgraph",
     "breakout-wall.nwgraph",
     "breakout.nwgraph",
     "facade.nwgraph",
@@ -45,10 +46,11 @@
     "event82-master-link-fhd.json",
     "event115-master-link-fhd.json",
     "event83-master-link-fhd.json",
-    "event87-master-admission.json"
+    "event87-master-admission.json",
+    "event88-master-admission.json"
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "0cf2c37be565b8c20e5a2a15c48c6601c76e53b4c9ee10531f41e31253c3c6a4"
+    "sha256": "4d660accdd9d8fb14824c95b97325cf544d9498ad63898fb52104bd85c558a86"
   }
 }
