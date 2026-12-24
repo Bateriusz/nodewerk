@@ -1,0 +1,187 @@
+{
+  "baseline_commit": "b66ec2c7fa1370a036f634617d0afc04c0951fd3",
+  "stock_cpu": true,
+  "extent": [
+    80,
+    45
+  ],
+  "score_end": 10939392,
+  "soundtrack_sha256": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",
+  "scenes": {
+    "immersion": {
+      "baseline_graph_sha256": "3bee5827c400ee9f25f88be7ee099ea869c2178b843c2a8b8a787f56441f1480",
+      "candidate_graph_sha256": "5d250b3c67d31606378d57bc266b4ef1d20ad2b99a99acf1a196b76ccd227ff1",
+      "baseline_cut": 600000,
+      "candidate_cut": 581760,
+      "shots": [
+        "down_into_the_arrival_seal",
+        "walk_out_of_the_cyan_ring"
+      ],
+      "preserved_objects": 244
+    },
+    "the_gilt_leaf": {
+      "baseline_graph_sha256": "394d3f228a515573a13b041a12cb311b0986db5fb886a14d66cfd08ca6fa38cb",
+      "candidate_graph_sha256": "7fe85583edb0a745673962e7e85e5ec588530902c1ec89f465f0accf2e148edd",
+      "baseline_cut": 1039680,
+      "candidate_cut": 1033920,
+      "shots": [
+        "the_hatch_above_the_runner",
+        "the_hinge_opens_against_her"
+      ],
+      "preserved_objects": 252
+    },
+    "orchid_lounge": {
+      "baseline_graph_sha256": "f46c1e7bf758904b4c97635b07fffb97b6afd0b46fdb972293e0781a2562d0cf",
+      "candidate_graph_sha256": "7864b5a5a8006c8159aee038a158702d59232e820e0d41ef0af0b86df2697001",
+      "baseline_cut": 1872000,
+      "candidate_cut": 1814400,
+      "shots": [
+        "star_lamp_and_the_two_booths",
+        "guest_in_the_coral_booth"
+      ],
+      "preserved_objects": 597
+    },
+    "mercury_exchange": {
+      "baseline_graph_sha256": "c759c57a9f186883f735d872d1748b06c925e4bacfba52ed0e1fd7eadbeb6f79",
+      "candidate_graph_sha256": "acbf8fe0908317468ce89d0c9a780257cec77f081cd3a620bf0691763334aa4f",
+      "baseline_cut": 3456000,
+      "candidate_cut": 3504480,
+      "shots": [
+        "across_the_analog_pedestal",
+        "reply_from_the_other_side"
+      ],
+      "preserved_objects": 607
+    },
+    "still_life": {
+      "baseline_graph_sha256": "5dc0e28146757c9ce34fd9782eaaf12e48758c99d4ae8b1e945c0e3425dc4101",
+      "candidate_graph_sha256": "20199fd6121b998302dd95f961334986434b5069e579871a668dce28603d7a8c",
+      "baseline_cut": 5448000,
+      "candidate_cut": 5483520,
+      "shots": [
+        "the_frozen_needle_in_profile",
+        "pull_off_the_held_line"
+      ],
+      "preserved_objects": 573
+    },
+    "the_violet_arcade": {
+      "baseline_graph_sha256": "c11bc60dda498e9125518c62994f95ca01c6f5d9c141bd9e2348375c2367792c",
+      "candidate_graph_sha256": "0c74d4aecf7b7bcd8042f70212e42c349658023fad0850cbc014402373e4abf3",
+      "baseline_cut": 6480000,
+      "candidate_cut": 6592320,
+      "shots": [
+        "over_the_stationary_witness",
+        "race_the_crest_to_the_threshold"
+      ],
+      "preserved_objects": 378
+    },
+    "after_the_threshold": {
+      "baseline_graph_sha256": "b5a6417e36e893f5498ba89ce89fc7dbd021e83b13c09b0d094e61924cd0a346",
+      "candidate_graph_sha256": "e9ca6880e468b1cfae8fcbe82e93a73718d0d796a71cfc7589e6fb53018662b7",
+      "baseline_cut": 7711200,
+      "candidate_cut": 7767360,
+      "shots": [
+        "find_the_prism_before_the_turn",
+        "fall_from_his_counterlight"
+      ],
+      "preserved_objects": 360
+    },
+    "last_guest": {
+      "baseline_graph_sha256": "d32606d1acf4a24645c95cfed5d59766f7b6ff4122ff6ba2aae6127bf8e070b6",
+      "candidate_graph_sha256": "aaccea4808bc85bc9ca55d6669f83821a1c36263f5e05366ec9fb77ce4e87cd5",
+      "baseline_cut": 9264000,
+      "candidate_cut": 9186240,
+      "shots": [
+        "at_floor_height_beside_the_glove",
+        "the_blue_room_lets_him_leave"
+      ],
+      "preserved_objects": 331
+    },
+    "the_register": {
+      "baseline_graph_sha256": "ebad1fe858cba045fb424102ac64be62a0dec018315d0ca9464634b931c62e85",
+      "candidate_graph_sha256": "91e567f45dafb417b4e2d093f4efba948e8712d82251b80a2ae00f6c1f5e1fa8",
+      "baseline_cut": 10362720,
+      "candidate_cut": 10362720,
+      "shots": [
+        "follow_the_returned_prism",
+        "leave_the_folio_in_the_right_light"
+      ],
+      "preserved_objects": 265
+    }
+  },
+  "stills": [
+    {
+      "stem": "immersion",
+      "tick": 451200,
+      "baseline_rgb_sha256": "8bfbfe2bf696d8e77e848b681b77258c457698c2c0b8e980e6bec9e650b333df",
+      "candidate_rgb_sha256": "0eae6887c7eb91d4b14bb93e3312238e735f03b2f9d0095696c95124ed5dcbab"
+    },
+    {
+      "stem": "the_gilt_leaf",
+      "tick": 1047360,
+      "baseline_rgb_sha256": "08988abcf723f1f93385540b6e342ace86468b0b4f7401dab513559e5f8aa9d8",
+      "candidate_rgb_sha256": "3ff6f91c2ce122631b7be4d62aedbf53989793cb9e95003892b18faac4b51501"
+    },
+    {
+      "stem": "orchid_lounge",
+      "tick": 1488000,
+      "baseline_rgb_sha256": "f7b179d824a3aa4af9da22c9b2a52c782eed3db884fa12f4d072d53d66862dd1",
+      "candidate_rgb_sha256": "f95a8bc273795c1f305365ed6b6425b5f2380e63f13488ac77b43c89d64489a2"
+    },
+    {
+      "stem": "still_life",
+      "tick": 4776000,
+      "baseline_rgb_sha256": "6295ed5ed85d311dc98c37cd55d04d6173180e3825bb2febaba22e2e3b5d2e90",
+      "candidate_rgb_sha256": "96fcce767cabd76b35506ee5e665b1af5827fa31fd4e14919c927b544a4f58c9"
+    },
+    {
+      "stem": "the_violet_arcade",
+      "tick": 6739680,
+      "baseline_rgb_sha256": "cf7d261c30aca7b67df87011e419ffed9ac5bbb15f8bd56fb2b4418d078eeeca",
+      "candidate_rgb_sha256": "e4650644ee4ae980fefa32eaa349dfd8dc5fbdb721fb0d2b937af65c6150c18b"
+    },
+    {
+      "stem": "after_the_threshold",
+      "tick": 7788000,
+      "baseline_rgb_sha256": "a1107889336c56418263b4010d656117e192a9bbb97813fcefc70022378369cc",
+      "candidate_rgb_sha256": "2b2298690ce184fa2d6ca29b71d07185d1134eb18e4513331f545a277fca44b1"
+    },
+    {
+      "stem": "the_register",
+      "tick": 10560000,
+      "baseline_rgb_sha256": "7ef191cfb30df8095d3f0331a6fab5dbb9dbbc707c6939a45056f7afd322fff8",
+      "candidate_rgb_sha256": "cd86daf091dd05003a790810fa62600de482b1b800e858f5d1b8cbeb8f431c98"
+    }
+  ],
+  "comparison_sha256": "ef2658f24e18e71d471d3c3957cd202a2ce0ccc157142042def28831ed7de508",
+  "crest_motion": {
+    "frame_ticks": [
+      6691680,
+      6701280,
+      6710880,
+      6720480,
+      6730080,
+      6739680,
+      6749280,
+      6758880,
+      6768480,
+      6778080,
+      6787680
+    ],
+    "cadence": 5,
+    "crest_cue": 6739680,
+    "rgb_sha256": [
+      "326816bbde0381dcd7e8da9ec2f64721d8b399ec50f581f841b5d7a19c3fb10a",
+      "b31ec29c1ede140c641b6751bda46dd611f557ddd56dfc592cc548d28af64c58",
+      "0891e88cb629489f5b36304109bdd04b48031e0f1c87113450116f344652ed93",
+      "b5829e0f559180e21189badb49cee061d4dbebb20b49d62c533bb4f22054bcae",
+      "e09706cfdfdb837856a968913893b9b3f0290c1ed5126e07c0e4f6f30ebbf4c1",
+      "e4650644ee4ae980fefa32eaa349dfd8dc5fbdb721fb0d2b937af65c6150c18b",
+      "fef86695581c085efbcff3e58174aaa609d0d90e6aafc6e11401bf65c4e0cde8",
+      "5bd58af0e9cd77a5e4459cc58ad7d61c6159d015fd587ecaa82ef72445fc135e",
+      "0daabe081c9ddd1bace7cb56116acdb7dd26580cdfe749e21f58ec549b26ecb8",
+      "687d7f3747fd29ccaa88645b9f5f9e6f26fedaafcd80e1bd0803dad286c63224",
+      "5b700b8ec1c81423e9fb807672262f31c05b6fb6ac4e49c3190b708432f0d8af"
+    ],
+    "sha256": "be9fc5f9f6f213043884b1d59b0ba3eccd8a37286b42c195d7b903ac0083f66b"
+  }
+}

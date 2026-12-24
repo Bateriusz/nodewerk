@@ -1,0 +1,34 @@
+{
+  "baseline_commit": "ad4a1be72a5859d532b4b36dbf2e7948391604df",
+  "baseline_graph_sha256": "0c98e54bb53322702569e31c8d9b65c6ab20b0f86013c07f65b96b13db149a87",
+  "current_graph_sha256": "3a0a84c43198455f95e63533e31b44ae8b813cb651fabbcbce58eaaf099b3238",
+  "width": 96,
+  "height": 54,
+  "cpu_reference": true,
+  "world_space_reflection_bounces": [
+    0,
+    1
+  ],
+  "gpu_dispatch": false,
+  "soundtrack_sha256": "a2d0db4cbc306138b789a4e97fda983aee40ded82552bd124a97fab0d39b4c4a",
+  "score_end": 10939392,
+  "comparison_sha256": "0bdff2919cfe62f101cf08c176ddd59bae36bcbe5a74cdbc440920c2e8df6bde",
+  "readings": [
+    {
+      "tick": 63840,
+      "baseline_rgb_sha256": "c8e363641295496b6a88f4f1658e10ddfc9a208aab68f531629be6e3e3600756",
+      "common_rgb_sha256": "81829e7901f64ae198aeef3061ef24c5835df229eb65f431ad7422a42990312c",
+      "one_bounce_rgb_sha256": "31491aff8b5bffb5e837dd8b640de57a4d89d872f2555d13b90f01f0b353075f",
+      "changed_rgb_pixels": 252,
+      "total_pixels": 5184
+    },
+    {
+      "tick": 252000,
+      "baseline_rgb_sha256": "2d03e776f4f882962cbef660bc7ff83178718446bd654f5c8f82808f360657e7",
+      "common_rgb_sha256": "a8744d9f66b6bb15dc11e5fc0c937f0ebd1702b2607cbae72954811c4f00b675",
+      "one_bounce_rgb_sha256": "e431f5c37231ddc3961cdbbed53388bf95b1a6aa75fd594fe3954fb4c885324a",
+      "changed_rgb_pixels": 326,
+      "total_pixels": 5184
+    }
+  ]
+}
