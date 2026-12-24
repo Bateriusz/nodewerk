@@ -34,11 +34,14 @@ def derive(path):
   else:require(k in (0,5),'unknown effect VM operand')
   ops.append((x,y,w,code,arg,k,v))
  require(at==146272 and ops==[(1,1,3,2,0,0,None),(6,1,3,2,0,0,None),(13,1,3,2,0,0,None),(1,2,3,25,0,4,'g10crashzoom'),(6,2,3,25,0,4,'g10crashzoom'),(13,2,3,25,0,4,'g10czpos'),(1,3,3,145,2,5,None),(6,3,3,145,3,5,None),(13,3,3,147,4,5,None)],'source crashzoom VM')
- # Exact scoped Select147108 event49 phase override; source motion study
- # validates entire editor graph. Here bind same original bytes and events.
+ # Exact scoped Select147108 Event49 parent phase override. Child gate
+ # resets its own variables under v13 ExecEvent then restores the parent.
  require(h(147108)[10]==5 and sha256(raw[147108:147332]).hexdigest()==SELECT_SHA,'actual nested source phase')
- for o,root,a,b in ((242880,1176,416,448),(243880,1203,448,449)):
-  require(struct.unpack_from('<5I',raw,o)==(root,a<<16,b<<16,0,1065353216),'parent event')
+ require(struct.unpack_from('<I',raw,8)==(13,),'v13 event format; Flags not stored')
+ for o,root,a,b,line,name in ((242880,1176,416,448,5,b'generation10b'),(243880,1203,448,449,12,b'g10rttfinale')):
+  require(struct.unpack_from('<12I',raw,o)==(root,a<<16,b<<16,0,1065353216,0,line,0,0,0xffffffff,0,0),'parent event header, runtime Select0/editor line')
+  n,=struct.unpack_from('<I',raw,o+48);s=o+52+((n+3)&~3)
+  require(raw[o+52:o+52+n]==name and struct.unpack_from('<9fI2f',raw,s)==(1.,1.,1.,0.,0.,0.,0.,0.,0.,0,0.,1.),'parent event interval and identity SRT')
  def spline(p,end,name,dim,mode):
   tag,d,m,z,n=struct.unpack_from('<5I',raw,p);require((tag,d,m,z,n)==(0,dim,mode,0,len(name)) and raw[p+20:p+20+n]==name.encode(),'visual spline name');p+=20+((n+3)&~3);lanes=[]
   for _ in range(dim):

@@ -12,50 +12,68 @@
     {
       "begin": 352,
       "end": 416,
+      "end_interval": 1.0,
+      "flags": 0,
       "name": "generation10",
-      "notime": false,
       "root": 1175,
-      "select": 5
+      "select": 0,
+      "start_interval": 0.0,
+      "ui_line": 5
     },
     {
       "begin": 416,
       "end": 448,
+      "end_interval": 1.0,
+      "flags": 0,
       "name": "generation10b",
-      "notime": false,
       "root": 1176,
-      "select": 5
+      "select": 0,
+      "start_interval": 0.0,
+      "ui_line": 5
     },
     {
       "begin": 448,
       "end": 449,
+      "end_interval": 1.0,
+      "flags": 0,
       "name": "g10rttfinale",
-      "notime": false,
       "root": 1203,
-      "select": 12
+      "select": 0,
+      "start_interval": 0.0,
+      "ui_line": 12
     },
     {
       "begin": 381,
       "end": 415,
+      "end_interval": 415.0,
+      "flags": 0,
       "name": "g10tetras",
-      "notime": false,
       "root": 1364,
-      "select": 6
+      "select": 0,
+      "start_interval": 415.0,
+      "ui_line": 6
     },
     {
       "begin": 415,
       "end": 448,
+      "end_interval": 0.0,
+      "flags": 0,
       "name": "g10tetras",
-      "notime": true,
       "root": 1364,
-      "select": 6
+      "select": 1,
+      "start_interval": 0.0,
+      "ui_line": 6
     },
     {
       "begin": 448,
       "end": 449,
+      "end_interval": 1.0,
+      "flags": 0,
       "name": "g10tetras",
-      "notime": true,
       "root": 1364,
-      "select": 13
+      "select": 1,
+      "start_interval": 0.0,
+      "ui_line": 13
     }
   ],
   "programs": {
@@ -424,6 +442,7 @@
       ]
     ]
   },
+  "source_format_version": 13,
   "visual_spline": [
     [
       [

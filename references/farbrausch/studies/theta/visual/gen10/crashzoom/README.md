@@ -15,6 +15,11 @@ project pin, and visual spline keys are validated. The first final-window
 tick is 9349566: nested Select147108 rewrites the Event49 local phase to
 `.95+.05*frac(B)`; actual zoom is about1.76738 rather than the incorrect
 1.0 from raw event-local phase. The preceding tick is about2.00247.
+Both original parent records are format13, runtime Select0, Flags0 (not
+serialized) and explicitly 0/1 interval. The child canal gate resets and
+restores its own variables; its corrected pose is separate from this
+parent viewport/effect phase. The proof no longer relies on prior child
+NOTIME or editor-line interpretations.
 
 The original [effect implementation](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/genoverlay.cpp)
 uses three ordered stages, each four progressively zoomed rectangles around

@@ -29,27 +29,33 @@ R = (B - t) * Select + t * (1 - Select)
 ```
 
 All source arithmetic is staged with original binary32 operand order;
-`t` is event-local, **not** normalized full-film time. Source event handling
-([KOp::ExecEvent and Exec_Misc_Event](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp))
-sets event variables, but `KEF_NOTIME` leaves the enclosing event's phase
-in register0. Exact input events, raw flags/Select and identity event
-matrices are pinned in `source.json` along with all five original visual
-VM grids and original visual spline keys:
+`t` is event-local, **not** normalized full-film time. The original source
+project header is format **13**. [WerkDoc::Read](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/werkkzeug.cpp#L6304-L6346)
+reads word3 as runtime Select and word6 as the editor's Line; only format14+
+serializes Flags. [KEvent::Init and KOp::ExecEvent](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp#L679-L714)
+initialize Flags to zero and set var0 to StartInterval plus clamped local
+phase times EndInterval minus StartInterval, var3 to runtime Select.
+Every actual child has Flags0; no child inherits NOTIME. The actual interval
+fields follow the identity SRT and empty spline name. Six exact source
+records and all five original visual VM grids are pinned in `source.json`.
 
-| Child active beat interval | Local phase actually inherited or set | Select |
-| --- | --- | --- |
-| [381,415) | source `g10tetras`, flag0, [381,415) | 6 |
-| [415,416) | flag1 NOTIME, enclosing generation10 [352,416) | 6 |
-| [416,448) | same child flag1, enclosing generation10b [416,448) | 6 |
-| [448,449) | child flag1, enclosing Event49 Select147108 rewrites var0 to `.95 + .05*frac(B)` before both writer branches | 13 |
+| Actual child interval | Stored StartInterval / EndInterval | Runtime Select | Editor Line | Result R |
+| --- | --- | --- | --- | --- |
+| [381,415) | 415 / 415 | 0 | 6 | 415 |
+| [415,448) | 0 / 0 | 1 | 6 | B |
+| [448,449) | 0 / 1 | 1 | 13 | B−child local phase (448) |
 
-The Event49 Select147108 is part of the actual nested execution ancestry: it
-uses the saved five-op VM to store var0 for both the recalled travel writer
-and the distinct 1024 writer, then restores it on exit. Direct viewport
-143744 and 1024 viewport144464 share source Add143532, but have different
-target size flags; the Select override is not the raw Event49 local phase.
-The omission negative at first final-window tick9349566 distinguishes
-actual R=5800.25048828125 from the incorrect raw-phase R=5823.99951171875.
+Parent Event0, Event40 and Event49 each have Flags0, runtime Select0 and
+0 / 1 interval. Event49 Select147108 rewrites **parent** var0 to
+`.95+.05*frac(B)` before both recalled writer branches, but the actual
+child ExecEvent then replaces var0/var3 and restores parent variables on
+exit. Thus the override still affects the parent camera/Crashzoom, not the
+canal child pose. The regression explicitly rejects the previously wrong
+UI-line-as-Select/word3-as-flags interpretation. At first final-window
+tick9349566 correct R=448 versus prior incorrect 5800.25048828125; disabling
+parent override yields the exact same corrected child pose at all selected
+boundaries. The prior 3,719-control receipt and its derived tracks are
+superseded, not historical display evidence.
 
 Source torus160156 has opcode0x10 **INVERT**, not sine. Its Y turn is
 `(1−R/16)*.4`; other rotation/scale remain unchanged. The source
@@ -80,24 +86,24 @@ The exact integer 48 kHz source timing uses floor(tick ×5888/1875) for
 16:16 beat counter; original active interval [7,951,305,9,370,435) contains
 1,419,130 integer samples. The independent graph interpreter consumes all
 saved VM rows (no ignored connected source instructions) and agrees exactly
-with vectorized binary32 source evaluation at 3,719 controls including both
-neighbors of 1,776 visual ramp/curve interval changes and source event
+with vectorized binary32 source evaluation at 483 controls including both
+neighbors of 149 visual ramp/curve interval changes and source event
 boundaries. It is not a statement that every audio sample is a displayed
 frame; actual presentation cadence is unknown.
 
-The compact deterministic emitter makes **895** torus / **891** tetra ordinary rotation keys
-and **2277** ordinary X/Z scale keys, each including guard. All
+The compact deterministic emitter makes **9** torus / **9** tetra ordinary rotation keys
+and **139** ordinary X/Z scale keys, each including guard. All
 integer samples compared against the source vector law: max torus rotation
-error .00997341°, tetra .00999954°, scale .000499016. Ordinary stock
+error .000504329°, tetra .000601922°, scale .000384543. Ordinary stock
 `nw13_scene` typed-track parser/evaluator accepts every track/key and
 explicit source boundary control. Relative to the actual stock geometry
 radial bounds 13.24638 and 12.50303 source units, a conservative local
 orientation/scale displacement bound after 1/16 conversion is
-.00014412 and .00052640 Common units, respectively (before full world
+.000007288 and .000308710 Common units, respectively (before full world
 composition or projection). This is an all-source-tick track bound, not a
 pixel or source video comparison. The exact source law remains in the
 editable compact `source.json`; the optional emitted editable track JSON
-is 340,545 canonical bytes (excluding its final LF) with deterministic
+is 16,544 canonical bytes (excluding its final LF) with deterministic
 hash recorded in `motion.receipt.json`. There is no retained pose-bank
 admission claim or increased limit from this stock track proof.
 

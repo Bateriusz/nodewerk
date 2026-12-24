@@ -37,21 +37,22 @@ def load(path):
    rows.append([x,y,w,c,arg,k,auto,v])
   require(p==end,'source program extent');return rows
  programs={str(o):program(o,e) for o,e in ((68152,68272),(147108,147332),(161928,162276),(160156,160428),(160428,160948))}
- # Source ExecEvent sets var0 unless NOTIME, sets var3 Select, pushes matrix.
- # Saved event intervals have normalized interpolation [0,1] and identity SRT.
+ # WerkDoc::Read v13: word3=runtime Select, word6=editor Line.
+ # KEvent::Init zeroes Flags; serialized only in v14+.
+ version,=struct.unpack_from('<I',raw,8);require(version==13,'event format')
  event_rows=[]
- for p,root,a,b,flags,sel,name in ((238476,1175,352,416,0,5,'generation10'),(242880,1176,416,448,0,5,'generation10b'),(243880,1203,448,449,0,12,'g10rttfinale'),
-                                 (247284,1364,381,415,0,6,'g10tetras'),(247396,1364,415,448,1,6,'g10tetras'),(243768,1364,448,449,1,13,'g10tetras')):
+ for p,root,a,b,sel,line,name,interval in ((238476,1175,352,416,0,5,'generation10',(0.,1.)),(242880,1176,416,448,0,5,'generation10b',(0.,1.)),(243880,1203,448,449,0,12,'g10rttfinale',(0.,1.)),(247284,1364,381,415,0,6,'g10tetras',(415.,415.)),(247396,1364,415,448,1,6,'g10tetras',(0.,0.)),(243768,1364,448,449,1,13,'g10tetras',(0.,1.))):
   w=struct.unpack_from('<12I',raw,p);n,=struct.unpack_from('<I',raw,p+48);s=p+52+((n+3)&~3)
-  require(w==(root,a<<16,b<<16,flags,0x3f800000,0,sel,0,0,0xffffffff,0,0) and raw[p+52:p+52+n]==name.encode() and struct.unpack_from('<9f',raw,s)==(1,1,1,0,0,0,0,0,0),'event clock/source SRT')
-  event_rows.append(dict(root=root,begin=a,end=b,notime=bool(flags),select=sel,name=name))
+  require(w==(root,a<<16,b<<16,sel,0x3f800000,0,line,0,0,0xffffffff,0,0) and raw[p+52:p+52+n]==name.encode() and struct.unpack_from('<9f',raw,s)==(1,1,1,0,0,0,0,0,0),'event clock/source SRT')
+  spline_size,=struct.unpack_from('<I',raw,s+36);require(spline_size==0 and struct.unpack_from('<2f',raw,s+40)==interval,'v13 event interval after empty spline')
+  event_rows.append(dict(root=root,begin=a,end=b,flags=0,select=sel,ui_line=line,name=name,start_interval=interval[0],end_interval=interval[1]))
  # Only authored visual spline keys from the visual project. No audio sample,
  # audio analysis or soundtrack input is read or generated.
  p=249860;tag,dims,mode,res,n=struct.unpack_from('<5I',raw,p);require((tag,dims,mode,res,n)==(0,3,1,0,9) and raw[p+20:p+29]==b'basspound','visual spline header');p+=20+((n+3)&~3);lanes=[]
  for _ in range(dims):
   count,z=struct.unpack_from('<II',raw,p);p+=8;require(count==6 and z==0,'visual curve count');lanes.append([list(v) for v in struct.iter_unpack('<ff',raw[p:p+count*8])]);p+=count*8
  require(p==250060,'visual spline extent')
- return dict(programs=programs,events=event_rows,visual_spline=lanes,clock=dict(numerator=5888,denominator=1875,beat_q=65536),active_interval=[BEGIN,END])
+ return dict(source_format_version=version,programs=programs,events=event_rows,visual_spline=lanes,clock=dict(numerator=5888,denominator=1875,beat_q=65536),active_interval=[BEGIN,END])
 
 
 def linear(rows,x):
@@ -100,21 +101,28 @@ def execute_grid(rows,variables,params,visual_keys):
  return variables,params
 
 
-def phase_for(q):
- # 415..416 and later NOTIME child gates inherit the active enclosing event.
- if q<415<<16:lo,hi,sel=381,415,6
- elif q<416<<16:lo,hi,sel=352,416,6
- elif q<448<<16:lo,hi,sel=416,448,6
- else:lo,hi,sel=448,449,13
- return F(F(q-(lo<<16))/F((hi-lo)<<16)),sel
+def event_at(src,q,child):
+ rows=src['events'][3:] if child else src['events'][:3]
+ active=[e for e in rows if e['begin']<<16<=q<e['end']<<16];require(len(active)==1,'unique source event')
+ return active[0]
 
 
-def vm_pose(src,t,*,apply_nested_select=True):
- q=t*5888//1875;b=F(q/65536);phase,select=phase_for(q);var={0:(b,)*4};params=[1.,1.,1.,0.,0.,0.,0.,0.,0.]
- var,_=execute_grid(src['programs']['68152'],var,[],src['visual_spline']);var[0]=(phase,)*4;var[3]=(float(select),)*4
- # Event49 Select147108 has its own live VM rewriting inherited var0
- # for both the recalled travel writer and 1024 writer before NOTIME gate.
+def event_phase(q,e):
+ u=F(F(q-(e['begin']<<16))/F((e['end']-e['begin'])<<16));u=max(0.,min(1.,u))
+ return F(e['start_interval']+F(u*F(e['end_interval']-e['start_interval'])))
+
+
+def vm_pose(src,t,*,apply_nested_select=True,legacy_wrong_child=False):
+ q=t*5888//1875;b=F(q/65536);parent=event_at(src,q,False);child=event_at(src,q,True);var={0:(b,)*4};params=[1.,1.,1.,0.,0.,0.,0.,0.,0.]
+ var,_=execute_grid(src['programs']['68152'],var,[],src['visual_spline']);var[0]=(event_phase(q,parent),)*4;var[3]=(float(parent['select']),)*4
+ # Nested Event49 Select changes parent var0 for writer camera/effect.
  if q>=448<<16 and apply_nested_select:var,_=execute_grid(src['programs']['147108'],var,[],src['visual_spline'])
+ if legacy_wrong_child:
+  # Prior incorrect v14-like interpretation, retained only as a negative.
+  if child['select']==0:var[0]=(F(F(q-(child['begin']<<16))/F((child['end']-child['begin'])<<16)),)*4
+  var[3]=(float(child['ui_line']),)*4
+ else:
+  require(child['flags']==0,'unexpected NOTIME source');var[0]=(event_phase(q,child),)*4;var[3]=(float(child['select']),)*4
  var,_=execute_grid(src['programs']['161928'],var,[],src['visual_spline']);local=var[15][0]
  _,tor=execute_grid(src['programs']['160156'],dict(var),params[:],src['visual_spline']);_,tet=execute_grid(src['programs']['160428'],dict(var),params[:],src['visual_spline'])
  return (local,tor[4],tet[4],tet[0],tet[2])
@@ -123,10 +131,8 @@ def vm_pose(src,t,*,apply_nested_select=True):
 def full_source(src):
  ticks=np.arange(BEGIN,END,dtype=np.int64);q=ticks*5888//1875;b=(q/65536).astype(np.float32)
  phase=np.empty(len(q),np.float32);sel=np.empty_like(phase)
- for lower,upper,lo,hi,s in ((381,415,381,415,6),(415,416,352,416,6),(416,448,416,448,6),(448,449,448,449,13)):
-  mask=(q>=lower<<16)&(q<upper<<16);phase[mask]=(q[mask]-(lo<<16)).astype(np.float32)/np.float32((hi-lo)<<16);sel[mask]=s
- # Actual Event49 Select has Ramp(global B)*.05 + .95 auto-op to var0, before g10tetras NOTIME child.
- final=q>=448<<16;phase[final]=(b[final]-np.floor(b[final]))*np.float32(.05)+np.float32(.95)
+ for e in src['events'][3:]:
+  lo,hi=e['begin'],e['end'];mask=(q>=lo<<16)&(q<hi<<16);u=(q[mask]-(lo<<16)).astype(np.float32)/np.float32((hi-lo)<<16);phase[mask]=np.float32(e['start_interval'])+u*np.float32(e['end_interval']-e['start_interval']);sel[mask]=e['select']
  reg=(b-phase)*sel+phase*(np.float32(1)-sel)
  u=reg*np.float32(.0625);tor=(np.float32(1)-u)*np.float32(.4);tet=u*np.float32(-.4)
  p=reg*np.float32(.5);p=p-np.floor(p)
@@ -187,11 +193,15 @@ def tracks(src):
  for t in checks:
   actual=vm_pose(src,t);expect=v[t-BEGIN];require(all(float(a)==float(b) for a,b in zip(actual,expect,strict=True)),('VM versus vectorized source',t,actual,expect.tolist()))
  counterfactual=[]
- for t in (B(448),B(448)+1,B(449)-1):
-  real=vm_pose(src,t);wrong=vm_pose(src,t,apply_nested_select=False)
-  if t==B(448):require(real!=wrong and abs(real[0]-wrong[0])>20,'nested Event49 var0 omission negative inactive')
-  counterfactual.append(dict(tick=t,source_vm=list(real),without_select_147108=list(wrong)))
- return dict(event49_select_controls=counterfactual,torus_rotation=result[0],tetra_rotation=result[1],tetra_scale=result[2],interval_turn_rebases=offsets,bounds=maxerr,verified_integer_samples=len(v),independent_vm_controls=len(checks),visual_interval_changes=len(changes),boundary_controls=[dict(tick=t,source_vm=list(vm_pose(src,t))) for t in checks if any(abs(t-B(x))<=1 for x in BEATS)])
+ for t in (BEGIN,B(415)-1,B(415),B(416),B(448)-1,B(448),B(448)+1,B(449)-1):
+  real=vm_pose(src,t);wrong=vm_pose(src,t,legacy_wrong_child=True);without=vm_pose(src,t,apply_nested_select=False)
+  require(real!=wrong and real==without,'v13 child reset and UI-line negative')
+  counterfactual.append(dict(tick=t,source_vm=list(real),wrong_ui_line_as_select=list(wrong),without_parent_select_147108=list(without)))
+ require(vm_pose(src,BEGIN)[0]==vm_pose(src,B(415)-1)[0]==415.,'constant child interval')
+ require(vm_pose(src,B(415))[0]==F((B(415)*5888//1875)/65536),'zero phase child uses global beat')
+ require(abs(vm_pose(src,B(448))[0]-448)<.0001,'explicit final child reset')
+ return dict(v13_child_reset_controls=counterfactual,torus_rotation=result[0],tetra_rotation=result[1],tetra_scale=result[2],interval_turn_rebases=offsets,bounds=maxerr,verified_integer_samples=len(v),independent_vm_controls=len(checks),visual_interval_changes=len(changes),boundary_controls=[dict(tick=t,source_vm=list(vm_pose(src,t))) for t in checks if any(abs(t-B(x))<=1 for x in BEATS)])
+
 
 def summarize(src,result):
     import nw06_retained_procedural as geom
