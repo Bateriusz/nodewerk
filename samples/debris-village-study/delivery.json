@@ -9,6 +9,7 @@
     "event72-stock.nwgraph",
     "cube-greetings-parking.nwgraph",
     "event31-supports.nwgraph",
+    "event99-side-shell.nwgraph",
     "noise-82-town.nwgraph",
     "noise-83.nwgraph",
     "wooler-115.nwgraph",
@@ -56,10 +57,11 @@
     "event88-houses-admission.json",
     "event88-sheared-houses-admission.json",
     "event72-master-admission.json",
-    "event31-master-admission.json"
+    "event31-master-admission.json",
+    "event99-master-admission.json"
   ],
   "score": {
     "source": "silent-clock.song.json",
-    "sha256": "8a16849d1b7af764a0afe0f4f0ff2c4b11e37a44b1be21f23999f722ef88bfb8"
+    "sha256": "46d14cf73d0badec8ecc8d66b44d9c2f3d1766337f857d251f1c645ec3483ddf"
   }
 }
