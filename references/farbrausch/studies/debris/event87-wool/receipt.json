@@ -1,0 +1,116 @@
+{
+  "graph": "6d352131ca649bbeb5894946ce11152fbc0b675e8c9d8ed1f3c7653329e4899f",
+  "source_window": [
+    8813715,
+    9107505
+  ],
+  "selected_local": [
+    32643,
+    326433
+  ],
+  "carrier": 326433,
+  "phase_error": 3.2782554626464844e-06,
+  "rotational_error_degrees": 0.00023446545965555288,
+  "position_error_anchor_then_lights": [
+    8.300721787190551e-05,
+    8.587111793419169e-05,
+    0.00011545041294209062
+  ],
+  "world_center_error_sampled": 5.6873172617212844e-05,
+  "studio_motion_edit_undo_save_reopen": true,
+  "cpu_samples": [
+    {
+      "tick": 32643,
+      "pixel": [
+        800,
+        280
+      ],
+      "owner": "house_19632",
+      "depth": 6.95155968699134,
+      "rgb": [
+        0.07504492362942547,
+        0.081805525136342,
+        0.10861587911438463
+      ],
+      "frozen_owner": "house_19632",
+      "frozen_depth": 6.95155968699134
+    },
+    {
+      "tick": 179538,
+      "pixel": [
+        880,
+        340
+      ],
+      "owner": "house_19626",
+      "depth": 5.061209238943423,
+      "rgb": [
+        0.07749516567078242,
+        0.07927090481454085,
+        0.09992277178585601
+      ],
+      "frozen_owner": null,
+      "frozen_depth": null
+    },
+    {
+      "tick": 326432,
+      "pixel": [
+        1360,
+        460
+      ],
+      "owner": "house_19628",
+      "depth": 3.215312410347749,
+      "rgb": [
+        0.0880403294486671,
+        0.09461933809207093,
+        0.12090868949282556
+      ],
+      "frozen_owner": null,
+      "frozen_depth": null
+    },
+    {
+      "tick": 326432,
+      "pixel": [
+        1360,
+        520
+      ],
+      "owner": "house_19626",
+      "depth": 3.12169567516661,
+      "rgb": [
+        0.07718228737031604,
+        0.07902128172884751,
+        0.09974403380386772
+      ],
+      "frozen_owner": null,
+      "frozen_depth": null
+    }
+  ],
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 4032,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "6c21f0d5c7137881296f8b16e480c430da262eaf46591ad6c2a3a819cb5bf959",
+        "FilmPrepare": "8103a34347a953c534a7bc82c1fc0a3106fe05ad179724d2c89bb6707b346538",
+        "FilmRefit": "a0aaa76414f31672f643a933c0b0f3172d300b9a265a4c98d4ade4718ba74eae"
+      }
+    },
+    "2560": {
+      "scratch": 4032,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "f9cd5cee541fe2431b400f507350a573567dde7af60a26bcb94445a549953721",
+        "FilmPrepare": "1a768eb850a8f996e9477e5c16990948ba8490bed7aff2df62cd2d3245990af8",
+        "FilmRefit": "114b2422cc2a6476a2f62f58b2575035561c50e0cd9b98cb901760e75e321ffb"
+      }
+    },
+    "3840": {
+      "scratch": 4032,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "77a99904c81468f869b44d6df6659183dc8823017109fa6c34b578eddda2a705",
+        "FilmPrepare": "9b301066b6610abed725871d632465a9ec46bde6c0ad7925fdb7f0c8d9d2cead",
+        "FilmRefit": "22346ce3d1110773660ff9f2e1405a5a46d702a3ab6f7bdb291c74e46e06d27b"
+      }
+    }
+  }
+}
