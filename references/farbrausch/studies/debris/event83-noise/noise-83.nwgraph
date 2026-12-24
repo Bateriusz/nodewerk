@@ -14,8 +14,8 @@ setting shader_blob_policy stable
 setting shader_model 6_0
 node film nw.shader.film@1.0.0 frequency=frame residency=logical
   param production "{\"camera_optics\":{\"content_aspect\":[2,1],\"keys\":[[0.0,[2.8125,0.046875,0.3125],[-0.029999999329447746,0.25999999046325684,0.0],1.25],[0.125,[2.8125,0.046875,0.3125],[-0.04999999701976776,0.26999998092651367,0.0],1.9205728769302368],[0.25,[2.8125,0.046875,0.3125],[-0.029999997466802597,0.23999997973442078,0.0],2.5],[0.375,[2.8125,0.046875,0.3125],[-0.03999999910593033,0.25999999046325684,0.0],2.578125],[0.5,[2.8125,0.046875,0.3125],[-0.009999999776482582,0.1499999612569809,0.0],2.5],[0.625,[2.8125,0.046875,0.3125],[-0.029999999329447746,0.12999999523162842,0.0],2.4921875],[1.0,[2.8125,0.046875,0.3125],[-0.019999999552965164,0.04999999329447746,0.0],2.5]],\"layers\":[{\"amplitude\":[0,0,0],\"frequency\":[0,0,0],\"mode\":35},{\"amplitude\":[0,0,0],\"frequency\":[0,0,0],\"mode\":1}],\"mode\":\"layered_zoom\",\"phase\":[0,1,470064],\"version\":3},\"finite_receivers\":{\"objects\":[{\"axis\":\"y\",\"front\":1,\"object\":\"road_0_0\",\"uv_max\":[3,96],\"uv_min\":[99,0]},{\"axis\":\"y\",\"front\":1,\"object\":\"road_0_1\",\"uv_max\":[3,96],\"uv_min\":[99,0]},{\"axis\":\"y\",\"front\":1,\"object\":\"road_1_0\",\"uv_max\":[3,96],\"uv_min\":[99,0]},{\"axis\":\"y\",\"front\":1,\"object\":\"road_1_1\",\"uv_max\":[3,96],\"uv_min\":[99,0]}],\"version\":1},\"geometry_budget\":{},\"point_shadow_casters\":{\"exclude\":[\"road_0_0\",\"road_0_1\",\"road_1_0\",\"road_1_1\"],\"lights\":[\"point_5382\"],\"version\":2},\"rendering\":{\"epsilon\":0.0005,\"height\":1080,\"max_distance\":224,\"max_steps\":96,\"miss_radiance\":[0.18823529411764706,0.2196078431372549,0.25098039215686274],\"reflection_bounces\":0,\"samples\":1,\"shadows\":true,\"width\":1920,\"work_profile\":\"production-v1\"}}"
-  param scene "{\"bounds\":{\"maximum\":[9,4,9],\"minimum\":[-9,-1,-9]},\"cameras\":[{\"id\":\"camera_5434\",\"shots\":[{\"end_tick\":470064,\"id\":\"noise_83_carrier\",\"position\":[2.8125,0.046875,0.3125],\"projection\":{\"aspect\":2,\"far\":128,\"fov_degrees\":53.13010235415598,\"near\":0.00390625},\"start_tick\":0,\"target\":[2.8125,0.046875,1.3125],\"up\":[0,1,0]}]}],\"cuts\":[0],\"duration_ticks\":470064,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1.0,0.9098039215686274,0.6588235294117647],\"id\":\"point_5382\",\"intensity\":1.25,\"position\":[1.375,1.25,-0.15625],\"range\":2.75,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.32,0.32,0.32,1],\"emission\":[0.06023529411764706,0.08031372549019608,0.0903529411764706],\"id\":\"m_24162\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.325,0.285,0.269,1],\"emission\":[0.0611764705882353,0.07152941176470587,0.0759529411764706],\"id\":\"m_12050\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.351,0.328,0.315,1],\"emission\":[0.06607058823529412,0.08232156862745098,0.08894117647058823],\"id\":\"m_31512\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.395,0.369,0.346,1],\"emission\":[0.0743529411764706,0.09261176470588235,0.09769411764705882],\"id\":\"m_31580\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0}],\"objects\":[{\"geometry\":\"box_19623\",\"id\":\"house_19623\",\"material\":\"m_12050\",\"transform\":{\"position\":[-3.75,0.5859375,-1.1171875]}},{\"geometry\":\"box_19624\",\"id\":\"house_19624\",\"material\":\"m_12050\",\"transform\":{\"position\":[-3.75,0.5859375,0.3671875]}},{\"geometry\":\"box_19625\",\"id\":\"house_19625\",\"material\":\"m_12050\",\"transform\":{\"position\":[-3.4765625,0.5859375,-0.375]}},{\"geometry\":\"box_19626\",\"id\":\"house_19626\",\"material\":\"m_12050\",\"transform\":{\"position\":[-4.0234375,0.5859375,-0.375]}},{\"geometry\":\"box_19632\",\"id\":\"house_19632\",\"material\":\"m_31512\",\"transform\":{\"position\":[-3.75,1.0986328125,-0.375]}},{\"geometry\":\"box_19627\",\"id\":\"house_19627\",\"material\":\"m_31580\",\"transform\":{\"position\":[-3.59375,1.162109375,0.30859375]}},{\"geometry\":\"box_19628\",\"id\":\"house_19628\",\"material\":\"m_31580\",\"transform\":{\"position\":[-3.9990234375,1.15234375,-0.9609375]}},{\"geometry\":\"box_19629\",\"id\":\"house_19629\",\"material\":\"m_31580\",\"transform\":{\"position\":[-3.9990234375,1.15234375,-0.7265625]}},{\"geometry\":\"road_13497\",\"id\":\"road_0_0\",\"material\":\"m_24162\",\"transform\":{\"position\":[4.0,-0.00390625,-4.0]}},{\"geometry\":\"road_13497\",\"id\":\"road_0_1\",\"material\":\"m_24162\",\"transform\":{\"position\":[4.0,-0.00390625,4.0]}},{\"geometry\":\"road_13497\",\"id\":\"road_1_0\",\"material\":\"m_24162\",\"transform\":{\"position\":[-4.0,-0.00390625,-4.0]}},{\"geometry\":\"road_13497\",\"id\":\"road_1_1\",\"material\":\"m_24162\",\"transform\":{\"position\":[-4.0,-0.00390625,4.0]}}],\"tick_rate_hz\":48000,\"version\":1}"
-  input geometry wire_07.out
+  param scene "{\"bounds\":{\"maximum\":[9,4,9],\"minimum\":[-9,-1,-9]},\"cameras\":[{\"id\":\"camera_5434\",\"shots\":[{\"end_tick\":470064,\"id\":\"noise_83_carrier\",\"position\":[2.8125,0.046875,0.3125],\"projection\":{\"aspect\":2,\"far\":128,\"fov_degrees\":53.13010235415598,\"near\":0.00390625},\"start_tick\":0,\"target\":[2.8125,0.046875,1.3125],\"up\":[0,1,0]}]}],\"cuts\":[0],\"duration_ticks\":470064,\"format\":\"nw13.scene\",\"lights\":[{\"color\":[1.0,0.9098039215686274,0.6588235294117647],\"id\":\"point_5382\",\"intensity\":1.25,\"position\":[1.375,1.25,-0.15625],\"range\":2.75,\"type\":\"point\"}],\"materials\":[{\"base_color\":[0.32,0.32,0.32,1],\"emission\":[0.06023529411764706,0.08031372549019608,0.0903529411764706],\"id\":\"m_24162\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.325,0.285,0.269,1],\"emission\":[0.0611764705882353,0.07152941176470587,0.0759529411764706],\"id\":\"m_12050\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.351,0.328,0.315,1],\"emission\":[0.06607058823529412,0.08232156862745098,0.08894117647058823],\"id\":\"m_31512\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.395,0.369,0.346,1],\"emission\":[0.0743529411764706,0.09261176470588235,0.09769411764705882],\"id\":\"m_31580\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.351,0.328,0.315,1],\"emission\":[0.06607058823529412,0.08232156862745098,0.08894117647058823],\"id\":\"m_31501\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.325,0.285,0.269,1],\"emission\":[0.0611764705882353,0.07152941176470587,0.0759529411764706],\"id\":\"m_12269\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.325,0.285,0.269,1],\"emission\":[0.0611764705882353,0.07152941176470587,0.0759529411764706],\"id\":\"m_12051\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0},{\"base_color\":[0.325,0.285,0.269,1],\"emission\":[0.0611764705882353,0.07152941176470587,0.0759529411764706],\"id\":\"m_12256\",\"metallic\":0.0,\"roughness\":1.0,\"specular\":0.0}],\"objects\":[{\"geometry\":\"box_19623\",\"id\":\"house_19623\",\"material\":\"m_12050\",\"transform\":{\"position\":[-3.75,0.5859375,-1.1171875]}},{\"geometry\":\"box_19624\",\"id\":\"house_19624\",\"material\":\"m_12050\",\"transform\":{\"position\":[-3.75,0.5859375,0.3671875]}},{\"geometry\":\"box_19625\",\"id\":\"house_19625\",\"material\":\"m_12050\",\"transform\":{\"position\":[-3.4765625,0.5859375,-0.375]}},{\"geometry\":\"box_19626\",\"id\":\"house_19626\",\"material\":\"m_12050\",\"transform\":{\"position\":[-4.0234375,0.5859375,-0.375]}},{\"geometry\":\"box_19632\",\"id\":\"house_19632\",\"material\":\"m_31512\",\"transform\":{\"position\":[-3.75,1.0986328125,-0.375]}},{\"geometry\":\"box_19627\",\"id\":\"house_19627\",\"material\":\"m_31580\",\"transform\":{\"position\":[-3.59375,1.162109375,0.30859375]}},{\"geometry\":\"box_19628\",\"id\":\"house_19628\",\"material\":\"m_31580\",\"transform\":{\"position\":[-3.9990234375,1.15234375,-0.9609375]}},{\"geometry\":\"box_19629\",\"id\":\"house_19629\",\"material\":\"m_31580\",\"transform\":{\"position\":[-3.9990234375,1.15234375,-0.7265625]}},{\"geometry\":\"road_13497\",\"id\":\"road_0_0\",\"material\":\"m_24162\",\"transform\":{\"position\":[4.0,-0.00390625,-4.0]}},{\"geometry\":\"road_13497\",\"id\":\"road_0_1\",\"material\":\"m_24162\",\"transform\":{\"position\":[4.0,-0.00390625,4.0]}},{\"geometry\":\"road_13497\",\"id\":\"road_1_0\",\"material\":\"m_24162\",\"transform\":{\"position\":[-4.0,-0.00390625,-4.0]}},{\"geometry\":\"road_13497\",\"id\":\"road_1_1\",\"material\":\"m_24162\",\"transform\":{\"position\":[-4.0,-0.00390625,4.0]}},{\"geometry\":\"box_18695\",\"id\":\"cluster_ms03_18695_0\",\"material\":\"m_12050\",\"transform\":{\"position\":[0.12109375,0.0625,1.08984375]}},{\"geometry\":\"box_18691\",\"id\":\"cluster_ms03_18691_0\",\"material\":\"m_12050\",\"transform\":{\"position\":[-0.1796875,0.5,1.234375]}},{\"geometry\":\"box_18693\",\"id\":\"cluster_ms03_18693_0\",\"material\":\"m_12050\",\"transform\":{\"position\":[-0.1796875,0.5,0.3671875]}},{\"geometry\":\"box_18710\",\"id\":\"cluster_ms03_18710_0\",\"material\":\"m_31501\",\"transform\":{\"position\":[-0.1796875,0.97265625,0.80078125]}},{\"geometry\":\"box_18712\",\"id\":\"cluster_ms03_18712_0\",\"material\":\"m_12050\",\"transform\":{\"position\":[-0.1796875,1.015625,1.08203125]}},{\"geometry\":\"box_18670\",\"id\":\"cluster_ms03_18670_0\",\"material\":\"m_12050\",\"transform\":{\"position\":[-0.4609375,0.5,0.80078125]}},{\"geometry\":\"box_18670\",\"id\":\"cluster_ms03_18670_1\",\"material\":\"m_12050\",\"transform\":{\"position\":[0.1015625,0.5,0.80078125],\"rotation\":[0,-180,0]}},{\"geometry\":\"box_18671\",\"id\":\"cluster_ms03_18671_0\",\"material\":\"m_12050\",\"transform\":{\"position\":[0.1015625,0.5625,0.61328125]}},{\"geometry\":\"box_18671\",\"id\":\"cluster_ms03_18671_1\",\"material\":\"m_12050\",\"transform\":{\"position\":[-0.4609375,0.5625,0.61328125],\"rotation\":[0,-180,0]}},{\"geometry\":\"box_18133\",\"id\":\"cluster_village_5603_18133_0\",\"material\":\"m_12269\",\"transform\":{\"position\":[-0.4921875,0.625,1.86328125]}},{\"geometry\":\"box_18133\",\"id\":\"cluster_village_5603_18133_1\",\"material\":\"m_12269\",\"transform\":{\"position\":[0.5078125,0.625,1.86328125],\"rotation\":[0,-180,0]}},{\"geometry\":\"box_18132\",\"id\":\"cluster_village_5603_18132_0\",\"material\":\"m_12269\",\"transform\":{\"position\":[0.0078125,0.625,2.36328125]}},{\"geometry\":\"box_18132\",\"id\":\"cluster_village_5603_18132_1\",\"material\":\"m_12269\",\"transform\":{\"position\":[0.0078125,0.625,1.36328125],\"rotation\":[0,-180,0]}},{\"geometry\":\"box_18158\",\"id\":\"cluster_village_5603_18158_0\",\"material\":\"m_31501\",\"transform\":{\"position\":[0.0078125,1.22265625,1.86328125]}},{\"geometry\":\"box_18154\",\"id\":\"cluster_village_5602_18154_0\",\"material\":\"m_12051\",\"transform\":{\"position\":[0.95703125,0.28125,2.0390625],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18154\",\"id\":\"cluster_village_5602_18154_1\",\"material\":\"m_12051\",\"transform\":{\"position\":[0.95703125,0.28125,2.3125],\"rotation\":[0,-270,0]}},{\"geometry\":\"box_18153\",\"id\":\"cluster_village_5602_18153_0\",\"material\":\"m_12051\",\"transform\":{\"position\":[0.515625,0.28125,2.17578125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18153\",\"id\":\"cluster_village_5602_18153_1\",\"material\":\"m_12051\",\"transform\":{\"position\":[1.3984375,0.28125,2.17578125],\"rotation\":[0,-270,0]}},{\"geometry\":\"box_18138\",\"id\":\"cluster_village_5602_18138_0\",\"material\":\"m_12051\",\"transform\":{\"position\":[1.01953125,0.265625,1.7578125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18138\",\"id\":\"cluster_village_5602_18138_1\",\"material\":\"m_12051\",\"transform\":{\"position\":[1.01953125,0.265625,2.03125],\"rotation\":[0,-270,0]}},{\"geometry\":\"box_18137\",\"id\":\"cluster_village_5602_18137_0\",\"material\":\"m_12051\",\"transform\":{\"position\":[0.51953125,0.265625,1.89453125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18137\",\"id\":\"cluster_village_5602_18137_1\",\"material\":\"m_12051\",\"transform\":{\"position\":[1.51953125,0.265625,1.89453125],\"rotation\":[0,-270,0]}},{\"geometry\":\"box_18196\",\"id\":\"cluster_village_5602_18196_0\",\"material\":\"m_31512\",\"transform\":{\"position\":[0.95703125,0.54296875,2.17578125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18155\",\"id\":\"cluster_village_5602_18155_0\",\"material\":\"m_31501\",\"transform\":{\"position\":[1.01953125,0.51171875,1.89453125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18852\",\"id\":\"cluster_ms02_18852\",\"material\":\"m_12256\",\"transform\":{\"position\":[-0.984375,0.5625,1.36328125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18855\",\"id\":\"cluster_ms02_18855\",\"material\":\"m_12256\",\"transform\":{\"position\":[-0.5625,0.5625,1.36328125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18857\",\"id\":\"cluster_ms02_18857\",\"material\":\"m_31512\",\"transform\":{\"position\":[-0.7734375,1.09765625,1.36328125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18821\",\"id\":\"cluster_ms02_pair_18853_0\",\"material\":\"m_12256\",\"transform\":{\"position\":[-1.16796875,0.5625,1.55078125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18821\",\"id\":\"cluster_ms02_pair_18853_1\",\"material\":\"m_12256\",\"transform\":{\"position\":[-1.16796875,0.5625,1.17578125],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18822\",\"id\":\"cluster_ms02_pair_18854_0\",\"material\":\"m_12256\",\"transform\":{\"position\":[-1.3515625,0.5625,1.9296875],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18822\",\"id\":\"cluster_ms02_pair_18854_1\",\"material\":\"m_12256\",\"transform\":{\"position\":[-1.3515625,0.5625,0.796875],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18820\",\"id\":\"cluster_ms02_pair_18851_0\",\"material\":\"m_12256\",\"transform\":{\"position\":[-0.9609375,0.5625,2.30859375],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18820\",\"id\":\"cluster_ms02_pair_18851_1\",\"material\":\"m_12256\",\"transform\":{\"position\":[-0.9609375,0.5625,0.41796875],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18823\",\"id\":\"cluster_ms02_pair_18856_0\",\"material\":\"m_31512\",\"transform\":{\"position\":[-1.1640625,1.09765625,1.9296875],\"rotation\":[0,-90,0]}},{\"geometry\":\"box_18823\",\"id\":\"cluster_ms02_pair_18856_1\",\"material\":\"m_31512\",\"transform\":{\"position\":[-1.1640625,1.09765625,0.796875],\"rotation\":[0,-90,0]}}],\"tick_rate_hz\":48000,\"version\":1}"
+  input geometry wire_30.out
 node box_19623 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.2734375 0.5859375 0.0048828125
 node box_19624 nw.geom.box@1.0.0 frequency=initialization residency=logical
@@ -34,6 +34,52 @@ node box_19629 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 0.01953125 0.048828125 0.078125
 node road_13497 nw.geom.box@1.0.0 frequency=initialization residency=logical
   param half_extents 4 0.001953125 4
+node box_18695 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.015625 0.0625 0.1484375
+node box_18691 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.28125 0.5 0.00390625
+node box_18693 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.27734375 0.5 0.00390625
+node box_18710 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.27734375 0.00390625 0.4296875
+node box_18712 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.15625 0.0390625 0.0625
+node box_18670 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.5 0.4375
+node box_18671 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.046875 0.5625 0.09375
+node box_18133 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.625 0.5
+node box_18132 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.5 0.625 0.00390625
+node box_18158 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.49609375 0.00390625 0.49609375
+node box_18154 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.28125 0.4375
+node box_18153 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.140625 0.28125 0.00390625
+node box_18138 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.265625 0.49609375
+node box_18137 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.140625 0.265625 0.00390625
+node box_18196 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.13671875 0.00390625 0.4375
+node box_18155 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.13671875 0.00390625 0.49609375
+node box_18852 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.18359375 0.5625 0.00390625
+node box_18855 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.94921875 0.5625 0.00390625
+node box_18857 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.94140625 0.00390625 0.20703125
+node box_18821 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.5625 0.1875
+node box_18822 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.375 0.5625 0.00390625
+node box_18820 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.00390625 0.5625 0.39453125
+node box_18823 nw.geom.box@1.0.0 frequency=initialization residency=logical
+  param half_extents 0.375 0.00390625 0.18359375
 node wire_00 nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a box_19623.out
   input b box_19624.out
@@ -58,6 +104,75 @@ node wire_06 nw.geom.library@1.0.0 frequency=initialization residency=logical
 node wire_07 nw.geom.library@1.0.0 frequency=initialization residency=logical
   input a wire_06.out
   input b road_13497.out
+node wire_08 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_07.out
+  input b box_18695.out
+node wire_09 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_08.out
+  input b box_18691.out
+node wire_10 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_09.out
+  input b box_18693.out
+node wire_11 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_10.out
+  input b box_18710.out
+node wire_12 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_11.out
+  input b box_18712.out
+node wire_13 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_12.out
+  input b box_18670.out
+node wire_14 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_13.out
+  input b box_18671.out
+node wire_15 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_14.out
+  input b box_18133.out
+node wire_16 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_15.out
+  input b box_18132.out
+node wire_17 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_16.out
+  input b box_18158.out
+node wire_18 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_17.out
+  input b box_18154.out
+node wire_19 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_18.out
+  input b box_18153.out
+node wire_20 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_19.out
+  input b box_18138.out
+node wire_21 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_20.out
+  input b box_18137.out
+node wire_22 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_21.out
+  input b box_18196.out
+node wire_23 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_22.out
+  input b box_18155.out
+node wire_24 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_23.out
+  input b box_18852.out
+node wire_25 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_24.out
+  input b box_18855.out
+node wire_26 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_25.out
+  input b box_18857.out
+node wire_27 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_26.out
+  input b box_18821.out
+node wire_28 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_27.out
+  input b box_18822.out
+node wire_29 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_28.out
+  input b box_18820.out
+node wire_30 nw.geom.library@1.0.0 frequency=initialization residency=logical
+  input a wire_29.out
+  input b box_18823.out
 node image nw.render.film@1.0.0 frequency=frame residency=gpu
   input shader film.out
 node present nw.render.present@1.0.0 frequency=frame residency=gpu

@@ -1,0 +1,134 @@
+{
+  "graph": "a682dd8b347c61ed9d8f98793271d22e35a87df37161bd6eaec400d54da2e378",
+  "parent_graph": "eec1c8c931352f0c7afd3511fc2299fa247951fc9287aff57ecf49ef4e0f84fc",
+  "objects": 47,
+  "new_owners": 35,
+  "delta_source": [
+    -11.25,
+    0,
+    -12.375
+  ],
+  "cpu_samples": [
+    {
+      "tick": 0,
+      "pixel": [
+        0,
+        160
+      ],
+      "owner": "cluster_village_5603_18133_1",
+      "depth": 2.368304132293985,
+      "rgb": [
+        0.09956805313931377,
+        0.10824182730953011,
+        0.11192647238188042
+      ],
+      "negative": "miss"
+    },
+    {
+      "tick": 60000,
+      "pixel": [
+        560,
+        400
+      ],
+      "owner": "cluster_ms03_18671_0",
+      "depth": 2.8117119939205266,
+      "rgb": [
+        0.12458667977978685,
+        0.12820238952332294,
+        0.12556920873344918
+      ],
+      "negative": "miss"
+    },
+    {
+      "tick": 117516,
+      "pixel": [
+        160,
+        100
+      ],
+      "owner": "cluster_village_5603_18132_1",
+      "depth": 2.6697356227667477,
+      "rgb": [
+        0.10732065411082523,
+        0.11442706985838486,
+        0.11615399024739528
+      ],
+      "negative": "miss"
+    },
+    {
+      "tick": 175000,
+      "pixel": [
+        480,
+        220
+      ],
+      "owner": "cluster_ms03_18671_0",
+      "depth": 2.812611467098765,
+      "rgb": [
+        0.12101260120508506,
+        0.1253508893681581,
+        0.1236202523660534
+      ],
+      "negative": "miss"
+    },
+    {
+      "tick": 235031,
+      "pixel": [
+        400,
+        100
+      ],
+      "owner": "cluster_village_5602_18137_1",
+      "depth": 1.949411435148503,
+      "rgb": [
+        0.09917647058823531,
+        0.10792941176470587,
+        0.1117129411764706
+      ],
+      "negative": "miss"
+    },
+    {
+      "tick": 235031,
+      "pixel": [
+        880,
+        100
+      ],
+      "owner": "cluster_village_5603_18133_1",
+      "depth": 2.954638802597172,
+      "rgb": [
+        0.09938885884391836,
+        0.10809886107349337,
+        0.11182875716501756
+      ],
+      "negative": "miss"
+    }
+  ],
+  "studio_changed_owner": "cluster_ms03_18695_0",
+  "studio_undo_save_reopen": true,
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 7776,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "a9d8fd1490a554e4a7d16ac0021c2e760d122418ec1f44d4957d0da0a91902b2",
+        "FilmPrepare": "47ce78d84e07ed748d8cb70c1814ba955535692a278d0c08cd6af49a546ba31c",
+        "FilmRefit": "893601c284d085a487244da0353145a8cfe76321f8bcc0c03381e0e1ca3b0037"
+      }
+    },
+    "2560": {
+      "scratch": 7776,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "fef026d45c857de27f82f743178117910825c52290ac4b7a18ee7d2a01d77a58",
+        "FilmPrepare": "d9b843c2a738dcb4286ae7d9932c28ab178bf501965884a386337edca54e24d9",
+        "FilmRefit": "08a9d0035c390a7e6efb1691a5ad96de54ecf9d675a17a5cb949e3f86569b137"
+      }
+    },
+    "3840": {
+      "scratch": 7776,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "231babd7b3421e244d97fa3f3bb3ade2d9503bc5ded2ba3b09743d7610367712",
+        "FilmPrepare": "88305b281aa6b9eaf1ede982aca034e6907f4b65abb2bf53e423df1040d914bc",
+        "FilmRefit": "160dd7823edee32ef5445377444f6ef4785d1dc2696e4ebcb8374d14485f1364"
+      }
+    }
+  }
+}

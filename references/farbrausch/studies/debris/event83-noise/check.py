@@ -8,8 +8,9 @@ def run(repo, inputs, graph):
     sys.path.insert(0,str(repo/'tools'))
     import nw03_compiler as compiler, nw13_film as film, nw13_scene as scenes
     import nw20_composition as comp, nw20_whole_film as whole
-    text=graph.read_text()
-    assert source.make(repo,inputs)==text
+    text=source.make(repo,inputs,False)
+    assert graph.read_text()==text
+    assert sha256(text.encode()).hexdigest()=='eec1c8c931352f0c7afd3511fc2299fa247951fc9287aff57ecf49ef4e0f84fc'
     def oracle(raw):
         doc,diag=compiler.parse_graph_text(raw,source_name=graph.name)
         assert not diag and doc is not None

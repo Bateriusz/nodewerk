@@ -17,7 +17,8 @@ def authority(repo, inputs):
     need, f = ns['need'], ns['F']
     routes = [(5461,5452,5434),(5452,5444,5425,5783,5782,5775,5764,5757,19724,19717,19707,19691,19678),
               (5452,5444,5425,5783,5782,5779,5770,13497,13496,13495,13492,13479,13472,13471,13468,13465),
-              (5452,5444,5426,5402,5382),(5402,5383)]
+              (5452,5444,5426,5402,5382),(5402,5383),
+              (5452,5444,5425,5783,5782,5778,5769,5762,5754,5614,5610)]
     cubes = ns['CUBES']
     routes.extend(x for x in ns['PATHS'] if x[0]==19678)
     ids = set().union(*routes,cubes)
@@ -45,6 +46,8 @@ def authority(repo, inputs):
         need(all(ops[k][0][0]==0x81 and ops[k][3][:4]==(1,1,1,15) for k in cubes),'closed source boxes')
         d=lambda k:tuple(map(f,ops[k][3]))
         need(d(5775)==(1,1,1,0,0,0,120,0,-12) and d(5764)==(0,1.25,1.25,1.25,0,0,0,0,0,0),'actual different placement')
+        need(d(5778)==(1,1,1,0,0,0,-11.25,0,-12.375) and d(5769)==(1,1,1,0,0,0,12,0,56)
+             and child(5610)==[5603,5604,5600,5602], 'distinct Event83 outer cluster transform, same original donor root')
         need(d(5779)==(1,1,1,0,0,0,0,-.125,0) and d(5426)==(1,1,1,0,0,0,-24,0,0)
              and ops[5382][3][6]==2 and ops[5452][3][:2]==(4,3),'actual road/light/viewport')
         need(ops[13465][3]==(2,16,16) and d(13472)==(0,256,256,256,.5,0,0,0,0,0)
@@ -55,7 +58,7 @@ def authority(repo, inputs):
     need(answers[0]==answers[1],'author twins disagree')
     return answers[0], cubes, f
 
-def make(repo, inputs):
+def make(repo, inputs, include_cluster=True):
     (camera,rows),cubes,F=authority(repo,inputs)
     duration=470064 # carrier, crop only first 235032 ticks
     rgb=lambda v:[(v>>s&255)/255 for s in (16,8,0)]
@@ -82,6 +85,35 @@ def make(repo, inputs):
             uv.append(dict(object=name,axis='y',front=1,uv_min=[99,0],uv_max=[3,96]))
     half['road_13497']=[4,.001953125,4]
     ambient=rgb(rows[5383][0]); palette={24162:(.32,.32,.32),12050:(.325,.285,.269),31512:(.351,.328,.315),31580:(.395,.369,.346)}
+    if include_cluster:
+        # Re-derive the admitted common source donor from BOTH pinned projects,
+        # not from a frozen graph or another viewport's actual world placement.
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('event82_source',repo/ROOT/'event82-town/event82.py')
+        donor=importlib.util.module_from_spec(spec); spec.loader.exec_module(donor)
+        donor_text=donor.entry(repo,inputs)
+        donor_scene=donor.read_param(donor_text,'scene')
+        cluster=[o for o in donor_scene['objects'] if o['id'].startswith(('ms03_','ms02_','village_'))]
+        assert len(cluster)==35
+        # The source occurrence uses the same inner (12,0,56) translation
+        # plus a different outer (-11.25,0,-12.375) translation; all rotations
+        # and repeats are identical before this outer chart.
+        delta=chart((-11.25,0,-12.375))
+        for obj in cluster:
+            assert set(obj)=={'id','geometry','material','transform'}
+            name=obj['geometry']
+            prefix='node '+name+' '
+            size=donor_text.split(prefix,1)[1].splitlines()[1].removeprefix('  param half_extents ')
+            h=[float(n) for n in size.split()]
+            assert name not in half or half[name]==h
+            half[name]=h
+            obj['id']='cluster_'+obj['id']
+            obj['transform']['position']=[a+b for a,b in zip(obj['transform']['position'],delta,strict=True)]
+            objects.append(obj)
+        for material in donor_scene['materials']:
+            if material['id'] in {o['material'] for o in cluster}:
+                key=int(material['id'].removeprefix('m_'))
+                palette[key]=tuple(material['base_color'][:3])
     materials=[dict(id=f'm_{k}',base_color=[*v,1],roughness=1.,specular=0.,metallic=0.,emission=[a*c for a,c in zip(ambient,v,strict=True)]) for k,v in palette.items()]
     lamp=tuple(map(F,rows[5382]))
     lamps=[dict(id='point_5382',type='point',color=rgb(rows[5382][8]),range=lamp[10]/32,intensity=lamp[9],position=chart((lamp[3]-24,lamp[4],lamp[5])))]
@@ -107,5 +139,5 @@ def make(repo, inputs):
     return text+'node image nw.render.film@1.0.0 frequency=frame residency=gpu\n  input shader film.out\nnode present nw.render.present@1.0.0 frequency=frame residency=gpu\n  input image image.image\nlayout film 490 170\nlayout image 680 170\nlayout present 890 170\n'
 
 if __name__=='__main__':
-    p=ArgumentParser();p.add_argument('--repo',type=Path,required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
-    a.out.write_text(make(a.repo,a.inputs))
+    p=ArgumentParser();p.add_argument('--repo',type=Path,required=True);p.add_argument('--inputs',type=Path,required=True);p.add_argument('--out',type=Path,required=True);p.add_argument('--original',action='store_true'); a=p.parse_args()
+    a.out.write_text(make(a.repo,a.inputs,not a.original))
