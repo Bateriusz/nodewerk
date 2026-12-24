@@ -65,7 +65,13 @@ The source-owned plan is rederived independently from the pinned original
 inputs before any stock geometry materialization, recipe wire generation or
 shader emission. Validate the exact dependency graph, actual source clock,
 profile/scope, bounded integer arithmetic, resource identity and lifetime,
-exact prospective cardinality/stage costs, and immutable plan equality.
+exact prospective cardinality/stage costs, and exact recursive types and
+canonical bytes (never permissive Python integer/float/boolean equality).
+At the stock entrypoint the original pinned source is re-read, the exact
+expected typed plan rebuilt and the supplied data and preflight receipt
+validated by type and canonical bytes including the fresh manifest digest.
+Use the freshly authenticated plan/data/receipt rather than caller-supplied
+mutable state or a stale receipt as stock-consumer authority.
 Only after the scoped check may the proof call existing pure stock assembly,
 mesh, camera, image-recipe reader/packet and parameter-cost functions. The
 stock readback matches 52 triangles, 104 corners, 156 indices, UV0 pre-scene
@@ -101,7 +107,9 @@ optional `--write-manifest` or `--write-receipt` require unused destinations.
 The second tests source identity/profile/phase rejection, missing/cyclic/
 duplicate owners, wrong view, alias, early/late retirement, wrong layout,
 operation reorder, uninitialized resource, incomplete mip, overflow,
-wrong cost/metadata, stale plan, missing obligations, full phase refusal
+wrong cost/metadata, noncanonical numerics including Boolean mip/ordinal
+and float clock/retirement, stale plan/receipt and modified source controls,
+missing obligations, full phase refusal
 and post-preflight exact stock readback. Test guards ensure that neither
 materialization nor shader generation occurs before preflight. Existing
 whole-master linked duration and historical target proof are unmodified.

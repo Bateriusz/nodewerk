@@ -1,5 +1,5 @@
 """Private exact source-owner preflight; never a complete phase or runtime admission."""
-from dataclasses import dataclass,asdict,replace
+from dataclasses import dataclass,asdict,fields,is_dataclass
 from hashlib import sha256
 from pathlib import Path
 from copy import deepcopy
@@ -24,6 +24,18 @@ DESIGN='425e9919e57d28ed7291918050893d48cd78eef0bbbc3d4a43a802e6f319077b'
 
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
 def digest(value):return sha256(canonical(value)).hexdigest()
+
+
+def same_typed(actual,expected):
+ # Python numeric equality is intentionally not an authorization predicate:
+ # e.g. True==1==1.0, tuple/list canonical JSON also shares representation.
+ if type(actual) is not type(expected):return False
+ if is_dataclass(expected):return all(same_typed(getattr(actual,f.name),getattr(expected,f.name)) for f in fields(expected))
+ if type(expected) in (tuple,list):return len(actual)==len(expected) and all(same_typed(a,b) for a,b in zip(actual,expected,strict=True))
+ if type(expected) is dict:
+  return len(actual)==len(expected) and all(type(k) is str for k in actual) and actual.keys()==expected.keys() and all(same_typed(actual[k],expected[k]) for k in expected)
+ return actual==expected
+
 
 def integer(n,limit=MAX):
  require(type(n) is int and 0<=n<=limit,'bounded nonnegative integer');return n
@@ -188,13 +200,22 @@ def preflight(candidate,expected,*,complete=False):
  require(candidate.image_recipe_bytes==524 and candidate.image_glow_count==10 and candidate.image_pixel_visits==5592405,'actual known checker cost')
  require(candidate.local_parameter_fields==expected.local_parameter_fields,'unknown local metadata')
  parm=add(6,40,candidate.image_recipe_bytes,*(len(v.encode('utf-8')) for v in candidate.local_parameter_fields));require(parm<=nwp.MAX_SECTION_BYTES and 1<=nwp.MAX_RECORD_COUNT,'known inert local record bound')
- require(candidate==expected,'stale or changed prospective source plan')
+ require(same_typed(candidate,expected) and canonical(asdict(candidate))==canonical(asdict(expected)),'stale or changed prospective source plan / noncanonical type or bytes')
  require(candidate.unknown_obligations,'missing unresolved production obligations')
  if complete:raise ValueError('FULL_PHASE_REFUSED: '+ '; '.join(candidate.unknown_obligations))
  return dict(scope=SCOPE,private_isolated_preflight=True,full_phase_admitted=False,geometry_quads=26,geometry_triangles=52,geometry_corners=104,geometry_placements=1,submitted_triangles_upper=156,source_material_submissions=['ambient_depth_test_write','one_unshadowed_additive_equal_depth_light','texture_postlight_mul2_equal_depth'],generated_source_shadow_phase_no_submission=True,checker_packet_bytes=candidate.image_recipe_bytes,checker_image_stage_count=15,checker_pixel_visits=candidate.image_pixel_visits,checker_glow_evaluations_upper=mul(candidate.image_glow_count,1024,1024),known_resources={r.identity:r.bytes() for r in candidate.resources},known_resource_peak_bytes=peak,known_resource_liveness=ledger,inert_local_parameter_record_bytes=parm,known_wire_cap_context=[nwp.MAX_SECTION_BYTES,nwp.MAX_LINKED_FILM_PARAMETER_BYTES],unknown_obligations=list(candidate.unknown_obligations),tube_witness=candidate.tube_demand_witness,manifest_sha256=digest(asdict(candidate)))
 
 
-def verify_known(plan,data,receipt):
+def verify_known(plan,data,receipt,project):
+ # Rebuild authenticated source controls and exact expected plan immediately
+ # before any stock consumer; a previously returned receipt is not a token
+ # capable of widening a bound or substituting another data owner.
+ expected_data=source_data(project)
+ require(same_typed(data,expected_data) and canonical(data)==canonical(expected_data),'changed or noncanonical materialization source data')
+ expected=build(expected_data,load_tube_witness());fresh=preflight(plan,expected)
+ require(same_typed(receipt,fresh) and canonical(receipt)==canonical(fresh) and fresh['manifest_sha256']==digest(asdict(plan)),'stale or changed preflight receipt')
+ # Use the fresh receipt and authenticated input, not mutable caller objects.
+ plan=expected;data=expected_data;receipt=fresh
  # Isolated post-preflight exact stock readers/materialization only, no
  # shader source emission, pipeline assembly or native runtime operations.
  parsed=retained.assembly(data['wall'],version=2);faces=mesh.assembly_faces(parsed,triangle_limit=plan.geometry_triangles);ranges,tri=mesh.assembly_ranges(parsed,(433,),faces)
@@ -230,11 +251,12 @@ def load_tube_witness():
 
 
 def prove(project):
- data=source_data(project);plan=build(data,load_tube_witness());receipt=preflight(plan,build(source_data(project),load_tube_witness()))
- try:preflight(plan,plan,complete=True)
+ data=source_data(project);plan=build(data,load_tube_witness());expected=build(source_data(project),load_tube_witness());receipt=preflight(plan,expected)
+ receipt=verify_known(plan,data,receipt,project)
+ try:preflight(plan,expected,complete=True)
  except ValueError as ex:require(str(ex).startswith('FULL_PHASE_REFUSED:'),'wrong full phase refusal');receipt['full_phase_refusal']=str(ex)
  else:raise ValueError('missing refusal')
- return asdict(plan),verify_known(plan,data,receipt)
+ return asdict(plan),receipt
 
 if __name__=='__main__':
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('project',type=Path);p.add_argument('--write-manifest',type=Path);p.add_argument('--write-receipt',type=Path);a=p.parse_args();plan,receipt=prove(a.project)

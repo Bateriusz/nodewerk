@@ -1,5 +1,6 @@
 """Private source-owner scoped preflight negatives, never runtime/CI."""
 from dataclasses import replace
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 import argparse,unittest,sys
@@ -69,9 +70,32 @@ class Preflight(unittest.TestCase):
   self.reject('stale or changed prospective',tube_demand_witness={})
   with self.assertRaisesRegex(ValueError,'FULL_PHASE_REFUSED'):m.preflight(self.expected,self.expected,complete=True)
 
+ def test_noncanonical_python_numeric_equality_rejected_before_stock(self):
+  p=self.expected;a,b,image=p.resources;ops=p.operations
+  cases=(replace(p,geometry_triangles=52.0),replace(p,event=(352.0,*p.event[1:])),replace(p,operations=(replace(ops[0],ordinal=0.0),*ops[1:])),replace(p,operations=(replace(ops[0],ordinal=False),*ops[1:])),replace(p,resources=(replace(a,width=1024.0),b,image)),replace(p,resources=(replace(a,samples=True),b,image)),replace(p,resources=(replace(a,mips=True),b,image)),replace(p,resources=(replace(a,retire_after=14.0),b,image)),replace(p,source_owners=list(p.source_owners)))
+  receipt=m.preflight(p,p)
+  with patch.object(m.mesh,'assembly_faces',side_effect=AssertionError('premature geometry materialization')),patch.object(m.texture,'payload',side_effect=AssertionError('premature wire write')),patch.object(m.texture,'stages',side_effect=AssertionError('premature shader emission')):
+   for altered in cases:
+    with self.subTest(altered=altered):
+     with self.assertRaises(ValueError):m.preflight(altered,p)
+     with self.assertRaises(ValueError):m.verify_known(altered,self.data,receipt,PROJECT)
+
+ def test_stale_token_and_changed_data_no_stock_execution(self):
+  p=self.expected;receipt=m.preflight(p,p)
+  data=deepcopy(self.data);data['camera']['position'][0]+=1
+  numeric_data=deepcopy(self.data);numeric_data['wall']['version']=2.0
+  stale=deepcopy(receipt);stale['manifest_sha256']='0'*64
+  changed_cost=deepcopy(receipt);changed_cost['known_resource_peak_bytes']=float(changed_cost['known_resource_peak_bytes'])
+  with patch.object(m.mesh,'assembly_faces',side_effect=AssertionError('premature geometry materialization')),patch.object(m.texture,'payload',side_effect=AssertionError('premature wire write')),patch.object(m.texture,'stages',side_effect=AssertionError('premature shader emission')):
+   with self.assertRaises(ValueError):m.verify_known(replace(p,geometry_triangles=999999),self.data,receipt,PROJECT)
+   for bad in (data,numeric_data):
+    with self.assertRaisesRegex(ValueError,'changed or noncanonical materialization source data'):m.verify_known(p,bad,receipt,PROJECT)
+   for bad in (stale,changed_cost):
+    with self.assertRaisesRegex(ValueError,'stale or changed preflight receipt'):m.verify_known(p,self.data,bad,PROJECT)
+
  def test_post_preflight_known_stock_readback(self):
   with patch.object(m.texture,'stages',side_effect=AssertionError('no HLSL generation')):
-   r=m.verify_known(self.expected,self.data,m.preflight(self.expected,self.expected))
+   r=m.verify_known(self.expected,self.data,m.preflight(self.expected,self.expected),PROJECT)
    self.assertEqual(r['checker_packet_sha256'],'10acd61b774d378b8fb1461ca4b0b7df0c688751b53410aae4588ef6cc9f5581')
    self.assertEqual(r['stock_geometry_range']['index_count'],156)
    self.assertFalse(r['full_phase_admitted'])
