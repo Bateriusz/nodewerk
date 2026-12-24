@@ -1,0 +1,1067 @@
+{
+  "graph": "94f8fd0584327cf5623a6ca43d5ef02bd9e7386f075441fa481d2c02dcc7a1ab",
+  "previous_graph": "fdbe55615e62a483a6ee6c48865b90c2eda76c9662a624eac6c2ba8ac3505241",
+  "source_window": [
+    9107505,
+    9401296
+  ],
+  "selected_local": [
+    0,
+    293791
+  ],
+  "world_corner_field_residual": 0.00019246642618485355,
+  "world_corners": 1920,
+  "source_nonorthogonal_axis_cosine": 0.11244121114241018,
+  "inside_outside_controls": 480,
+  "min_signed_field_margin": 0.04622880803135487,
+  "prior_authored_camera_lights_99_objects_unchanged": true,
+  "studio_edit_undo_save_reopen": true,
+  "receiver_only_controls": [
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_0_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_0_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_1_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_1_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_1_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_1_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_2_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_2_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_2_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_2_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_3_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_3_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_3_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_3_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_4_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_4_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_4_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_4_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_5_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_5_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_5_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 0,
+      "owner": "sheared88_2401_5_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_0_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_0_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_1_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_1_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_1_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_1_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_2_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_2_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_2_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_2_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_3_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_3_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_3_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_3_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_4_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_4_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_4_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_4_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_5_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_5_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_5_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 146895,
+      "owner": "sheared88_2401_5_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_0_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_0_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_0_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_0_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_1_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_1_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_1_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_1_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_2_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_2_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_2_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_2_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_3_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_3_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_3_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_3_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_4_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_4_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_4_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_4_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_5_0_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_5_0_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_5_1_10311_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    },
+    {
+      "tick": 293790,
+      "owner": "sheared88_2401_5_1_10313_0",
+      "primary_hit": true,
+      "point_occlusion_miss": true
+    }
+  ],
+  "new_viewport_cpu": [
+    {
+      "tick": 0,
+      "pixel": [
+        5,
+        65
+      ],
+      "owner": "sheared88_2401_0_1_10289_1",
+      "depth": 6.396377327163805,
+      "rgb": [
+        0.10800516112441931,
+        0.12756091166642702,
+        0.14221281085818196
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        105,
+        165
+      ],
+      "owner": "sheared88_2401_0_0_10289_0",
+      "depth": 6.8685623486772185,
+      "rgb": [
+        0.10795504857132449,
+        0.1275181140175966,
+        0.14218398795182677
+      ],
+      "prior_owner": "road_1_0",
+      "prior_depth": 22.783012293339585
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        605,
+        65
+      ],
+      "owner": "sheared88_2401_2_1_10289_0",
+      "depth": 8.375918701720222,
+      "rgb": [
+        0.1073984340505432,
+        0.12704274823950018,
+        0.14186384365229243
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        355,
+        165
+      ],
+      "owner": "sheared88_2401_1_1_10289_0",
+      "depth": 7.495129058410366,
+      "rgb": [
+        0.10833035180888619,
+        0.12783863442963186,
+        0.14239984863748317
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        805,
+        65
+      ],
+      "owner": "sheared88_2401_3_1_10289_0",
+      "depth": 9.101147424179954,
+      "rgb": [
+        0.10727695091350131,
+        0.12693899793509839,
+        0.14179397099830757
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        755,
+        315
+      ],
+      "owner": "sheared88_2401_2_1_10313_0",
+      "depth": 8.633860758893734,
+      "rgb": [
+        0.10739839931068165,
+        0.1270427185705988,
+        0.1418638236711956
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        855,
+        265
+      ],
+      "owner": "sheared88_2401_3_1_10289_0",
+      "depth": 9.268820192375953,
+      "rgb": [
+        0.10727149655800894,
+        0.1269343397491441,
+        0.1417908338526649
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        1105,
+        515
+      ],
+      "owner": "sheared88_2401_2_0_10313_0",
+      "depth": 8.318367895387054,
+      "rgb": [
+        0.10741730048272437,
+        0.1270588607480296,
+        0.14187469493354699
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        1355,
+        215
+      ],
+      "owner": "sheared88_2401_2_0_10289_0",
+      "depth": 7.372401425428981,
+      "rgb": [
+        0.10741201092717373,
+        0.12705434330625215,
+        0.1418716525747989
+      ],
+      "prior_owner": "road_1_1",
+      "prior_depth": 9.164262819769359
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        855,
+        515
+      ],
+      "owner": "sheared88_2401_2_1_10311_0",
+      "depth": 8.306481481030342,
+      "rgb": [
+        0.10736544139552737,
+        0.12701457150580472,
+        0.14184486748470165
+      ],
+      "prior_owner": null,
+      "prior_depth": null
+    }
+  ],
+  "prior_cpu_unchanged": [
+    {
+      "tick": 0,
+      "pixel": [
+        105,
+        65
+      ],
+      "owner": "house88_2401_1_1_10311_0",
+      "depth": 5.228843508565653,
+      "rgb": [
+        0.10951103347043906,
+        0.12884697258067485,
+        0.1430789335147162
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        305,
+        65
+      ],
+      "owner": "house88_2401_1_1_10289_0",
+      "depth": 5.452603254748023,
+      "rgb": [
+        0.10758007988836903,
+        0.12719787932539933,
+        0.14196831968973475
+      ]
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        205,
+        65
+      ],
+      "owner": "house88_2402_0_0_10311_0",
+      "depth": 5.604799499852675,
+      "rgb": [
+        0.1072911487032572,
+        0.12695112328059796,
+        0.14180213704731748
+      ]
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        505,
+        65
+      ],
+      "owner": "house88_2401_2_1_10313_0",
+      "depth": 5.913851555374297,
+      "rgb": [
+        0.10736423093578529,
+        0.12701353773626464,
+        0.1418441712725624
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        755,
+        65
+      ],
+      "owner": "house88_2401_3_1_10311_0",
+      "depth": 6.956865247823903,
+      "rgb": [
+        0.10723921474356063,
+        0.12690677009497475,
+        0.14177226653455083
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1055,
+        165
+      ],
+      "owner": "house88_2401_4_0_10311_0",
+      "depth": 7.526710505112236,
+      "rgb": [
+        0.10803223142560109,
+        0.12758403052930994,
+        0.1422283807046133
+      ]
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        1305,
+        265
+      ],
+      "owner": "house88_2401_3_0_10289_0",
+      "depth": 6.462003653469296,
+      "rgb": [
+        0.10723734322437894,
+        0.12690517176051022,
+        0.14177119010521758
+      ]
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        1305,
+        315
+      ],
+      "owner": "house88_2401_3_0_10313_0",
+      "depth": 6.32478804674357,
+      "rgb": [
+        0.1072530490398228,
+        0.12691858500594375,
+        0.1417802235154075
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        705,
+        65
+      ],
+      "owner": "house88_2401_4_1_10289_0",
+      "depth": 6.614314255137779,
+      "rgb": [
+        0.10718479406990691,
+        0.12686029317978464,
+        0.141740965754933
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        1055,
+        65
+      ],
+      "owner": "house88_2401_4_0_10289_1",
+      "depth": 6.54978280414721,
+      "rgb": [
+        0.10802168263005585,
+        0.12757502153616457,
+        0.1422223134235154
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        1155,
+        65
+      ],
+      "owner": "tower88_2348_2_3",
+      "depth": 2.7830424382055727,
+      "rgb": [
+        0.10351111879599711,
+        0.11568673721688996,
+        0.12619214433328632
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        805,
+        515
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 3.6174641755908135,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        1055,
+        65
+      ],
+      "owner": "tower88_2348_2_1",
+      "depth": 2.3240110969624026,
+      "rgb": [
+        0.10677466117845119,
+        0.11839493025685154,
+        0.12825333744328837
+      ]
+    },
+    {
+      "tick": 73447,
+      "pixel": [
+        1005,
+        465
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 3.1727267601584006,
+      "rgb": [
+        0.10271523806028658,
+        0.1150481320176094,
+        0.12577028328894363
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        955,
+        65
+      ],
+      "owner": "tower88_2348_2_2",
+      "depth": 1.7881803295242018,
+      "rgb": [
+        0.103560867312512,
+        0.11572665483252938,
+        0.1262185138132722
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1355,
+        565
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 2.546725150229891,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        55,
+        65
+      ],
+      "owner": "tower88_2348_2_5",
+      "depth": 1.3867118800099378,
+      "rgb": [
+        0.10331604243155909,
+        0.11553021027133492,
+        0.12608874301304338
+      ]
+    },
+    {
+      "tick": 220343,
+      "pixel": [
+        1555,
+        415
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 1.9261590683647307,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        1855,
+        65
+      ],
+      "owner": "tower88_2374_1_5",
+      "depth": 1.1765588074668925,
+      "rgb": [
+        0.10145882352941177,
+        0.11404,
+        0.1251043137254902
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        1845,
+        725
+      ],
+      "owner": "bridge_32823_0_0",
+      "depth": 0.22143052496839596,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        345,
+        785
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.18812653571023422,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        365,
+        865
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.19076834414299332,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        485,
+        845
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.19529597495566187,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        505,
+        925
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.19352178558568134,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1845,
+        925
+      ],
+      "owner": "bridge_32823_0_0",
+      "depth": 0.19740640486023858,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        525,
+        885
+      ],
+      "owner": "bridge_32804_1_0",
+      "depth": 0.1955855664021955,
+      "rgb": [
+        0.07521176470588235,
+        0.09774509803921569,
+        0.1169686274509804
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        545,
+        965
+      ],
+      "owner": "bridge_32805_1_0",
+      "depth": 0.1972274604959149,
+      "rgb": [
+        0.07663971175198062,
+        0.09917049972516048,
+        0.1180274972748251
+      ]
+    },
+    {
+      "tick": 0,
+      "pixel": [
+        825,
+        865
+      ],
+      "owner": "tower88_2374_1_1",
+      "depth": 4.025789554352134,
+      "rgb": [
+        0.1029571684907715,
+        0.11524225410630894,
+        0.12589851986948045
+      ]
+    },
+    {
+      "tick": 146895,
+      "pixel": [
+        1745,
+        925
+      ],
+      "owner": "tower88_2374_1_1",
+      "depth": 2.7159732781331853,
+      "rgb": [
+        0.10289872511105462,
+        0.1151953598362555,
+        0.12586754162852545
+      ]
+    },
+    {
+      "tick": 293790,
+      "pixel": [
+        1065,
+        65
+      ],
+      "owner": "house88_2401_4_0_10289_1",
+      "depth": 6.563997682942086,
+      "rgb": [
+        0.10802290276201915,
+        0.12757606356607656,
+        0.14222301519876226
+      ]
+    }
+  ],
+  "prior_cpu_source_occluded": [],
+  "linked_source_profiles": {
+    "1920": {
+      "scratch": 24208,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "0eaca2d78620e4b83b09ebec0d7e9a81a73655cad382c2eeb5767241432d88e5",
+        "FilmPrepare": "c0978925b87a6b9a8615df2bb74ad280b67d9537ae060adf26c98debc93a2942",
+        "FilmRefit": "5004f7cf1576a0093bfede089cf10c8334abd1c7b5984e7e02260ea2eaa167a1"
+      }
+    },
+    "2560": {
+      "scratch": 24208,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "4e4bb27c585074fb0746362fcdf65279d2cd19433fbd03dfbc7dc20666e217d3",
+        "FilmPrepare": "955deb83f6bf8194cbf9b8df827e306c63436c29215b5ebbd2efef2e6a3da769",
+        "FilmRefit": "d73318dfefece48201b366ed55483351ec798fa77f3a3ceea68c81221ebf3435"
+      }
+    },
+    "3840": {
+      "scratch": 24208,
+      "frame_operations": 13,
+      "roles": {
+        "CSMain": "f3bdc2be188269c76544fb890660400c19fec18012ddb5980724d827f5bfb9dc",
+        "FilmPrepare": "80edcdfaebbbdc86c21f9e8d8fc3776a010b2aa73051ec988fc547adc282e6e0",
+        "FilmRefit": "d0092d8cb6978c0b8b654618d8cca75a7094e9c30a5feb04c2e2dd081ac61fa8"
+      }
+    }
+  }
+}

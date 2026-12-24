@@ -112,7 +112,10 @@ The [additional actual low-house geometry study](../../references/farbrausch/stu
 restores fifty-two genuine closed components in thirteen source occurrences.
 Ten new nearer FHD CPU rays, nineteen earlier witnesses unchanged and one
 legitimately source-occluded; source R2T texture/material response remains
-omitted, as do the other anisotropic repeat, rails/glass and bent bridge.
+omitted. The [actual second anisotropic house study](../../references/farbrausch/studies/debris/event88-wool/sheared-houses/README.md)
+restores another 48 genuine nonorthogonal closed components through stock
+nested rotate and positive scale, not fitted boxes. Ten new nearer FHD
+witnesses and all 30 earlier witnesses unchanged. Other rails/glass, bent bridge and R2T response remain omitted.
 The existing stock finite-patch route retains actual motion without a new
 engine operator or proxy solids. No original-frame parity claim.
 The linked score retains only the existing zero-gain clock marker;
