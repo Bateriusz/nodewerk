@@ -13,7 +13,7 @@ F=lambda x:struct.unpack('<f',struct.pack('<f',x))[0]
 B=lambda beat:(beat*480000+22)//23
 BEATS=(381,415,416,448,449)
 BEGIN=B(381);END=B(449)
-PROGRAMS=(68152,161928,160156,160428)
+PROGRAMS=(68152,147108,161928,160156,160428)
 
 
 def load(path):
@@ -23,10 +23,11 @@ def load(path):
   x,y,w,p=h(a)[2:6];u,v,z,q=h(b)[2:6];require(p==q and v==y+1 and max(x,u)<min(x+w,u+z),('source edge',a,b))
  for chain in ((68096,68152,68272),(160156,161728,161928,162532,162704,162760),(160428,161728,161928,162532,162704,162760),
               (137080,137880,139028,139764,139948),(137164,138136,139572,139820,140392),
-              (142076,142484,143208,143532,143744),(142316,143300,143532,143744),(145776,146684,147016,147556,148108,148580)):
+              (142076,142484,143208,143532,143744),(142316,143300,143532,143744),(145776,146684,147016,147556,148108,148580),(146868,147108,147484,148032),(143532,144464,146272,146740,147108)):
   for a,b in zip(chain,chain[1:]):edge(a,b)
  require(parameters(raw,68272,0xd)[0]=='root' and parameters(raw,162532,6)[0]=='g10tetras','root/gate identity')
  for p in (137080,137164,142076,142316,145776):require(parameters(raw,p,1)[1]==['scene.generationcanal'],'named source canal load')
+ require(parameters(raw,146868,1)[1]==[parameters(raw,148580,2)[0]]==['scene.g10rtback'] and parameters(raw,148032,2)[0]=='scene.g10rttfinale','actual nested source writer scope')
  def program(o,end):
   head=h(o);size=head[6]&255;p=o+56+size*4;rows=[]
   for _ in range(head[10]):
@@ -35,7 +36,7 @@ def load(path):
    elif k==4:n,=struct.unpack_from('<I',raw,p);p+=4;v=raw[p:p+n].decode('ascii');p+=(n+3)&~3
    rows.append([x,y,w,c,arg,k,auto,v])
   require(p==end,'source program extent');return rows
- programs={str(o):program(o,e) for o,e in ((68152,68272),(161928,162276),(160156,160428),(160428,160948))}
+ programs={str(o):program(o,e) for o,e in ((68152,68272),(147108,147332),(161928,162276),(160156,160428),(160428,160948))}
  # Source ExecEvent sets var0 unless NOTIME, sets var3 Select, pushes matrix.
  # Saved event intervals have normalized interpolation [0,1] and identity SRT.
  event_rows=[]
@@ -108,9 +109,12 @@ def phase_for(q):
  return F(F(q-(lo<<16))/F((hi-lo)<<16)),sel
 
 
-def vm_pose(src,t):
+def vm_pose(src,t,*,apply_nested_select=True):
  q=t*5888//1875;b=F(q/65536);phase,select=phase_for(q);var={0:(b,)*4};params=[1.,1.,1.,0.,0.,0.,0.,0.,0.]
  var,_=execute_grid(src['programs']['68152'],var,[],src['visual_spline']);var[0]=(phase,)*4;var[3]=(float(select),)*4
+ # Event49 Select147108 has its own live VM rewriting inherited var0
+ # for both the recalled travel writer and 1024 writer before NOTIME gate.
+ if q>=448<<16 and apply_nested_select:var,_=execute_grid(src['programs']['147108'],var,[],src['visual_spline'])
  var,_=execute_grid(src['programs']['161928'],var,[],src['visual_spline']);local=var[15][0]
  _,tor=execute_grid(src['programs']['160156'],dict(var),params[:],src['visual_spline']);_,tet=execute_grid(src['programs']['160428'],dict(var),params[:],src['visual_spline'])
  return (local,tor[4],tet[4],tet[0],tet[2])
@@ -121,6 +125,8 @@ def full_source(src):
  phase=np.empty(len(q),np.float32);sel=np.empty_like(phase)
  for lower,upper,lo,hi,s in ((381,415,381,415,6),(415,416,352,416,6),(416,448,416,448,6),(448,449,448,449,13)):
   mask=(q>=lower<<16)&(q<upper<<16);phase[mask]=(q[mask]-(lo<<16)).astype(np.float32)/np.float32((hi-lo)<<16);sel[mask]=s
+ # Actual Event49 Select has Ramp(global B)*.05 + .95 auto-op to var0, before g10tetras NOTIME child.
+ final=q>=448<<16;phase[final]=(b[final]-np.floor(b[final]))*np.float32(.05)+np.float32(.95)
  reg=(b-phase)*sel+phase*(np.float32(1)-sel)
  u=reg*np.float32(.0625);tor=(np.float32(1)-u)*np.float32(.4);tet=u*np.float32(-.4)
  p=reg*np.float32(.5);p=p-np.floor(p)
@@ -180,7 +186,12 @@ def tracks(src):
  checks=sorted(set([BEGIN,END-1,*[B(x)-1 for x in BEATS[1:]],*[B(x) for x in BEATS[1:-1]],*range(BEGIN,END,7919)])|neighbors)
  for t in checks:
   actual=vm_pose(src,t);expect=v[t-BEGIN];require(all(float(a)==float(b) for a,b in zip(actual,expect,strict=True)),('VM versus vectorized source',t,actual,expect.tolist()))
- return dict(torus_rotation=result[0],tetra_rotation=result[1],tetra_scale=result[2],interval_turn_rebases=offsets,bounds=maxerr,verified_integer_samples=len(v),independent_vm_controls=len(checks),visual_interval_changes=len(changes),boundary_controls=[dict(tick=t,source_vm=list(vm_pose(src,t))) for t in checks if any(abs(t-B(x))<=1 for x in BEATS)])
+ counterfactual=[]
+ for t in (B(448),B(448)+1,B(449)-1):
+  real=vm_pose(src,t);wrong=vm_pose(src,t,apply_nested_select=False)
+  if t==B(448):require(real!=wrong and abs(real[0]-wrong[0])>20,'nested Event49 var0 omission negative inactive')
+  counterfactual.append(dict(tick=t,source_vm=list(real),without_select_147108=list(wrong)))
+ return dict(event49_select_controls=counterfactual,torus_rotation=result[0],tetra_rotation=result[1],tetra_scale=result[2],interval_turn_rebases=offsets,bounds=maxerr,verified_integer_samples=len(v),independent_vm_controls=len(checks),visual_interval_changes=len(changes),boundary_controls=[dict(tick=t,source_vm=list(vm_pose(src,t))) for t in checks if any(abs(t-B(x))<=1 for x in BEATS)])
 
 def summarize(src,result):
     import nw06_retained_procedural as geom

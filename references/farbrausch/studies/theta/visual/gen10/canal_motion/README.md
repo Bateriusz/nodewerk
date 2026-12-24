@@ -33,7 +33,7 @@ All source arithmetic is staged with original binary32 operand order;
 ([KOp::ExecEvent and Exec_Misc_Event](https://github.com/farbrausch/fr_public/blob/8c8f82c2ae01133370e649bbc05916e7aceecadd/werkkzeug3/kdoc.cpp))
 sets event variables, but `KEF_NOTIME` leaves the enclosing event's phase
 in register0. Exact input events, raw flags/Select and identity event
-matrices are pinned in `source.json` along with all four original visual
+matrices are pinned in `source.json` along with all five original visual
 VM grids and original visual spline keys:
 
 | Child active beat interval | Local phase actually inherited or set | Select |
@@ -41,7 +41,15 @@ VM grids and original visual spline keys:
 | [381,415) | source `g10tetras`, flag0, [381,415) | 6 |
 | [415,416) | flag1 NOTIME, enclosing generation10 [352,416) | 6 |
 | [416,448) | same child flag1, enclosing generation10b [416,448) | 6 |
-| [448,449) | child flag1, enclosing g10rttfinale Event49 [448,449) | 13 |
+| [448,449) | child flag1, enclosing Event49 Select147108 rewrites var0 to `.95 + .05*frac(B)` before both writer branches | 13 |
+
+The Event49 Select147108 is part of the actual nested execution ancestry: it
+uses the saved five-op VM to store var0 for both the recalled travel writer
+and the distinct 1024 writer, then restores it on exit. Direct viewport
+143744 and 1024 viewport144464 share source Add143532, but have different
+target size flags; the Select override is not the raw Event49 local phase.
+The omission negative at first final-window tick9349566 distinguishes
+actual R=5800.25048828125 from the incorrect raw-phase R=5823.99951171875.
 
 Source torus160156 has opcode0x10 **INVERT**, not sine. Its Y turn is
 `(1−R/16)*.4`; other rotation/scale remain unchanged. The source
@@ -72,24 +80,24 @@ The exact integer 48 kHz source timing uses floor(tick ×5888/1875) for
 16:16 beat counter; original active interval [7,951,305,9,370,435) contains
 1,419,130 integer samples. The independent graph interpreter consumes all
 saved VM rows (no ignored connected source instructions) and agrees exactly
-with vectorized binary32 source evaluation at 3,725 controls including both
-neighbors of 1,778 visual ramp/curve interval changes and source event
+with vectorized binary32 source evaluation at 3,719 controls including both
+neighbors of 1,776 visual ramp/curve interval changes and source event
 boundaries. It is not a statement that every audio sample is a displayed
 frame; actual presentation cadence is unknown.
 
-The compact deterministic emitter makes **nine** ordinary rotation keys
-per owner and **2053** ordinary X/Z scale keys, each including guard. All
+The compact deterministic emitter makes **895** torus / **891** tetra ordinary rotation keys
+and **2277** ordinary X/Z scale keys, each including guard. All
 integer samples compared against the source vector law: max torus rotation
-error .00764116°, tetra .00645888°, scale .000499016. Ordinary stock
+error .00997341°, tetra .00999954°, scale .000499016. Ordinary stock
 `nw13_scene` typed-track parser/evaluator accepts every track/key and
 explicit source boundary control. Relative to the actual stock geometry
 radial bounds 13.24638 and 12.50303 source units, a conservative local
 orientation/scale displacement bound after 1/16 conversion is
-.00011042 and .00047809 Common units, respectively (before full world
+.00014412 and .00052640 Common units, respectively (before full world
 composition or projection). This is an all-source-tick track bound, not a
 pixel or source video comparison. The exact source law remains in the
 editable compact `source.json`; the optional emitted editable track JSON
-is 182,137 canonical bytes (excluding its final LF) with deterministic
+is 340,545 canonical bytes (excluding its final LF) with deterministic
 hash recorded in `motion.receipt.json`. There is no retained pose-bank
 admission claim or increased limit from this stock track proof.
 
