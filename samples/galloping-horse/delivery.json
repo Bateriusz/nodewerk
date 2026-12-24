@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "children": [
+    "prairie-cloudburst-final.nwgraph",
+    "prairie-cloudburst.nwgraph",
+    "prairie-grass-sea.nwgraph",
+    "prairie-moon-run.nwgraph",
+    "prairie.nwgraph"
+  ],
+  "titles": [],
+  "docs": [
+    "PROMPT.md",
+    "README.md",
+    "VERIFICATION.md"
+  ],
+  "tools": [
+    "build.ps1",
+    "evidence.py",
+    "proofs_test.py",
+    "sample.py",
+    "verify-build-root.ps1",
+    "verify_edit.py"
+  ],
+  "evidence": [
+    "storyboard.json",
+    "contacts.json",
+    "evidence/after-rain-end.png",
+    "evidence/after-rain-gallop.png",
+    "evidence/after-rain-rain.png",
+    "evidence/after-rain-start.png"
+  ]
+}
